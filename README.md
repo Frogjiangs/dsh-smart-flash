@@ -21,11 +21,8 @@
 </div>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-cockpit-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-cockpit-light.png" />
-    <img src="./docs/assets/hero-cockpit-light.png" alt="DSH Smart Flash live popover and routing cockpit" width="100%" />
-  </picture>
+  <a href="./docs/assets/hero-cockpit-dark.png#gh-dark-mode-only"><img src="./docs/assets/hero-cockpit-dark.png#gh-dark-mode-only" alt="DSH Smart Flash live popover and routing cockpit" width="100%"></a>
+  <a href="./docs/assets/hero-cockpit-light.png#gh-light-mode-only"><img src="./docs/assets/hero-cockpit-light.png#gh-light-mode-only" alt="DSH Smart Flash live popover and routing cockpit" width="100%"></a>
   <br />
   <sub><em>Live Home Popover &amp; Routing Cockpit — automatically follows your GitHub light/dark theme.</em></sub>
 </p>
@@ -46,11 +43,8 @@ Stop hitting 5-hour or weekly quota walls mid-task, juggling AI coding accounts 
 See every request's route, token count, and status at a glance — alongside the subscription-only multi-model menu (`Flash 1214`, `GLM 5.2`, `Kimi K3`, `Qwen4 Coder`), auto cache keep-warm, and compaction controls.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/home-popover-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/home-popover.png" />
-    <img src="./docs/assets/home-popover.png" alt="Per-request audit trail, multi-model menu, and cache keep-warm controls" width="100%" />
-  </picture>
+  <a href="./docs/assets/home-popover-dark.png#gh-dark-mode-only"><img src="./docs/assets/home-popover-dark.png#gh-dark-mode-only" alt="Per-request audit trail, multi-model menu, and cache keep-warm controls" width="100%"></a>
+  <a href="./docs/assets/home-popover.png#gh-light-mode-only"><img src="./docs/assets/home-popover.png#gh-light-mode-only" alt="Per-request audit trail, multi-model menu, and cache keep-warm controls" width="100%"></a>
 </p>
 
 ### Pre-Send Billing Guardrails & Compaction
@@ -58,11 +52,8 @@ See every request's route, token count, and status at a glance — alongside the
 Catch an explicit `Official` / `官方` composer indicator before pressing Enter, paired with a fixed official concurrency cap and `256k / 512k / 1M` context compaction presets.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/composer-official-badge-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/composer-official-badge.png" />
-    <img src="./docs/assets/composer-official-badge.png" alt="Pre-send official balance badge in the composer with billing guardrails and compaction presets" width="100%" />
-  </picture>
+  <a href="./docs/assets/composer-official-badge-dark.png#gh-dark-mode-only"><img src="./docs/assets/composer-official-badge-dark.png#gh-dark-mode-only" alt="Pre-send official balance badge in the composer with billing guardrails and compaction presets" width="100%"></a>
+  <a href="./docs/assets/composer-official-badge.png#gh-light-mode-only"><img src="./docs/assets/composer-official-badge.png#gh-light-mode-only" alt="Pre-send official balance badge in the composer with billing guardrails and compaction presets" width="100%"></a>
 </p>
 
 ## 🚀 Quick Start

@@ -21,11 +21,8 @@
 </div>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/zh/hero-cockpit-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/zh/hero-cockpit-light.png" />
-    <img src="./docs/assets/zh/hero-cockpit-light.png" width="100%" alt="Smart Flash 中文闪电面板与账号管理页，显示各订阅的剩余额度、并发占用和选路策略" />
-  </picture>
+  <a href="./docs/assets/zh/hero-cockpit-dark.png#gh-dark-mode-only"><img src="./docs/assets/zh/hero-cockpit-dark.png#gh-dark-mode-only" alt="Smart Flash 中文闪电面板与账号管理页，显示各订阅的剩余额度、并发占用和选路策略" width="100%"></a>
+  <a href="./docs/assets/zh/hero-cockpit-light.png#gh-light-mode-only"><img src="./docs/assets/zh/hero-cockpit-light.png#gh-light-mode-only" alt="Smart Flash 中文闪电面板与账号管理页，显示各订阅的剩余额度、并发占用和选路策略" width="100%"></a>
   <br />
   <sub><em>实时快捷浮窗与路线驾驶舱 — 自动适配 GitHub 浅色 / 深色主题</em></sub>
 </p>
@@ -46,11 +43,8 @@
 在「本会话」逐笔查看账号、输入输出 Token 数和请求结果。在「后台选项」勾选想用的模型，它们就会出现在模型菜单里。
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/zh/home-popover-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/zh/home-popover.png" />
-    <img src="./docs/assets/zh/home-popover.png" width="100%" alt="中文快捷浮窗中的会话请求明细、账号用量和订阅模型菜单" />
-  </picture>
+  <a href="./docs/assets/zh/home-popover-dark.png#gh-dark-mode-only"><img src="./docs/assets/zh/home-popover-dark.png#gh-dark-mode-only" alt="中文快捷浮窗中的会话请求明细、账号用量和订阅模型菜单" width="100%"></a>
+  <a href="./docs/assets/zh/home-popover.png#gh-light-mode-only"><img src="./docs/assets/zh/home-popover.png#gh-light-mode-only" alt="中文快捷浮窗中的会话请求明细、账号用量和订阅模型菜单" width="100%"></a>
 </p>
 
 ### 发前计费提醒与上下文压缩
@@ -58,11 +52,8 @@
 下一条消息预计会扣官方余额时，输入框会显示「官方」。长对话可以按需选择「长文」「省额」或「超省额」压缩预设。
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/zh/composer-official-badge-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/zh/composer-official-badge.png" />
-    <img src="./docs/assets/zh/composer-official-badge.png" width="100%" alt="中文输入框旁的官方计费标识、缓存保温开关和上下文压缩选项" />
-  </picture>
+  <a href="./docs/assets/zh/composer-official-badge-dark.png#gh-dark-mode-only"><img src="./docs/assets/zh/composer-official-badge-dark.png#gh-dark-mode-only" alt="中文输入框旁的官方计费标识、缓存保温开关和上下文压缩选项" width="100%"></a>
+  <a href="./docs/assets/zh/composer-official-badge.png#gh-light-mode-only"><img src="./docs/assets/zh/composer-official-badge.png#gh-light-mode-only" alt="中文输入框旁的官方计费标识、缓存保温开关和上下文压缩选项" width="100%"></a>
 </p>
 
 ## 🚀 3 分钟快速上手
