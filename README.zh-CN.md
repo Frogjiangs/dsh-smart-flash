@@ -201,7 +201,7 @@ $Expected = (Select-String -LiteralPath '<下载目录>\SHA256SUMS' -Pattern 'pe
 
 ## 可选配套项目 Harness Bridge
 
-Smart Flash 的独立安装包只包含 `@personal/dsh-smart-flash`。如需通过本机 MCP 从 T3 派发 DSH 任务，请单独安装独立仓库 `harness-bridge` 发布的插件。
+Smart Flash 的独立安装包只包含 `@personal/dsh-smart-flash`。如需通过本机 MCP 从 T3 派发 DSH 任务，请单独安装独立仓库 [Frogjiangs/harness-bridge](https://github.com/Frogjiangs/harness-bridge)（[在线官网](https://frogjiangs.github.io/harness-bridge/)）发布的插件。
 
 **Harness Bridge v0.4.102 × Smart Flash v0.6.13** 联合真窗验证共 **10 组，22/22 套、260/260 项首次运行全部通过**。覆盖 DSH 0.3 和 0.4、0.3 → 0.4 原地升级及两个插件换包。Bridge 通过 `accounts[].endpointIds` 显示易读的账号名。`officialBalanceServesT3: false` 生效，T3 任务转用官方余额 **0 次**。
 

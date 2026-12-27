@@ -177,7 +177,7 @@ The two host runs covered the same 470 test files. Five more tests passed across
 
 ## Optional companion for T3
 
-The standalone archive contains only `@personal/dsh-smart-flash`. Install Harness Bridge separately from the independent `harness-bridge` repository to dispatch local DSH tasks from T3 over MCP.
+The standalone archive contains only `@personal/dsh-smart-flash`. Install Harness Bridge separately from the independent [Frogjiangs/harness-bridge](https://github.com/Frogjiangs/harness-bridge) repository ([live showcase](https://frogjiangs.github.io/harness-bridge/)) to dispatch local DSH tasks from T3 over MCP.
 
 **Harness Bridge v0.4.102 × Smart Flash v0.6.13** passed **260/260 checks (22/22 suites in 10 groups)** on the first run. Tests used real DSH 0.3 and 0.4 desktop windows, upgraded 0.3 to 0.4 and replaced both plugin packages. Bridge displayed friendly account names via `accounts[].endpointIds`. With `officialBalanceServesT3: false`, no T3 request fell back to the official balance.
 
