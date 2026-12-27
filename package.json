@@ -1,0 +1,109 @@
+{
+  "name": "@personal/dsh-smart-flash",
+  "version": "0.6.13",
+  "description": "Smart Flash — Multi-subscription LLM routing gateway for DeepSeek Harness (OpenCode Go, Ollama Cloud, Command Code, Synthetic, Qwen Token Plan)",
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.1"
+  },
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "LICENSE",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.live.json && tsc -p tsconfig.live-client.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-client-connection": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-remotes": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-model-selection": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/cordis": "^4.2.0",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "react": "19.3.1",
+    "@deepseek-ai/dsh-client-ui-session": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "^0.3.0-rc.2 || ^0.4.0-rc.1"
+  },
+  "devDependencies": {
+    "vitest": "4.1.10",
+    "typescript": "6.0.3",
+    "@types/node": "22.20.1",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-persistence": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-checkpoint-policy": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm-retry": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-model-selection": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-settings-controller": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-store": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "27.4.0",
+    "esbuild": "0.27.4",
+    "@types/jsdom": "27.0.0",
+    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-subagent": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-remote-access": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.2"
+  }
+}

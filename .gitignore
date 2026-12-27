@@ -1,0 +1,12 @@
+node_modules/
+.pnpm-store/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+coverage/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.dsh/

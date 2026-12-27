@@ -1,0 +1,309 @@
+/** 小条和主页的账号都按方案顺序排列。窗口线取最紧余量的均值，金额线用剩余合计除以总额合计。 */
+import type {Tone} from './client-ui.tsx'
+import {DEFAULT_REGISTRY} from './channels.ts'
+import {doubleNow} from './double-hours.ts'
+import {isEn,t,tr,trOpt} from './client-i18n.ts'
+import {accountCache,accountSpeed} from './client-metrics.ts'
+import {hasSharedAccountCache,quotaDisplayModeOf} from './profiles/builtin.ts'
+import {WORDS,backAt,brokenKeys,clock,dayText,healthCounts,isBusy,statusHealth,type Health} from './client-health.ts'
+import {
+  QUOTA_UNKNOWN,WINDOW,accountsOf,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,
+  isPaygRoute,isRecord,isUnnamed,notSetUp,pickShort,remainText,remainTone,routeName,routesOf,usd,windowRank,
+  type AccountRemain,type CapacitySummary,type LiveViewExt,
+} from './client-live.tsx'
+import type {LiveIdleReason,LivePick,LiveRoute} from './contracts.ts'
+import {cycleOfDay,cycleOfReset,paceWords,weekOfReset,windowPace,type Cycle} from './client-pace.ts'
+
+/** 快用完的门槛只有 remainTone 那一处（剩余 < 25 %）。 */
+const isLow=(left:number):boolean=>remainTone(left,false,false)==='warn'
+
+/** 一格（以及面板里一根细条）的样子。cur 蓝：在跑或下一条用它 · ok 灰 · low 橙矮条 · lim 橙斜纹：限流中、线路故障 ·
+ * out 空橙框：额度用完 · bad 空红框：要你处理的 · stale 灰：旧读数 · unknown 空灰框：还没读到用量。 */
+export type CellKind='cur'|'ok'|'low'|'lim'|'out'|'bad'|'stale'|'unknown'
+
+export interface QuotaWindow {
+  key:string;name:string
+  /** 0–100 的剩余；没读数时没有。 */
+  left?:number
+  text:string;kind:CellKind
+  /** 这个号最紧的窗口（小条那一格的高度就是它）。 */
+  tight:boolean
+}
+
+export interface QuotaAccount {
+  route:LiveRoute;group:string;label:string
+  /** 最紧窗口剩余 0–100（小条格子的高度）；没读数、已失效、余额不足时没有（不留上次的旧数）。 */
+  left?:number
+  kind:CellKind;health:Health;word?:{text:string;tone:Tone};busy:boolean
+  /** 此账号正在处理的请求数。只有状态而缺读数时不猜数量。 */
+  inFlight?:number
+  limit?:number;speed?:ReturnType<typeof accountSpeed>;cache?:ReturnType<typeof accountCache>
+  idleReason?:LiveIdleReason;next:boolean;stale:boolean
+  /** 与 columns 对齐，未读到用量显示 —，失效账号清空旧数据。 */
+  windows:QuotaWindow[]
+  /** 在跑，但用量一次也没读到：余量那一格写 UNREAD_CELL，状态词仍是在跑。 */
+  unread?:true
+  /** 按金额计的线：'$36.20' 和 '$50'（总额没有时只有前一个）。已失效、余额不足的号没有。 */
+  money?:{now:string;of?:string;left?:number;kind:CellKind}
+  /** 先用完的窗口。无法估算时省略。 */
+  pace?:{text:string;warn:boolean;speech:string}
+  speech:string
+}
+
+export interface QuotaLine {
+  route:LiveRoute;name:string;short:string;mode:'windows'|'money';columns:string[]
+  /** 已停用、未接入的号不在这里（管理页里有）。 */
+  accounts:QuotaAccount[]
+  /** 合计涉及的账号数和旧读数提醒。 */
+  scope?:string
+  /** 合计「余 x%」；没有能算的号时没有。 */
+  pool?:number
+  poolKind:CellKind
+  /** 整条线没法按号说时的一个词：已停用 / 未接入 / 查不到额度。 */
+  note?:{text:string;tone:Tone}
+  /** 这条线上有号在跑，或下一个号在这条线（小条线名加深）。 */
+  on:boolean
+  pace:boolean;peak?:boolean
+  /** 峰时到几点结束（HH:MM）。宿主没报或已经过了就没有。 */
+  peakUntil?:string
+  shared?:boolean;speech:string
+}
+
+export const IDLE_LABEL:Record<LiveIdleReason,string>={
+  get quota(){return WORDS.quota.word},get rate(){return WORDS.rate.word},get fault(){return t('线路不可用','Route unavailable')},
+  get 'peak-2x'(){return t('避开峰时','Avoiding peak hours')},get slow(){return t('近期较慢','Recently slow')},
+  get 'weight-0'(){return t('比例 0','Zero weight')},get order(){return t('排在后面','Lower priority')},
+  get sticky(){return t('原号优先','Prefers original account')},get reserved(){return t('留给主对话','Reserved for main chat')},
+}
+/** 同一个原因的整句话，给读屏用。画面上只放得下几个字。 */
+export const IDLE_WHY:Record<LiveIdleReason,string>={
+  get quota(){return IDLE_LABEL.quota},get rate(){return IDLE_LABEL.rate},get fault(){return IDLE_LABEL.fault},
+  get 'peak-2x'(){return t('现在用量按 2 倍算，先用别的线路','Usage counts double now, so other routes take priority')},
+  get slow(){return t('最近比平时慢，先用别的账号','Slower than usual lately, so other accounts take priority')},
+  get 'weight-0'(){return t('你把它的比例设成了 0','You set this account’s weight to zero')},
+  get order(){return t('按你排的顺序，先用前面的账号','Accounts earlier in your list take priority')},
+  get sticky(){return t('这个会话先用原来的账号','This chat prefers its original account')},
+  get reserved(){return t('只剩最后一个空位，留给主对话','The last free slot is reserved for the main chat')},
+}
+
+export const UNREAD_CELL='余量待更新',NOT_READ='还没读到用量'
+const notRead=()=>t(NOT_READ,'No usage data yet')
+
+/** 一个账号现在怎样，主面板、管理页和读屏同用这一份：服务给的词，小字写恢复时刻和坏掉的其他密钥。
+ * 关掉的官方余额还有请求没结束时也说出来：那几条照样扣费。 */
+export function accountStatus(view:LiveViewExt,group:string,now:number):Health {
+  const keys=view.endpoints.filter(e=>isRecord(e)&&e.group===group)
+  const account=view.accounts?.find(a=>a.group===group),status=account?.status??keys[0]?.status
+  const h=statusHealth(status,now)
+  const flight=keys.reduce((n,e)=>n+(finite(e.inFlight)?e.inFlight:0),0)
+  const paying=h.code==='off'&&flight>0&&isOfficialBalanceRoute(keys[0]?.route)
+    ?t('已发出的 '+flight+' 条仍在扣费',`${flight} active ${flight===1?'request is':'requests are'} still billable`):undefined
+  const note=[h.note,paying,brokenKeys(h.code,keys.map(e=>e.status))].filter(Boolean).join(' · ')
+  return note?{...h,note}:h
+}
+
+/** 这条线的号，按方案里的账号顺序。宿主没单列账号（只有一个号的老样子）时，用整条线的读数当一个号。 */
+function rowsOf(view:LiveViewExt,route:LiveRoute,now:number):AccountRemain[] {
+  const own=(view.accounts??[]).filter(a=>a.route===route)
+  if(own.length===0){
+    const groups=view.endpointPlan.groups.filter(g=>isRecord(g)&&g.route===route)
+    const one=groups.length===1?groups[0]:undefined
+    const meter=view.meters[route],status=view.routeStatus?.[route]
+    return accountsOf({...view,accounts:[{
+      route,group:one?String(one.id):route,label:one?String(one.label):routeName(route,view),
+      ...meter?{meter}:{},...status?{status}:{},limit:0,limitSource:'default',inFlight:0,usable:true,
+    }]},route,now)
+  }
+  const planAt=new Map(view.endpointPlan.groups.filter(isRecord).map((g,i)=>[String(g.id),i]))
+  const hostAt=new Map(own.map((a,i)=>[a.group,i]))
+  const at=(g:string)=>planAt.get(g)??1000+(hostAt.get(g)??0)
+  return accountsOf(view,route,now).sort((x,y)=>at(x.group)-at(y.group))
+}
+
+export const credentialProblem=(h:Health)=>h.code==='key'
+const blockedAccount=(h:Health)=>h.tone==='bad'||h.code==='absent'
+
+const cellKind=(h:Health,left:number|undefined,stale:boolean,busy:boolean,next:boolean):CellKind=>
+  h.code==='absent'?'unknown':h.tone==='bad'?'bad':h.code==='quota'?'out':h.tone==='warn'?'lim'
+    :!stale&&left!==undefined&&isLow(left)?'low':busy||next?'cur':stale?'stale':left===undefined?'unknown':'ok'
+
+const barKind=(left:number|undefined,row:CellKind,stale:boolean,spent=false):CellKind=>
+  left===undefined?'unknown':stale?'stale':left<=0||spent?'out':isLow(left)?'low':row==='lim'||row==='cur'?row:'ok'
+
+function wordOf(a:AccountRemain,h:Health,kind:CellKind,next:boolean,resetDay:number|undefined):{text:string;tone:Tone}|undefined {
+  const say=(...parts:(string|undefined)[])=>parts.filter(Boolean).join(' · ')
+  if(kind==='low')return {text:say(WORDS.low.word,trOpt(a.reset)??dayText(resetDay),h.note),tone:WORDS.low.tone}
+  if(h.code==='ok'&&!h.note)return next?{text:WORDS.next.word,tone:WORDS.next.tone}:undefined
+  return h.code==='none'?undefined:{text:say(h.text,h.note),tone:h.tone}
+}
+
+const shownHealth=(h:Health)=>h.code!=='off'&&h.code!=='unset'
+/** 只用新读数预测每周、每月和金额窗口，未知周期不估。 */
+function paceOf(a:AccountRemain,h:Health,mode:QuotaLine['mode'],resetDay:number|undefined,now:number):QuotaAccount['pace'] {
+  if(a.diag.expired||blockedAccount(h)||h.code==='quota')return undefined
+  const byDay=resetDay===undefined?undefined:cycleOfDay(resetDay,now)
+  const pace=(name:'每周'|'每月',used:number|undefined,cycle:Cycle|undefined,day?:number)=>{
+    const p=used===undefined||!cycle?undefined:windowPace(used,cycle,now)
+    return p?[{...p,name,back:cycle!.resetAt,day}]:[]
+  }
+  const bal=a.diag.includedUsd,total=a.diag.allowanceUsd
+  // 金额的月：服务商报的月底还没到就按它（比用户填的重置日优先）；已经过了或没报，按用户填的日子；都没有不估。
+  const said=Date.parse(a.diag.resetsAt??'')
+  const moneyCycle=said>now?cycleOfReset(said):byDay
+  const moneyDay=said>now?undefined:resetDay
+  const all=mode==='money'
+    ?bal===undefined||!total?[]:pace('每月',Math.min(100,Math.max(0,(total-bal)/total*100)),moneyCycle,moneyDay)
+    :a.diag.windows.filter(w=>!w.expired).flatMap(w=>{
+      const said=w.resetAt!==undefined&&w.resetAt>now?w.resetAt:undefined
+      return w.name===WINDOW.week?pace('每周',w.percent,said===undefined?undefined:weekOfReset(said))
+        :w.name===WINDOW.month?said===undefined?pace('每月',w.percent,byDay,resetDay):pace('每月',w.percent,cycleOfReset(said)):[]
+    })
+  const shown=all.flatMap(p=>p.kind==='out'?[p]:[]).sort((x,y)=>x.at-y.at)[0]??all.find(p=>p.name==='每月')
+  if(!shown)return undefined
+  const back=shown.day?dayText(shown.day):backAt(shown.back,now)
+  return paceWords(shown,now,shown.name,back,mode==='money'?total:undefined)
+}
+
+/** 这个会话自己的账号：还能用的话，它的下一条先去那里。 */
+export const ownAccount=(view:LiveViewExt)=>view.pick==='auto'&&view.preferredEndpoint
+  ?view.endpoints.find(e=>e.id===view.preferredEndpoint&&!isPaygRoute(view,e.route)&&['ready','expired','unknown'].includes(statusHealth(e.status).state))
+  :undefined
+/** 主面板和小条要显示的订阅线（官方余额等按量付费的线不在这里，它在底栏单独显示）。 */
+export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary):QuotaLine[] {
+  const draft=routesOf(view).filter(r=>!isPaygRoute(view,r)).map(route=>{
+    const diag=diagnoseRouteMeter(view,route,now)
+    const rows=rowsOf(view,route,now).map(a=>{
+      const listed=view.accounts?.find(x=>x.route===route&&x.group===a.group)
+      // 没单列的（整条线一个号，或几个号全停用）说这条线自己的状态。
+      const health=listed?accountStatus(view,a.group,now):statusHealth(a.diag.status,now)
+      // 复用线路详情的账号汇总。每把密钥会重复带同一份 groupInFlight，不再相加。
+      const capGrp=cap?.routes[route]?.groups.find(g=>g.id===a.group)
+      const grp=view.groups?.find(g=>g.id===a.group)
+      const planGrp=view.endpointPlan.groups.find(g=>isRecord(g)&&String(g.id)===a.group)
+      const intAt=(v:unknown,min:number)=>Number.isSafeInteger(v)&&(v as number)>=min?v as number:undefined
+      const inFlight=intAt(capGrp?.inFlight??listed?.inFlight??grp?.inFlight,0)
+      const limit=intAt(capGrp?.limit??listed?.limit??grp?.limit??planGrp?.limit,1)
+      const busy=(inFlight??0)>0||isBusy(health)
+      return {a,health,busy,inFlight,limit,grp,idle:listed?.idleReason,resetDay:listed?.monthlyResetDay}
+    // 一条线整个都没有这个模型：线名后面说一次，不再一个号一行。
+    }).filter(r=>shownHealth(r.health)&&(r.health.code!=='absent'||diag.code!=='absent'))
+    return {route,diag,rows}
+  })
+  const anyBusy=draft.some(l=>l.rows.some(r=>r.busy))
+  // 有自己的账号就标它，没有才标新对话会去的那个。
+  const go=ownAccount(view)??view.nextAuto
+  const nextGroup=!anyBusy&&view.pick==='auto'?(go?.group??view.accounts?.find(a=>a.autoNext===true)?.group):undefined
+  return draft.map(({route,diag,rows})=>{
+    const mode:QuotaLine['mode']=quotaDisplayModeOf(route,diag.windows.length>0)
+    // 表头只看还能显示数字的号：已失效、余额不足的号只剩旧窗口时不单独撑出一列。
+    const names=new Set(rows.filter(r=>!blockedAccount(r.health)).flatMap(r=>r.a.meters.map(m=>m.name)))
+    const columns=mode==='windows'?[...names].sort((x,y)=>windowRank(x)-windowRank(y)):[]
+    const accounts=rows.map(({a,health,busy,inFlight,limit,grp,idle,resetDay}):QuotaAccount=>{
+      const stale=a.diag.expired
+      // 已失效、余额不足：上次的金额、百分比和细条都不再画、不再念，只留名字和原因（小条那格本来就是空红框）。
+      const blocked=blockedAccount(health)
+      const left=blocked?undefined:a.low?.left
+      const next=nextGroup!==undefined&&nextGroup===a.group&&(go===undefined||go.route===route)
+      const kind=cellKind(health,left,stale,busy,next)
+      const word=wordOf(a,health,kind,next,resetDay)
+      const windows=columns.map((name):QuotaWindow=>{
+        const m=a.meters.find(x=>x.name===name),wLeft=blocked?undefined:m?.left
+        return {key:m?.key??name,name,...wLeft!==undefined?{left:wLeft}:{},text:wLeft===undefined?'—':remainText(wLeft),
+          kind:blocked?'bad':barKind(wLeft,kind,stale,m?.spent),tight:!blocked&&m!==undefined&&m.key===a.low?.key}
+      })
+      const bal=a.diag.includedUsd,total=a.diag.allowanceUsd
+      const money=mode==='money'&&bal!==undefined&&!blocked
+        ?{now:usd(bal)!,...total!==undefined?{of:usd(total)!.replace(/\.00$/,'')}:{},...left!==undefined?{left}:{},kind:barKind(left,kind,stale)}
+        :undefined
+      const speed=blocked?undefined:accountSpeed(grp?.speed)
+      const cache=blocked?undefined:accountCache(grp?.cache)
+      const zeroWeight=view.sharePolicy?.mode==='ratio'&&view.sharePolicy.weights?.[a.group]===0
+      const inferred=zeroWeight?'weight-0':speed?.quality==='degraded'?'slow':undefined
+      const idleReason:LiveIdleReason|undefined=busy?undefined:idle??(blocked||view.revision!==undefined?undefined:inferred)
+      const unread=isBusy(health)&&a.meters.length===0&&!a.diag.quotaUnknown
+      const said=unread?t(UNREAD_CELL,'Remaining quota pending'):a.meters.map(m=>tr(m.speech)).join(t('，',', '))
+      const state=word?.text??(blocked?health.text:''),running=!inFlight?undefined:t('在跑 '+inFlight+' 条请求',`${inFlight} ${inFlight===1?'request':'requests'} running`)
+      const sep=t('；','. '),label=tr(a.label)
+      const activity=(running&&health.code==='running'&&kind!=='low'?[running,health.note]:[state,running]).filter(Boolean).join(sep)
+      const speech=label+t('：',', ')+(blocked?activity:(activity?activity+sep:'')+(said||notRead())+(stale?t(`（${WORDS.unread.word}）`,` (${WORDS.unread.word})`):''))
+      const pace=paceOf(a,health,mode,resetDay,now)
+      return {route,group:a.group,label,...left!==undefined?{left}:{},kind,health,
+        ...word?{word}:{},busy,...inFlight!==undefined?{inFlight}:{},...limit!==undefined?{limit}:{},...speed?{speed}:{},...cache?{cache}:{},...idleReason?{idleReason}:{},
+        next,stale,windows,...unread?{unread}:{},...money?{money}:{},...pace?{pace}:{},speech}
+    })
+    const counted=accounts.filter(x=>x.left!==undefined)
+    const raw=mode==='money'?rows.filter(r=>counted.some(c=>c.group===r.a.group)).map(r=>r.a.diag):[]
+    const pool=!counted.length?undefined:mode==='money'&&raw.every(d=>d.includedUsd!==undefined&&(d.allowanceUsd??0)>0)
+      ?Math.min(100,raw.reduce((s,d)=>s+d.includedUsd!,0)/raw.reduce((s,d)=>s+d.allowanceUsd!,0)*100)
+      :counted.reduce((s,x)=>s+x.left!,0)/counted.length
+    const on=accounts.some(x=>x.busy||x.next)
+    // 合计照旧算；算进了旧读数就说出来。部分旧：灰掉粗条和数字，但真低于 25% 时仍是橙色快用完。
+    const staleCount=counted.filter(x=>x.stale).length
+    const allOld=staleCount>0&&staleCount===counted.length,old=!staleCount?undefined:allOld?WORDS.unread.word:t('部分'+WORDS.unread.word,'Some readings are out of date')
+    const poolKind:CellKind=pool===undefined?'unknown':allOld?'stale':isLow(pool)?'low':old?'stale':on?'cur':'ok'
+    const note=notSetUp(diag)?WORDS.unset.word
+      :diag.state==='disabled'||accounts.length===0?WORDS[diag.code==='absent'?'absent':'off'].word
+      :diag.quotaUnknown?diag.code==='ok'&&!DEFAULT_REGISTRY.get(route)?tr(diag.tag):t(QUOTA_UNKNOWN,'Quota unknown')
+      :diag.status?.reading?WORDS.reading.word
+      :pool===undefined&&accounts.some(a=>a.money)?t('剩余金额','Amount left'):undefined
+    const name=routeName(route,view)
+    const n=accounts.length
+    const count=n<2?undefined:counted.length===n||pool===undefined?t(n+' 个账号合计',`${n} accounts in total`)
+      :t(n+' 个账号，只算了 '+counted.length+' 个',`${counted.length} of ${n} accounts included`)
+    const scope=[count,old].filter(Boolean).join(' · ')||undefined
+    const ch=view.channels.find(c=>c.id===route)
+    const modelName=view.model?view.model.id+' '+view.model.name:undefined
+    const shared=accounts.length>0&&hasSharedAccountCache(route)
+    const peak=accounts.length>0&&(ch?.peakMultiplier===2||doubleNow(route,now,modelName)||(ch?.quota!==undefined&&doubleNow(ch.quota,now,modelName)))
+    const ends=ch?.peakEndsAt,peakUntil=peak&&finite(ends)&&ends>now?clock(ends):undefined
+    const remaining=pool===undefined?note??notRead():isEn()?remainText(pool)+' left'+(old?' ('+old+')':''):'余 '+remainText(pool)+(old?'（'+old+'）':'')
+    const speech=name+(count?' '+count:'')+' '+remaining
+    return {route,name,short:pickShort(route,view),mode,columns,accounts,...scope?{scope}:{},...pool!==undefined?{pool}:{},poolKind,
+      ...note!==undefined?{note:{text:note,tone:'mute' as const}}:{},on,pace:accounts.some(x=>x.pace!==undefined),...peak?{peak:true}:{},...peakUntil?{peakUntil}:{},...shared?{shared:true}:{},speech}
+  })
+}
+
+/** 小条上画哪些线：自动画全部订阅线；选了某条线只画那条；选了官方余额一格也不画（小条另有「官方」字样）。 */
+export const stripLines=(lines:readonly QuotaLine[],pick:LivePick):QuotaLine[]=>
+  lines.map(l=>({...l,accounts:l.accounts.filter(a=>a.health.code!=='absent')})).filter(l=>l.accounts.length>0&&(pick==='auto'||l.route===pick))
+
+/** 名字占几个半角宽；超过 8（四个汉字、「Ollama 1」）小条上就写「1 个…」，免得把字挤没（useFold 量到截断会收掉整段字）。 */
+const wide=(s:string):number=>[...s].reduce((n,c)=>n+(c.charCodeAt(0)>255?2:1),0)
+
+/** 小条出事时补的几个字（宽窗才显示）：要处理的 > 额度用完 > 线路故障 > 限流中 > 快用完；一个号写名字，几个号写个数。 */
+export function chipWord(lines:readonly QuotaLine[]):{text:string;tone:Tone}|undefined {
+  // Beside every line's cells: an account nobody named goes by its line.
+  const all=lines.flatMap(l=>l.accounts.map(a=>isUnnamed(a.label)?{...a,label:l.short}:a))
+  const say=(hit:readonly QuotaAccount[],word:string,tone:Tone)=>hit.length===0?undefined
+    :{text:hit.length===1&&wide(hit[0]!.label)<=8?tr(hit[0]!.label)+' '+word:t(hit.length+' 个'+word,word+' × '+hit.length),tone}
+  const bad=all.filter(a=>a.kind==='bad'),reds=healthCounts(bad.map(a=>a.health))
+  if(bad.length)return say(bad,reds.length===1?reds[0]!.word:t('要处理','Needs attention'),'bad')
+  for(const code of ['quota','fault','rate'] as const){
+    const hit=say(all.filter(a=>a.health.code===code),WORDS[code].word,'warn')
+    if(hit)return hit
+  }
+  return say(all.filter(a=>a.kind==='low'),WORDS.low.word,'warn')
+}
+
+/** 小条的读屏句：每条线的合计，再一个号一句。 */
+export const quotaSpeech=(lines:readonly QuotaLine[]):string=>
+  lines.map(l=>tr(l.speech)+t('：','. ')+l.accounts.map(a=>tr(a.speech)).join(t('；','. '))).join(t('。','. '))
+
+const officialOn=(e:{enabled?:unknown;paidApproved?:unknown})=>e.enabled===true&&e.paidApproved===true
+
+/** 底栏「官方余额」那一格：开关跟方案走，任一行官方开着就是开；开着时后面写余额或出了什么事；方案里没有官方线时不画。
+ * 关着就明说不扣费。关掉以前发出去的还没结束时，那几条照样扣，这时只说这件事。 */
+export function officialRow(view:LiveViewExt,now=Date.now()):{id:string;on:boolean;text:string;tone:Tone}|undefined {
+  // 方案里的官方行（通常一行；手工存过方案的可能有两行）。
+  const rows=view.endpointPlan.endpoints.filter(e=>isRecord(e)&&isOfficialBalanceRoute(e.route))
+  const ep=rows.find(officialOn)??rows[0]
+  if(!ep)return undefined
+  const id=String(ep.id),on=officialOn(ep),h=accountStatus(view,String(ep.group),now)
+  const bal=formatOfficialBalance(view.meters?.[ep.route as LiveRoute])
+  const [text,tone]:[string,Tone]=view.model?[t('只给 Flash 1214 用','Flash 1214 only'),'mute']
+    :h.code==='balance'?[h.text,h.tone]
+    :!on?[h.code==='off'&&h.note?t('没开 · ','Off · ')+h.note:t('没开，不扣费','Off, no charges'),'mute']
+    :h.tone==='warn'||h.tone==='bad'||h.code==='unset'?[[t('开','On'),h.text,h.note].filter(Boolean).join(' · '),h.tone]
+    :[bal?t('开 · ','On · ')+bal:t('开','On'),'mute']
+  return {id,on,text,tone}
+}

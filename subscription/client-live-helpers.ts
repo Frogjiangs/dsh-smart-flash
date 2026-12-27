@@ -1,0 +1,408 @@
+/** Pure client helpers, naming, wait text, error text, formatters and quota-window helpers.
+ * Leaf layer under client-live-sections.tsx and client-live.tsx (strictly acyclic DAG). */
+import type {SubscriptionProjection,SubscriptionWait} from './bridge-port.ts'
+import type {LiveCommand,LiveGroupSpeed,LiveMeter,LivePick,LiveRoute,LiveStatus,LiveView,LiveWaitDetail,LimitMode} from './contracts.ts'
+export type {DifferenceItem,LiveAccountMeter,LiveAutoNext,LiveCapacityHint,LiveGroupCache,LiveGroupSpeed,LiveGroupStatus,LiveIdleReason,LiveKeepAwake,LiveKeepAwakeState,LiveSharePolicy,EndpointCheckState,LiveChannelInfo,LimitMode,ShareMode} from './contracts.ts'
+import {
+  CORE_LIVE_ROUTES,DEFAULT_REGISTRY,OFFICIAL_BALANCE_ROUTE,channelDisplayName,channelShortName,
+  isAllowedChannel,isLiveRouteId,isOfficialBalanceRoute,type LimitSource,
+} from './channels.ts'
+export type {DiscoveredChannel,LimitSource} from './channels.ts'
+export {OFFICIAL_BALANCE_ROUTE,QUOTA_UNKNOWN,QUOTA_UNKNOWN_TEXT,isOfficialBalanceRoute} from './channels.ts'
+import {ROUTE_LABELS,ROUTE_SHORT_LABELS} from './profiles/builtin.ts'
+import type {Tone} from './client-ui.tsx'
+import {UNKNOWN_BACK,WORDS,backAt,backTime,clock,dayClock,statusHealth,type HealthCode} from './client-health.ts'
+export {clock,recoverTime} from './client-health.ts'
+import {hideSecrets,keyStub} from './secret-shape.ts'
+import {isEn,t,tr} from './client-i18n.ts'
+
+export type Endpoint=LiveView['endpoints'][number]
+export type Receipt=LiveView['receipts'][number]
+/** Recorded by the Host when a main subscription request is admitted, never derived here. */
+export type RouteReason=NonNullable<Receipt['routeReason']>
+export type LiveReceiptExt=Receipt
+/** Read-only queue position for a waiting session (kept outside SubscriptionWait). */
+export type SubscriptionWaitDetail=LiveWaitDetail
+export type LiveViewExt=LiveView&{
+  projection:Pick<SubscriptionProjection,'active'|'lastDispatch'|'lastReceipt'|'auxiliary'|'waiting'>&{
+    waitDetail?:SubscriptionWaitDetail
+  }
+  /** The Host's own version (asLiveView). */
+  runtimeVersion?:string
+}
+export type Channel=(command:LiveCommand)=>Promise<LiveViewExt>
+
+export const ROUTE_NAME:Readonly<Record<string,string>>={
+  ...ROUTE_LABELS,get [OFFICIAL_BALANCE_ROUTE](){return t(ROUTE_LABELS[OFFICIAL_BALANCE_ROUTE],'DeepSeek Official Balance')},
+}
+export const PICK_SHORT:Readonly<Record<string,string>>={
+  get auto(){return t('自动','Auto')},...ROUTE_SHORT_LABELS,get [OFFICIAL_BALANCE_ROUTE](){return t(ROUTE_SHORT_LABELS[OFFICIAL_BALANCE_ROUTE],'Official')},
+}
+/** Same name the native model menu shows (flash-model.ts LIVE_MODEL_NAME); never the provider id. */
+export const LIVE_MODEL_NAME='Flash 1214 · 智能订阅'
+/** Visible refresh button name + location, used wherever guidance points at the header refresh icon. */
+export const REFRESH_HINT='点右上角「刷新用量」'
+/** Both read out for 「自动」 when only the balance can take the next message. */
+export const PAYS_NEXT={get tag(){return t('可能用官方余额扣费','May charge your official balance')},tone:'warn'} as const
+
+export const isRecord=(value:unknown):value is Record<string,unknown>=>
+  typeof value==='object'&&value!==null&&!Array.isArray(value)
+export const finite=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value)
+export const nonnegative=(value:unknown):value is number=>finite(value)&&value>=0
+export const isLiveRoute=(route:unknown):route is LiveRoute=>isLiveRouteId(route)
+/** A route id fit to be named on its own, without a channel that says what it is. */
+export const plainRoute=(route:unknown):route is LiveRoute=>isLiveRouteId(route)&&!/^(?:bearer|token|secret|password)/i.test(route)
+
+const channelLabel=(id:string,field:'name'|'shortName',table:Readonly<Record<string,string>>,fallback:(id:LiveRoute)=>string,view?:LiveViewExt):string=>{
+  const label=view?.channels.find(c=>c.id===id)?.[field]||(table[id]??(isLiveRouteId(id)?fallback(id):id))
+  if(label===ROUTE_LABELS[OFFICIAL_BALANCE_ROUTE])return ROUTE_NAME[OFFICIAL_BALANCE_ROUTE]
+  if(label===ROUTE_SHORT_LABELS[OFFICIAL_BALANCE_ROUTE])return PICK_SHORT[OFFICIAL_BALANCE_ROUTE]
+  return tr(label)
+}
+
+export const routeName=(route:unknown,view?:LiveViewExt):string=>
+  typeof route==='string'&&route?channelLabel(route,'name',ROUTE_NAME,channelDisplayName,view):''
+
+export const pickName=(pick:LivePick,view?:LiveViewExt):string=>pick==='auto'?PICK_SHORT.auto:routeName(pick,view)
+
+export const pickShort=(pick:LivePick,view?:LiveViewExt):string=>
+  pick==='auto'?PICK_SHORT.auto:channelLabel(pick,'shortName',PICK_SHORT,channelShortName,view)
+
+/** The shown state is an old one: the connection to the Host is gone. */
+export function cutOffText(viewAt:number):string {
+  const at=clock(viewAt,true)
+  if(isEn())return at?'Disconnected. Showing status as of '+at:'Disconnected. Showing the last known status.'
+  return '连接中断，显示'+(at?' '+at+' ':'上次')+'的状态'
+}
+
+export const isOfficialInsufficient=(view:LiveViewExt):boolean=>
+  view.endpoints.some(e=>e.route===OFFICIAL_BALANCE_ROUTE&&e.status?.kind==='balance')
+
+/** The amount of DeepSeek's official balance from `GET /user/balance`; undefined when unreadable/absent. */
+export function formatOfficialBalance(meter:Pick<LiveMeter,'balanceCny'|'balanceUsd'>|undefined):string|undefined {
+  const cny=nonnegative(meter?.balanceCny)?meter.balanceCny:undefined
+  const usdVal=nonnegative(meter?.balanceUsd)?meter.balanceUsd:undefined
+  const parts:string[]=[]
+  if(cny!==undefined&&(cny>0||!usdVal))parts.push('¥'+cny.toFixed(2))
+  if(usdVal!==undefined&&(usdVal>0||!parts.length))parts.push('$'+usdVal.toFixed(2))
+  return parts.join(' · ')||undefined
+}
+
+/** Whether `route` is DeepSeek official balance (or another non-subscription route). */
+export function isPaygRoute(view:LiveViewExt|undefined,route:string):boolean {
+  if(isOfficialBalanceRoute(route))return true
+  const c=view?.channels.find(ch=>ch.id===route)
+  return c!==undefined&&c.billing!=='subscription'
+}
+
+/** Active routes on the main panel: core subscription routes first, then other subscription routes,
+ * plus DeepSeek 官方余额 when enabled, stopped for 402 insufficient balance, or picked.
+ * Third-party non-subscription routes are never listed. */
+export function routesOf(view:LiveViewExt):LiveRoute[] {
+  const routes=new Set(CORE_LIVE_ROUTES)
+  const officialEnabled=view.channels.some(c=>c.id===OFFICIAL_BALANCE_ROUTE&&c.enabled)
+    ||view.endpointPlan.endpoints.some(e=>e.route===OFFICIAL_BALANCE_ROUTE&&e.enabled===true&&e.paidApproved!==false)
+  const showOfficial=officialEnabled||isOfficialInsufficient(view)||view.pick===OFFICIAL_BALANCE_ROUTE
+  const add=(r:unknown)=>{
+    if(!isLiveRouteId(r)||routes.has(r))return
+    const ch=view.channels.find(c=>c.id===r),reg=DEFAULT_REGISTRY.get(r)
+    const ok=isOfficialBalanceRoute(r)?showOfficial:(ch?ch.billing==='subscription':isAllowedChannel(reg)&&reg?.billing==='subscription')
+    if(ok)routes.add(r)
+  }
+  for(const r of [
+    ...view.channels.map(c=>c.id),...view.endpointPlan.endpoints.map(e=>e.route),
+    ...view.endpointPlan.groups.map(g=>g.route),...Object.keys(view.meters),view.pick,
+  ])add(r)
+  return [...routes]
+}
+
+/** The official balance is Flash 1214's alone. */
+export const picksOf=(view:LiveViewExt):LivePick[]=>['auto',...routesOf(view).filter(r=>!view.model||!isOfficialBalanceRoute(r))]
+
+// ── Host snapshot ────────────────────────────────────────────────────────────────────────────────
+
+declare const __HB_VERSION__:string
+export const UPDATED='Smart Flash 刚更新过，请重开 DSH'
+export class OtherVersion extends Error {}
+
+/** Host and panel come in one package, so the Host's view is taken as it is. After an update one of the two can still be
+ * the old one until DSH restarts: then nothing of it is shown. */
+export function asLiveView(value:unknown):LiveViewExt {
+  if((value as LiveViewExt|null)?.runtimeVersion!==(typeof __HB_VERSION__==='string'?__HB_VERSION__:undefined))throw new OtherVersion(t(UPDATED,'Smart Flash was updated. Restart DSH.'))
+  return value as LiveViewExt
+}
+
+/** The first moment after `at` when the same view reads differently: the next minute, or a rest, a quota reset or a
+ * double-price spell ending. */
+function readsSameUntil(view:LiveViewExt,at:number):number {
+  const meters=[...Object.values(view.meters),...view.accounts.map(a=>a.meter)]
+  const ends=[
+    ...Object.values(view.routeStatus).map(s=>s?.until),...view.accounts.map(a=>a.status?.until),
+    ...view.endpoints.flatMap(e=>[e.status?.until,e.retryAtMs]),...view.groups.map(g=>g.retryAtMs),
+    ...view.channels.map(c=>c.peakEndsAt),...meters.flatMap(m=>m?.windows?.map(w=>Date.parse(w.resetsAt))??[]),
+    // A balance with no windows (Ollama) starts again at its own `resetsAt`.
+    ...meters.map(m=>Date.parse(m?.resetsAt??'')),
+  ]
+  return Math.min((Math.floor(at/60_000)+1)*60_000,...ends.filter((t):t is number=>finite(t)&&t>at))
+}
+
+/** Whether `next` draws exactly what `shown`, read at `from`, already draws, so the tree can stay as it is. An equal
+ * revision is not enough: it counts the router's changes only, and the Host adds the switches, models, differences,
+ * this session's model and its requests to the view outside that count. So everything is compared, and a setting that
+ * just came back changed is never taken for old news. A running wait counts seconds and is always drawn again. */
+export function sameAnswer(shown:LiveViewExt,next:LiveViewExt,from:number,now:number):boolean {
+  return shown.revision!==undefined&&next.revision===shown.revision&&next.projection.waiting===undefined
+    &&now>=from&&now<readsSameUntil(shown,from)&&JSON.stringify(next)===JSON.stringify(shown)
+}
+
+/** In the order the panel lists them. */
+const WAIT_CAUSE:readonly HealthCode[]=['rate','fault','quota','balance']
+function waitCauses(waiting:SubscriptionWait,view:LiveViewExt,withPayg:boolean,now?:number) {
+  const codes=new Set<HealthCode>()
+  let next:LiveStatus|undefined
+  for(const {route,status} of view.endpoints){
+    if(waiting.route?route!==waiting.route:!withPayg&&isPaygRoute(view,route))continue
+    const code=statusHealth(status).code
+    if(!WAIT_CAUSE.includes(code))continue
+    codes.add(code)
+    if(now!==undefined&&finite(status?.until)&&status.until>now&&status.until<(next?.until??Infinity))next=status
+  }
+  return {causes:WAIT_CAUSE.filter(c=>codes.has(c)),next}
+}
+
+/** True when a `rate_limited` queue wait is actually caused by upstream/stream faults alone (503/drop), not 429. */
+export const isWaitingFault=(waiting:SubscriptionWait,view:LiveViewExt,withPayg=false):boolean=>
+  waiting.reason==='rate_limited'&&waitCauses(waiting,view,withPayg).causes.join()==='fault'
+
+/** Line and account, once when they have the same name. */
+export const accountName=(line:string,endpointId:string,label:string|undefined):string=>{
+  const name=tr(line),account=label&&(isEn()?displayGroupLabel(label):label)
+  return !label||label===endpointId||account===name?name:name+' · '+account
+}
+
+/** A length of time: seconds (to 0.1) up to two minutes, then two units at most. `exact` is false when rounded. */
+export function lengthOf(ms:number):{text:string;exact:boolean} {
+  if(ms<=120_000){
+    const shown=Math.max(1,Math.round(ms/100))*100
+    return {text:shown/1000+t(' 秒',' s'),exact:shown===ms}
+  }
+  const [big,bigName,small,smallName]=Math.round(ms/1000)<3_600?[60_000,t('分钟','min'),1_000,t('秒','s')] as const
+    :Math.round(ms/60_000)<1_440?[3_600_000,t('小时','h'),60_000,t('分钟','min')] as const
+    :[86_400_000,t('天','d'),3_600_000,t('小时','h')] as const
+  const shown=Math.round(ms/small)*small,rest=(shown%big)/small
+  return {text:Math.floor(shown/big)+' '+bigName+(rest?' '+rest+' '+smallName:''),exact:shown===ms}
+}
+
+/** What is said about a queued wait, for the panel and the trigger's accessible name. The Host sends facts only. */
+export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWaitDetail|undefined,view:LiveViewExt,now:number):string {
+  const first=detail?.waitsFor
+  const home=first&&first.until>now?view.endpoints.find(e=>e.id===first.endpointId):undefined
+  const pays=detail?.paysFrom,paysNow=pays===0&&!first
+  const paygRoute=waiting.route!==undefined&&isPaygRoute(view,waiting.route)
+  const target=home?t('原账号 ','Original account ')+accountName(routeName(home.route,view),home.id,safeText(home.label,48))+' '
+    :waiting.route?(isOfficialBalanceRoute(waiting.route)?t('官方余额这条线路','Official balance'):routeName(waiting.route,view)+' '):undefined
+  const until=first?.until??(pays&&pays>0?pays:undefined)
+  const cost=isEn()
+    ?until!==undefined&&until>now
+      ?(pays===undefined?'':'Charges may apply. ')+`If no slot opens by ${clock(until,true)}, `
+        +(!first?'your official balance will be used':'another available subscription will be used'+(pays===undefined?'':', or your official balance if all are busy'))
+      :paygRoute&&paysNow?'Your official balance will be charged when the request is sent'
+      :paysNow?'Charges may apply. Your official balance will be used '+(waiting.reason==='rate_limited'?'if it recovers first'
+        :waiting.reason==='quota_check'?'if the quota check finds no available subscription slots':'if a slot opens there first'):undefined
+    :until!==undefined&&until>now
+      ?(pays===undefined?'':'可能扣费：')+`到 ${clock(until,true)} 还没空位，就`
+        +(!first?'用官方余额':'换有空位的订阅'+(pays===undefined?'':'，都没有就用官方余额'))
+      :paygRoute&&paysNow?'会扣费：发出后从官方余额扣'
+      :paysNow?'可能扣费：'+(waiting.reason==='rate_limited'?'官方余额先恢复就用它'
+        :waiting.reason==='quota_check'?'查完订阅没空位，就用官方余额':'官方余额先有空位就用它'):undefined
+  const meta:string[]=[]
+  const waited=now>=waiting.since?t('已等 ','waited ')+lengthOf(Math.max(1,Math.round((now-waiting.since)/1000))*1000).text:undefined
+  let why:string
+  if(waiting.reason==='quota_reset'){
+    const back=waiting.until!==undefined&&waiting.until>now?backAt(waiting.until,now):undefined
+    why=isEn()?`${target?.trim()??'Subscription'} quota exhausted. ${back??'Recovery time unknown'}`
+      :`${target??'订阅'}${WORDS.quota.word}，${back??UNKNOWN_BACK}`
+  }else if(waiting.reason==='rate_limited'){
+    const {causes,next}=waitCauses(waiting,view,paysNow,now)
+    const who=target??(paysNow?t('订阅和官方余额都','Subscriptions and official balance'):t('订阅','Subscriptions'))
+    why=isEn()?who.trim()+' · '+(causes.length?causes.map(c=>WORDS[c].word).join(', '):WORDS.rate.word)
+      :who+(causes.length>1?'暂时用不了：'+causes.map(c=>WORDS[c].word).join('、'):WORDS[causes[0]??'rate'].word)
+    if(next)meta.push(backTime(next,now)!)
+  }else if(waiting.reason==='quota_check')why=isEn()?'Checking quota for '+(target?.trim()??'subscriptions')
+    :`正在查${target?(home?'':' ')+target+'的':'订阅'}额度`
+  else{
+    why=isEn()?detail?.reserved?'The last subscription slot is reserved for your chat':target?target.trim()+' is full':'All subscription slots are busy'
+      :detail?.reserved?'最后 1 个订阅名额留给你的对话':target?target+'已满':'订阅都满了'
+    if(detail?.position!==undefined&&detail.position>=1)meta.push(t(`排第 ${detail.position} 位`,`queue position ${detail.position}`))
+  }
+  if(waited)meta.push(waited)
+  const other=view.pick!=='auto'&&waiting.route!==undefined&&view.endpoints.some(e=>e.state==='ready'&&!isPaygRoute(view,e.route)&&e.route!==waiting.route)
+  const stop=waiting.reason==='quota_reset'||waiting.reason==='rate_limited'?other?t('不想等可换线路，或点「停止生成」','To stop waiting, switch routes or click “Stop generating”'):t('不想等可点「停止生成」','To stop waiting, click “Stop generating”'):undefined
+  if(isEn())return ['Queued. No need to resend',why+(meta.length?` (${meta.join(', ')})`:''),waiting.reason==='quota_reset'?undefined:cost,
+    detail?.paidOnce?'Your official balance was already charged for this step. You won’t be charged again':undefined,stop].filter(Boolean).join('. ')+'.'
+  return ['正在排队，不用重发',why+(meta.length?`（${meta.join('，')}）`:''),waiting.reason==='quota_reset'?undefined:cost,
+    detail?.paidOnce?'这一步已经用过一次官方余额，不会再扣':undefined,stop].filter(Boolean).join('。')
+}
+
+const UNNAMED=['默认账号','默认额度组'] as const
+export const isUnnamed=(label:string):boolean=>(UNNAMED as readonly string[]).includes(label)||(isEn()&&label==='Default account')
+export const displayGroupLabel=(label:string):string=>isUnnamed(label)?t(UNNAMED[0],'Default account'):tr(label)
+/** An account named outside its own line's block: the line's name stands in for a default label, and leads one that another line uses too. */
+export function accountShort(view:LiveViewExt,a:{route:LiveRoute;label:string}):string {
+  const line=routeName(a.route,view)
+  if(!a.label||isUnnamed(a.label))return line
+  const label=tr(a.label)
+  return view.accounts?.some(x=>x.route!==a.route&&tr(x.label)===label)?line+' '+label:label
+}
+
+export const limitSummaryText=(limit:number,mode:LimitMode):string=>
+  isEn()?`Up to ${limit} concurrent ${limit===1?'request':'requests'} · ${mode==='auto'?'Auto':'Fixed'}`:`最多同时 ${limit} 条 · ${mode==='auto'?'自动调整':'固定'}`
+
+const LIMIT_SOURCE:Readonly<Record<LimitSource,()=>string>>={
+  official:()=>t('官方','Official'),learned:()=>t('按使用情况调的','Based on usage'),user:()=>t('手动固定','Manually set'),default:()=>t('默认值','Default'),
+}
+export const limitSourceText=(source:LimitSource):string=>(Object.hasOwn(LIMIT_SOURCE,source)?LIMIT_SOURCE[source]:LIMIT_SOURCE.default)()
+
+export type Trouble={text:string;next?:string;tone?:'bad'}
+const here=()=>t('请在本机的 DSH 里打开这个会话，再点「重试」。','Open this chat in DSH on this device, then click Retry.')
+const reopen=()=>t('请重新打开这个会话，再点「重试」。','Reopen this chat, then click Retry.')
+const OFF:Trouble={get text(){return t('智能订阅没有启用','Smart Subscription is disabled')},
+  get next(){return t('请到 DSH「插件」启用 Smart Flash，再点「重试」。','Enable Smart Flash under Plugins in DSH, then click Retry.')},tone:'bad'}
+export const TROUBLE:Readonly<Record<string,Trouble>>={
+  'smart-flash/local-owner-required':{get text(){return t('线路状态只能在本机的 DSH 里看','Route status is only available in DSH on this device')},get next(){return here()}},
+  'smart-flash/session-unavailable':{get text(){return t('这个会话没有打开','This chat isn’t open')},get next(){return reopen()}},
+  'smart-flash/no-session':{get text(){return t('请先打开会话','Open a chat first')},get next(){return reopen()}},
+  'smart-flash/invalid-snapshot':{get text(){return t('没能读出线路状态','Could not read route status')}},
+  'SMART_FLASH_SUBSCRIPTION_UNAVAILABLE':OFF,
+  'gateway/cancelled':{get text(){return t('操作已取消','Operation canceled')}},
+  'no local connection':{get text(){return t('没连上本机的 DSH','Could not connect to DSH on this device')},get next(){return here()}},
+  'not mounted':OFF,
+}
+
+const SIM_OR_PATH=/simulat|模拟|mock|https?:|[A-Za-z]:\\Users\\|\/Users\/|\/home\//i
+
+/** A short, single line that names no simulation, URL, user path or credential; otherwise undefined. */
+export function safeText(text:unknown,max=200):string|undefined {
+  if(typeof text!=='string')return undefined
+  const line=text.replace(/\s+/g,' ').trim()
+  if(!line||line.length>max||SIM_OR_PATH.test(line)||keyStub(line)||hideSecrets(line)!==line)return undefined
+  return tr(line)
+}
+
+export function errorText(error:unknown,fallback:string):string {
+  // Callers compare UPDATED to detect a version mismatch before translating the banner.
+  if(error instanceof OtherVersion)return UPDATED
+  const code=(error as {code?:unknown}|null|undefined)?.code
+  if(typeof code==='string'&&TROUBLE[code])return TROUBLE[code].text
+  const message=error instanceof Error?error.message:typeof error==='string'?error:''
+  if(/local DSH connection/i.test(message))return TROUBLE['no local connection']!.text
+  if(/remote is not mounted/i.test(message)||/SMART_FLASH_SUBSCRIPTION_UNAVAILABLE/.test(message))return TROUBLE['not mounted']!.text
+  return safeText(message)??tr(fallback)
+}
+
+// ── Text & formatters ────────────────────────────────────────────────────────────────────────────
+
+export const tokens=(value:unknown):string|undefined=>nonnegative(value)?Math.round(value).toLocaleString(t('zh-CN','en-US')):undefined
+
+/** token 那一段，例如「输入 14,200（缓存 96%）· 输出 860」；两个都没报时写「没收到用量」。 */
+export function tokenLine(input?:number,output?:number,cacheRead?:number):string {
+  const i=tokens(input),o=tokens(output)
+  if(i===undefined&&o===undefined)return t('没收到用量','No usage reported')
+  const share=finite(input)&&input>0&&nonnegative(cacheRead)?Math.floor(Math.min(cacheRead,input)/input*100):undefined
+  if(isEn())return 'Input '+(i??'—')+(share===undefined?'':' ('+share+'% cached)')+' · Output '+(o??'—')
+  return '输入 '+(i??'—')+(share===undefined?' · 输出 ':'（缓存 '+share+'%）· 输出 ')+(o??'—')
+}
+
+export const usd=(value:unknown):string|undefined=>nonnegative(value)?'$'+value.toFixed(2):undefined
+
+export function resetTime(untilMs:unknown,now=Date.now()):string|undefined {
+  if(!finite(untilMs)||untilMs<=0)return undefined
+  const diff=untilMs-now
+  if(diff<=0)return t('已到重置时间','Reset time reached')
+  const displayMs=diff<60_000&&clock(untilMs)===clock(now)?Math.ceil(untilMs/60_000)*60_000:untilMs
+  const at=diff<=24*3_600_000?clock(displayMs):dayClock(displayMs,now)
+  return at&&t(at+' 重置',(diff<=24*3_600_000?'Resets at ':'Resets on ')+at)
+}
+
+const windowReset=(at:number,now:number)=>at<=now?t('已到重置时间','Reset time reached'):resetTime(at,now)
+export const untilReset=(iso:unknown,now=Date.now()):string|undefined=>typeof iso==='string'?windowReset(Date.parse(iso),now):undefined
+
+/** Which route is faster right now (display-only). 每家看中间那个账号，和挑账号的规矩（choose.ts quickOf）一个量法，两处说的才一致。 */
+export function autoSpeedInfo(view:LiveViewExt):{note?:string} {
+  const byRoute=new Map<string,LiveGroupSpeed[]>()
+  for(const {id,route,speed} of view.groups){
+    if(!isLiveRouteId(route)||isPaygRoute(view,route)||!speed?.ready)continue
+    const eps=view.endpoints.filter(e=>e.group===id)
+    if(eps.length>0&&eps.every(e=>e.state==='disabled'))continue
+    byRoute.set(route,[...byRoute.get(route)??[],speed])
+  }
+  const quicker=(a:LiveGroupSpeed,b:LiveGroupSpeed)=>a.estMs-b.estMs
+  const [first,second]=[...byRoute].map(([route,all]):[string,LiveGroupSpeed]=>[route,all.sort(quicker)[(all.length-1)>>1]!]).sort((a,b)=>quicker(a[1],b[1]))
+  if(!second)return {}
+  const [route,best]=first
+  const similar=second[1].estMs/best.estMs<=1.25||second[1].estMs-best.estMs<=600
+  if(similar)return {note:t('各线路速度相近','Routes are about equally fast')}
+  const name=pickShort(route,view),seconds=(best.ttftMs/1000).toFixed(1)
+  return {note:t(name+' 更快（'+seconds+' 秒开始回答）',`${name} is faster (first token in ${seconds} s)`)}
+}
+
+const STATE:Record<string,()=>string>={
+  ok:()=>t('已完成','Completed'),refused:()=>t('被拒绝','Rejected'),unknown:()=>t('结果未知','Outcome unknown'),
+  cancelled:()=>t('已取消','Canceled'),unsent:()=>t('未发出','Not sent'),pending:()=>t('在跑','Running'),
+  running:()=>t('在跑','Running'),error:()=>t('失败','Failed'),failed:()=>t('失败','Failed'),
+}
+export const stateText=(state:unknown):string=>typeof state==='string'&&Object.hasOwn(STATE,state)?STATE[state]():t('状态未知','Unknown status')
+const STATE_TONE:Readonly<Record<string,'ok'|'busy'|'mute'>>={ok:'ok',pending:'busy',running:'busy',unsent:'mute',cancelled:'mute'}
+export const stateTone=(state:unknown):'ok'|'busy'|'mute'|'warn'=>
+  (typeof state==='string'&&Object.hasOwn(STATE_TONE,state)&&STATE_TONE[state])||'warn'
+
+// ── Meter windows & remaining math ───────────────────────────────────────────────────────────────
+
+export type WindowRow={
+  key:string;name:string;percent?:number;remaining?:number;reset?:string;resetAt?:number
+  expired:boolean;limited:boolean;status?:string
+}
+/** What the panel calls a quota window, in the order it lists them. */
+export const WINDOW={
+  get hours(){return t('5 小时','5 hours')},get session(){return t('会话','Session')},
+  get week(){return t('本周','This week')},get month(){return t('本月','This month')},
+} as const
+export const WINDOW_ORDER:readonly string[]=['5 小时','会话','本周','本月']
+export function windowRank(name:string):number {
+  const i=isEn()?Object.values(WINDOW).indexOf(name):WINDOW_ORDER.indexOf(name)
+  return i<0?WINDOW_ORDER.length:i
+}
+
+export function windowName(key:string):string {
+  const k=key.toLowerCase()
+  return /rolling|5h|hour/.test(k)?WINDOW.hours:k.includes('session')?WINDOW.session
+    :k.startsWith('week')?WINDOW.week:k.startsWith('month')?WINDOW.month:tr(key)
+}
+
+/** Window used-percent threshold that refuses dispatch. */
+export const GO_BLOCK_PERCENT=100
+
+/** Share left from a used percent: 0→100, 1→99, 100→0. Anything outside 0–100 or not a number stays unknown. */
+export const remainingOf=(used:unknown):number|undefined=>finite(used)&&used>=0&&used<=100?100-used:undefined
+
+export function windowsOf(meter:LiveMeter|undefined,now=Date.now()):WindowRow[] {
+  const rows=(meter?.windows??[]).map((w):WindowRow=>{
+    const resetAt=Date.parse(w.resetsAt)
+    return {
+      key:w.key,name:windowName(w.key),percent:w.percent,remaining:remainingOf(w.percent),
+      reset:typeof w.resetsAt==='string'?windowReset(resetAt,now):undefined,
+      ...Number.isFinite(resetAt)?{resetAt}:{},expired:resetAt<=now,limited:w.status!=='ok',status:w.status,
+    }
+  })
+  return rows.sort((a,b)=>windowRank(a.name)-windowRank(b.name))
+}
+
+/** Printed share left: never 100 % while anything is used, never 0 % while anything is left. */
+export const remainText=(left:number):string=>!(left>0)?'0%':left<1?'<1%':left>=100?'100%':Math.floor(left)+'%'
+
+/** The number a screen reader hears, equal to the printed one (whole percent, or one decimal under 1 %). */
+export const remainNow=(left:number):number=>!(left>0)?0:left<1?Math.round(left*10)/10:Math.min(100,Math.floor(left))
+
+/** One colour rule for every remaining meter: stale is grey; empty, under 25 %, or refused is amber; ≥ 25 % is green. */
+export const remainTone=(left:number|undefined,blocked:boolean,stale:boolean):Tone=>
+  stale?'mute':blocked||(left!==undefined&&left<25)?'warn':'ok'

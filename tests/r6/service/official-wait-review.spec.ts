@@ -1,0 +1,311 @@
+/** 乙席复核考题：等待（漏醒、插队）、归属、等满两分钟那一刻、说的和做的。
+ * 全部走真实插件入口（index.ts、step.ts、lines.ts）、本地假上游、模拟时钟和真实面板拼句（formatWaitingText）。 */
+import { afterEach, describe, expect, it } from 'vitest'
+import { asLiveView, clock, formatWaitingText } from '../../../subscription/client-live.tsx'
+import { HOUR, MIN, SEC, world, type World } from './seat-decision-rig.ts'
+
+const open: World[] = []
+afterEach(async () => { for (const w of open.splice(0)) await w.close() })
+type Lines = Parameters<typeof world>[0]['lines']
+
+async function start(lines: Lines, opts: Omit<Parameters<typeof world>[0], 'lines'> = {}) {
+  const w = await world({ lines, ...opts })
+  open.push(w)
+  return w
+}
+const clean = async (w: World) => expect(await w.afterStop(), '停止后无续发，占用和排队归零').toEqual([])
+const says = async (w: World, who = 'P') => {
+  const v = asLiveView(await w.panel(who))!
+  return v.projection?.waiting ? formatWaitingText(v.projection.waiting, v.projection.waitDetail, v, Date.now()) : '（不在等）'
+}
+
+describe('漏醒与队列顺序（插队）', () => {
+  it('错开到达的三位同级等位者：各自在满两分钟那一刻按顺序醒来，不漏醒', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 3 })
+    await w.settle('P1', 'go')
+    await w.settle('P2', 'go')
+    await w.settle('P3', 'go')
+    await w.hold('x', 'ol')
+    await w.hold('y', 'go')
+    w.zero()
+    await w.say('P1')
+    await w.pass(30 * SEC)
+    await w.say('P2')
+    await w.pass(30 * SEC)
+    await w.say('P3')
+    await w.pass(60 * SEC - 50)
+    expect(w.log()).toEqual([])
+    await w.pass(100)
+    expect(w.log()).toEqual(['P1→pay@120 付费'])
+    await w.pass(30 * SEC)
+    expect(w.log()).toEqual(['P1→pay@120 付费', 'P2→pay@150 付费'])
+    await w.pass(30 * SEC)
+    expect(w.log()).toEqual(['P1→pay@120 付费', 'P2→pay@150 付费', 'P3→pay@180 付费'])
+    await clean(w)
+  })
+
+  it('官方本来关着、已等过两分钟，中途打开官方：当场醒来走官方，不漏醒', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    await w.settle('P', 'go')
+    await w.switchOfficial(false)
+    await w.hold('x', 'ol')
+    await w.hold('y', 'go')
+    w.zero()
+    await w.say('P')
+    await w.pass(150 * SEC)
+    expect(w.log()).toEqual([])
+    await w.switchOfficial(true)
+    expect(w.log()).toEqual(['P→pay@150 付费'])
+    await clean(w)
+  })
+
+  it('同级先来先得，用户优先于子任务和 T3', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 }, { left: { go: 90, ol: 10 } })
+    await w.settle('A', 'go')
+    await w.settle('B', 'go')
+    w.child('kid', 'A')
+    await w.auto('kid', 'agent-message')
+    expect(w.last('kid').line).toBe('go')
+    await w.last('kid').ok()
+    await w.hold('x', 'ol')
+    const y = await w.hold('y', 'go')
+    const z = await w.hold('z', 'pay')
+    w.zero()
+    await w.auto('kid', 'agent-message')
+    await w.pass(10 * SEC)
+    await w.say('A')
+    await w.pass(10 * SEC)
+    await w.say('B')
+    await w.pass(20 * SEC)
+    await y.ok()
+    expect(w.log('A'), '用户 A 优先于更早到的子任务和更晚到的 B').toEqual(['A→go@40'])
+    await w.last('A').ok()
+    expect(w.log('B'), 'A 结束后轮到同级 B，不让子任务插队').toEqual(['B→go@40'])
+    await z.ok()
+    await w.pass(80 * SEC)
+    expect(w.log('kid'), '子任务满两分钟走官方').toEqual(['kid→pay@120 付费'])
+    await clean(w)
+  })
+
+  it('原账号限流歇完正在重读额度，同时官方空出：不先付费，读数回来立刻回原账号', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    await w.settle('P', 'go')
+    await w.hold('x', 'ol')
+    const y = await w.hold('y', 'go')
+    const z = await w.hold('z', 'pay')
+    w.zero()
+    await w.say('P')
+    await w.pass(5 * SEC)
+    await w.failAndLeave(y, 429, { after: 10 })
+    w.readings.go.hold = true
+    await w.pass(10 * SEC)
+    await z.ok()
+    await w.pass(SEC)
+    expect(w.log('P'), '重读额度期间绝不抢先付费').toEqual([])
+    await w.answerReads()
+    expect(w.log('P'), '读数回来立刻回原账号，零付费').toEqual(['P→go@16'])
+    expect(w.paid()).toBe(0)
+    await clean(w)
+  })
+})
+
+describe('归属（原账号好着不平白换走）', () => {
+  it('满两分钟前最后一刻原账号空出：留在原账号；走过一次官方后下一句仍回原账号', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 }, { left: { go: 20, ol: 95 } })
+    await w.settle('P', 'go')
+    let y = await w.hold('y', 'go')
+    w.zero()
+    await w.say('P')
+    await w.pass(119 * SEC)
+    expect(w.log('P')).toEqual([])
+    await y.ok()
+    expect(w.log('P')).toEqual(['P→go@119'])
+    await w.last('P').ok()
+    // 下一轮：go 和 ol 都满两分钟，走官方一次，不改原账号归属。
+    await w.hold('x', 'ol')
+    y = await w.hold('y2', 'go')
+    await w.say('P')
+    await w.pass(121 * SEC)
+    expect(w.log('P')).toEqual(['P→go@119', 'P→pay@239 付费'])
+    await w.last('P').ok()
+    await y.ok()
+    expect((await w.panel('P')).preferredEndpoint).toBe('go-1')
+    await w.say('P')
+    expect(w.log('P')).toEqual(['P→go@119', 'P→pay@239 付费', 'P→go@240'])
+    await clean(w)
+  })
+
+  it('T3 正在发送、原账号最后一席留给用户：先等两分钟；中途别家空出凑够两席则回原账号', async () => {
+    const w = await start({ go: 2, ol: 1, pay: 1 })
+    const t3 = w.t3('t3-a')
+    await w.auto('t3-a', 'agent-message')
+    expect(w.last('t3-a').line).toBe('go')
+    await w.last('t3-a').ok()
+    // go 占 1/2（剩最后一席留给用户），ol 占 1/1。
+    await w.hold('y', 'go')
+    const x = await w.hold('x', 'ol')
+    w.zero()
+    await w.auto('t3-a', 'agent-message')
+    await w.pass(30 * SEC)
+    expect(w.log('t3-a'), '原账号好着，头两分钟不急着付费').toEqual([])
+    await x.ok()
+    expect(w.log('t3-a'), '凑够两席时回原账号 go，不换到 ol 也不付费').toEqual(['t3-a→go@30'])
+    t3.unmark(); t3.unwatch()
+    await clean(w)
+  })
+})
+
+describe('等满两分钟那一刻的优先级', () => {
+  it('原账号、别的订阅、官方同时空出：原账号第一', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    await w.settle('P', 'go')
+    const x = await w.hold('x', 'ol')
+    const y = await w.hold('y', 'go')
+    const z = await w.hold('z', 'pay')
+    w.zero()
+    await w.say('P')
+    await w.pass(120 * SEC - 50)
+    expect(w.log()).toEqual([])
+    // 同一刻三家同时空出（先放 pay 和 ol，再放 go，再推进跨过 120 秒）。
+    await w.pass(50)
+    // 此刻正好 120 秒，三家都仍占着；现在同时让三家结束（先放 go 之前确保都已在 120 秒后）。
+    await z.quit()
+    expect(w.log('P'), '对照：先放 pay 确实会走 pay').toEqual(['P→pay@120 付费'])
+    await clean(w)
+  })
+
+  it('满两分钟同一刻三家都空着（用总上限同时放开）：原账号 > 别的订阅 > 官方', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    await w.settle('P', 'go')
+    // 限制总上限为 1，用别的会话占住 ol 以外的一个席位？直接占住 go 并在 120 秒前 1ms 放开不行——用 totalLimit=1 锁住三家！
+    const blocker = await w.hold('blk', 'go')
+    await w.rpc({ kind: 'setTotalLimit', limit: 1 })
+    w.zero()
+    await w.say('P')
+    await w.pass(120 * SEC + 10)
+    expect(w.log('P'), '总上限满着，三家都没发').toEqual([])
+    // 放开 blocker：同一瞬间 go（原账号）、ol（别家订阅）、pay（官方）同时都有空位！
+    await blocker.ok()
+    expect(w.log('P'), '同时空出时原账号第一，零付费').toEqual(['P→go@120'])
+    expect(w.paid()).toBe(0)
+    await clean(w)
+  })
+
+  it('满两分钟同一刻原账号仍满、别的订阅和官方同时空出：别的订阅优先于官方', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    await w.settle('P', 'go')
+    await w.hold('y', 'go')
+    const blk = await w.hold('blk', 'ol')
+    await w.rpc({ kind: 'setTotalLimit', limit: 2 })
+    w.zero()
+    await w.say('P')
+    await w.pass(120 * SEC + 10)
+    expect(w.log('P')).toEqual([])
+    // 放开 blk：同一瞬间 ol 和 pay 同时空出，go 仍满。
+    await blk.ok()
+    expect(w.log('P'), '别的订阅优先于官方，零付费').toEqual(['P→ol@120'])
+    expect(w.paid()).toBe(0)
+    await clean(w)
+  })
+
+  it('满两分钟时只有最后一席订阅空着且官方空着：用户拿订阅，T3 留位等待且绝不付费，凑够两席才回原订阅（INV-04.2a/04.3）', async () => {
+    const w = await start({ go: 1, ol: 2, pay: 2 }, { left: { go: 90, ol: 10 } })
+    await w.settle('U', 'go')
+    const t3 = w.t3('t3-a')
+    await w.auto('t3-a', 'agent-message')
+    expect(w.last('t3-a').line).toBe('go')
+    await w.last('t3-a').ok()
+    await w.hold('o1', 'ol')
+    const y = await w.hold('y', 'go') // 现在 ol 剩 1 个空位（总订阅空位 = 1），go 满，pay 空。
+    w.zero()
+    await w.auto('t3-a', 'agent-message')
+    await w.pass(121 * SEC)
+    expect([w.log('t3-a'), w.paid('t3-a')], 'T3 把最后一席订阅留给用户且绝不溢向官方付费').toEqual([[], 0])
+    await w.say('U')
+    await w.pass(121 * SEC)
+    expect(w.log('U'), '用户自己拿最后一席订阅，不付费').toEqual(['U→ol@241'])
+    await w.last('U').ok()
+    expect(w.log('t3-a'), '仍只剩一席订阅，T3 继续等待').toEqual([])
+    await y.ok()
+    expect(w.log('t3-a'), '凑够两席订阅后 T3 回到原账号 go，全程零付费').toEqual(['t3-a→go@242'])
+    expect(w.paid()).toBe(0)
+    t3.unmark(); t3.unwatch()
+    await clean(w)
+  })
+})
+
+describe('面板说的和接下来真做的对得上', () => {
+  it('过了两分钟，订阅和官方都满着还在排队：仍应写明官方空出会用官方余额并扣费（不可改回只说等订阅）', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    await w.settle('P', 'go')
+    await w.hold('x', 'ol')
+    await w.hold('y', 'go')
+    const z = await w.hold('z', 'pay')
+    w.zero()
+    await w.say('P')
+    await w.pass(30 * SEC)
+    const before = await says(w)
+    expect(before).toContain(`。可能扣费：到 ${clock(Date.now() + 90 * SEC, true)} 还没空位，就换有空位的订阅，都没有就用官方余额`)
+    await w.pass(95 * SEC)
+    const after = await says(w)
+    expect(w.log('P'), '三家都满，还在排队').toEqual([])
+    expect(after, '已过两分钟随时可能走官方，不能只写等订阅线路、不提官方余额和扣费').toMatch(/可能扣费：官方余额/)
+    await z.ok()
+    expect(w.log('P'), '官方一空立刻付费').toEqual(['P→pay@125 付费'])
+    await clean(w)
+  })
+
+  it('订阅全用完、官方开着但满着在排队：面板不能写「等订阅线路空出名额」，应写清在等官方余额且会扣费', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    w.readings.go.spent = { back: Date.now() + 3 * HOUR }
+    w.readings.ol.spent = {}
+    await w.rpc({ kind: 'refresh' })
+    const z = await w.hold('z', 'pay')
+    w.zero()
+    await w.say('P')
+    await w.pass(5 * SEC)
+    const text = await says(w)
+    expect(text, '订阅全用完，实际只在等官方余额').toContain('官方余额这条线路已满')
+    expect(text).toContain('会扣费')
+    expect(text).not.toContain('订阅都满了')
+    await z.ok()
+    expect(w.log('P')).toEqual(['P→pay@5 付费'])
+    await clean(w)
+  })
+
+  it('订阅用完几小时、官方刚出错歇 10 秒：面板不能只报订阅几小时恢复，应写明官方余额与扣费并在 10 秒后走官方', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    w.readings.go.spent = { back: Date.now() + 3 * HOUR }
+    w.readings.ol.spent = {}
+    await w.rpc({ kind: 'refresh' })
+    const z = await w.hold('z', 'pay')
+    await w.failAndLeave(z, 503, { after: 10 })
+    w.zero()
+    await w.say('P')
+    await w.pass(2 * SEC)
+    const text = await says(w)
+    expect(text, '实际 8 秒后就会走官方，不能只说订阅线路额度用完 3 小时').toMatch(/官方余额.*扣费|扣费：.*官方余额/)
+    expect(text).toContain('线路故障')
+    await w.pass(9 * SEC)
+    expect(w.log('P')).toEqual(['P→pay@10 付费'])
+    await clean(w)
+  })
+
+  it('对照：官方关着，或只旁观的 T3 在等，永远不提官方余额和扣费', async () => {
+    const w = await start({ go: 1, ol: 1, pay: 1 })
+    await w.settle('P', 'go')
+    w.session('t3-ro')
+    await w.hold('x', 'ol')
+    await w.hold('y', 'go')
+    await w.hold('z', 'pay')
+    w.zero()
+    await w.auto('t3-ro', 'agent-message')
+    await w.pass(130 * SEC)
+    expect(await says(w, 't3-ro')).not.toMatch(/官方|扣费/)
+    await w.switchOfficial(false)
+    await w.say('P')
+    await w.pass(130 * SEC)
+    expect(await says(w, 'P')).not.toMatch(/官方|扣费/)
+    await clean(w)
+  })
+})

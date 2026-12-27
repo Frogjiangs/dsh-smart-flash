@@ -1,0 +1,214 @@
+/** 改完就存的格子：打字的离开这一格或按回车就存，Esc 变回原来的；下拉、开关、删除一点就存。
+ *
+ * 打着的字只在那一格手里。发出去以后怎么样了（正在存、存好了、没存上）都记在 useSaves，它挂在输入栏那一层，
+ * 收起账号、翻页、关面板都不丢。每一格各存各的：不等别的设置，也不锁住别的设置。 */
+import {useEffect,useId,useRef,useState,type JSX,type KeyboardEvent,type ReactNode} from 'react'
+import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
+import type {LiveCommand} from './contracts.ts'
+import {RUN_BUSY,type Mutation,type RunResult} from './client-live.tsx'
+
+/** 存一格用的命令：只带改了的那一处。 */
+export type CellCommand=Extract<LiveCommand,{kind:'changePlan'}|{kind:'setMonthlyResetDay'}|{kind:'setLimitMode'}>
+export interface Save {
+  state:'saving'|'saved'|'failed'
+  /** 要存的那个值；存着的已经是它，「没存上」就不用再说。 */
+  want:string
+  why?:string
+  again:()=>void
+}
+export interface Saves {
+  of:(cell:string)=>Save|undefined
+  /** 名字以它开头的格子里，有没有哪一格没存上。 */
+  failed:(cell:string)=>boolean
+  any:(state:Save['state'])=>boolean
+  save:(cell:string,command:CellCommand,want:string)=>Promise<RunResult>
+  /** 离开管理页：看过的「没存上」收掉，还在路上的留着，下次进来说。 */
+  leave:()=>void
+}
+
+/** 服务这么久没回话，就先当没存上；它后来又回了，以它说的为准。 */
+export const ANSWER_MS=10_000
+const SILENT={ok:false,error:'服务没回话。'} as const satisfies RunResult
+const RETRY='请稍后再试。'
+// Save failures are kept across page changes. Resolve their copy when the error is shown.
+const SAVE_ERRORS=new Map([
+  [SILENT.error,'The service did not respond.'],
+  [RETRY,'Try again later.'],
+  [RUN_BUSY,'Another change is in progress. Wait for it to finish and try again.'],
+  ['找不到这个账号，可能在别处删了。','Account not found. It may have been deleted elsewhere.'],
+  ['找不到这把密钥，可能在别处删了。','Key not found. It may have been deleted elsewhere.'],
+  ['这个账号刚被另一个窗口改过。','Another window just changed this account.'],
+  ['这个提供商已经在用，请换一个。','This provider is already in use. Choose another.'],
+  ['加入失败，请到「设置 → 模型」检查这个提供商。','Could not add this provider. Check it under Settings → Models.'],
+  ['这个提供商不能加入，请到「设置 → 模型」检查接口、地址和模型。','Check the provider API, URL and model under Settings → Models before adding it.'],
+  ['请先关掉官方余额，再换提供商。','Turn off the official balance before switching providers.'],
+  ['请从主会话修改线路','Change routes from the main session.'],
+  ['请填 1 到 31 的整数，或留空自动','Enter a whole number from 1 to 31 or leave blank for Auto.'],
+  ['最多同时几条，请填正整数。','Enter a positive whole number for the concurrency limit.'],
+  ['并发上限模式只能是自动或固定。','Select Auto or Fixed for the concurrency limit.'],
+  ['上限没改成，请稍后再试。','Could not change the limit. Try again later.'],
+  ['v2 配置文件读不了。请先执行默认重建。','Cannot read the v2 configuration. Restore defaults first.'],
+  ['别处刚改过设置。请再试一次。','Settings changed elsewhere. Try again.'],
+  ['磁盘写不进去。请稍后再试一次。','Could not write to disk. Try again later.'],
+  ['磁盘写不进去。请稍后再点一次','Could not write to disk. Try again later.'],
+])
+function failureReason(why:string|undefined){
+  const text=trOpt(why)
+  return text&&isEn()?SAVE_ERRORS.get(text)??text:text
+}
+/** 「已保存」停多久。 */
+export const SAID_MS=1_600
+/** 别的设置正在存时，上限这类一次只收一个：隔一会儿再发，最多这么多次，不当成没存上。 */
+const BUSY_MS=150,BUSY_TRIES=20
+
+/** 过一会儿。`stop`：不用等了，当场放行。组件没了就全部放行，一个计时器都不留。 */
+function useWaits():{alive:()=>boolean;wait:(ms:number)=>{done:Promise<void>;stop:()=>void}} {
+  const live=useRef(true),ends=useRef(new Set<()=>void>())
+  useEffect(()=>{
+    live.current=true
+    return ()=>{live.current=false;for(const end of [...ends.current])end()}
+  },[])
+  return {alive:()=>live.current,wait:ms=>{
+    let stop=()=>{}
+    const done=new Promise<void>(resolve=>{
+      if(!live.current){resolve();return}
+      const timer=setTimeout(()=>stop(),ms)
+      stop=()=>{clearTimeout(timer);ends.current.delete(stop);resolve()}
+      ends.current.add(stop)
+    })
+    return {done,stop:()=>stop()}
+  }}
+}
+
+export function useSaves(run:(command:Mutation)=>Promise<RunResult>):Saves {
+  const [all,setAll]=useState<Readonly<Record<string,Save>>>({})
+  const newest=useRef(new Map<string,Promise<RunResult>>())
+  const {alive,wait}=useWaits()
+  const send=async(command:CellCommand):Promise<RunResult>=>{
+    for(let tries=0;;tries++){
+      const r=await run(command)
+      if(r.ok||r.error!==RUN_BUSY||tries>=BUSY_TRIES||!alive())return r
+      await wait(BUSY_MS).done
+    }
+  }
+  const save=(cell:string,command:CellCommand,want:string):Promise<RunResult>=>{
+    const again=()=>{void save(cell,command,want)}
+    const put=(state:Save['state'],why?:string)=>{if(alive())setAll(a=>({...a,[cell]:{state,want,again,...why?{why}:{}}}))}
+    const tell=(r:RunResult)=>{
+      if(newest.current.get(cell)!==mine)return
+      put(r.ok?'saved':'failed',r.ok?undefined:r.error.replace(/^设置没存上：/,''))
+      if(r.ok)void wait(SAID_MS).done.then(()=>{
+        if(!alive()||newest.current.get(cell)!==mine)return
+        newest.current.delete(cell)
+        setAll(({[cell]:_,...rest})=>rest)
+      })
+    }
+    const before=newest.current.get(cell)
+    const mine:Promise<RunResult>=(async()=>{
+      // 同一格连着改：前一次有了回音才发后一次，最后存着的一定是最后改的。
+      await before
+      const answer=send(command).catch(():RunResult=>({ok:false,error:RETRY})),silent=wait(ANSWER_MS)
+      const first=await Promise.race([answer,silent.done.then(()=>SILENT)])
+      silent.stop()
+      tell(first)
+      if(first===SILENT)void answer.then(tell)
+      return first
+    })()
+    newest.current.set(cell,mine)
+    put('saving')
+    return mine
+  }
+  return {
+    of:cell=>all[cell],save,
+    failed:cell=>Object.entries(all).some(([k,s])=>s.state==='failed'&&k.startsWith(cell)),
+    any:state=>Object.values(all).some(s=>s.state===state),
+    leave:()=>setAll(a=>Object.fromEntries(Object.entries(a).filter(([,s])=>s.state!=='failed'))),
+  }
+}
+
+/** 没存上：格子已经变回存着的值，这里说为什么，点一下再存一次。`now`：现在存着的值。`says`：要存的那个怎么念。
+ * `again`：不能原样再发一遍的（删除要重新问），点了做什么。 */
+export function NotSaved({save,now,says,again}:{save:Save|undefined;now?:string;says?:string|undefined;again?:()=>void}):JSX.Element|null {
+  useLocale()
+  if(save?.state!=='failed'||save.want===now)return null
+  return <p className="sfl-field-error sfl-not-saved" role="alert" data-sfl="not-saved">{t('没存上，原来的没变。','Could not save. The previous value is unchanged. ')}{failureReason(save.why)}{' '}
+    <button type="button" className="sfl-btn" data-sfl="save-again" onClick={e=>{
+      // 这一句马上收起，键盘回到那一格。
+      e.currentTarget.closest('.sfl-field')?.querySelector<HTMLElement>('input,select')?.focus()
+      ;(again??save.again)()
+    }}>
+      {says===undefined?t('再试一次','Try again'):says?t('再存一次「'+says+'」',`Retry saving “${endpointLabel(says)}”`):t('再存一次（留空）','Retry with an empty value')}</button></p>
+}
+
+/** 格子上面那一行：名字，存好了后面轻轻说一声。 */
+export function CellHead({id,label,save}:{id:string;label:string;save:Save|undefined}):JSX.Element {
+  useLocale()
+  return <span className="sfl-field-head"><label htmlFor={id}>{tr(label)}</label>
+    {save?.state==='saved'&&<span className="sfl-saved" data-sfl="saved" aria-hidden="true">{t('已保存','Saved')}</span>}</span>
+}
+
+/** Translate generated labels while leaving custom names and stored IDs intact. */
+export function endpointLabel(label:string):string {
+  const text=tr(label)
+  if(!isEn())return text
+  if(text==='默认账号'||text==='默认额度组')return 'Default account'
+  if(text==='新账号')return 'New account'
+  if(text==='DeepSeek 官方余额')return 'DeepSeek Official Balance'
+  return text.replace(/^密钥 (\d+)$/,'Key $1').replace(/^接入点 (\d+)$/,'Endpoint $1')
+}
+
+export const describedBy=(...ids:(string|false|undefined)[]):string|undefined=>ids.filter(Boolean).join(' ')||undefined
+
+/** 打字的一格。`check`：哪里不对，对就是 null。`send`：改成这个要发什么。 */
+export function TextCell({cell,label,name,value,check,send,saves,className,inputClass='',describe,children,...input}:{
+  cell:string;label:string;name?:string|undefined;value:string
+  check:(text:string)=>string|null;send:(text:string)=>CellCommand;saves:Saves
+  className?:string;inputClass?:string;describe?:string|undefined;children?:ReactNode
+  maxLength:number;inputMode?:'numeric';placeholder?:string;'data-sfl'?:string
+}):JSX.Element {
+  useLocale()
+  const id=useId()
+  const [typed,setTyped]=useState<{text:string;from:string}|null>(null)
+  const save=saves.of(cell)
+  // 最后送出去的那个，还没回话也算；没有在路上的，就是存着的。
+  const latest=save?.state==='saving'?save.want:value
+  const shown=typed?.text??endpointLabel(latest),text=shown.trim()
+  // 改回动手前的样子，或者正好就是最后送出去的，都不算改。
+  const changed=typed!==null&&text!==typed.from.trim()&&text!==latest.trim()
+  const wrong=changed?check(text):null
+  const commit=()=>{
+    if(!typed||wrong)return
+    setTyped(null)
+    if(changed)void saves.save(cell,send(text),text)
+  }
+  // 点到面板外面，面板当场就收起，这一格等不到「离开」：收起的时候存。
+  const last=useRef(commit)
+  last.current=commit
+  useEffect(()=>()=>last.current(),[])
+  return <div className={'sfl-field '+(className??'')}>
+    <CellHead id={id} label={label} save={typed?undefined:save}/>
+    <input {...input} id={id} type="text" className={'sfl-input '+inputClass} data-sfl-field={cell} value={shown}
+      spellCheck={false} autoComplete="off" aria-label={trOpt(name)} placeholder={trOpt(input.placeholder)} aria-invalid={wrong!==null||undefined}
+      aria-describedby={describedBy(wrong!==null&&id+'-error',describe)}
+      onChange={e=>setTyped({text:e.target.value,from:typed?.from??shown})} onBlur={commit}
+      onKeyDownCapture={e=>{
+        if(e.nativeEvent.isComposing||e.keyCode===229)return
+        if(e.key==='Enter')commit()
+        // 有打了没存的字，Esc 先变回原来的；没有就照旧往外退一层。
+        else if(e.key==='Escape'&&typed){e.preventDefault();e.stopPropagation();setTyped(null)}
+      }}/>
+    {wrong!==null&&<p id={id+'-error'} className="sfl-field-error">{tr(wrong)}</p>}
+    {!typed&&<NotSaved save={save} now={value} says={save?.want}/>}
+    {children}
+  </div>
+}
+
+/** 要删的那一行变成这一句。「留着」是刚才点的那个按钮自己变的，还在原地（client-endpoints.tsx useRemoval）：手快点两下也删不掉。 */
+export function AskRemove({id,text,removing,yes=t('删掉','Delete'),busy=t('正在删…','Deleting…'),onYes,onKey}:{id:string;text:string;removing:boolean;yes?:string;busy?:string;onYes:()=>void;onKey:(e:KeyboardEvent)=>void}):JSX.Element {
+  useLocale()
+  return <div className="sfl-ask" data-sfl="ask-remove" onKeyDownCapture={onKey}>
+    <span id={id}>{tr(text)}</span>
+    <button type="button" className="sfl-btn" data-sfl="remove-yes" aria-describedby={id} aria-disabled={removing||undefined}
+      onClick={()=>{if(!removing)onYes()}}>{tr(removing?busy:yes)}</button>
+  </div>
+}

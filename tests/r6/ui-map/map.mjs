@@ -1,0 +1,121 @@
+/** 页面映射表：测试脚本只从这里拿界面元素。改了界面，就只改这一份（和它的 contract.spec.tsx）。
+ * 一行一个元素；逗号后面是上一版的写法，等日用版换过去以后删。脚本里不许再写选择器，也不许按文字找元素。 */
+export const UI = {
+  // 输入栏小条
+  trigger: '[data-sfl="trigger"]',
+  chipFold: '[data-sfl-fold]',
+  chipCells: '[data-sfl-cells]',
+  chipWord: '[data-sfl="chip-word"], .sfl-trigger-text',
+  chipOfficial: '[data-sfl="entry-payg"]',
+  chipDot: '[data-sfl="chip-dot"], .sfl-dot',
+  chipDiffDot: '[data-sfl="diff-dot"]',
+  cell: '[data-sfl-cell]',
+  // 面板外壳
+  panel: '[data-sfl="panel"]',
+  close: '[data-sfl="close"]',
+  back: '[data-sfl="back"]',
+  refresh: '[data-sfl="refresh"]',
+  status: '[data-sfl="status"]',
+  body: '[data-sfl="body"]',
+  // 主面板
+  route: 'button[data-sfl-route]',
+  autoNext: '[data-sfl="auto-next"]',
+  hostNote: '[data-sfl="host-note"]',
+  issue: '[data-sfl="actionable-issue"]',
+  issueTone: '[data-sfl="actionable-issue"][data-tone]',
+  setupEmpty: '[data-sfl="setup-empty"]',
+  setupAdd: '[data-sfl="setup-add"]',
+  notSelected: '[data-sfl="not-selected"]',
+  primary: '.sfl-btn-primary',
+  line: '[data-sfl-line]',
+  pool: '[data-sfl="pool"]',
+  column: '[data-sfl-column], .sfl-qcols > span',
+  account: '[data-sfl-account]',
+  window: '[data-sfl-window], .sfl-qcell:not(.sfl-qmoney)',
+  money: '[data-sfl="money"], .sfl-qmoney',
+  accountWord: '[data-sfl="account-word"]',
+  inFlight: '[data-sfl="in-flight"]',
+  waiting: '[data-sfl="waiting"]',
+  lastUsed: '[data-sfl="last-used"]',
+  officialRow: '[data-sfl="official-row"]',
+  officialText: '[data-sfl="official-text"]',
+  officialError: '[data-sfl="official-error"]',
+  manageEntry: '[data-sfl="endpoints"]',
+  capacity: '[data-sfl="capacity-section"]',
+  totalCap: '[data-sfl="total-cap"]',
+  diffCard: '[data-sfl="diff-card"]',
+  diffAction: '[data-sfl="diff-action"]',
+  diffDismiss: '[data-sfl="diff-dismiss"]',
+  // 管理页
+  editor: '[data-sfl="endpoint-editor"]',
+  kept: '[data-sfl="endpoints-kept"]',
+  rebuild: '[data-sfl="rebuild"]',
+  issueAction: '[data-sfl="actionable-issue"] button',
+  section: '[data-sfl-parent]',
+  addAccount: '[data-sfl="add-account"]',
+  accountOpen: 'button[data-sfl="account-open"]',
+  rowState: '[data-sfl="endpoint-status"]',
+  fieldLimit: 'input[data-sfl-field$=":limit"]',
+  fieldResetDay: 'input[data-sfl-field$=":monthlyResetDay"]',
+  notSaved: '[data-sfl="not-saved"]',
+  compaction: '[data-sfl="compaction-preset"]',
+  compactionChoice: 'button[data-sfl-preset]',
+  compactionNote: '[data-sfl="compaction-preset-note"]',
+  keepWarm: '[data-sfl="keep-warm"]',
+  keepWarmNote: '[data-sfl="keep-warm-note"]',
+  advanced: '[data-sfl="advanced-concurrency"]',
+  advancedSummary: '[data-sfl="advanced-summary"]',
+  switch: '[data-sfl="switch"]',
+  groupLimit: '[data-sfl-group-limit]',
+  limitInput: '[data-sfl="fixed-limit-input"]',
+  limitFixed: '[data-sfl="mode-fixed"]',
+  limitAuto: '[data-sfl="mode-auto"]',
+  limitSummary: '[data-sfl="limit-summary"]',
+  total: '[data-sfl="total-limit-control"]',
+  totalSummary: '[data-sfl="total-limit-summary"]',
+  totalPreset: '[data-sfl-total-preset]',
+  totalAuto: '[data-sfl="total-limit-auto"]',
+  totalInput: '[data-sfl="total-limit-input"]',
+  totalApply: '[data-sfl="total-limit-apply"]',
+  totalError: '[data-sfl="total-limit-error"]',
+  share: '[data-sfl="share-policy"]',
+  shareMode: '[data-sfl-share-mode]',
+  shareDesc: '[data-sfl="share-mode-desc"]',
+  shareUsed: '[data-sfl="share-used"]',
+  shareSlider: 'input[data-sfl-share-slider]',
+  sharePercent: '[data-sfl="share-ratio-pct"]',
+  shareOrderRow: '[data-sfl-share-order-row]',
+  shareUp: 'button[data-sfl="share-move-up"]',
+  shareDown: 'button[data-sfl="share-move-down"]',
+  // 加账号对话框（设置 → 模型 里打开）
+  accountCard: '[data-sfl="add-account-card"]',
+  accountProvider: '[data-sfl-provider]',
+  dialog: '[data-sfl="add-account-dialog"]',
+  accName: '[data-sfl="acc-name"]',
+  accKey: '[data-sfl="acc-key"]',
+  accSubmit: '[data-sfl="acc-submit"]',
+  accStatus: '[data-sfl="acc-status"]',
+  accError: '[data-sfl="acc-error"]',
+  accDone: '[data-sfl="acc-done"]',
+  accClose: '[data-sfl="acc-close"]',
+}
+
+/** 已经删掉、不许再出现的旧界面（考题用来确认它们真的没了）。 */
+export const GONE = {
+  paidGate: '[data-sfl="payg-optin"], [data-sfl="payg-confirm"], [data-sfl="payg-cap-input"], [data-sfl="payg-price-miss"]',
+  discoveredHint: '[data-sfl="discovered-hint"]',
+  awakeRowTag: '.sfl-awake-row .sfl-tag',
+}
+
+/** 一类元素里指定哪一个：at(UI.route, 'go') → button[data-sfl-route="go"]。只用于不带逗号、以 ] 结尾的行。 */
+export const at = (selector, value) => {
+  if (!/^[^,]*\[[a-z-]+\]$/.test(selector)) throw new Error('at() 不能用在 ' + selector)
+  return selector.slice(0, -1) + '=' + JSON.stringify(String(value)) + ']'
+}
+
+/** DSH 自己的界面（不是插件画的）。DSH 升级改了按钮名字，只改这里。 */
+export const HOST = {
+  send: 'button[aria-label="发送消息"]',
+  stop: 'button[aria-label="停止生成"]:not(:disabled)',
+  resume: 'button[aria-label="继续生成"]',
+}

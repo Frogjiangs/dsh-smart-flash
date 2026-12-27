@@ -1,0 +1,5 @@
+{
+  "extends":"./tsconfig.json",
+  "include":["subscription/index.ts","subscription/native.d.mts"],
+  "exclude":["node_modules","lib"]
+}
