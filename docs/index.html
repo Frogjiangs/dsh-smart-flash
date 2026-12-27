@@ -183,7 +183,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 10px;
     }
 
     .brand {
@@ -216,10 +216,10 @@
 
     .brand-pkg {
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 500;
       color: var(--text-muted);
-      padding: 2px 7px;
+      padding: 2px 6px;
       border-radius: 6px;
       border: 1px solid var(--border);
       background: var(--bg-subtle);
@@ -228,13 +228,13 @@
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 2px;
+      gap: 0;
     }
 
     .nav-links a {
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--text-secondary);
-      padding: 6px 10px;
+      padding: 6px 7px;
       border-radius: 7px;
       transition: background-color 0.15s ease, color 0.15s ease;
       white-space: nowrap;
@@ -248,7 +248,7 @@
     .nav-actions {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-shrink: 0;
     }
 
@@ -310,7 +310,7 @@
       display: inline-flex;
       align-items: center;
       height: 34px;
-      padding: 0 13px;
+      padding: 0 11px;
       border-radius: 8px;
       background: var(--text);
       color: var(--bg);
@@ -587,6 +587,150 @@
       font-size: 14.5px;
       color: var(--text-secondary);
       max-width: 700px;
+    }
+
+    /* 6-Card Core Capabilities Grid */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .cap-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--bg-elevated);
+      padding: 22px;
+      box-shadow: var(--shadow-xs);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+    }
+
+    .cap-card:hover {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-sm);
+      transform: translateY(-1px);
+    }
+
+    .cap-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 2px;
+    }
+
+    .cap-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .cap-icon.tone-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .cap-icon.tone-routing {
+      background: var(--routing-soft);
+      border-color: var(--routing-border);
+      color: var(--routing);
+    }
+
+    .cap-icon.tone-guard {
+      background: var(--guard-soft);
+      border-color: var(--guard-border);
+      color: var(--guard);
+    }
+
+    .cap-icon.tone-ok {
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+      color: var(--ok);
+    }
+
+    .cap-icon.tone-warn {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: var(--warn);
+    }
+
+    .cap-code {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .cap-card h3 {
+      margin: 2px 0 0;
+      font-size: 15.5px;
+      font-weight: 680;
+      letter-spacing: -0.018em;
+      line-height: 1.32;
+      color: var(--text);
+    }
+
+    .cap-card p {
+      margin: 0;
+      font-size: 13.2px;
+      color: var(--text-secondary);
+      line-height: 1.62;
+    }
+
+    .cap-card p strong {
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .cap-card p .mono {
+      display: inline-block;
+      font-size: 11.5px;
+      line-height: 1.35;
+      padding: 0 5px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .cap-specs {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .cap-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.35;
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      white-space: nowrap;
     }
 
     /* Gallery Section */
@@ -1844,7 +1988,7 @@
     }
 
     /* Responsive */
-    @media (max-width: 1024px) {
+    @media (max-width: 1120px) {
       .brand-pkg {
         display: none;
       }
@@ -1860,6 +2004,9 @@
       .metric-cell:nth-child(1),
       .metric-cell:nth-child(2) {
         border-bottom: 1px solid var(--border);
+      }
+      .cap-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
       .arch-cards,
       .bench-grid,
@@ -1883,7 +2030,8 @@
       .section {
         padding: 56px 0;
       }
-      .metrics-grid {
+      .metrics-grid,
+      .cap-grid {
         grid-template-columns: 1fr;
       }
       .metric-cell {
@@ -1963,6 +2111,7 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features" data-i18n="nav.features">Capabilities</a>
         <a href="#gallery" data-i18n="nav.gallery">Interface</a>
         <a href="#architecture" data-i18n="nav.arch">Architecture</a>
         <a href="#benchmarks" data-i18n="nav.bench">Benchmarks</a>
@@ -2069,6 +2218,162 @@
             <span class="metric-label" data-i18n="m4.label">Cross-host windows, upgrade &amp; quit</span>
             <span class="metric-detail" data-i18n="m4.detail">DSH 0.3.0-rc.5 8/8, 0.4.0-rc.1 8/8, 0.3→0.4 upgrade 17/17, UX 710/710; quit 263–292 ms (0.3) &amp; 422–466 ms (0.4).</span>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6-Card Core Capabilities Grid -->
+    <section class="section section-alt" id="features">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-eyebrow" data-i18n="feat.eyebrow">Core Capabilities</div>
+            <h2 class="section-title" data-i18n="feat.title">Six Systems-Engineering Differentiators</h2>
+            <p class="section-desc" data-i18n="feat.desc">
+              Token-saving cache affinity, adaptive concurrency, and strict billing isolation across pooled monthly subscriptions — every mechanism below runs locally in v0.6.13.
+            </p>
+          </div>
+          <span class="v-pill pill-accent"><span class="dot" aria-hidden="true"></span><span data-i18n="feat.pill">6 Core Engines · Verified in v0.6.13</span></span>
+        </div>
+
+        <div class="cap-grid">
+          <!-- Card 1: Prompt-Cache Affinity & Idle Keep-Warm -->
+          <article class="cap-card">
+            <div class="cap-top">
+              <span class="cap-icon tone-accent" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2c.6 3.2-1.5 5.2-1.5 8a3.5 3.5 0 0 0 7 0c0-2-1-3.5-2-4.8" />
+                  <path d="M8.5 7.5C6.2 9.7 5 12.1 5 14.5a7 7 0 0 0 14 0c0-2.5-1.2-4.9-3.2-7" />
+                </svg>
+              </span>
+              <span class="cap-code">KV CACHE · WARM</span>
+            </div>
+            <h3 data-i18n="feat.c1t">Prompt-Cache Affinity &amp; Idle Keep-Warm</h3>
+            <p data-i18n-html="feat.c1d">
+              Distinguishes <strong>shared KV pools</strong> (immediate spillover when full) from <strong>isolated-cache accounts</strong> (short-waits up to 15 s for warm affinity). Optional subscription-only keep-warm pings every <strong>~4 min</strong> idle (up to 4 h foreground, yields immediately to real traffic), paired with <span class="mono">256k</span> / <span class="mono">512k</span> / <span class="mono">1M</span> compaction presets (<strong>~381k</strong> trigger at 512k on DSH 0.3).
+            </p>
+            <div class="cap-specs">
+              <span class="cap-chip" data-i18n="feat.c1s1">~4m idle · 4h cap</span>
+              <span class="cap-chip" data-i18n="feat.c1s2">256k / 512k / 1M</span>
+              <span class="cap-chip" data-i18n="feat.c1s3">~381k trigger</span>
+            </div>
+          </article>
+
+          <!-- Card 2: Zero-Probe Adaptive Concurrency -->
+          <article class="cap-card">
+            <div class="cap-top">
+              <span class="cap-icon tone-routing" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="22 12 18 12 15 20 9 4 6 12 2 12" />
+                </svg>
+              </span>
+              <span class="cap-code">ADAPTIVE · LOAD</span>
+            </div>
+            <h3 data-i18n="feat.c2t">Zero-Probe Adaptive Concurrency</h3>
+            <p data-i18n-html="feat.c2d">
+              Learns each account's safe concurrency strictly from <strong>real traffic outcomes</strong> — no synthetic concurrency probes. Rate-limit <span class="mono">429</span> waves or 3 consecutive severe degradations step <strong>−1</strong> immediately (floor 1, 120 s cooldown); <strong>5 clean full-load minutes</strong> recover <strong>+1</strong>, with repeated regressions backing off up to 60 min.
+            </p>
+            <div class="cap-specs">
+              <span class="cap-chip" data-i18n="feat.c2s1">429 → −1 (120s)</span>
+              <span class="cap-chip" data-i18n="feat.c2s2">+1 @ 5m clean</span>
+              <span class="cap-chip" data-i18n="feat.c2s3">No synthetic probes</span>
+            </div>
+          </article>
+
+          <!-- Card 3: 4-Tier Priority Queue & Fair FIFO -->
+          <article class="cap-card">
+            <div class="cap-top">
+              <span class="cap-icon tone-routing" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                  <polyline points="2 12 12 17 22 12" />
+                  <polyline points="2 17 12 22 22 17" />
+                </svg>
+              </span>
+              <span class="cap-code">QUEUE · P0–P3</span>
+            </div>
+            <h3 data-i18n="feat.c3t">4-Tier Priority Queue &amp; Fair FIFO</h3>
+            <p data-i18n-html="feat.c3d">
+              Orders all traffic in one priority-FIFO queue: <strong>P0</strong> Main Chat &amp; blocking compaction &gt; <strong>P1</strong> auto-continue &gt; <strong>P2</strong> subagents &amp; external T3 &gt; <strong>P3</strong> droppable auxiliary. Enforces <strong>conditional last-seat protection</strong> (plus soft reservation on active isolated lines) and wakes waiting turns the instant a slot frees.
+            </p>
+            <div class="cap-specs">
+              <span class="cap-chip" data-i18n="feat.c3s1">P0 &gt; P1 &gt; P2 &gt; P3</span>
+              <span class="cap-chip" data-i18n="feat.c3s2">Per-tier FIFO</span>
+              <span class="cap-chip" data-i18n="feat.c3s3">Conditional last-seat</span>
+            </div>
+          </article>
+
+          <!-- Card 4: Pre-First-Token Silent Failover -->
+          <article class="cap-card">
+            <div class="cap-top">
+              <span class="cap-icon tone-warn" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="16 3 21 3 21 8" />
+                  <line x1="4" y1="20" x2="21" y2="3" />
+                  <polyline points="21 16 21 21 16 21" />
+                  <line x1="15" y1="15" x2="21" y2="21" />
+                  <line x1="4" y1="4" x2="9" y2="9" />
+                </svg>
+              </span>
+              <span class="cap-code">FAILOVER · STREAM</span>
+            </div>
+            <h3 data-i18n="feat.c4t">Pre-First-Token Silent Failover</h3>
+            <p data-i18n-html="feat.c4d">
+              Classifies <strong>10+ upstream error shapes</strong> — including quota vs. rate <span class="mono">429</span>, <span class="mono">403</span> content refusals, subscription <span class="mono">400/413/422</span>, and silent hangs (45 s first-token / 90 s stall). Eligible faults reroute silently <strong>before the first useful token commits</strong>; once output starts, it never silently switches mid-stream.
+            </p>
+            <div class="cap-specs">
+              <span class="cap-chip" data-i18n="feat.c4s1">10+ error shapes</span>
+              <span class="cap-chip" data-i18n="feat.c4s2">45s / 90s watchdogs</span>
+              <span class="cap-chip" data-i18n="feat.c4s3">No mid-stream switch</span>
+            </div>
+          </article>
+
+          <!-- Card 5: Hard AsyncLocalStorage Billing Gates -->
+          <article class="cap-card">
+            <div class="cap-top">
+              <span class="cap-icon tone-guard" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <rect x="9" y="11" width="6" height="5" rx="1" />
+                  <path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" />
+                </svg>
+              </span>
+              <span class="cap-code">ALS · WAL GATE</span>
+            </div>
+            <h3 data-i18n="feat.c5t">Hard AsyncLocalStorage Billing Gates</h3>
+            <p data-i18n-html="feat.c5d">
+              DeepSeek Official Balance ships <strong>OFF by default</strong>. Outbound <span class="mono">AsyncLocalStorage</span> dual gates verify every attempt, write an <span class="mono">fsync</span> WAL (<span class="mono">paid-steps.jsonl</span>) before official dispatch, bidirectionally lock Wallet vs. API Key, show a pre-send composer badge, and isolate T3 &amp; auxiliary traffic to subscriptions.
+            </p>
+            <div class="cap-specs">
+              <span class="cap-chip" data-i18n="feat.c5s1">Default OFF</span>
+              <span class="cap-chip" data-i18n="feat.c5s2">paid-steps.jsonl</span>
+              <span class="cap-chip" data-i18n="feat.c5s3">Wallet ⇄ Key lock</span>
+            </div>
+          </article>
+
+          <!-- Card 6: Multi-Model Pooling & Audit Receipts -->
+          <article class="cap-card">
+            <div class="cap-top">
+              <span class="cap-icon tone-ok" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  <path d="M14 17.5h7M17.5 14v7" />
+                </svg>
+              </span>
+              <span class="cap-code">MULTI-MODEL · AUDIT</span>
+            </div>
+            <h3 data-i18n="feat.c6t">Multi-Model Pooling &amp; Audit Receipts</h3>
+            <p data-i18n-html="feat.c6d">
+              Extends smart subscription routing beyond <span class="mono">Flash 1214</span> to <span class="mono">GLM 5.2</span>, <span class="mono">Kimi K3</span>, and <span class="mono">Qwen4 Coder</span> (extra models stay subscription-only), with per-request account, token, and cache receipts in the lightning panel, full <strong>DSH 0.3 &amp; 0.4</strong> parity, and live <strong>EN / 中文</strong> UI.
+            </p>
+            <div class="cap-specs">
+              <span class="cap-chip" data-i18n="feat.c6s1">4 smart models</span>
+              <span class="cap-chip" data-i18n="feat.c6s2">Per-request receipts</span>
+              <span class="cap-chip" data-i18n="feat.c6s3">DSH 0.3 &amp; 0.4 · EN/中文</span>
+            </div>
+          </article>
         </div>
       </div>
     </section>
@@ -3006,6 +3311,7 @@
           themeLight: 'Light',
           copy: 'Copy',
           copied: 'Copied',
+          'nav.features': 'Capabilities',
           'nav.gallery': 'Interface',
           'nav.arch': 'Architecture',
           'nav.bench': 'Benchmarks',
@@ -3036,6 +3342,40 @@
           'm4.kicker': 'Real-Window & Quit',
           'm4.label': 'Cross-host windows, upgrade & quit',
           'm4.detail': 'DSH 0.3.0-rc.5 8/8, 0.4.0-rc.1 8/8, 0.3→0.4 upgrade 17/17, UX 710/710; quit 263–292 ms (0.3) & 422–466 ms (0.4).',
+          'feat.eyebrow': 'Core Capabilities',
+          'feat.title': 'Six Systems-Engineering Differentiators',
+          'feat.desc': 'Token-saving cache affinity, adaptive concurrency, and strict billing isolation across pooled monthly subscriptions — every mechanism below runs locally in v0.6.13.',
+          'feat.pill': '6 Core Engines · Verified in v0.6.13',
+          'feat.c1t': 'Prompt-Cache Affinity & Idle Keep-Warm',
+          'feat.c1d': 'Distinguishes <strong>shared KV pools</strong> (immediate spillover when full) from <strong>isolated-cache accounts</strong> (short-waits up to 15 s for warm affinity). Optional subscription-only keep-warm pings every <strong>~4 min</strong> idle (up to 4 h foreground, yields immediately to real traffic), paired with <span class="mono">256k</span> / <span class="mono">512k</span> / <span class="mono">1M</span> compaction presets (<strong>~381k</strong> trigger at 512k on DSH 0.3).',
+          'feat.c1s1': '~4m idle · 4h cap',
+          'feat.c1s2': '256k / 512k / 1M',
+          'feat.c1s3': '~381k trigger',
+          'feat.c2t': 'Zero-Probe Adaptive Concurrency',
+          'feat.c2d': 'Learns each account\'s safe concurrency strictly from <strong>real traffic outcomes</strong> — no synthetic concurrency probes. Rate-limit <span class="mono">429</span> waves or 3 consecutive severe degradations step <strong>−1</strong> immediately (floor 1, 120 s cooldown); <strong>5 clean full-load minutes</strong> recover <strong>+1</strong>, with repeated regressions backing off up to 60 min.',
+          'feat.c2s1': '429 → −1 (120s)',
+          'feat.c2s2': '+1 @ 5m clean',
+          'feat.c2s3': 'No synthetic probes',
+          'feat.c3t': '4-Tier Priority Queue & Fair FIFO',
+          'feat.c3d': 'Orders all traffic in one priority-FIFO queue: <strong>P0</strong> Main Chat &amp; blocking compaction &gt; <strong>P1</strong> auto-continue &gt; <strong>P2</strong> subagents &amp; external T3 &gt; <strong>P3</strong> droppable auxiliary. Enforces <strong>conditional last-seat protection</strong> (plus soft reservation on active isolated lines) and wakes waiting turns the instant a slot frees.',
+          'feat.c3s1': 'P0 > P1 > P2 > P3',
+          'feat.c3s2': 'Per-tier FIFO',
+          'feat.c3s3': 'Conditional last-seat',
+          'feat.c4t': 'Pre-First-Token Silent Failover',
+          'feat.c4d': 'Classifies <strong>10+ upstream error shapes</strong> — including quota vs. rate <span class="mono">429</span>, <span class="mono">403</span> content refusals, subscription <span class="mono">400/413/422</span>, and silent hangs (45 s first-token / 90 s stall). Eligible faults reroute silently <strong>before the first useful token commits</strong>; once output starts, it never silently switches mid-stream.',
+          'feat.c4s1': '10+ error shapes',
+          'feat.c4s2': '45s / 90s watchdogs',
+          'feat.c4s3': 'No mid-stream switch',
+          'feat.c5t': 'Hard AsyncLocalStorage Billing Gates',
+          'feat.c5d': 'DeepSeek Official Balance ships <strong>OFF by default</strong>. Outbound <span class="mono">AsyncLocalStorage</span> dual gates verify every attempt, write an <span class="mono">fsync</span> WAL (<span class="mono">paid-steps.jsonl</span>) before official dispatch, bidirectionally lock Wallet vs. API Key, show a pre-send composer badge, and isolate T3 &amp; auxiliary traffic to subscriptions.',
+          'feat.c5s1': 'Default OFF',
+          'feat.c5s2': 'paid-steps.jsonl',
+          'feat.c5s3': 'Wallet ⇄ Key lock',
+          'feat.c6t': 'Multi-Model Pooling & Audit Receipts',
+          'feat.c6d': 'Extends smart subscription routing beyond <span class="mono">Flash 1214</span> to <span class="mono">GLM 5.2</span>, <span class="mono">Kimi K3</span>, and <span class="mono">Qwen4 Coder</span> (extra models stay subscription-only), with per-request account, token, and cache receipts in the lightning panel, full <strong>DSH 0.3 &amp; 0.4</strong> parity, and live <strong>EN / 中文</strong> UI.',
+          'feat.c6s1': '4 smart models',
+          'feat.c6s2': 'Per-request receipts',
+          'feat.c6s3': 'DSH 0.3 & 0.4 · EN/中文',
           'gallery.eyebrow': 'Product Interface',
           'gallery.title': 'Live Desktop Interface Gallery',
           'gallery.desc': 'High-DPI 2× Retina views of the routing cockpit, per-request audit trail, pre-send billing guardrails, release notes drawer, and dark-theme telemetry (verified across 122 scenarios and 710/710 visual checks). Switching EN / 中文 swaps screenshots live between English and Chinese UI; toggling Dark Mode syncs the cockpit, audit trail, and billing views automatically.',
@@ -3247,6 +3587,7 @@
           themeLight: '浅色',
           copy: '复制命令',
           copied: '已复制',
+          'nav.features': '核心特性',
           'nav.gallery': '界面预览',
           'nav.arch': '核心架构',
           'nav.bench': '实测基准',
@@ -3277,6 +3618,40 @@
           'm4.kicker': '真窗回归与快速退场',
           'm4.label': '跨版真窗、原地升级与快速退场',
           'm4.detail': 'DSH 0.3.0-rc.5 8/8、0.4.0-rc.1 8/8、0.3→0.4 原地升级 17/17、UX 710/710；快速退出 0.3 为 263–292 ms、0.4 为 422–466 ms。',
+          'feat.eyebrow': '核心特性',
+          'feat.title': '六大省 Token 与系统级工程特性',
+          'feat.desc': '围绕缓存复用、高并发韧性与零误扣防线打磨的独立路由引擎——以下六项核心能力均已在 v0.6.13 本地运行时落地并通过源码与压测核验。',
+          'feat.pill': '6 大核心引擎 · v0.6.13 实测验证',
+          'feat.c1t': '热缓存亲和与自动保温',
+          'feat.c1d': '区分<strong>共享 KV 缓存池</strong>（满载即刻分流）与<strong>账号隔离缓存</strong>（同路由最多短等 15 秒保亲和）；可选纯订阅空闲保温约每 <strong>4 分钟</strong>轻触续热（前台最长 4 小时，真实请求到来立即让位），并配合 <span class="mono">256k</span> / <span class="mono">512k</span> / <span class="mono">1M</span> 上下文压缩档位（DSH 0.3 的 512k 默认约 <strong>381k</strong> 触发）。',
+          'feat.c1s1': '~4m 保温 · 4h 止停',
+          'feat.c1s2': '256k / 512k / 1M',
+          'feat.c1s3': '~381k 压缩阈值',
+          'feat.c2t': '无探针自适应并发收敛',
+          'feat.c2d': '完全基于<strong>真实请求结果</strong>逐级收敛各账号安全并发，不发合成并发探测流量：遇 <span class="mono">429</span> 限流新波次或连续 3 次严重退化立即 <strong>−1</strong> 降档（最低 1、间隔 120 秒），满载健康运行满 <strong>5 分钟</strong>后 <strong>+1</strong> 恢复，反复回落逐次翻倍退避至最高 60 分钟。',
+          'feat.c2s1': '429 → −1 (120s)',
+          'feat.c2s2': '5m 满载健康 +1',
+          'feat.c2s3': '无合成并发探测',
+          'feat.c3t': '四档优先级与前台留位',
+          'feat.c3d': '统一队列按优先级与到达时间 FIFO 调度：<strong>P0</strong> 主对话/阻塞压缩 &gt; <strong>P1</strong> 自动续步 &gt; <strong>P2</strong> 子任务/外部 T3 &gt; <strong>P3</strong> 可丢弃辅助（满载即弃不拥堵）。后台受<strong>有条件末席保护</strong>（活跃隔离账号另有软预留），席位释放瞬间唤醒等待请求。',
+          'feat.c3s1': 'P0 > P1 > P2 > P3',
+          'feat.c3s2': '同档公平 FIFO',
+          'feat.c3s3': '有条件末席保护',
+          'feat.c4t': '首字前静默容错与错误分型',
+          'feat.c4d': '精准分型 <strong>10+ 类上游错误形态</strong>（区分额度/限流 <span class="mono">429</span>、<span class="mono">403</span> 内容拒绝、订阅请求 <span class="mono">400/413/422</span> 与静默卡死，配 45s 首字 / 90s 停滞看门狗）。<strong>首个有效输出提交前</strong>自动静默换线，已吐字后当前流内绝不静默改道。',
+          'feat.c4s1': '10+ 错误分型',
+          'feat.c4s2': '45s / 90s 看门狗',
+          'feat.c4s3': '吐字后不静默改道',
+          'feat.c5t': '底层硬隔离防误扣引擎',
+          'feat.c5d': 'DeepSeek 官方余额默认<strong>关闭</strong>。出站 <span class="mono">AsyncLocalStorage</span> 双门禁逐次校验租约，官方请求发前落盘 <span class="mono">fsync</span> 预写账本（<span class="mono">paid-steps.jsonl</span>），双向锁定登录钱包与 API Key、输入栏发前常驻徽标，并严格隔离 T3 与辅助流量仅走订阅。',
+          'feat.c5s1': '官方余额默认关',
+          'feat.c5s2': 'paid-steps.jsonl',
+          'feat.c5s3': '钱包/Key 双向锁',
+          'feat.c6t': '多模型路由与逐笔审计',
+          'feat.c6d': '将智能订阅路由从 <span class="mono">Flash 1214</span> 扩展至 <span class="mono">GLM 5.2</span>、<span class="mono">Kimi K3</span> 与 <span class="mono">Qwen4 Coder</span>（扩展模型纯走订阅），闪电面板逐笔记录命中账号、Token 与缓存回执，完整支持 <strong>DSH 0.3 &amp; 0.4</strong> 并提供免重载 <strong>EN / 中文</strong> 双语切换。',
+          'feat.c6s1': '4 款智能路由模型',
+          'feat.c6s2': '逐笔回执审计',
+          'feat.c6s3': 'DSH 0.3 & 0.4 · 双语',
           'gallery.eyebrow': '产品界面',
           'gallery.title': '真实桌面界面画廊',
           'gallery.desc': '高清 2× Retina 呈现路由驾驶舱、逐笔请求审计、发前计费护栏、应用内更新日志与深色遥测视图（界面已通过 122 个场景、710 / 710 项浅深色与响应式断言验证）。切换顶部 EN / 中文 实时切换中英文界面截图，切换深色主题同步联动驾驶舱、请求审计与计费控制视图。',

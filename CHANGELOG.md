@@ -1,97 +1,102 @@
 # Changelog
 
-All notable changes to Smart Flash are documented here using [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Earlier releases are grouped by milestone.
+Notable changes to **DSH Smart Flash** follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Early versions are grouped by milestone.
 
 ## [Unreleased]
 
 ## [0.6.13] - 2026-12-27
 
-**First public standalone open-source release** of Smart Flash for DeepSeek Harness Desktop (DSH). See the [release notes](./dist/RELEASE_NOTES.md) for downloads and upgrades.
+First public standalone open-source release of DSH Smart Flash for DeepSeek Harness Desktop (DSH). See the [release notes](./dist/RELEASE_NOTES.md) for downloads, verification and upgrade instructions.
 
 ### Added
 
-- English and Chinese across the UI and CLI diagnostics. The UI detects the host locale and switches live with `EN / 中文`. Use `--lang=en` for English CLI output.
-- Harness Bridge can map accounts to endpoints with `accounts[].endpointIds` and request fresh quota readings with non-blocking `refresh()`. The subscription view now reports `officialBalanceServesT3: false`.
-- Support for legacy Ollama session and weekly balance windows.
+- The interface detects the DSH language and switches live with **EN / 中文**. CLI diagnostics support both languages, with `--lang=en` for English.
+- The subscription view exposes `accounts[].endpointIds`, non-blocking `refresh()` and `officialBalanceServesT3: false`. Harness Bridge v0.4.102 can match routes to account names and request fresh quota readings.
+- Quota readings for legacy Ollama session and weekly balance windows.
 
 ### Changed
 
-- Requests at the same priority (0–3) now run in arrival order (FIFO). Background requests back off after repeated silent timeouts.
-- Worst-case background waits fell 13%–42% versus 0.6.12 in normal, slow-provider and restart scenarios. These accounted for 1,500 of the [1,800 simulated days](./docs/BENCHMARKS.md).
-- Quota balancing now rotates accounts on weekly-only and unmetered plans.
-- The send gate accepts lower output limits from DSH 0.4 when `max_tokens` is a safe integer satisfying `1 <= max_tokens <= approvedCap`.
+- Requests within each of the four priority levels now run in arrival order. Repeated silent timeouts on background requests trigger backoff intervals of 1, 2 and 4 minutes. In [300 simulated workdays with a slow provider](./docs/BENCHMARKS.md), the longest background wait fell from 158.8 minutes on 0.6.12 to 102.3 minutes on 0.6.13.
+- Balance mode now rotates accounts with weekly-only or unmetered plans.
+- The DSH 0.4 send gate accepts a reduced `max_tokens` when it is a safe integer from 1 through the approved limit.
 
 ### Fixed
 
-- Resolved nine cockpit display and sync issues. Narrow composers keep the **Official** badge visible, pending receipts explain when a retry is underway, fresh readings clear refresh errors and Settings finishes loading on cold starts.
-- Stopped a 100 Hz idle loop when the scheduler excluded exhausted routes.
-- Preserved startup configuration when the endpoint store could not be read.
-- Command Code `403` content refusals no longer pause the account as a permission failure.
-- Filtered known Cloudflare errors (`520`–`526`, `529` and `530`) from upstream difference reports.
+- The composer keeps the **Official** badge visible at 360 px. Pending receipts explain retries, fresh quota readings clear stale errors and Settings finishes loading on cold starts.
+- The scheduler no longer wakes 100 times per second when exhausted routes are excluded.
+- Startup preserves the saved configuration when the endpoint store is unreadable.
+- Command Code `403` content-policy responses no longer pause a healthy account for a permission error. Known Cloudflare gateway errors no longer trigger upstream difference reports.
 
 ### Security
 
-- Locked Official Balance to the selected **Login Wallet** or **API Key**. If either source becomes unavailable, Smart Flash cannot silently charge the other.
-- Command Code accounts marked `cashOnly` are treated as having exhausted their subscription.
-- Extended API-key redaction to `oc_sk_`, `syn_` and `cmd_` prefixes and standalone provider rows.
+- Official Balance stays locked to the selected **Login Wallet** or **API Key**. Losing access to one source cannot silently shift charges to the other.
+- The router treats Command Code accounts marked `cashOnly` as out of subscription quota.
+- Key redaction now covers standalone provider rows and the `oc_sk_`, `oc_`, `syn_` and `cmd_` prefixes.
 
 ## [0.6.12] - 2026-12-27
 
 ### Added
 
-- Eligible `400`, `413` and `422` refusals before the first useful output can trigger a retry with another subscription provider. This fallback never uses Official Balance. If alternatives are unavailable, full or paused, the panel explains why.
-- OpenCode Go `400` and `403` responses indicating a missing **Global** region now point to **Settings → Privacy → Regions** in the OpenCode console.
+- Before the first useful output, eligible `400`, `413` and `422` responses can trigger a retry with another subscription provider. This fallback excludes Official Balance. The panel explains when alternatives are full, paused or unavailable.
+- OpenCode Go `400` and `403` responses about the missing **Global** region now point to **Settings → Privacy → Regions** in the OpenCode console.
 
 ### Changed
 
-- Failed requests show the cause first. Next-chat hints explain which account is likely to answer and how speed affected the choice.
+- Failed requests show the cause first. New-chat hints explain which account is likely to answer and how speed influenced the choice.
 
 ## [0.6.11] - 2026-12-26
 
 ### Added
 
-- Support for DSH `0.4.0-rc.1`, with verified in-place upgrades from DSH 0.3. Titles, timelines and other auxiliary requests stay on subscriptions.
+- Support for DSH `0.4.0-rc.1` and in-place upgrades from DSH 0.3. Smart Flash keeps titles, timelines and other auxiliary requests on subscriptions.
 
 ### Changed
 
-- New chats favor faster accounts. Sending a new message can move an existing chat off a noticeably slower route.
-- Graceful shutdown fell from about 5 seconds to under 1 second. [Four runs per host](./docs/BENCHMARKS.md) took 263–292 ms on DSH `0.3.0-rc.2` and 422–466 ms on `0.4.0-rc.1`.
+- New chats favor faster accounts. An existing chat can move off a persistently slow route when the user sends another message.
+- Improved shutdown speed. In [four runs per host](./docs/BENCHMARKS.md), DSH exited in **263–292 ms** on `0.3.0-rc.2` and **422–466 ms** on `0.4.0-rc.1`.
 
 ## [0.6.5] - 2026-12-26
 
 ### Changed
 
-- Custom concurrency caps and exhausted account states now survive restarts.
-- Cost warnings include a one-click Official Balance switch. Keep-awake controls can prevent sleep while work is running.
-- Automatic concurrency can recover one slot at a time after an initial five-minute wait and enough healthy completions at full load, up to the configured cap.
+- Custom concurrency caps and exhausted account states survive restarts.
+- Cost warnings include a one-click Official Balance switch. Keep-awake controls can prevent sleep during active work.
+- Automatic concurrency recovers one slot at a time after enough healthy completions at full load and an initial five-minute wait. Repeated drops can extend the wait to 60 minutes. Recovery stops at the configured cap.
 
 ## [0.6.0] - 2026-12-23
 
 ### Added
 
-- Redesigned the lightning cockpit with three account strategies — **Balance by monthly quota**, **Custom ratio** and **Priority order**.
-- Additional models in the subscription menu share Smart Flash routing and queueing and use subscriptions only.
-- Per-request receipts record the selected account and outcome. Upstream difference reports flag unexpected provider responses.
+- Three account strategies in the lightning panel — **Balance by monthly quota**, **Custom ratio** and **Priority order**.
+- Additional models in the subscription menu share the router and queue. These models use subscriptions only.
+- Per-request receipts show which account answered and how the request ended. Upstream difference reports flag unexpected provider responses.
 
-## [0.4.0] – [0.4.70] - 2026-12-21 to 2026-12-23
+## [0.4.0] - 2026-12-21
+
+Includes changes through 0.4.70 (2026-12-23).
 
 ### Added
 
 - Multiple accounts per provider and shared concurrency limits for keys drawing on the same quota.
 - Built-in Qwen Token Plan profiles for Global and CN, plus quota reporting for Command Code and Synthetic custom hosts.
-- Load-based concurrency adjustment, automatic subscription-only cache warming and three context compaction presets — **Compact 256k**, **Balanced 512k** and **Long 1M**.
+- Adaptive concurrency based on real request outcomes, with no synthetic load probes.
+- Automatic subscription-only cache warming for idle chats and three compaction presets — **Compact 256k**, **Balanced 512k** and **Long 1M**.
 
-## [0.3.0] – [0.3.17] - 2026-12-17 to 2026-12-21
+## [0.3.0] - 2026-12-17
 
-### Added
-
-- Non-blocking quota polling and four queue priorities (0–3). The scheduler protects the last slot for foreground chats when capacity permits.
-- Opt-in DeepSeek Official Balance, off by default, with a `paid-steps.jsonl` write-ahead log and safeguards against billing through unsaved account bindings.
-
-## [0.2.0] – [0.2.27] - 2026-12-16 to 2026-12-17
+Includes changes through 0.3.17 (2026-12-21).
 
 ### Added
 
-- **Flash 1214 · Smart Subscription** unified routing across OpenCode Go and Ollama Cloud.
-- `AsyncLocalStorage` tracks each streaming attempt so eligible failures can switch routes silently before the first useful output.
+- Non-blocking quota polling and a four-tier priority queue. The scheduler protects the last slot for foreground chats when capacity permits.
+- Opt-in DeepSeek Official Balance, off by default. A write-ahead log (`paid-steps.jsonl`) records paid steps before dispatch. Unsaved account bindings cannot authorize paid sends.
+
+## [0.2.0] - 2026-12-16
+
+Includes changes through 0.2.27 (2026-12-17).
+
+### Added
+
+- **Flash 1214 · Smart Subscription** pools OpenCode Go and Ollama Cloud accounts behind one model.
+- `AsyncLocalStorage` tracks each streaming attempt. Eligible failures can switch routes silently before the first useful text, reasoning or tool output.
 - A read-only `smartFlashSubscriptions` view (`apiVersion: 1`) for external task bridges.

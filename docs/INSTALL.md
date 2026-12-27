@@ -1,12 +1,12 @@
 # DSH Smart Flash 安装与使用指南
 
-适用版本：**Smart Flash `v0.6.13`**（DeepSeek Harness 插件，包名 `@personal/dsh-smart-flash`）
+适用版本：**DSH Smart Flash `v0.6.13`**（DeepSeek Harness 插件，包名 `@personal/dsh-smart-flash`）
 
-Smart Flash 在 DeepSeek Harness（DSH）里用订阅额度运行 **Flash 1214**，自动选择账号并记录每条请求的去向。内置三类订阅配置：OpenCode Go、Ollama Cloud 和 Qwen Token Plan（国际版 / 中国版）。Command Code 与 Synthetic 通过自定义主机识别并读取额度。DeepSeek 官方余额另按量计费，默认关闭。
+DSH Smart Flash 在 DeepSeek Harness（DSH）里用订阅额度运行 **Flash 1214**，自动选择账号并记录每条请求的去向。内置三类订阅配置：OpenCode Go、Ollama Cloud 和 Qwen Token Plan（国际版 / 中国版）。Command Code 与 Synthetic 通过自定义主机识别并读取额度。DeepSeek 官方余额另按量计费，默认关闭。
 
-**中英双语界面。** Smart Flash 自动识别语言，点 `EN / 中文` 即可即时切换。账号面板、快捷浮层、输入栏、设置和开发者诊断视图均支持中英文。
+**中英双语界面。** DSH Smart Flash 自动识别语言，点 `EN / 中文` 即可即时切换。账号面板、快捷浮层、输入栏、设置和开发者诊断视图均支持中英文。
 
-[English](../README.md) · [简体中文](../README.zh-CN.md) · [发布说明](../dist/RELEASE_NOTES.md)
+[English](../README.md) · [简体中文](../README.zh-CN.md) · [安全与计费说明](../SECURITY.md) · [发布说明](../dist/RELEASE_NOTES.md)
 
 ---
 
@@ -61,10 +61,10 @@ $App = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
     Where-Object { $_.DisplayName -like 'DeepSeek Harness*' -and $_.InstallLocation } |
     Select-Object -First 1 -ExpandProperty InstallLocation
 $Dsh = "$App".Trim('"') + '\resources\runtime\cli\bin\dsh.cmd'
-$Line = Select-String -LiteralPath (Join-Path (Split-Path -Parent $Tgz) 'SHA256SUMS') -Pattern '^([0-9a-fA-F]{64})  personal-dsh-smart-flash-0\.6\.13\.tgz$'
+$Line = Select-String -LiteralPath (Join-Path (Split-Path -Parent $Tgz) 'SHA256SUMS') -Pattern '^([0-9a-fA-F]{64})  personal-dsh-smart-flash-0\.6\.13\.tgz$' -ErrorAction SilentlyContinue
 if (-not (Test-Path -LiteralPath $Dsh)) {
     '没找到 DSH 的安装文件夹，没有安装。'
-} elseif (-not $Line -or (Get-FileHash -LiteralPath $Tgz).Hash -ne $Line.Matches[0].Groups[1].Value) {
+} elseif (-not $Line -or (Get-FileHash -LiteralPath $Tgz -Algorithm SHA256).Hash -ne $Line.Matches[0].Groups[1].Value) {
     'tgz 和 SHA256SUMS 对不上，没有安装。'
 } else {
     & $Dsh plugin --profile desktop add $Tgz --offline --ignore-scripts
@@ -74,7 +74,7 @@ if (-not (Test-Path -LiteralPath $Dsh)) {
 这段脚本做三件事：
 
 - 从注册表里找到 DeepSeek Harness 的安装文件夹（找不到会直接告诉你，不会装任何东西）；
-- 在 `SHA256SUMS` 里找到 `personal-dsh-smart-flash-0.6.13.tgz` 那一行，和你手里文件的 SHA-256 比对（对不上会提示「tgz 和 SHA256SUMS 对不上，没有安装」）；
+- 按 `SHA256SUMS` 的双空格标准格式（`<64 位哈希>  <文件名>`）找到 `personal-dsh-smart-flash-0.6.13.tgz` 那一行，和你手里文件的 SHA-256 比对（对不上会提示「tgz 和 SHA256SUMS 对不上，没有安装」）；
 - 两项都通过后，才离线安装这个插件。
 
 装完打开 DSH，看到闪电按钮就装好了。
@@ -82,7 +82,7 @@ if (-not (Test-Path -LiteralPath $Dsh)) {
 **想自己手动核对哈希**，可以把路径换成你的 tgz 路径后运行：
 
 ```powershell
-(Get-FileHash -LiteralPath 'D:\下载\personal-dsh-smart-flash-0.6.13.tgz').Hash
+(Get-FileHash -LiteralPath 'D:\下载\personal-dsh-smart-flash-0.6.13.tgz' -Algorithm SHA256).Hash
 ```
 
 把输出和 `SHA256SUMS` 里 `personal-dsh-smart-flash-0.6.13.tgz` 前面的 64 位哈希比对（不区分大小写），一致就说明文件完整。
@@ -103,6 +103,17 @@ if (-not (Test-Path -LiteralPath $Dsh)) {
 4. 发一条不含隐私的短消息。再点闪电按钮，往下滚到「**本会话**」，里面写着这条走了哪个账号。带黄色「官方余额」标签的才会扣余额，没有就是走订阅。
 
 > 面板上如果有一行「官方余额暂未确认 · 只用订阅不用管」，只用订阅的话不用理它。
+
+### 4.1 装完推荐调优：省下最多额度（Recommended Post-Install Tuning: Save Maximum Quota）
+
+接好订阅账号后，完成下面 4 项检查，通常能在长对话里拿到更高的缓存复用率和更低的额度消耗：
+
+| 推荐配置 | 在哪里调（中文 / EN） | 为什么能省额度 / 避坑 |
+|---|---|---|
+| **开启自动缓存保温**（默认开启） | 闪电面板首页「**缓存保温** / `Cache keep-warm`」，或「管理线路和账号 → 后台选项」里的「**全会话自动缓存保温** / `Auto cache keep-warm (all sessions)`」 | 长对话（`≥ 4k` token）空闲时约每 **4 分钟**发一次 `maxTokens: 1` 的轻触请求，前台最长 **4 小时**（后台和子任务最长 15 分钟），仅走订阅额度（余量 `< 5%` 自动跳过，绝不触碰官方余额，不写入聊天记录），帮助保住前缀缓存 |
+| **改选 512k「省额」压缩档位** | 「管理线路和账号 → 后台选项 → 自动压缩前文（`Auto context compaction`）」→ 选「**省额 512k（推荐）** / `Balanced 512k (Recommended)`」 | 默认为「长文（`Long`）」。切到 **Balanced 512k** 后，DSH 0.3 约在 **381k token**（DSH 0.4 约 **461k token**）自动压缩前文，未命中缓存时少重读约一半上下文，长对话显著省额度 |
+| **OpenCode Go 新号勾选 `Global`** | OpenCode 控制台 `Settings › Privacy › Regions` → 勾选 **`Global`**，再点闪电面板右上角「刷新用量 / `Refresh usage`」 | 新账号未勾选 `Global` 会无法调用 Flash 1214，开启后才能稳定参与订阅选路和同池共享缓存 |
+| **保持「官方余额」关闭** | 闪电面板左下角「**官方余额** / `Official Balance`」保持为「**没开，不扣费** / `Off, no charges`」 | 除非你明确希望在订阅全满或用尽时由 DeepSeek 按量兜底，否则不要打开；同时请到各订阅服务商网站关闭超额扣款与自动充值（详见 [安全与计费说明](../SECURITY.md)） |
 
 ---
 
@@ -196,31 +207,31 @@ if (-not (Test-Path -LiteralPath $Dsh)) {
 
 ## 8. 计费安全：会不会花钱
 
-- **DeepSeek 余额**　「官方余额」**默认关**，不打开就不会扣。它点一下就生效，不会再问你，也没有消费上限；没打开成功，旁边会写原因；余额用完，它会自己关掉。打开后，看你选的线路：
-  - 「自动」：先用订阅，订阅忙不过来或不能用时才扣余额；
-  - 「官方」：直接扣余额；
-  - 「Go」和「Ollama」：不扣余额。
-  普通 DSH 子任务可能跟随主会话使用官方余额。T3 任务及其子任务、缓存保温、Smart Flash 辅助请求和插件提供的其他模型只走订阅。
-- **订阅**　走你的套餐额度。后台的「缓存保温」默认开着，也会用一点。超出后会不会另外扣款，由服务商控制，插件看不到。**请到服务商网站关掉超额扣款和自动充值。**
+- **DeepSeek 余额**　「**官方余额** / `Official Balance`」**默认关**，不打开就不会扣。它点一下就生效，不会再问你，也没有消费上限；没打开成功，旁边会写原因；余额用完，它会自己关掉。打开后，预计下一条会扣费时输入栏会亮出「**官方** / `Official`」，具体扣费取决于你选的线路：
+  - 「自动」（`Auto`）：先用订阅，订阅忙不过来或不能用时才扣余额；
+  - 「官方」（`Official`）：直接扣余额；
+  - 「Go」和「Ollama」等订阅线路：不扣余额。
+  普通 DSH 子任务可能跟随主会话使用官方余额。T3 任务及其子任务、缓存保温、DSH Smart Flash 辅助请求和插件提供的其他模型只走订阅。
+- **订阅**　走你的套餐额度。后台的「全会话自动缓存保温 / `Auto cache keep-warm (all sessions)`」默认开着，也会用一点。超出后会不会另外扣款，由服务商控制，插件看不到。**请到服务商网站关掉超额扣款和自动充值。**
 - **DSH 辅助模型**　DSH 0.4 的标题、时间线和翻译由辅助模型处理。通过智能订阅发送的辅助请求只走订阅。若在「设置 → 模型 → 辅助模型」另选模型，请核对该模型的计费设置。
-- 实际扣了多少，以服务商账单为准。
+- 实际扣了多少，以服务商账单为准。更多底层门禁与隔离细则见 [安全与计费说明](../SECURITY.md)。
 
 ---
 
 ## 9. 后台选项：缓存保温、防休眠与自动压缩档位
 
-点闪电按钮，进「**管理线路和账号 → 后台选项**」。前两项**默认都开着**，可以分别关闭。加过账号后，首页也能直接开关「缓存保温」。
+点闪电按钮，进「**管理线路和账号 → 后台选项**（`Manage routes & accounts → Background options`）」。前两项**默认都开着**，可以分别关闭。加过账号后，首页也能直接开关「缓存保温 / `Cache keep-warm`」。
 
 | 开关 | 会做什么 | 用不用额度 |
 |---|---|---|
-| 全会话自动缓存保温 | 长对话空闲后，约每 4 分钟发一次极短的请求，提高下次继续对话时复用前文缓存的机会。前台最长 4 小时，后台和子任务最长 15 分钟。不会往聊天记录里写入消息 | 每次都可能消耗订阅额度，**不用官方余额** |
-| 干活时不让电脑睡着 | 插着电并且有请求在跑或排队时，不让电脑自动睡眠。合盖、手动睡眠和关屏幕不受影响 | 不用 |
+| 全会话自动缓存保温（`Auto cache keep-warm (all sessions)`） | 长对话（`≥ 4k` token）空闲后，约每 4 分钟发一次极短的 `maxTokens: 1` 请求，提高下次继续对话时复用前文缓存的机会。前台最长 4 小时，后台和子任务最长 15 分钟，余量低于 5% 时自动跳过。不会往聊天记录里写入消息 | 每次都可能消耗订阅额度，**不用官方余额** |
+| 干活时不让电脑睡着（`Keep computer awake while working`） | 插着电并且有请求在跑或排队时，不让电脑自动睡眠。合盖、手动睡眠和关屏幕不受影响 | 不用 |
 
 - 关掉保温，就不再发新的保温请求。如果提示设置没存上，点「**重试保存**」；存上之前重启 DSH，保温可能重新开启。
-- **自动压缩前文**：同一页可调，默认是「**长文**」。想省额度，可以改成「**省额**（推荐）」或「**超省额**」：
-  - 「长文」：适合一次读很多文件；没用上缓存时，重读更慢。
-  - 「省额」：没用上缓存时少重读一半前文，长对话更省额度。
-  - 「超省额」：更早压缩，适合额度紧张或频繁换线。
+- **自动压缩前文（`Auto context compaction`）**：同一页可调，默认是「**长文** / `Long`」。想省额度，推荐改成「**省额 512k（推荐）** / `Balanced 512k (Recommended)`」或「**超省额 256k** / `Compact 256k`」：
+  - 「长文 / `Long`」：按当前线路最小上下文窗口申报，适合一次读很多文件；没用上缓存时，重读更慢。
+  - 「省额 / `Balanced 512k`」（推荐）：DSH 0.3 约在 **381k token**（DSH 0.4 约 **461k token**）自动压缩，没用上缓存时少重读约一半前文，长对话更省额度。
+  - 「超省额 / `Compact 256k`」：更早压缩，适合额度紧张或频繁换线。
   面板上会写明各档位对应「聊到约多少万 token 时自动压缩前文」；如果当前线路窗口较小，选「长文」和「省额」可能一样。
 - 插件还会向服务商查余量，**查余量时不会带上你的对话**。
 
@@ -287,8 +298,8 @@ if (Test-Path -LiteralPath $Dsh) {
 ## 12. 搭配 Harness Bridge 使用
 
 - 只想在 DSH 里用订阅额度跑 Flash 1214：装好本插件就够了，不需要安装任何其他组件。
-- 若要从 T3 通过本机 MCP 派发 DSH 任务，请按独立仓库 `harness-bridge` 的说明安装、配对。Smart Flash 的安装包只包含 `@personal/dsh-smart-flash`。
-- 两者互不依赖，可以同时安装；Harness Bridge 不会改动 Smart Flash 的线路和计费开关。
+- 若要从 T3 通过本机 MCP 派发 DSH 任务，请按独立仓库 `harness-bridge` 的说明安装、配对。DSH Smart Flash 的安装包只包含 `@personal/dsh-smart-flash`。
+- 两者互不依赖，可以同时安装；Harness Bridge 不会改动 DSH Smart Flash 的线路和计费开关。
 
 ---
 
