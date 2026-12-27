@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
-  <title>Smart Flash — Multi-Subscription LLM Routing Gateway for DeepSeek Harness</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%230a0a0d'/%3E%3Cpath d='M9.2 1.5L3.5 9h4.1l-.8 5.5L12.5 7H8.4l.8-5.5z' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <title>DSH Smart Flash — Multi-Subscription LLM Routing Gateway for DeepSeek Harness</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
   <meta
     name="description"
-    content="Smart Flash (@personal/dsh-smart-flash v0.6.13): standalone multi-subscription LLM routing gateway for DeepSeek Harness 0.3 &amp; 0.4 with adaptive load-based concurrency control, pre-first-token silent rerouting, and default-off official balance guardrails."
+    content="DSH Smart Flash (@personal/dsh-smart-flash v0.6.13): run Flash 1214 across multiple monthly subscriptions in DeepSeek Harness 0.3 &amp; 0.4 — automatic failover, adaptive concurrency, per-request audit trail, and default-off official balance."
   />
   <script>
     (function () {
@@ -197,15 +197,21 @@
     }
 
     .brand-mark {
-      width: 26px;
-      height: 26px;
+      width: 28px;
+      height: 28px;
       border-radius: 7px;
-      background: var(--text);
-      color: var(--bg);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      overflow: hidden;
+      filter: drop-shadow(0 1px 2px rgba(37, 99, 235, 0.22));
+    }
+
+    .brand-mark img {
+      width: 100%;
+      height: 100%;
+      display: block;
     }
 
     .brand-pkg {
@@ -378,9 +384,23 @@
       background: var(--accent);
     }
 
+    .hero-brand-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin: 0 0 16px;
+    }
+
+    .hero-logo {
+      width: clamp(42px, 5.2vw, 54px);
+      height: clamp(42px, 5.2vw, 54px);
+      flex-shrink: 0;
+      filter: drop-shadow(0 6px 16px rgba(37, 99, 235, 0.22));
+    }
+
     .hero h1 {
-      margin: 0 0 14px;
-      font-size: clamp(2.35rem, 5vw, 3.65rem);
+      margin: 0;
+      font-size: clamp(1.95rem, 4.8vw, 3.55rem);
       font-weight: 750;
       line-height: 1.08;
       letter-spacing: -0.036em;
@@ -622,7 +642,7 @@
     }
 
     .cockpit-mode-toggle.is-muted {
-      opacity: 0.55;
+      opacity: 0.58;
     }
 
     .mode-pill {
@@ -636,10 +656,20 @@
       transition: background-color 0.15s ease, color 0.15s ease;
     }
 
+    .mode-pill:disabled {
+      cursor: not-allowed;
+    }
+
     .mode-pill.is-active {
       background: var(--bg-elevated);
       color: var(--text);
       box-shadow: var(--shadow-xs);
+    }
+
+    .cockpit-mode-toggle.is-muted .mode-pill.is-active {
+      background: var(--bg-muted);
+      color: var(--text-muted);
+      box-shadow: none;
     }
 
     .stage-frame {
@@ -770,6 +800,16 @@
       background: var(--bg-elevated);
     }
 
+    .stage-caption > div {
+      flex: 1 1 560px;
+      min-width: 0;
+    }
+
+    .stage-caption .v-pill {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
     .stage-caption strong {
       font-size: 14px;
       display: block;
@@ -779,6 +819,8 @@
     .stage-caption p {
       margin: 0;
       font-size: 13px;
+      line-height: 1.55;
+      min-height: 3.1em;
       color: var(--text-secondary);
     }
 
@@ -790,6 +832,8 @@
     }
 
     .thumb-card {
+      display: flex;
+      flex-direction: column;
       text-align: left;
       padding: 8px;
       border-radius: 10px;
@@ -826,6 +870,26 @@
       object-fit: cover;
     }
 
+    [data-theme="dark"] .thumb-card[data-asset-key="release"] .thumb-preview {
+      padding: 3px;
+      background: #161821;
+      border-color: var(--border-strong);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+
+    [data-theme="dark"] .thumb-card[data-asset-key="release"] .thumb-preview img {
+      border-radius: 4px;
+      opacity: 0.92;
+      filter: brightness(0.95) contrast(0.98);
+      transition: opacity 0.15s ease, filter 0.15s ease;
+    }
+
+    [data-theme="dark"] .thumb-card[data-asset-key="release"]:hover .thumb-preview img,
+    [data-theme="dark"] .thumb-card[data-asset-key="release"].is-active .thumb-preview img {
+      opacity: 0.96;
+      filter: brightness(0.98);
+    }
+
     .thumb-placeholder {
       display: none;
       flex-direction: column;
@@ -854,7 +918,8 @@
       font-family: var(--font-mono);
       font-size: 10px;
       color: var(--text-muted);
-      margin-top: 2px;
+      margin-top: auto;
+      padding-top: 3px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -1838,6 +1903,12 @@
         min-height: 200px;
         padding: 8px;
       }
+      .stage-caption > div {
+        flex-basis: 100%;
+      }
+      .stage-caption p {
+        min-height: 0;
+      }
       .tl-item {
         grid-template-columns: 20px minmax(0, 1fr);
         column-gap: 12px;
@@ -1883,13 +1954,11 @@
   <!-- Sticky Topbar -->
   <header class="site-header">
     <div class="container nav-inner">
-      <a href="#top" class="brand" aria-label="Smart Flash Home">
+      <a href="#top" class="brand" aria-label="DSH Smart Flash Home">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-            <path d="M9.2 1.5L3.5 9h4.1l-.8 5.5L12.5 7H8.4l.8-5.5z" fill="currentColor" />
-          </svg>
+          <img src="./assets/logo.svg" alt="" width="28" height="28" />
         </span>
-        <span>Smart Flash</span>
+        <span>DSH Smart Flash</span>
         <span class="brand-pkg">@personal/dsh-smart-flash</span>
       </a>
 
@@ -1926,14 +1995,18 @@
             <span class="v-pill"><span class="dot"></span>DSH 0.3 &amp; 0.4</span>
             <span class="v-pill">Windows · Node 24</span>
             <span class="v-pill">MIT License</span>
+            <span class="v-pill">@personal/dsh-smart-flash</span>
           </div>
 
-          <h1>Smart Flash</h1>
+          <div class="hero-brand-row">
+            <img class="hero-logo" src="./assets/logo.svg" alt="DSH Smart Flash logo" width="54" height="54" />
+            <h1>DSH Smart Flash</h1>
+          </div>
           <p class="hero-lead" data-i18n="hero.lead">
-            Multi-Subscription LLM Routing Gateway for DeepSeek Harness
+            Run Flash 1214 across multiple subscriptions in DeepSeek Harness — zero manual switching.
           </p>
           <p class="hero-sub" data-i18n-html="hero.sub">
-            Standalone plugin <strong>@personal/dsh-smart-flash</strong> aggregates multiple monthly subscriptions into one observable model entry — with sample-based EWMA scoring, adaptive load-based concurrency control, pre-first-token silent rerouting, and default-off official balance guardrails — plus a read-only capacity projection bus for the optional companion repository <span class="mono">harness-bridge</span>.
+            A standalone routing gateway for <strong>DeepSeek Harness 0.3 &amp; 0.4</strong> users. Pool OpenCode Go, Ollama Cloud, Qwen Token Plan, and custom quota hosts behind one model entry — with automatic failover &amp; priority queueing on rate limits, a per-request audit trail in the lightning panel, and <strong>DeepSeek official pay-as-you-go OFF by default</strong>.
           </p>
 
           <div class="hero-actions">
@@ -1970,28 +2043,28 @@
       <div class="container">
         <div class="metrics-grid">
           <div class="metric-cell">
-            <span class="metric-kicker">Vitest &amp; Typecheck</span>
+            <span class="metric-kicker" data-i18n="m1.kicker">Vitest &amp; Typecheck</span>
             <span class="metric-value num">4,857 / 4,862</span>
             <span class="metric-label" data-i18n="m1.label">473 specs · 0 failures on DSH 0.3 &amp; 0.4</span>
             <span class="metric-detail" data-i18n-html="m1.detail">4,857 passed (0 failed, 9 skipped) on both DSH 0.3 &amp; DSH 0.4; 4,862 passed incl. 3 Win32 specs; 0 <span class="mono">tsc</span> errors.</span>
           </div>
 
           <div class="metric-cell">
-            <span class="metric-kicker">Simulated Stress</span>
+            <span class="metric-kicker" data-i18n="m2.kicker">Simulated Stress</span>
             <span class="metric-value num" data-i18n="m2.value">1,800 sim days</span>
             <span class="metric-label" data-i18n="m2.label">1,800 simulated days · 0 violations</span>
             <span class="metric-detail" data-i18n="m2.detail">900 standard + 300 slow-Go + 300 restart + 300 mid-day upgrade runs: tail wait cut 13%–42%, 0 T3 official charges.</span>
           </div>
 
           <div class="metric-cell">
-            <span class="metric-kicker">5,000-Step Heap Audit</span>
+            <span class="metric-kicker" data-i18n="m3.kicker">5,000-Step Heap Audit</span>
             <span class="metric-value num">0.204 MB/1k</span>
             <span class="metric-label" data-i18n="m3.label">5,000-step memory · 0 leaks</span>
             <span class="metric-detail" data-i18n="m3.detail">Half-run slope below 0.25 MB/1k gate; old_space 0.107, final 1k 0.062 MB/1k; 0 timers, 0 listeners, 0 slots leaked.</span>
           </div>
 
           <div class="metric-cell">
-            <span class="metric-kicker">Real-Window &amp; Quit</span>
+            <span class="metric-kicker" data-i18n="m4.kicker">Real-Window &amp; Quit</span>
             <span class="metric-value num">263–466 ms</span>
             <span class="metric-label" data-i18n="m4.label">Cross-host windows, upgrade &amp; quit</span>
             <span class="metric-detail" data-i18n="m4.detail">DSH 0.3.0-rc.5 8/8, 0.4.0-rc.1 8/8, 0.3→0.4 upgrade 17/17, UX 710/710; quit 263–292 ms (0.3) &amp; 422–466 ms (0.4).</span>
@@ -2005,10 +2078,10 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <div class="section-eyebrow">Product Interface</div>
+            <div class="section-eyebrow" data-i18n="gallery.eyebrow">Product Interface</div>
             <h2 class="section-title" data-i18n="gallery.title">Live Desktop Interface Gallery</h2>
             <p class="section-desc" data-i18n="gallery.desc">
-              High-DPI product views of the live popover, routing cockpit, pre-send billing guardrails, release notes drawer, and dark-theme telemetry (verified across 122 scenarios and 710/710 light/dark &amp; responsive checks). Toggling the site theme automatically syncs the cockpit hero.
+              High-DPI 2× Retina views of the routing cockpit, per-request audit trail, pre-send billing guardrails, release notes drawer, and dark-theme telemetry (verified across 122 scenarios and 710/710 visual checks). Switching EN / 中文 swaps screenshots live between English and Chinese UI; toggling Dark Mode syncs the cockpit, audit trail, and billing views automatically.
             </p>
           </div>
         </div>
@@ -2016,15 +2089,15 @@
         <div class="gallery-controls">
           <div class="tab-group" role="tablist" aria-label="Interface scenes">
             <button type="button" class="tab-btn" role="tab" data-scene="cockpit" aria-selected="true" data-i18n="tab.cockpit">Routing Cockpit</button>
-            <button type="button" class="tab-btn" role="tab" data-scene="popover" aria-selected="false" data-i18n="tab.popover">Routing &amp; Telemetry</button>
+            <button type="button" class="tab-btn" role="tab" data-scene="popover" aria-selected="false" data-i18n="tab.popover">Audit &amp; Multi-Model</button>
             <button type="button" class="tab-btn" role="tab" data-scene="badge" aria-selected="false" data-i18n="tab.badge">Billing &amp; Compaction</button>
             <button type="button" class="tab-btn" role="tab" data-scene="release" aria-selected="false" data-i18n="tab.release">Release &amp; Multi-Model</button>
             <button type="button" class="tab-btn" role="tab" data-scene="dsh040" aria-selected="false" data-i18n="tab.dsh040">Dark Telemetry &amp; Guardrails</button>
           </div>
 
-          <div class="cockpit-mode-toggle" id="cockpitModeGroup" aria-label="Cockpit light and dark preview toggle">
-            <button type="button" class="mode-pill is-active" data-cockpit-mode="light" data-i18n="mode.light">Cockpit · Light</button>
-            <button type="button" class="mode-pill" data-cockpit-mode="dark" data-i18n="mode.dark">Cockpit · Dark</button>
+          <div class="cockpit-mode-toggle" id="cockpitModeGroup" aria-label="Gallery light and dark preview toggle">
+            <button type="button" class="mode-pill is-active" data-cockpit-mode="light" data-i18n="mode.light">Preview · Light</button>
+            <button type="button" class="mode-pill" data-cockpit-mode="dark" data-i18n="mode.dark">Preview · Dark</button>
           </div>
         </div>
 
@@ -2076,7 +2149,7 @@
               <div class="thumb-placeholder"><span>PNG</span><span>cockpit-light</span></div>
             </div>
             <div class="thumb-title" data-i18n="thumb.cockpitLight">Cockpit · Light</div>
-            <div class="thumb-sub">hero-cockpit-light.png</div>
+            <div class="thumb-sub">Light · 2× Retina</div>
           </button>
 
           <button type="button" class="thumb-card" data-asset-key="cockpit-dark">
@@ -2085,16 +2158,16 @@
               <div class="thumb-placeholder"><span>PNG</span><span>cockpit-dark</span></div>
             </div>
             <div class="thumb-title" data-i18n="thumb.cockpitDark">Cockpit · Dark</div>
-            <div class="thumb-sub">hero-cockpit-dark.png</div>
+            <div class="thumb-sub">Dark · 2× Retina</div>
           </button>
 
           <button type="button" class="thumb-card" data-asset-key="popover">
             <div class="thumb-preview">
-              <img src="./assets/home-popover.png" alt="Live Routing Popover and Per-Request Telemetry thumbnail" loading="lazy" />
+              <img src="./assets/home-popover.png" alt="Per-Request Audit Trail and Multi-Model Controls thumbnail" loading="lazy" />
               <div class="thumb-placeholder"><span>PNG</span><span>home-popover</span></div>
             </div>
-            <div class="thumb-title" data-i18n="thumb.popover">Routing &amp; Telemetry</div>
-            <div class="thumb-sub">home-popover.png</div>
+            <div class="thumb-title" data-i18n="thumb.popover">Audit &amp; Multi-Model</div>
+            <div class="thumb-sub">Light / Dark · 2×</div>
           </button>
 
           <button type="button" class="thumb-card" data-asset-key="badge">
@@ -2103,7 +2176,7 @@
               <div class="thumb-placeholder"><span>PNG</span><span>billing-controls</span></div>
             </div>
             <div class="thumb-title" data-i18n="thumb.badge">Billing &amp; Compaction</div>
-            <div class="thumb-sub">composer-official-badge.png</div>
+            <div class="thumb-sub">Light / Dark · 2×</div>
           </button>
 
           <button type="button" class="thumb-card" data-asset-key="release">
@@ -2112,7 +2185,7 @@
               <div class="thumb-placeholder"><span>PNG</span><span>version-release</span></div>
             </div>
             <div class="thumb-title" data-i18n="thumb.release">Release &amp; Multi-Model</div>
-            <div class="thumb-sub">version-release-light.png</div>
+            <div class="thumb-sub">Light only · 2×</div>
           </button>
 
           <button type="button" class="thumb-card" data-asset-key="dsh040">
@@ -2121,7 +2194,7 @@
               <div class="thumb-placeholder"><span>PNG</span><span>dark-telemetry</span></div>
             </div>
             <div class="thumb-title" data-i18n="thumb.dsh040">Dark Telemetry &amp; Guardrails</div>
-            <div class="thumb-sub">dsh040-real-window.png</div>
+            <div class="thumb-sub">Dark only · 2×</div>
           </button>
         </div>
       </div>
@@ -2132,7 +2205,7 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <div class="section-eyebrow">Core Architecture</div>
+            <div class="section-eyebrow" data-i18n="arch.eyebrow">Core Architecture</div>
             <h2 class="section-title" data-i18n="arch.title">Routing Engine &amp; Billing Guardrails</h2>
             <p class="section-desc" data-i18n="arch.desc">
               Smart Flash plugs directly into DeepSeek Harness 0.3 &amp; 0.4 as an independent routing gateway: scheduling multi-account subscriptions, adapting concurrency to live upstream load, and enforcing strict billing isolation. Click any focus filter or layer below.
@@ -2341,7 +2414,7 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <div class="section-eyebrow">Verified Benchmarks · v0.6.13</div>
+            <div class="section-eyebrow" data-i18n="bench.eyebrow">Verified Benchmarks · v0.6.13</div>
             <h2 class="section-title" data-i18n="bench.title">Measured Verification &amp; Stress Benchmarks</h2>
             <p class="section-desc" data-i18n="bench.desc">
               Every figure below is taken directly from Smart Flash v0.6.13 offline unit suites, discrete-event stress simulations, 5,000-step heap sampling, and real desktop window runs, with explicit scope notes.
@@ -2356,23 +2429,29 @@
               <span class="pass-badge">PASS · 0.204 &lt; 0.25 MB/1k</span>
             </div>
             <div class="mem-chart-wrap">
-              <svg viewBox="0 0 560 175" width="100%" style="height:auto" role="img" aria-label="5000-step heapUsed and old_space convergence chart">
-                <!-- Exact 5 MB Horizontal Gridlines: 45M(22), 40M(52), 35M(82), 30M(112), 25M(142) -->
-                <line x1="48" y1="22" x2="540" y2="22" stroke="var(--border)" stroke-dasharray="3 3" />
-                <line x1="48" y1="52" x2="540" y2="52" stroke="var(--border)" stroke-dasharray="3 3" />
-                <line x1="48" y1="82" x2="540" y2="82" stroke="var(--border)" stroke-dasharray="3 3" />
-                <line x1="48" y1="112" x2="540" y2="112" stroke="var(--border)" stroke-dasharray="3 3" />
-                <line x1="48" y1="142" x2="540" y2="142" stroke="var(--border)" />
+              <svg id="memChartSvg" viewBox="0 0 560 196" width="100%" style="height:auto" role="img" aria-label="5000-step heapUsed and old_space convergence chart">
+                <!-- Legend band (y = 12, isolated above annotation & plot area) -->
+                <line x1="48" y1="9" x2="66" y2="9" stroke="var(--accent)" stroke-width="2.2" />
+                <text id="memLegendHeap" x="72" y="12" fill="var(--text-secondary)" font-size="10" font-family="var(--font-sans)" data-i18n="mem.legendHeap">Heap Used (MB)</text>
+                <line x1="172" y1="9" x2="190" y2="9" stroke="var(--ok)" stroke-width="1.8" stroke-dasharray="4 2" />
+                <text id="memLegendOld" x="196" y="12" fill="var(--text-secondary)" font-size="10" font-family="var(--font-sans)" data-i18n="mem.legendOld">Old Space (MB)</text>
 
-                <text x="42" y="25" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">45M</text>
-                <text x="42" y="55" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">40M</text>
-                <text x="42" y="85" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">35M</text>
-                <text x="42" y="115" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">30M</text>
-                <text x="42" y="145" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">25M</text>
+                <!-- Half-step marker (2500) on dedicated band above 45M gridline -->
+                <line x1="276" y1="24" x2="276" y2="164" stroke="var(--border-strong)" stroke-dasharray="2 3" />
+                <text id="memHalfMark" x="282" y="33" text-anchor="start" fill="var(--text-muted)" font-size="9.5" font-family="var(--font-mono)" data-i18n="mem.halfMark">step 2500 (half-run start)</text>
 
-                <!-- Half-step marker (2500) -->
-                <line x1="276" y1="18" x2="276" y2="142" stroke="var(--border-strong)" stroke-dasharray="2 3" />
-                <text x="276" y="13" text-anchor="middle" fill="var(--text-muted)" font-size="9.5" font-family="var(--font-mono)" data-i18n="mem.halfMark">step 2500 (half-run start)</text>
+                <!-- Exact 5 MB Horizontal Gridlines: 45M(44), 40M(74), 35M(104), 30M(134), 25M(164) -->
+                <line x1="48" y1="44" x2="540" y2="44" stroke="var(--border)" stroke-dasharray="3 3" />
+                <line x1="48" y1="74" x2="540" y2="74" stroke="var(--border)" stroke-dasharray="3 3" />
+                <line x1="48" y1="104" x2="540" y2="104" stroke="var(--border)" stroke-dasharray="3 3" />
+                <line x1="48" y1="134" x2="540" y2="134" stroke="var(--border)" stroke-dasharray="3 3" />
+                <line x1="48" y1="164" x2="540" y2="164" stroke="var(--border)" />
+
+                <text x="42" y="47" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">45M</text>
+                <text x="42" y="77" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">40M</text>
+                <text x="42" y="107" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">35M</text>
+                <text x="42" y="137" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">30M</text>
+                <text x="42" y="167" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">25M</text>
 
                 <!-- Heap Used polyline (12 measured points: 36.163 .. 41.697, post-unload 40.739) -->
                 <polyline
@@ -2381,7 +2460,7 @@
                   stroke-width="2.2"
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                  points="52,75.0 96,45.0 141,48.1 186,46.2 231,45.6 276,44.9 321,43.5 366,42.6 411,42.2 456,41.9 501,41.8 536,47.6"
+                  points="52,97.0 96,67.0 141,70.1 186,68.2 231,67.6 276,66.9 321,65.5 366,64.6 411,64.2 456,63.9 501,63.8 536,69.6"
                 />
 
                 <!-- Old Space polyline (12 measured points: 29.926 .. 31.698, post-unload 30.897) -->
@@ -2392,23 +2471,18 @@
                   stroke-dasharray="5 3"
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                  points="52,112.4 96,104.3 141,105.3 186,104.6 231,103.9 276,103.4 321,102.8 366,102.4 411,102.1 456,101.9 501,101.8 536,106.6"
+                  points="52,134.4 96,126.3 141,127.3 186,126.6 231,125.9 276,125.4 321,124.8 366,124.4 411,124.1 456,123.9 501,123.8 536,128.6"
                 />
 
-                <circle cx="501" cy="41.8" r="3.2" fill="var(--accent)" />
-                <circle cx="536" cy="47.6" r="3.2" fill="var(--ok)" />
+                <circle cx="501" cy="63.8" r="3.2" fill="var(--accent)" />
+                <circle cx="536" cy="69.6" r="3.2" fill="var(--ok)" />
 
-                <text x="52" y="160" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">0</text>
-                <text x="186" y="160" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">1500</text>
-                <text x="276" y="160" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">2500</text>
-                <text x="411" y="160" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">4000</text>
-                <text x="501" y="160" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">5000</text>
-                <text x="536" y="160" text-anchor="middle" fill="var(--ok)" font-size="9.5" font-family="var(--font-mono)" data-i18n="mem.unload">unload</text>
-
-                <line x1="56" y1="11" x2="72" y2="11" stroke="var(--accent)" stroke-width="2.2" />
-                <text x="78" y="14" fill="var(--text-secondary)" font-size="10" font-family="var(--font-sans)">Heap Used (MB)</text>
-                <line x1="162" y1="11" x2="178" y2="11" stroke="var(--ok)" stroke-width="1.8" stroke-dasharray="4 2" />
-                <text x="184" y="14" fill="var(--text-secondary)" font-size="10" font-family="var(--font-sans)">Old Space (MB)</text>
+                <text x="52" y="182" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">0</text>
+                <text x="186" y="182" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">1500</text>
+                <text x="276" y="182" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">2500</text>
+                <text x="411" y="182" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">4000</text>
+                <text x="501" y="182" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">5000</text>
+                <text x="536" y="182" text-anchor="middle" fill="var(--ok)" font-size="9.5" font-family="var(--font-mono)" data-i18n="mem.unload">unload</text>
               </svg>
             </div>
             <div class="mem-stats">
@@ -2539,7 +2613,7 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <div class="section-eyebrow">Safety &amp; Billing Guardrails</div>
+            <div class="section-eyebrow" data-i18n="safe.eyebrow">Safety &amp; Billing Guardrails</div>
             <h2 class="section-title" data-i18n="safe.title">Billing Guardrails &amp; Privacy Boundaries</h2>
             <p class="section-desc" data-i18n="safe.desc">
               Cost-protection rules are enforced in runtime send gates and credential redactors, clearly separating built-in subscriptions, custom hosts, and optional official pay-as-you-go balance.
@@ -2770,7 +2844,7 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <div class="section-eyebrow">Install &amp; Compatibility</div>
+            <div class="section-eyebrow" data-i18n="inst.eyebrow">Install &amp; Compatibility</div>
             <h2 class="section-title" data-i18n="inst.title">Provider Matrix &amp; 3-Step Install</h2>
             <p class="section-desc" data-i18n="inst.desc">
               3 built-in subscription families, 2 native quota-aware custom hosts, plus optional default-OFF DeepSeek Official Balance fallback — packaged in one offline archive for DSH 0.3 and 0.4.
@@ -2892,7 +2966,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-meta">
-        <div><strong>Smart Flash</strong> (<span class="mono">@personal/dsh-smart-flash v0.6.13</span>) · <span data-i18n="foot.lic">Released under the MIT License</span></div>
+        <div><strong>DSH Smart Flash</strong> (<span class="mono">@personal/dsh-smart-flash v0.6.13</span>) · <span data-i18n="foot.lic">Released under the MIT License</span></div>
         <div data-i18n-html="foot.credit">Derived from and grateful to <span class="mono">@liyuk/dsh-quota-router</span> (v2.0.1, MIT) for early inspiration.</div>
       </div>
 
@@ -2915,7 +2989,7 @@
         <span class="mono" id="lightboxTitle">./assets/hero-cockpit-light.png</span>
         <button type="button" class="lightbox-close" id="closeLightbox" data-i18n="lb.close">Close (Esc)</button>
       </div>
-      <img id="lightboxImg" src="" alt="" />
+      <img id="lightboxImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" />
     </div>
   </div>
 
@@ -2926,8 +3000,8 @@
       /* 0. Bilingual Dictionary (English default, instant EN / 中文 switch) */
       var I18N = {
         en: {
-          pageTitle: 'Smart Flash — Multi-Subscription LLM Routing Gateway for DeepSeek Harness',
-          pageDesc: 'Smart Flash (@personal/dsh-smart-flash v0.6.13): standalone multi-subscription LLM routing gateway for DeepSeek Harness 0.3 & 0.4 with adaptive load-based concurrency control, pre-first-token silent rerouting, and default-off official balance guardrails.',
+          pageTitle: 'DSH Smart Flash — Multi-Subscription LLM Routing Gateway for DeepSeek Harness',
+          pageDesc: 'DSH Smart Flash (@personal/dsh-smart-flash v0.6.13): run Flash 1214 across multiple monthly subscriptions in DeepSeek Harness 0.3 & 0.4 — automatic failover, adaptive concurrency, per-request audit trail, and default-off official balance.',
           themeDark: 'Dark',
           themeLight: 'Light',
           copy: 'Copy',
@@ -2939,8 +3013,8 @@
           'nav.changelog': 'Changelog',
           'nav.install': 'Install',
           'nav.cta': 'Quick Install',
-          'hero.lead': 'Multi-Subscription LLM Routing Gateway for DeepSeek Harness',
-          'hero.sub': 'Standalone plugin <strong>@personal/dsh-smart-flash</strong> aggregates multiple monthly subscriptions into one observable model entry — with sample-based EWMA scoring, adaptive load-based concurrency control, pre-first-token silent rerouting, and default-off official balance guardrails — plus a read-only capacity projection bus for the optional companion repository <span class="mono">harness-bridge</span>.',
+          'hero.lead': 'Run Flash 1214 across multiple subscriptions in DeepSeek Harness — zero manual switching.',
+          'hero.sub': 'A standalone routing gateway for <strong>DeepSeek Harness 0.3 &amp; 0.4</strong> users. Pool OpenCode Go, Ollama Cloud, Qwen Token Plan, and custom quota hosts behind one model entry — with automatic failover &amp; priority queueing on rate limits, a per-request audit trail in the lightning panel, and <strong>DeepSeek official pay-as-you-go OFF by default</strong>.',
           'hero.ctaInstall': 'Download & Quick Install',
           'hero.ctaBench': 'Verified Benchmarks',
           'hero.docsLabel': 'Docs:',
@@ -2949,32 +3023,40 @@
           'doc.install': 'Install',
           'doc.security': 'Security',
           'doc.changelog': 'Changelog',
+          'm1.kicker': 'Vitest & Typecheck',
           'm1.label': '473 specs · 0 failures on DSH 0.3 & 0.4',
           'm1.detail': '4,857 passed (0 failed, 9 skipped) on both DSH 0.3 & DSH 0.4; 4,862 passed incl. 3 Win32 specs; 0 <span class="mono">tsc</span> errors.',
+          'm2.kicker': 'Simulated Stress',
           'm2.value': '1,800 sim days',
           'm2.label': '1,800 simulated days · 0 violations',
           'm2.detail': '900 standard + 300 slow-Go + 300 restart + 300 mid-day upgrade runs: tail wait cut 13%–42%, 0 T3 official charges.',
+          'm3.kicker': '5,000-Step Heap Audit',
           'm3.label': '5,000-step memory · 0 leaks',
           'm3.detail': 'Half-run slope below 0.25 MB/1k gate; old_space 0.107, final 1k 0.062 MB/1k; 0 timers, 0 listeners, 0 slots leaked.',
+          'm4.kicker': 'Real-Window & Quit',
           'm4.label': 'Cross-host windows, upgrade & quit',
           'm4.detail': 'DSH 0.3.0-rc.5 8/8, 0.4.0-rc.1 8/8, 0.3→0.4 upgrade 17/17, UX 710/710; quit 263–292 ms (0.3) & 422–466 ms (0.4).',
+          'gallery.eyebrow': 'Product Interface',
           'gallery.title': 'Live Desktop Interface Gallery',
-          'gallery.desc': 'High-DPI product views of the live popover, routing cockpit, pre-send billing guardrails, release notes drawer, and dark-theme telemetry (verified across 122 scenarios and 710/710 light/dark & responsive checks). Toggling the site theme automatically syncs the cockpit hero.',
+          'gallery.desc': 'High-DPI 2× Retina views of the routing cockpit, per-request audit trail, pre-send billing guardrails, release notes drawer, and dark-theme telemetry (verified across 122 scenarios and 710/710 visual checks). Switching EN / 中文 swaps screenshots live between English and Chinese UI; toggling Dark Mode syncs the cockpit, audit trail, and billing views automatically.',
           'tab.cockpit': 'Routing Cockpit',
-          'tab.popover': 'Routing & Telemetry',
+          'tab.popover': 'Audit & Multi-Model',
           'tab.badge': 'Billing & Compaction',
           'tab.release': 'Release & Multi-Model',
           'tab.dsh040': 'Dark Telemetry & Guardrails',
-          'mode.light': 'Cockpit · Light',
-          'mode.dark': 'Cockpit · Dark',
+          'mode.light': 'Preview · Light',
+          'mode.dark': 'Preview · Dark',
+          'mode.singleLightTip': 'Light-only capture — switch to Cockpit, Audit, or Billing to preview both themes',
+          'mode.singleDarkTip': 'Dark-only capture — switch to Cockpit, Audit, or Billing to preview both themes',
           'gallery.zoom': 'Zoom',
           'gallery.fbBadge': 'Asset unavailable',
           'thumb.cockpitLight': 'Cockpit · Light',
           'thumb.cockpitDark': 'Cockpit · Dark',
-          'thumb.popover': 'Routing & Telemetry',
+          'thumb.popover': 'Audit & Multi-Model',
           'thumb.badge': 'Billing & Compaction',
           'thumb.release': 'Release & Multi-Model',
           'thumb.dsh040': 'Dark Telemetry & Guardrails',
+          'arch.eyebrow': 'Core Architecture',
           'arch.title': 'Routing Engine & Billing Guardrails',
           'arch.desc': 'Smart Flash plugs directly into DeepSeek Harness 0.3 & 0.4 as an independent routing gateway: scheduling multi-account subscriptions, adapting concurrency to live upstream load, and enforcing strict billing isolation. Click any focus filter or layer below.',
           'arch.all': 'Full Overview',
@@ -3035,9 +3117,12 @@
           'companion.desc': 'This repository is standalone <strong>Smart Flash</strong> and does not bundle Harness Bridge. To drive local DeepSeek Harness from external MCP agents with isolated worker sessions, install the optional companion repo <a class="mono" href="https://github.com/Frogjiangs/harness-bridge" target="_blank" rel="noopener">Frogjiangs/harness-bridge</a> (<a href="https://frogjiangs.github.io/harness-bridge/" target="_blank" rel="noopener">product site</a>) alongside Smart Flash v0.6.13.',
           'companion.c1': 'Joint real-window: 22/22 suites · 260/260 checks',
           'companion.c3': 'accounts[].endpointIds live names',
+          'bench.eyebrow': 'Verified Benchmarks · v0.6.13',
           'bench.title': 'Measured Verification & Stress Benchmarks',
           'bench.desc': 'Every figure below is taken directly from Smart Flash v0.6.13 offline unit suites, discrete-event stress simulations, 5,000-step heap sampling, and real desktop window runs, with explicit scope notes.',
           'mem.title': '5,000-Step Memory Regression (500 sessions × 10 steps)',
+          'mem.legendHeap': 'Heap Used (MB)',
+          'mem.legendOld': 'Old Space (MB)',
           'mem.halfMark': 'step 2500 (half-run start)',
           'mem.unload': 'unload',
           'mem.s1': 'Half-run slope',
@@ -3084,6 +3169,7 @@
           'ver.r6a': 'Companion Joint Interop',
           'ver.r6b': 'Smart Flash v0.6.13 × Harness Bridge v0.4.102 real-window suite',
           'ver.r6c': '22 / 22 suites · 260 / 260 checks passed',
+          'safe.eyebrow': 'Safety & Billing Guardrails',
           'safe.title': 'Billing Guardrails & Privacy Boundaries',
           'safe.desc': 'Cost-protection rules are enforced in runtime send gates and credential redactors, clearly separating built-in subscriptions, custom hosts, and optional official pay-as-you-go balance.',
           'safe.c1t': 'Default-OFF Official Balance & Source Lock',
@@ -3117,6 +3203,7 @@
           'tl.v04x.body': 'Multi-account shared-key concurrency pools, <span class="mono">Qwen Token Plan</span> (Global/CN), custom quota hosts (<span class="mono">Command Code</span>, <span class="mono">Synthetic</span>), auto cache keep-warm, and compaction presets (<span class="mono">256k</span> / <span class="mono">512k</span> / <span class="mono">1M</span>).',
           'tl.v02x.title': 'Core Multi-Subscription Router, Failover & Billing Foundation',
           'tl.v02x.body': 'Unified <span class="mono">Flash 1214</span> multi-subscription entry, <span class="mono">AsyncLocalStorage</span> pre-first-token silent failover, 0–3 priority queue with conditional last-seat guard, default-OFF Official Balance + <span class="mono">paid-steps.jsonl</span> WAL, and read-only Bridge <span class="mono">apiVersion: 1</span> projection.',
+          'inst.eyebrow': 'Install & Compatibility',
           'inst.title': 'Provider Matrix & 3-Step Install',
           'inst.desc': '3 built-in subscription families, 2 native quota-aware custom hosts, plus optional default-OFF DeepSeek Official Balance fallback — packaged in one offline archive for DSH 0.3 and 0.4.',
           'mat.title': 'Supported Providers & Billing Classification',
@@ -3154,8 +3241,8 @@
           'lb.close': 'Close (Esc)'
         },
         zh: {
-          pageTitle: 'Smart Flash — 面向 DeepSeek Harness 的多订阅 LLM 智能路由网关',
-          pageDesc: 'Smart Flash (@personal/dsh-smart-flash v0.6.13)：面向 DeepSeek Harness 0.3 / 0.4 的独立多订阅 LLM 智能路由网关，支持基于真实负载的自适应并发控制、首字前静默切路与默认关闭官方余额护栏。',
+          pageTitle: 'DSH Smart Flash — 面向 DeepSeek Harness 的多订阅 LLM 智能路由网关',
+          pageDesc: 'DSH Smart Flash (@personal/dsh-smart-flash v0.6.13)：在 DeepSeek Harness 0.3 & 0.4 聚合多个月费订阅运行 Flash 1214——限流自动换线排队、自适应并发控制、逐笔请求审计，且官方余额默认关闭。',
           themeDark: '深色',
           themeLight: '浅色',
           copy: '复制命令',
@@ -3167,8 +3254,8 @@
           'nav.changelog': '更新日志',
           'nav.install': '安装与兼容',
           'nav.cta': '快速安装',
-          'hero.lead': '面向 DeepSeek Harness 的多订阅 LLM 智能路由网关',
-          'hero.sub': '独立插件 <strong>@personal/dsh-smart-flash</strong> 将分散的包月订阅聚合为单一可观测模型入口：提供样本 EWMA 评分、基于真实负载的自适应并发控制、首字前静默切路与默认关闭官方余额护栏，并向可选配套仓库 <span class="mono">harness-bridge</span> 暴露只读容量投影总线。',
+          'hero.lead': '在 DeepSeek Harness 桌面端聚合多订阅运行 Flash 1214——告别手动切号。',
+          'hero.sub': '专为 <strong>DeepSeek Harness 0.3 &amp; 0.4</strong> 用户打造的独立多订阅路由网关。将 OpenCode Go、Ollama Cloud、Qwen Token Plan 与自定义额度主机聚合为统一入口：账号限流自动换线或按优先级排队，闪电面板逐笔追踪账号与缓存命中率，<strong>DeepSeek 官方余额默认关闭、绝不误扣</strong>。',
           'hero.ctaInstall': '下载发行包与安装',
           'hero.ctaBench': '查看实测基准',
           'hero.docsLabel': '文档：',
@@ -3177,32 +3264,40 @@
           'doc.install': '安装指南',
           'doc.security': '安全边界',
           'doc.changelog': '更新日志',
+          'm1.kicker': 'Vitest 与类型检查',
           'm1.label': '473 份规格 · 双版 DSH 0 失败',
           'm1.detail': 'DSH 0.3 与 0.4 各 4,857 项通过（0 失败，9 跳过）；含 3 份 Win32 规格合并 4,862 通过；宿主与客户端 <span class="mono">tsc</span> 0 报错。',
+          'm2.kicker': '离散模拟压测',
           'm2.value': '1,800 模拟日',
           'm2.label': '1,800 模拟日压测 · 0 违规',
           'm2.detail': '常规 900 + 慢 Go 300 + 重启 300 + 半天换版 300 模拟日：后台长尾等待降 13%–42%，T3 官方付费严格 0 次。',
+          'm3.kicker': '5,000 步堆内存审计',
           'm3.label': '5,000 步内存回归 · 0 泄漏',
           'm3.detail': '后半程斜率低于 0.25 MB/1k 门禁，老生代 0.107、末千步 0.062 MB/1k；0 计时器、0 监听器、0 槽位泄漏。',
+          'm4.kicker': '真窗回归与快速退场',
           'm4.label': '跨版真窗、原地升级与快速退场',
           'm4.detail': 'DSH 0.3.0-rc.5 8/8、0.4.0-rc.1 8/8、0.3→0.4 原地升级 17/17、UX 710/710；快速退出 0.3 为 263–292 ms、0.4 为 422–466 ms。',
+          'gallery.eyebrow': '产品界面',
           'gallery.title': '真实桌面界面画廊',
-          'gallery.desc': '高清呈现实时浮窗、路由驾驶舱、发前计费护栏、应用内更新日志与深色遥测视图（界面已通过 122 个场景、710 / 710 项浅深色与响应式断言验证）。切换顶部主题将自动同步浅色与深色驾驶舱主视觉。',
+          'gallery.desc': '高清 2× Retina 呈现路由驾驶舱、逐笔请求审计、发前计费护栏、应用内更新日志与深色遥测视图（界面已通过 122 个场景、710 / 710 项浅深色与响应式断言验证）。切换顶部 EN / 中文 实时切换中英文界面截图，切换深色主题同步联动驾驶舱、请求审计与计费控制视图。',
           'tab.cockpit': '调度驾驶舱',
-          'tab.popover': '实时选路与审计',
+          'tab.popover': '请求审计与多模型',
           'tab.badge': '发前计费与压缩',
           'tab.release': '更新日志与多模型',
           'tab.dsh040': '深色遥测与护栏',
-          'mode.light': '驾驶舱 · 浅色',
-          'mode.dark': '驾驶舱 · 深色',
+          'mode.light': '预览 · 浅色',
+          'mode.dark': '预览 · 深色',
+          'mode.singleLightTip': '仅提供浅色截图 — 切换至驾驶舱、请求审计或发前计费可预览浅/深双主题',
+          'mode.singleDarkTip': '仅提供深色截图 — 切换至驾驶舱、请求审计或发前计费可预览浅/深双主题',
           'gallery.zoom': '放大查看',
           'gallery.fbBadge': '资源不可用',
           'thumb.cockpitLight': '驾驶舱 · 浅色',
           'thumb.cockpitDark': '驾驶舱 · 深色',
-          'thumb.popover': '实时选路与审计',
+          'thumb.popover': '请求审计与多模型',
           'thumb.badge': '发前计费与压缩',
           'thumb.release': '更新日志与多模型',
           'thumb.dsh040': '深色遥测与护栏',
+          'arch.eyebrow': '核心架构',
           'arch.title': '核心架构：调度引擎与计费护栏',
           'arch.desc': 'Smart Flash 以独立路由网关接入 DeepSeek Harness 0.3 / 0.4 宿主，负责多订阅选路、基于真实负载的并发收敛、流式切路与严格计费隔离。点击下方按钮或图内模块聚焦对应链路。',
           'arch.all': '全景视图',
@@ -3263,9 +3358,12 @@
           'companion.desc': '本仓库为独立 <strong>Smart Flash</strong> 插件，不内置 Harness Bridge。如需让外部 Agent 通过本机 MCP 安全并行驱动本地 DSH，可单独安装配套仓库 <a class="mono" href="https://github.com/Frogjiangs/harness-bridge" target="_blank" rel="noopener">Frogjiangs/harness-bridge</a>（<a href="https://frogjiangs.github.io/harness-bridge/" target="_blank" rel="noopener">在线官网</a>）与 Smart Flash v0.6.13 协同运行。',
           'companion.c1': '双仓联合真窗：22/22 套件 · 260/260 校验',
           'companion.c3': 'accounts[].endpointIds 实时账号名',
+          'bench.eyebrow': '实测基准 · v0.6.13',
           'bench.title': '实测数据与多维验证基准',
           'bench.desc': '以下指标全部直接来自 Smart Flash v0.6.13 离线单元测试、离散事件模拟压测、5,000 步堆内存采样与真实桌面窗口回归，并注明各自测试范围。',
           'mem.title': '5,000 步长时内存回归（500 会话 × 10 步）',
+          'mem.legendHeap': '堆内存占用 (MB)',
+          'mem.legendOld': '老生代内存 (MB)',
           'mem.halfMark': 'step 2500 (后半段起点)',
           'mem.unload': '卸载',
           'mem.s1': '后半程堆增量',
@@ -3312,6 +3410,7 @@
           'ver.r6a': '可选配套双仓联调',
           'ver.r6b': 'Smart Flash v0.6.13 × Harness Bridge v0.4.102 联合真窗',
           'ver.r6c': '22 / 22 套件 · 260 / 260 校验通过',
+          'safe.eyebrow': '安全与计费护栏',
           'safe.title': '计费安全与隐私边界',
           'safe.desc': '防误扣约束直接落在运行时门禁与凭证脱敏器中，清晰区分内置订阅家族、额度感知自定义主机与可选官方按量余额。',
           'safe.c1t': '官方余额默认关闭与双向支付源锁',
@@ -3345,6 +3444,7 @@
           'tl.v04x.body': '多账号共享密钥并发池、<span class="mono">Qwen Token Plan</span>（Global/CN）、自定义额度主机（<span class="mono">Command Code</span>、<span class="mono">Synthetic</span>）、自动缓存保温与上下文压缩预设（<span class="mono">256k</span> / <span class="mono">512k</span> / <span class="mono">1M</span>）。',
           'tl.v02x.title': '多订阅路由内核、首字前切路与计费护栏基座',
           'tl.v02x.body': '统一 <span class="mono">Flash 1214</span> 多订阅入口、<span class="mono">AsyncLocalStorage</span> 首字前静默切路、0–3 级优先级队列与有条件末席保护、默认关闭官方余额 + <span class="mono">paid-steps.jsonl</span> WAL 账本，以及只读 Bridge <span class="mono">apiVersion: 1</span> 容量投影。',
+          'inst.eyebrow': '安装与兼容',
           'inst.title': '供应商支持矩阵与 3 步安装',
           'inst.desc': '内置 3 个订阅家族、原生额度感知 2 个自定义主机，另提供默认关闭的 DeepSeek 官方余额兜底；同一离线发行包兼容 DSH 0.3 与 0.4。',
           'mat.title': '支持的供应商与计费分类矩阵',
@@ -3387,7 +3487,8 @@
         'cockpit-light': {
           scene: 'cockpit',
           mode: 'light',
-          src: './assets/hero-cockpit-light.png',
+          file: 'hero-cockpit-light.png',
+          sub: { en: 'Light · 2× Retina', zh: '浅色 · 2× 高清' },
           title: { en: 'Routing Cockpit & Live Popover (Light)', zh: '路由驾驶舱与实时浮窗（浅色）' },
           desc: {
             en: 'Side-by-side Live Home Popover and Manage Routes & Accounts cockpit in light theme: multi-window quota bars, concurrency watermarks, latency/throughput metrics, and routing controls.',
@@ -3398,7 +3499,8 @@
         'cockpit-dark': {
           scene: 'cockpit',
           mode: 'dark',
-          src: './assets/hero-cockpit-dark.png',
+          file: 'hero-cockpit-dark.png',
+          sub: { en: 'Dark · 2× Retina', zh: '深色 · 2× 高清' },
           title: { en: 'Routing Cockpit & Live Popover (Dark)', zh: '路由驾驶舱与实时浮窗（深色）' },
           desc: {
             en: 'High-contrast dark-theme Live Home Popover paired with the Manage Routes & Accounts cockpit, automatically synced with DeepSeek Harness theme switching.',
@@ -3409,18 +3511,22 @@
         'popover': {
           scene: 'popover',
           mode: null,
-          src: './assets/home-popover.png',
-          title: { en: 'Live Routing Popover & Per-Request Audit Log', zh: '实时路由浮窗与逐笔请求审计' },
+          file: 'home-popover.png',
+          darkFile: 'home-popover-dark.png',
+          sub: { en: 'Light / Dark · 2×', zh: '浅 / 深双主题 · 2×' },
+          title: { en: 'Per-Request Audit Trail & Multi-Model Controls', zh: '逐笔请求审计与多模型控制' },
           desc: {
-            en: 'Live routing state, active queue status, and multi-window quota bars side-by-side with the per-request telemetry audit log showing chosen account, wait time, and cache hit rate.',
-            zh: '并排呈现当前选路、排队状态、多窗口额度条与本会话逐笔请求审计日志，清晰追踪命中账号、耗时与缓存命中率。'
+            en: 'Side-by-side session audit trail (every request\'s routed account, token counts, filters, and outcome) paired with subscription-only multi-model menu, auto cache keep-warm, and context compaction presets.',
+            zh: '左侧呈现本会话逐笔请求审计日志（每笔请求的命中账号、Token 计数、筛选与结果状态），右侧集中管理订阅多模型菜单、自动缓存保温与上下文压缩预设。'
           },
-          tag: { en: 'Live Telemetry & Audit', zh: '逐笔路由可观测' }
+          tag: { en: 'Audit Trail & Multi-Model', zh: '逐笔审计与多模型' }
         },
         'badge': {
           scene: 'badge',
           mode: null,
-          src: './assets/composer-official-badge.png',
+          file: 'composer-official-badge.png',
+          darkFile: 'composer-official-badge-dark.png',
+          sub: { en: 'Light / Dark · 2×', zh: '浅 / 深双主题 · 2×' },
           title: { en: 'Pre-Send Billing & Compaction Controls', zh: '发前计费标识与上下文压缩控制' },
           desc: {
             en: 'Composer bar showing the pre-send official balance indicator alongside the model selector, paired with Official Balance guardrails, Auto Cache Keep-Warm, and Context Compaction controls.',
@@ -3431,7 +3537,9 @@
         'release': {
           scene: 'release',
           mode: null,
-          src: './assets/version-release-light.png',
+          fixedTheme: 'light',
+          file: 'version-release-light.png',
+          sub: { en: 'Light only · 2×', zh: '仅浅色 · 2× 高清' },
           title: { en: 'Release Notes & Multi-Model Menu', zh: '应用内更新日志与多模型菜单' },
           desc: {
             en: 'In-app v0.6.13 release notes drawer paired with background cache keep-warm, compaction presets, and multi-model menu controls inside DeepSeek Harness.',
@@ -3442,7 +3550,9 @@
         'dsh040': {
           scene: 'dsh040',
           mode: null,
-          src: './assets/dsh040-real-window.png',
+          fixedTheme: 'dark',
+          file: 'dsh040-real-window.png',
+          sub: { en: 'Dark only · 2×', zh: '仅深色 · 2× 高清' },
           title: { en: 'Dark Telemetry & Billing Guardrails', zh: '深色请求遥测与计费护栏' },
           desc: {
             en: 'Dark-theme view of per-request telemetry, Official Balance guardrails, and multi-model controls for monitoring live traffic and billing boundaries.',
@@ -3514,9 +3624,14 @@
         themeLabel.textContent = theme === 'dark' ? dict.themeLight : dict.themeDark;
       }
 
+      function getCurrentTheme() {
+        return root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      }
+
       /* 2. Gallery References */
       var currentScene = 'cockpit';
-      var cockpitMode = root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      var previewTheme = getCurrentTheme();
+      var cockpitMode = previewTheme;
 
       var stageImg = document.getElementById('stageImg');
       var stageFallback = document.getElementById('stageFallback');
@@ -3534,15 +3649,34 @@
       var modePills = Array.prototype.slice.call(document.querySelectorAll('[data-cockpit-mode]'));
       var thumbCards = Array.prototype.slice.call(document.querySelectorAll('[data-asset-key]'));
 
+      var lightbox = document.getElementById('lightbox');
+      var lightboxImg = document.getElementById('lightboxImg');
+      var lightboxTitle = document.getElementById('lightboxTitle');
+      var closeLightbox = document.getElementById('closeLightbox');
+
       function getActiveKey() {
         return currentScene === 'cockpit' ? ('cockpit-' + cockpitMode) : currentScene;
       }
 
-      function showStageFallback(item) {
+      function getAssetFile(item, themeOverride) {
+        var activeTheme = themeOverride || previewTheme;
+        if (activeTheme === 'dark' && item.darkFile) {
+          return item.darkFile;
+        }
+        return item.file;
+      }
+
+      function getAssetSrc(item, langOverride, themeOverride) {
+        var activeLang = langOverride || currentLang;
+        var prefix = activeLang === 'zh' ? './assets/zh/' : './assets/';
+        return prefix + getAssetFile(item, themeOverride);
+      }
+
+      function showStageFallback(item, resolvedSrc) {
         stageImg.style.display = 'none';
         stageFallback.classList.add('is-visible');
         fbTitle.textContent = item.title[currentLang];
-        fbFile.textContent = item.src;
+        fbFile.textContent = resolvedSrc || getAssetSrc(item);
         fbDesc.textContent = item.desc[currentLang];
         openLightboxBtn.disabled = true;
         openLightboxBtn.style.opacity = '0.45';
@@ -3561,41 +3695,105 @@
 
       stageImg.addEventListener('error', function () {
         var item = ASSETS[getActiveKey()];
-        if (item) showStageFallback(item);
+        if (!item) return;
+        if (currentLang === 'zh' && stageImg.getAttribute('data-zh-fallback') !== '1') {
+          var fallbackSrc = getAssetSrc(item, 'en');
+          stageImg.setAttribute('data-zh-fallback', '1');
+          stageImg.setAttribute('data-loaded-src', fallbackSrc);
+          stagePath.textContent = fallbackSrc;
+          stageImg.src = fallbackSrc;
+          return;
+        }
+        showStageFallback(item, stageImg.getAttribute('data-loaded-src') || getAssetSrc(item));
       });
+
+      function renderThumbnails() {
+        thumbCards.forEach(function (card) {
+          var key = card.getAttribute('data-asset-key');
+          var item = ASSETS[key];
+          if (!item) return;
+          var src = getAssetSrc(item);
+          var img = card.querySelector('img');
+          var ph = card.querySelector('.thumb-placeholder');
+          var sub = card.querySelector('.thumb-sub');
+
+          if (sub && item.sub) sub.textContent = item.sub[currentLang];
+          if (img) {
+            img.alt = item.title[currentLang];
+            if (img.getAttribute('data-loaded-src') !== src) {
+              img.setAttribute('data-zh-fallback', '0');
+              img.setAttribute('data-loaded-src', src);
+              img.style.display = '';
+              if (ph) ph.classList.remove('is-visible');
+              img.src = src;
+            }
+          }
+        });
+      }
 
       function renderGallery() {
         var key = getActiveKey();
         var item = ASSETS[key];
         if (!item) return;
 
+        var supportsDualTheme = currentScene === 'cockpit' || Boolean(item.darkFile);
+        var activeMode = supportsDualTheme
+          ? (currentScene === 'cockpit' ? cockpitMode : previewTheme)
+          : (item.fixedTheme || previewTheme);
+        var singleTip = item.fixedTheme === 'dark'
+          ? I18N[currentLang]['mode.singleDarkTip']
+          : I18N[currentLang]['mode.singleLightTip'];
+
         sceneTabs.forEach(function (btn) {
           btn.setAttribute('aria-selected', btn.getAttribute('data-scene') === currentScene ? 'true' : 'false');
         });
 
-        cockpitModeGroup.classList.toggle('is-muted', currentScene !== 'cockpit');
+        cockpitModeGroup.classList.toggle('is-muted', !supportsDualTheme);
+        if (!supportsDualTheme) {
+          cockpitModeGroup.setAttribute('title', singleTip);
+        } else {
+          cockpitModeGroup.removeAttribute('title');
+        }
         modePills.forEach(function (btn) {
-          btn.classList.toggle('is-active', btn.getAttribute('data-cockpit-mode') === cockpitMode);
+          btn.disabled = !supportsDualTheme;
+          btn.setAttribute('aria-disabled', supportsDualTheme ? 'false' : 'true');
+          if (!supportsDualTheme) {
+            btn.setAttribute('title', singleTip);
+          } else {
+            btn.removeAttribute('title');
+          }
+          btn.classList.toggle('is-active', btn.getAttribute('data-cockpit-mode') === activeMode);
         });
 
         thumbCards.forEach(function (card) {
           card.classList.toggle('is-active', card.getAttribute('data-asset-key') === key);
         });
 
+        renderThumbnails();
+
         var title = item.title[currentLang];
         var desc = item.desc[currentLang];
-        stagePath.textContent = item.src.indexOf('data:') === 0 ? './assets/' + key + '.png' : item.src;
+        var src = getAssetSrc(item);
+        stagePath.textContent = src;
         stageTitle.textContent = title;
         stageDesc.textContent = desc;
         stageTag.textContent = item.tag[currentLang];
 
-        if (stageImg.getAttribute('data-loaded-src') !== item.src) {
+        if (stageImg.getAttribute('data-loaded-src') !== src) {
           stageFallback.classList.remove('is-visible');
           stageImg.style.display = 'block';
-          stageImg.setAttribute('data-loaded-src', item.src);
-          stageImg.src = item.src;
+          stageImg.setAttribute('data-zh-fallback', '0');
+          stageImg.setAttribute('data-loaded-src', src);
+          stageImg.src = src;
         }
         stageImg.alt = title;
+
+        if (lightbox.classList.contains('is-open')) {
+          var lbSrc = stageImg.getAttribute('data-loaded-src') || src;
+          lightboxImg.src = lbSrc;
+          lightboxImg.alt = title;
+          lightboxTitle.textContent = title + ' · ' + lbSrc;
+        }
       }
 
       /* 3. Command Switcher References */
@@ -3623,7 +3821,7 @@
       var textNodes = Array.prototype.slice.call(document.querySelectorAll('[data-i18n]'));
       var htmlNodes = Array.prototype.slice.call(document.querySelectorAll('[data-i18n-html]'));
 
-      function applyLanguage(lang) {
+      function setLang(lang) {
         currentLang = lang === 'zh' ? 'zh' : 'en';
         var dict = I18N[currentLang];
         root.setAttribute('lang', currentLang === 'zh' ? 'zh-CN' : 'en');
@@ -3650,7 +3848,7 @@
           }
         });
 
-        syncThemeUI(root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+        syncThemeUI(getCurrentTheme());
         renderGallery();
         renderCommand();
       }
@@ -3660,14 +3858,15 @@
           var next = btn.getAttribute('data-lang');
           if (next === currentLang) return;
           try { localStorage.setItem('sf-pages-lang', next); } catch (_) {}
-          applyLanguage(next);
+          setLang(next);
         });
       });
 
       themeToggle.addEventListener('click', function () {
-        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        var next = getCurrentTheme() === 'dark' ? 'light' : 'dark';
         syncThemeUI(next);
         try { localStorage.setItem('sf-pages-theme', next); } catch (_) {}
+        previewTheme = next;
         cockpitMode = next;
         renderGallery();
       });
@@ -3681,8 +3880,14 @@
 
       modePills.forEach(function (btn) {
         btn.addEventListener('click', function () {
-          currentScene = 'cockpit';
-          cockpitMode = btn.getAttribute('data-cockpit-mode');
+          if (btn.disabled) return;
+          var activeItem = ASSETS[getActiveKey()];
+          if (currentScene !== 'cockpit' && !(activeItem && activeItem.darkFile)) {
+            return;
+          }
+          var nextMode = btn.getAttribute('data-cockpit-mode');
+          previewTheme = nextMode;
+          cockpitMode = nextMode;
           renderGallery();
         });
       });
@@ -3691,7 +3896,22 @@
         var img = card.querySelector('img');
         var ph = card.querySelector('.thumb-placeholder');
         if (img && ph) {
+          img.addEventListener('load', function () {
+            if (img.naturalWidth > 0) {
+              img.style.display = '';
+              ph.classList.remove('is-visible');
+            }
+          });
           img.addEventListener('error', function () {
+            var key = card.getAttribute('data-asset-key');
+            var item = ASSETS[key];
+            if (item && currentLang === 'zh' && img.getAttribute('data-zh-fallback') !== '1') {
+              var fallbackSrc = getAssetSrc(item, 'en');
+              img.setAttribute('data-zh-fallback', '1');
+              img.setAttribute('data-loaded-src', fallbackSrc);
+              img.src = fallbackSrc;
+              return;
+            }
             img.style.display = 'none';
             ph.classList.add('is-visible');
           });
@@ -3711,17 +3931,14 @@
       });
 
       /* Lightbox */
-      var lightbox = document.getElementById('lightbox');
-      var lightboxImg = document.getElementById('lightboxImg');
-      var lightboxTitle = document.getElementById('lightboxTitle');
-      var closeLightbox = document.getElementById('closeLightbox');
-
       function openZoom() {
         if (stageImg.style.display === 'none' || stageImg.naturalWidth === 0) return;
         var item = ASSETS[getActiveKey()];
-        lightboxImg.src = item.src;
+        if (!item) return;
+        var resolvedSrc = stageImg.getAttribute('data-loaded-src') || getAssetSrc(item);
+        lightboxImg.src = resolvedSrc;
         lightboxImg.alt = item.title[currentLang];
-        lightboxTitle.textContent = item.title[currentLang] + ' · ' + item.src;
+        lightboxTitle.textContent = item.title[currentLang] + ' · ' + resolvedSrc;
         lightbox.classList.add('is-open');
       }
 
@@ -3829,7 +4046,7 @@
       })();
 
       /* Initialize */
-      applyLanguage(currentLang);
+      setLang(currentLang);
     })();
   </script>
 </body>

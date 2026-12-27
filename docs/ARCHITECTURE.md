@@ -1,4 +1,4 @@
-# Smart Flash 架构设计
+# DSH Smart Flash 架构设计
 
 > 对应版本：**`v0.6.13`** · 适用宿主：**DeepSeek Harness Desktop (DSH) `0.3.x` / `0.4.x`** · 许可：**MIT**
 

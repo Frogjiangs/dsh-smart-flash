@@ -1,4 +1,4 @@
-# Smart Flash 安装与使用指南
+# DSH Smart Flash 安装与使用指南
 
 适用版本：**Smart Flash `v0.6.13`**（DeepSeek Harness 插件，包名 `@personal/dsh-smart-flash`）
 
