@@ -1,0 +1,100 @@
+name: Feature request
+description: Propose a routing, provider, UI, or developer workflow improvement for Smart Flash
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the workflow problem you want to solve before diving into implementation details.
+
+        **If you attach diagnostic logs, provider responses, or screenshots, redact all API keys, tokens, account IDs, and local paths (never paste API keys).**
+
+  - type: dropdown
+    id: dsh_version
+    attributes:
+      label: DeepSeek Harness (DSH) version
+      options:
+        - "0.3.x (0.3.0-rc.2 or later)"
+        - "0.4.x (0.4.0-rc.1 or later)"
+        - "Both 0.3.x and 0.4.x"
+        - "Other / not applicable"
+    validations:
+      required: true
+
+  - type: input
+    id: smart_flash_version
+    attributes:
+      label: Smart Flash version
+      placeholder: "0.6.13"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - "Windows 11"
+        - "Windows 10"
+        - "macOS"
+        - "Linux"
+        - "All / OS-independent"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ui_language
+    attributes:
+      label: UI language
+      options:
+        - "EN"
+        - "中文"
+        - "Both (EN / 中文)"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: provider_family
+    attributes:
+      label: Provider family
+      description: Select any provider families related to this request.
+      options:
+        - label: OpenCode Go
+        - label: Ollama Cloud
+        - label: Qwen Token Plan (Global / CN)
+        - label: Command Code
+        - label: Synthetic
+        - label: DeepSeek Official Balance
+        - label: New provider / general routing or UI
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow is missing, slow, or error-prone today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected UX, routing rule, or API behavior, including any billing-safety considerations.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics or examples (optional)
+      description: Optional redacted diagnostic logs, quota payload shapes, or UI mockups. Never paste API keys, authorization headers, or private account details.
+      render: text
+
+  - type: checkboxes
+    id: hygiene_confirmation
+    attributes:
+      label: Hygiene confirmation
+      options:
+        - label: Any included logs, payloads, or screenshots are sanitized and contain no API keys, credentials, or local paths.
+          required: true

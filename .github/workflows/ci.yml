@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Hygiene & static guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify JSON configs, 600-line limit, and basic secret/path hygiene
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            for (const cfg of ["package.json", "tsconfig.json", "tsconfig.live.json", "tsconfig.live-client.json"]) {
+              JSON.parse(fs.readFileSync(cfg, "utf8"));
+            }
+
+            const MAX_LINES = 600;
+            const CODE_RE = /\.(?:ts|tsx|mjs)$/;
+            const DECL_RE = /\.d\.m?ts$/;
+            const SECRET_PATTERNS = [
+              { name: "raw-api-key", re: /\bsk-[A-Za-z0-9_-]{20,}\b/ },
+              { name: "private-key-header", re: new RegExp("-----" + "BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----") },
+              { name: "windows-user-path", re: /[A-Za-z]:\\Users\\[^\\\s]+\\/ },
+              { name: "macos-user-path", re: /\/Users\/[^/\s]+\// },
+            ];
+
+            function walk(dir, out = []) {
+              if (!fs.existsSync(dir)) return out;
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (entry.name === "node_modules" || entry.name === "lib" || entry.name === "dist") continue;
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) walk(full, out);
+                else out.push(full);
+              }
+              return out;
+            }
+
+            const errors = [];
+            const prodFiles = [...walk("src"), ...walk("subscription")].filter(
+              (f) => CODE_RE.test(f) && !DECL_RE.test(f)
+            );
+
+            for (const file of prodFiles) {
+              const text = fs.readFileSync(file, "utf8");
+              const lines = text.length === 0 ? 0 : text.replace(/\r?\n$/, "").split(/\r?\n/).length;
+              if (lines > MAX_LINES) {
+                errors.push(`LINE_LIMIT: ${file} has ${lines} lines (limit: ${MAX_LINES})`);
+              }
+              for (const { name, re } of SECRET_PATTERNS) {
+                if (re.test(text)) {
+                  errors.push(`HYGIENE(${name}): ${file}`);
+                }
+              }
+            }
+
+            for (const docFile of [
+              ...walk("docs"),
+              "README.md",
+              "README.zh-CN.md",
+              "SECURITY.md",
+              "CONTRIBUTING.md",
+              "CHANGELOG.md",
+            ]) {
+              if (!fs.existsSync(docFile) || !/\.(?:md|html|txt)$/.test(docFile)) continue;
+              const text = fs.readFileSync(docFile, "utf8");
+              for (const { name, re } of SECRET_PATTERNS) {
+                if (re.test(text)) {
+                  errors.push(`HYGIENE(${name}): ${docFile}`);
+                }
+              }
+            }
+
+            if (errors.length > 0) {
+              console.error(errors.join("\n"));
+              process.exit(1);
+            }
+            console.log(`Hygiene OK: ${prodFiles.length} production modules checked (all <= ${MAX_LINES} lines).`);
+          '
+
+  typecheck-and-test:
+    name: Typecheck & Vitest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # @deepseek-ai/dsh-* and @deepseek-ai/cordis peer/dev packages are supplied
+      # by a DSH host workspace or a configured npm registry. Set repository variable
+      # DSH_REGISTRY_URL (and optional secret DSH_NPM_TOKEN) when running outside
+      # a DSH monorepo workspace.
+      - name: Configure DSH package registry (optional)
+        if: ${{ vars.DSH_REGISTRY_URL != '' }}
+        shell: bash
+        env:
+          DSH_REGISTRY_URL: ${{ vars.DSH_REGISTRY_URL }}
+          DSH_NPM_TOKEN: ${{ secrets.DSH_NPM_TOKEN }}
+        run: |
+          {
+            echo "@deepseek-ai:registry=${DSH_REGISTRY_URL}"
+            if [ -n "${DSH_NPM_TOKEN}" ]; then
+              registry_host="${DSH_REGISTRY_URL#https:}"
+              registry_host="${registry_host#http:}"
+              registry_host="${registry_host%/}"
+              echo "${registry_host}/:_authToken=${DSH_NPM_TOKEN}"
+            fi
+          } >> .npmrc
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            pnpm install --frozen-lockfile
+          else
+            pnpm install --no-frozen-lockfile
+          fi
+
+      - name: Typecheck server entry (tsconfig.live.json)
+        run: pnpm exec tsc -p tsconfig.live.json
+
+      - name: Typecheck client entry (tsconfig.live-client.json)
+        run: pnpm exec tsc -p tsconfig.live-client.json
+
+      - name: Run Vitest suite
+        run: pnpm test

@@ -1,0 +1,120 @@
+name: Bug report
+description: Report a routing, billing, UI, or compatibility issue in Smart Flash
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue.
+
+        **Never paste API keys, authorization headers, account emails/IDs, raw conversation transcripts, local file paths, or unredacted screenshots.**
+        If you are reporting a security vulnerability or an unexpected charge, please follow `SECURITY.md` (or open a private report under **Security → Advisories**) instead of posting sensitive details in a public issue.
+
+  - type: dropdown
+    id: dsh_version
+    attributes:
+      label: DeepSeek Harness (DSH) version
+      options:
+        - "0.3.x (0.3.0-rc.2 or later)"
+        - "0.4.x (0.4.0-rc.1 or later)"
+        - "Other / source build"
+    validations:
+      required: true
+
+  - type: input
+    id: smart_flash_version
+    attributes:
+      label: Smart Flash version
+      description: Check the lightning panel footer or Plugins list.
+      placeholder: "0.6.13"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - "Windows 11"
+        - "Windows 10"
+        - "macOS"
+        - "Linux"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ui_language
+    attributes:
+      label: UI language
+      options:
+        - "EN"
+        - "中文"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: provider_family
+    attributes:
+      label: Provider family
+      description: Select all provider families involved in this issue.
+      options:
+        - label: OpenCode Go
+        - label: Ollama Cloud
+        - label: Qwen Token Plan (Global / CN)
+        - label: Command Code
+        - label: Synthetic
+        - label: DeepSeek Official Balance
+        - label: Multiple / general routing or UI
+
+  - type: dropdown
+    id: official_balance_state
+    attributes:
+      label: Official balance (官方余额) switch state
+      options:
+        - "Off (default — subscriptions only)"
+        - "On — Signed-in DeepSeek wallet"
+        - "On — DeepSeek API key"
+        - "Not sure / not applicable"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened vs. what you expected
+      description: Describe the observed behavior, expected route or UI state, and whether it happens consistently.
+      placeholder: "Expected Auto-route to stay on OpenCode Go; instead..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Connect ...
+        2. Open the lightning panel and ...
+        3. Send a short test prompt and observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostic log or error output
+      description: |
+        Paste only redacted snippets from the lightning panel or local run log.
+        Replace real account labels with generic names (e.g. `acct-a`) and verify no API keys, tokens, emails, or local paths appear.
+      placeholder: "Paste sanitized diagnostic lines here (never paste API keys)."
+      render: text
+
+  - type: checkboxes
+    id: hygiene_confirmation
+    attributes:
+      label: Hygiene confirmation
+      options:
+        - label: I have removed all API keys, credentials, account identifiers, local paths, and private conversation content.
+          required: true
+        - label: This is not an unpatched security vulnerability or active billing incident (those follow SECURITY.md).
+          required: true
