@@ -1,0 +1,67 @@
+name: Provider request
+description: Ask for a new subscription provider. 想要支持新的服务商。
+title: "[Provider]: "
+labels: ["provider"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The most important question is whether the plan can charge extra when its quota runs out.
+        Fill in what you know. Please do not paste API keys, cookies or account details.
+        最重要的是：额度用完后会不会另外扣费。知道多少填多少，不要贴密钥或账号信息。
+
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider, plan and region
+      placeholder: "e.g. Example Code Plan (CN / Global)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: primary_docs
+    attributes:
+      label: Official links
+      description: Plan page, terms of service and API reference.
+      placeholder: |
+        - Plan & pricing: https://...
+        - Terms of Service: https://...
+        - API / quota docs: https://...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: billing_boundary
+    attributes:
+      label: What happens when the quota runs out?
+      description: Can it charge your balance or a credit pack without asking?
+      options:
+        - It stops, with no extra charges
+        - It can charge extra, and I can turn that off
+        - It uses my balance
+        - I am not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: quota_schema
+    attributes:
+      label: How to read the remaining quota (if you know)
+      description: API address, quota address, what keys start with, and an example reply with private values removed.
+      placeholder: |
+        API address: https://...
+        Quota address: https://...
+        Keys start with: ...
+        Example reply: { ... }
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you submit
+      options:
+        - label: This issue contains no keys, tokens or account details.
+          required: true
+        - label: I understand that a plan is quota-only if its API cannot show that extra charges are off.
+          required: true

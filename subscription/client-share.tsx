@@ -45,7 +45,7 @@ function subscriptionLabels(view:LiveViewExt):Map<string,string> {
   const labels=new Map<string,string>(),sub=(route:string)=>route!=='official'&&!isPaygRoute(view,route)
   const add=(id:string|undefined,item:{route:string;label:string})=>{if(id&&!labels.has(id))labels.set(id,accountShort(view,item))}
   if(Array.isArray(view.accounts)&&view.accounts.length>0){
-    for(const a of view.accounts)if(sub(a.route))add(a.group,a)
+    for(const a of view.accounts)if(sub(a.route)&&!a.status?.confirm)add(a.group,a)
   }else{
     // Legacy Host fallback without view.accounts: derive from enabled subscription groups in endpointPlan.
     const on=new Set(view.endpointPlan.endpoints.filter(e=>e.enabled===true&&sub(e.route)).map(e=>e.group))
@@ -95,7 +95,7 @@ export function SharePolicySection({view,busy,error,onChange}:{
   const lastTry=useRef<Share|undefined>(undefined)
 
   const {mode,weights,order}=visibleShare(shown)
-  const hasPayg=Boolean(view.channels?.some(c=>c.billing!=='subscription'&&c.enabled))
+  const hasPayg=Boolean(view.channels?.some(c=>isPaygRoute(view,c.id)&&c.enabled))
 
   /** 手上还拖着的时候不动它，松手再说。 */
   const rollback=()=>{if(!draft.current)setShown(stored())}
@@ -117,6 +117,7 @@ export function SharePolicySection({view,busy,error,onChange}:{
     const next=map[e.key]
     if(isComposing(e)||typeof next!=='number')return
     e.preventDefault()
+    if(busy||!onChange)return
     radioRefs.current[next]?.focus()
     pickMode(SHARE_MODES[next]!.id)
   }
@@ -171,7 +172,7 @@ export function SharePolicySection({view,busy,error,onChange}:{
   }
 
   const monthLeft=monthLeftOf(view),en=isEn()
-  const labelOf=(group:string)=>{const s=labels.get(group)??'';return en&&s==='默认账号'?'Default account':tr(s)}
+  const labelOf=(group:string)=>labels.get(group)??''
   const nameAndLeft=(group:string):JSX.Element=>{
     const left=monthLeft.get(group)
     // 样式表里这行字不折行；带上原因后变长，窄屏会压到右边的按钮。
@@ -236,7 +237,7 @@ export function SharePolicySection({view,busy,error,onChange}:{
       })}
     </div>
 
-    {groups.length>0&&<div className="sfl-share-accounts" data-sfl="share-accounts" data-sfl-mode={mode}>
+    {groups.length>0&&<div className="sfl-share-accounts" data-sfl="share-accounts" data-sfl-mode={mode} aria-busy={busy||undefined}>
       {mode==='balance'&&groups.map(group=><div key={group} className="sfl-share-row sfl-share-balance-row" data-sfl-share-account={group}>
         {nameAndLeft(group)}
       </div>)}
@@ -255,6 +256,7 @@ export function SharePolicySection({view,busy,error,onChange}:{
                 aria-label={t(`${name} 分配比例`,`${name} share ratio`)}
                 aria-valuetext={t(`${w}，${shareText}`,`${w}, ${shareText}`)}
                 aria-disabled={!onChange||undefined}
+                aria-busy={busy||undefined}
                 data-sfl-share-slider={group}
                 onChange={e=>previewWeight(group,Number(e.currentTarget.value))}
                 onPointerDown={holdSlider} onPointerUp={()=>release()}

@@ -1,5 +1,5 @@
 /**
- * L5 Smart Flash Host composition root (`<= 500` lines, pure DAG).
+ * L5 Smart Flash Host composition root (pure DAG).
  *
  * Delegates provider/catalog/window resolution to `./host-providers.ts` and
  * RPC command handling to `./host-commands.ts`. Enforces subscription-only locks
@@ -8,7 +8,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-session-store'
-import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
@@ -17,27 +16,36 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { registerRemote } from '../src/remote.ts'
 import { LocalEndpointStore } from '../src/endpoint-store.ts'
 import { ACCOUNT_PROVIDER, MessagesGate, createAccountLine } from './account-line.ts'
-import { SUBSCRIPTIONS_API_VERSION, SUBSCRIPTIONS_SERVICE, SUBSCRIPTIONS_UNAVAILABLE, SubscriptionDispatches, type SmartFlashSubscriptions } from './bridge-port.ts'
+import { SUBSCRIPTIONS_API_VERSION, SUBSCRIPTIONS_SERVICE, SUBSCRIPTIONS_UNAVAILABLE, SubscriptionDispatches, leaseBillingOf, type SmartFlashSubscriptions } from './bridge-port.ts'
 import { DEFAULT_REGISTRY, createChannelRegistry, isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute, type ChannelRegistry } from './channels.ts'
-import { declaredContextWindow, lineWindowOf } from './compaction.ts'
-import { LIVE_MODEL, LIVE_PROVIDER, type LiveRoute, type LiveRouting, type LiveView } from './contracts.ts'
+import { createCompactionProjection, declaredContextWindow, lineWindowOf } from './compaction.ts'
+import { LIVE_MODEL, LIVE_PROVIDER, type LiveRouting, type LiveView } from './contracts.ts'
 import { checkHostApis, createDifferences, type NoteDifference } from './differences.ts'
-import { ourError, type UpstreamPublicCode } from './failures.ts'
-import { readJsonFile, writeJsonFile } from './files.ts'
-import { commonEfforts } from './flash-model.ts'
+import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
+import { ourError, tell } from './failures.ts'
+import { LiveFlashAdapter, commonEfforts } from './flash-model.ts'
+import { createSmartFlashOwner } from './gateway-owner.ts'
 import { createCompactionStore, createRemoteHandler } from './host-commands.ts'
+import { createHostLocale, localizeHostText, type LocaleHostLike } from './host-locale.ts'
 import {
   PROVIDERS_NS, actualRef, configuredProviders, configuredSettings, createHostProviders,
   createOfficialLocks, planForDesktop,
 } from './host-providers.ts'
+import {
+  createActivationRecorder, createKeepWarmConfig, createSessionTracker, createWorkRoutesReader,
+} from './host-runtime-helpers.ts'
 import { createKeepAwake, type KeepAwakeOptions } from './keep-awake.ts'
-import { Lines, WORK_SESSION_PREFIX, isBackgroundSession, isChildSession, type Seat } from './lines.ts'
+import { Lines, WAIT, isBackgroundSession, type Seat } from './lines.ts'
+import { bindDshLifecycle } from './live-state.ts'
 import { paidSteps } from './paid-steps.ts'
-import { CORE_ROUTE_IDS } from './profiles/builtin.ts'
+import type { ProbeFetch } from './quota-probe.mjs'
 import { LOG_DIR, createRunLog } from './run-log.ts'
+import { createSavings } from './savings.ts'
 import { SessionWarmer, type SessionWarmerOptions } from './session-warmer.ts'
+import { prepareStateDirectory } from './state-files.ts'
 import { installLiveAdapter } from './step.ts'
-import { readV2Config, resolveV2Paths, writeKeepWarm, V2_STATE_DIR_NAME } from './storage/v2-store.ts'
+import { UPDATING, createUpdates, standIn, type UpdateManager } from './updates.ts'
+import { V2_STATE_DIR_NAME } from './storage/v2-store.ts'
 
 export const name = 'smart-flash-subscriptions'
 declare const __HB_VERSION__: string
@@ -49,19 +57,16 @@ declare module '@deepseek-ai/cordis' {
 
 export function apply(ctx: Context, options: {
   registry?: ChannelRegistry; firstTokenTimeoutMs?: number; streamStallTimeoutMs?: number; keepAwake?: KeepAwakeOptions
-  sessionWarmer?: SessionWarmerOptions
+  sessionWarmer?: SessionWarmerOptions; quotaFetch?: ProbeFetch
 } = {}) {
   const root = dshPath('state', 'smart-flash-subscriptions')
-  try { mkdirSync(root, { recursive: true, mode: 0o700 }) } catch { /* store degrades safely if state dir is read-only */ }
-
-  // A local caller can narrow T3 work without changing account switches or the owner's pick.
-  // Missing means normal operation. An unreadable or invalid restriction grants no routes.
-  const workRoutes = (): ReadonlySet<string> | undefined => {
-    try {
-      const ids: unknown = JSON.parse(readFileSync(join(root, 'work-routes.json'), 'utf8'))
-      return new Set(Array.isArray(ids) && ids.every(id => CORE_ROUTE_IDS.includes(id)) ? ids : [])
-    } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : new Set() }
+  try { prepareStateDirectory(root) } catch (error) {
+    // Let the stores retry missing space or read-only media. Refuse a redirected private directory.
+    const code = (error as NodeJS.ErrnoException).code
+    if (process.platform !== 'win32' && !['EROFS', 'ENOSPC', 'EDQUOT'].includes(code ?? '')) throw error
   }
+
+  const workRoutes = createWorkRoutesReader(join(root, 'work-routes.json'))
 
   let probeSid: string | undefined
   const runLog = createRunLog({
@@ -86,19 +91,15 @@ export function apply(ctx: Context, options: {
   }
   checkHostApis(ctx, noteDiff)
 
-  const seen = new Set<string>()
-  const record = (phase: string) => {
-    if (seen.has(phase)) return
-    seen.add(phase)
-    writeJsonFile(join(root, 'activation.json'), {
-      version: buildVersion, pid: process.pid, at: Date.now(), mode: 'subscription', phase,
-      registered: seen.has('ready'), panel: seen.has('panel'), admitted: seen.has('request'),
-    })
-  }
+  const record = createActivationRecorder(root, buildVersion)
 
-  const { providers, defaultModel, stored, warmProfiles, effectiveProfiles, isProviderNs } = configuredSettings(ctx, noteDiff)
+  const projectCompaction = createCompactionProjection(ctx, APP_IDENTITY.version)
+  const { providers, defaultModel, savedLocale, stored, warmProfiles, effectiveProfiles, isProviderNs, hasSnapshot, withSnapshot } =
+    configuredSettings(ctx, noteDiff, projectCompaction.capture)
   let bindings = store.read().endpoints
   const registry = options.registry ?? createChannelRegistry(providers, () => bindings)
+  const savings = createSavings(root, route => registry.get(route)?.quota, id => bindings.find(ep => ep.id === id)?.group)
+  ctx.effect(() => () => savings.dispose(), 'smart-flash: save cache totals')
   const officialLocks = createOfficialLocks()
   const end = new AbortController()
 
@@ -111,7 +112,9 @@ export function apply(ctx: Context, options: {
   })
 
   const lines = new Lines({
-    store, registry, check: hp.check,
+    onSettlement: savings.settle,
+    store, registry, check: hp.check, keyStamp: hp.keyStamp,
+    models: () => hp.otherModels().map(m => m.id),
     yieldWarm: () => sessionWarmer.yieldSeat(),
     target: (ep, model, strict) => { const { target: { ref, ...target } } = hp.profileOf(ep, model, strict); return { ...target, provider: ref } },
     contextWindow: hp.contextWindow, supportsImage: hp.supportsImage,
@@ -142,46 +145,73 @@ export function apply(ctx: Context, options: {
   })
 
   type ActiveLease = Seat
+  type ActiveEntry = { lease: ActiveLease; session?: object; disposed?: boolean }
   const AUX_LANE = '\0auxiliary'
-  const active = new Map<string, Set<ActiveLease>>()
+  const active = new Map<string, Set<ActiveEntry>>()
+  const acquiring = new Map<string, number>()
   const dispatches = new SubscriptionDispatches()
+  const sessions = createSessionTracker({
+    getSession: id => ctx.sessions.get(SessionId(id)), lines,
+    isSessionBusy: sid => active.has(sid) || active.has(`${sid}${AUX_LANE}`) || lines.hasPending(sid) || acquiring.has(sid),
+    markActiveDisposed(sid, target) {
+      for (const key of [sid, `${sid}${AUX_LANE}`]) {
+        for (const entry of active.get(key) ?? []) if (target === undefined || entry.session === target) entry.disposed = true
+      }
+    },
+    onForgetSession: sid => sessionWarmer.forget(sid),
+  })
+  const { sessionOf, syncSession, isT3Session, isSubagentSession, syncSubagentPick } = sessions
 
-  const bootDiscovery = setImmediate(() => { if (!end.signal.aborted && hp.isDiscoveryDirty()) { try { hp.syncDiscovery() } catch { /* ignore */ } } })
-  bootDiscovery.unref?.()
+  // Polling Bridge clients have no panel watcher. Coalesce discovery and quota reads off the polling stack.
+  let discovery: NodeJS.Immediate | undefined
+  let lastRead: { only: ReadonlySet<string>; version: number; at: number } | undefined
+  const scheduleDiscovery = (only?: ReadonlySet<string>, boot = false) => {
+    if (discovery) return
+    const version = hp.getProviderSeq()
+    const due = only?.size && (only !== lastRead?.only || version !== lastRead.version || Date.now() - lastRead.at >= WAIT.readEveryMs)
+    if (!boot && !due && !hp.isDiscoveryDirty() && !store.unreadable && hasSnapshot()) return
+    discovery = setImmediate(() => {
+      discovery = undefined
+      if (end.signal.aborted) return
+      try {
+        hp.syncDiscovery()
+        const routes = workRoutes()
+        if (routes?.size) {
+          lines.seen(true, routes)
+          lastRead = { only: routes, version: hp.getProviderSeq(), at: Date.now() }
+        } else lastRead = undefined
+      } catch { /* Retry discovery on a subsequent poll. */ }
+    })
+    discovery.unref?.()
+  }
+  scheduleDiscovery(undefined, true)
   const bootProfiles = setImmediate(() => { hp.completeQuietly() })
   bootProfiles.unref?.()
   ctx.on('settings/document-updated', ns => { if (String(ns) === PROVIDERS_NS && !hp.hasProfilesRead()) hp.completeQuietly() })
 
-  ctx.effect(() => () => { clearImmediate(bootDiscovery); clearImmediate(bootProfiles); end.abort(); active.clear(); hp.dispose(); lines.dispose() }, 'smart-flash: stop subscription routing')
   const current = () => !end.signal.aborted && ctx.get(SUBSCRIPTIONS_SERVICE) === access
+  const gateway = createSmartFlashOwner({
+    root, lines, registry, store, current, endSignal: end.signal,
+    profileOf: hp.profileOf, otherModels: hp.otherModels, getProviderSeq: hp.getProviderSeq, locale: () => hostLocale.get(),
+    resolveCredential: ref => {
+      if (updating()) throw Object.assign(Error('UPDATING'), { status: 429, code: 'RATE_LIMITED', reason: 'updating', retryAfterSec: 5 })
+      return ctx.credentials.resolve(ref as Parameters<typeof ctx.credentials.resolve>[0])
+    },
+  })
+  ctx.effect(() => () => {
+    if (discovery) clearImmediate(discovery)
+    clearImmediate(bootProfiles)
+    end.abort()
+    const stopped = gateway.stop()
+    active.clear(); acquiring.clear(); sessions.clearLastSessions()
+    hp.dispose(); lines.dispose()
+    return stopped
+  }, 'smart-flash: stop subscription routing')
   const unavailable = () => Object.assign(Error(SUBSCRIPTIONS_UNAVAILABLE), { code: SUBSCRIPTIONS_UNAVAILABLE })
   const requireCurrent = () => { if (!current()) throw unavailable() }
-  const sessionOf = (id: string) => (id ? ctx.sessions.get(SessionId(id)) : undefined)
-  const observers = new Map<string, Set<(route: LiveRoute, endpoint: string) => void>>()
-  const failureObservers = new Map<string, Set<(code: UpstreamPublicCode | undefined) => void>>()
-  const waitObservers = new Map<string, Set<(wait: ReturnType<Lines['waiting']>) => void>>()
-  const t3Stops = new Map<string, Set<() => void>>()
-  // `keepMark`: the session still sends (sessions.ts forgetSession). Its Bridge mark stays until that step ends, and
-  // goes with the session entry then; a later release by the Bridge only touches that entry.
-  const clearSessionObservers = (id: string, keepMark = false) => {
-    observers.delete(id); failureObservers.delete(id); waitObservers.delete(id)
-    const stops = t3Stops.get(id); if (stops) { t3Stops.delete(id); if (!keepMark) for (const stop of stops) stop() }
-  }
-  const pruneStaleObservers = () => {
-    for (const map of [observers, failureObservers, waitObservers, t3Stops]) {
-      if (map.size <= 32) continue
-      for (const sid of [...map.keys()]) if (sessionOf(sid) === undefined && !active.has(sid) && !active.has(`${sid}${AUX_LANE}`) && lines.waiting(sid) === undefined) clearSessionObservers(sid)
-    }
-  }
-  ctx.on('session/disposed', s => {
-    const sid = String(s.id), busy = active.has(sid) || active.has(`${sid}${AUX_LANE}`) || lines.waiting(sid) !== undefined
-    if (!busy) clearSessionObservers(sid)
-    const gone = lines.forgetSession(sid, true)
-    if (busy) clearSessionObservers(sid, !gone)
-    sessionWarmer.forget(sid)
-  })
-  ctx.effect(() => () => { observers.clear(); failureObservers.clear(); t3Stops.clear() }, 'smart-flash: release dispatch observers')
-  ctx.effect(() => { const stop = lines.onWait((id, wait) => { for (const r of waitObservers.get(id) ?? []) { try { r(wait) } catch {} } }); return () => { stop(); waitObservers.clear() } }, 'smart-flash: release wait observers')
+  ctx.on('session/disposed', s => sessions.onSessionDisposed(s))
+  ctx.effect(() => () => sessions.clearDispatchObservers(), 'smart-flash: release dispatch observers')
+  ctx.effect(() => { const stop = lines.onWait((id, wait) => sessions.notifyWait(id, wait)); return () => { stop(); sessions.clearWaitObservers() } }, 'smart-flash: release wait observers')
 
   const isAllowedRoute = (route: string): boolean => {
     if (!isLiveRouteId(route)) return false
@@ -197,30 +227,9 @@ export function apply(ctx: Context, options: {
     return isOfficialBalanceRoute(lease.route) && lease.paidApproved === true
   }
 
-  const upChain = (id: string, held: (sid: string) => boolean): boolean => {
-    let cur: string | undefined = id
-    for (let depth = 0; depth < 8 && cur !== undefined; depth++) {
-      const session = sessionOf(cur); if (session === undefined || held(cur)) return true
-      const header: Parameters<typeof isChildSession>[0] = session.header
-      cur = isChildSession(header) ? String(header.parentSession) : undefined
-    }
-    return cur !== undefined
-  }
-  const isT3Session = (id: string): boolean => upChain(id, sid => sid.startsWith(WORK_SESSION_PREFIX) || lines.isSubscriptionOnly(sid))
-  const isSubagentSession = (id: string): boolean => isChildSession(sessionOf(id)?.header)
-  const syncSubagentPick = (id: string): void => {
-    if (!isSubagentSession(id)) return
-    let cur = id; const visited = new Set<string>([id])
-    for (let depth = 0; depth < 8; depth++) {
-      const header = sessionOf(cur)?.header; if (!isChildSession(header)) break
-      const parent: string = header.parentSession; if (visited.has(parent)) return
-      visited.add(parent); cur = parent
-    }
-    if (cur !== id) lines.followPick(id, cur)
-  }
   const findPendingLease = (provider: string, model: string, id: string, purpose?: string): ActiveLease | undefined => {
     if (purpose !== undefined && (typeof purpose !== 'string' || !purpose)) return undefined
-    for (const lease of active.get(purpose === undefined ? id : `${id}${AUX_LANE}`) ?? []) if (lease.receipt().state === 'pending' && lease.provider === provider && lease.model === model) return lease
+    for (const { lease } of active.get(purpose === undefined ? id : `${id}${AUX_LANE}`) ?? []) if (lease.receipt().state === 'pending' && lease.provider === provider && lease.model === model) return lease
     return undefined
   }
   const modelOf = (id: string): string | undefined => {
@@ -230,6 +239,11 @@ export function apply(ctx: Context, options: {
   }
   let hostVersion = 0
   const hostChanged = () => { hostVersion++ }
+  const hostLocale = createHostLocale(ctx as unknown as LocaleHostLike, () => {
+    ctx.emit('llm/models-updated', LIVE_PROVIDER)
+    hostChanged()
+  }, savedLocale)
+  ctx.effect(() => () => hostLocale.dispose(), 'smart-flash: stop locale watcher')
   let previous: { revision: number; fields: Partial<LiveView> } | undefined
   const defaultModelFields = () => { const value = defaultModel(); return value ? { defaultModel: value } : {} }
   const diffFields = () => { const d = diffs.unread().filter(i => i.line !== ACCOUNT_PROVIDER || hp.loginPays()); return d.length ? { differences: d } : {} }
@@ -237,7 +251,8 @@ export function apply(ctx: Context, options: {
     const discovered = hp.syncDiscovery(), base = lines.view(id, model)
     const fields = {
       ...hp.modelFields(model), providers: configuredProviders(providers, registry, hp.getAskFill()),
-      discovered, keepAwake: keepAwake.status(), compaction: compaction.status(hp.windowValues(model ?? LIVE_MODEL), hp.outputCap(model ?? LIVE_MODEL)),
+      discovered, keepAwake: keepAwake.status(), ...savings.view(),
+      compaction: projectCompaction(compaction.status(hp.windowValues(model ?? LIVE_MODEL), hp.outputCap(model ?? LIVE_MODEL)), model),
       ...defaultModelFields(), ...diffFields(),
     }
     // Power, discovery and model/window reads can finish between RPCs without a command.
@@ -249,72 +264,68 @@ export function apply(ctx: Context, options: {
 
   const access: SmartFlashSubscriptions = {
     apiVersion: SUBSCRIPTIONS_API_VERSION,
-    view: id => { requireCurrent(); hp.syncDiscovery(); if (id) syncSubagentPick(id); lines.seen(); return fullView(id, modelOf(id)) },
+    view: id => { requireCurrent(); hp.syncDiscovery(); syncSession(id); if (id) syncSubagentPick(id); lines.seen(false, undefined, modelOf(id)); return fullView(id, modelOf(id)) },
     pick: (id, pick, by) => {
-      requireCurrent(); hp.syncDiscovery()
-      if (pick !== 'auto' && !canPick(pick)) throw Error('只能选自动、订阅线路或已开启的官方余额')
+      requireCurrent(); hp.syncDiscovery(); syncSession(id)
+      if (pick !== 'auto' && !canPick(pick)) throw Error(localizeHostText('只能选自动、订阅线路或已开启的官方余额', hostLocale.get()))
       lines.pick(id, pick, by === 't3' || by === 'user' ? by : undefined)
       runLog.command('pick', pick, id, by)
     },
     owns: (provider, model, id, purpose) => { if (!current()) return false; const l = findPendingLease(provider, model, id, purpose); return l !== undefined && isAllowedLease(l) },
-    leaseBilling: (provider, model, id, purpose) => { if (!current()) return undefined; const l = findPendingLease(provider, model, id, purpose); return l === undefined ? undefined : l.billing === 'subscription' ? 'subscription' : 'payg' },
-    followPick: (id, parentSessionId) => { requireCurrent(); lines.followPick(id, parentSessionId) },
+    leaseBilling: (provider, model, id, purpose) => { if (!current()) return undefined; return leaseBillingOf(findPendingLease(provider, model, id, purpose)) },
+    followPick: (id, parentSessionId) => { requireCurrent(); syncSession(id); lines.followPick(id, parentSessionId) },
     linesVersion: () => { requireCurrent(); return lines.pickVersion() + hp.getProviderSeq() },
     onLinesChanged(receive) { requireCurrent(); return lines.onLinesChanged(() => { if (current()) receive() }) },
     officialBalanceEnabled: () => { requireCurrent(); hp.syncDiscovery(); return lines.isOfficialEnabled() },
-    refresh: () => { requireCurrent(); lines.seen(true) },
+    refresh: () => { requireCurrent(); hp.syncDiscovery(); lines.seen(true, workRoutes()) },
     project: id => {
-      requireCurrent(); hp.syncDiscovery(); if (id) syncSubagentPick(id)
+      requireCurrent(); syncSession(id)
+      if (id) syncSubagentPick(id)
       const only = workRoutes()
-      if (only) lines.seen(true, only)
-      // The Bridge sends Flash 1214 only: the model the owner chats with in this session changes none of its seats.
-      return dispatches.project(sessionOf(id), lines.view(id), lines.waiting(id), only)
+      scheduleDiscovery(only)
+      return dispatches.project(sessionOf(id), withSnapshot(() => lines.view(id)), lines.waiting(id), only)
     },
-    observeDispatch(id, receive, opts) {
-      requireCurrent(); pruneStaleObservers()
-      const watchers = observers.get(id) ?? new Set(); observers.set(id, watchers); watchers.add(receive)
-      const onFailure = opts?.onFailure
-      let fWatchers: Set<(code: UpstreamPublicCode | undefined) => void> | undefined
-      if (typeof onFailure === 'function') { fWatchers = failureObservers.get(id) ?? new Set(); failureObservers.set(id, fWatchers); fWatchers.add(onFailure) }
-      const stopMark = opts?.subscriptionOnly === true ? lines.requireSubscription(id) : undefined
-      if (stopMark) { const set = t3Stops.get(id) ?? new Set(); t3Stops.set(id, set); set.add(stopMark) }
-      return () => {
-        if (stopMark) { stopMark(); const set = t3Stops.get(id); if (set) { set.delete(stopMark); if (!set.size) t3Stops.delete(id) } }
-        watchers.delete(receive); if (!watchers.size) observers.delete(id)
-        if (fWatchers && onFailure) { fWatchers.delete(onFailure); if (!fWatchers.size) failureObservers.delete(id) }
-      }
-    },
+    observeDispatch(id, receive, opts) { requireCurrent(); return sessions.observeDispatch(id, receive, opts) },
     // INV-04.3: observeWait is read-only telemetry and NEVER clears, overrides, or bypasses subscriptionOnly.
-    observeWait(id, receive) {
-      requireCurrent(); pruneStaleObservers()
-      const watchers = waitObservers.get(id) ?? new Set(); waitObservers.set(id, watchers); watchers.add(receive)
-      return () => { watchers.delete(receive); if (!watchers.size) waitObservers.delete(id) }
-    },
+    observeWait(id, receive) { requireCurrent(); return sessions.observeWait(id, receive) },
   }
-  const mainBusy = (id: string): boolean => { for (const lease of active.get(id) ?? []) if (lease.receipt().state === 'pending') return true; return false }
+  const mainBusy = (id: string, cur?: object): boolean => {
+    for (const entry of active.get(id) ?? []) {
+      if (entry.lease.receipt().state !== 'pending') continue
+      if (cur !== undefined && entry.disposed && entry.session !== cur) continue
+      return true
+    }
+    return false
+  }
 
   const routes: LiveRouting = {
     async acquire(id, signal, required, purpose, opts) {
-      requireCurrent(); hp.syncDiscovery(); syncSubagentPick(id)
+      requireCurrent()
+      // Before a seat is taken: this copy is about to be unloaded, which would cut the answer off.
+      if (updating()) throw tell(Object.assign(Error(UPDATING[hostLocale.get()]), { code: 'SMART_FLASH_UPDATING' }), { own: [UPDATING[hostLocale.get()], ''] })
+      hp.syncDiscovery(); syncSession(id); syncSubagentPick(id)
       if (signal.aborted) signal.throwIfAborted()
-      if (purpose === undefined && mainBusy(id)) throw ourError('SMART_FLASH_LIVE_BUSY')
+      const callerSession = sessionOf(id)
+      if (purpose === undefined && mainBusy(id, callerSession)) throw ourError('SMART_FLASH_LIVE_BUSY')
       if (purpose === undefined) sessionWarmer.pause(id)
       const warming = purpose === 'cache-warm'
       const awakeHold = warming ? { end() {} } : keepAwake.begin()
       let subscriptionOnly = opts?.subscriptionOnly === true
       let trace: ReturnType<typeof runLog.request> | undefined
       let lease: ActiveLease
+      acquiring.set(id, (acquiring.get(id) ?? 0) + 1)
+      const endAcquire = () => { const left = (acquiring.get(id) ?? 1) - 1; if (left > 0) acquiring.set(id, left); else acquiring.delete(id) }
       try {
-        const t3 = isT3Session(id), only = t3 ? workRoutes() : undefined
+        const ephemeral = isEphemeralAuxSessionId(id), t3 = isT3Session(id), only = t3 ? workRoutes() : undefined
         trace = runLog.request({
           session: id, aux: purpose !== undefined, warm: warming, hops: opts?.avoidEndpoints?.length ?? 0,
-          ...opts?.model ? { model: opts.model } : {}, who: t3 ? 't3' : isBackgroundSession(id, sessionOf(id)?.header) ? 'bg' : 'user',
+          ...opts?.model ? { model: opts.model } : {}, who: t3 ? 't3' : ephemeral || isBackgroundSession(id, callerSession?.header) ? 'bg' : 'user',
         })
         // INV-04.3: aux, T3/subscriptionOnly sessions (regardless of observeWait), and non-Flash models stay subscription-only.
-        subscriptionOnly = purpose !== undefined || t3 || opts?.subscriptionOnly === true || opts?.model !== undefined
+        subscriptionOnly = purpose !== undefined || ephemeral || t3 || opts?.subscriptionOnly === true || opts?.allowOfficialFallback === false || opts?.model !== undefined
         await hp.ensureWindows(signal, opts?.model)
         if (signal.aborted) signal.throwIfAborted()
-        const owner = sessionOf(id), background = t3 || isBackgroundSession(id, owner?.header)
+        const owner = sessionOf(id), background = ephemeral || t3 || isBackgroundSession(id, owner?.header)
         const primary = !!owner && !background && purpose === undefined && owner.header?.origin !== 'subagent'
         lease = await lines.acquire(id, AbortSignal.any([end.signal, signal]), required, purpose, {
           ...opts, ...background ? { background: true } : {}, ...subscriptionOnly ? { subscriptionOnly: true } : {}, primary,
@@ -322,30 +333,37 @@ export function apply(ctx: Context, options: {
         })
         trace.leased(lease)
         if (!current()) { lease.finish({ state: 'unsent' }); throw unavailable() }
-        if (purpose === undefined && mainBusy(id)) { lease.finish({ state: 'unsent' }); throw ourError('SMART_FLASH_LIVE_BUSY') }
+        if (purpose === undefined && mainBusy(id, callerSession)) { lease.finish({ state: 'unsent' }); throw ourError('SMART_FLASH_LIVE_BUSY') }
         if (!isAllowedLease(lease) || (subscriptionOnly && lease.billing !== 'subscription')) { lease.finish({ state: 'unsent' }); throw ourError('SUBSCRIPTION_ONLY') }
       } catch (error) {
-        if (purpose === undefined && !mainBusy(id)) sessionWarmer.resume(id)
+        endAcquire()
+        if (!acquiring.has(id) && !active.has(id) && !active.has(`${id}${AUX_LANE}`)) lines.sweepSession(id)
+        if (purpose === undefined && !mainBusy(id, callerSession)) sessionWarmer.resume(id)
         awakeHold.end(false); trace?.failed(error, signal.aborted); throw error
       }
       // Warm leases count toward active capacity, but never replace a session's title or summary.
-      const session = warming ? undefined : sessionOf(id), key = purpose === undefined ? id : `${id}${AUX_LANE}`
-      const held = active.get(key) ?? new Set<ActiveLease>(); active.set(key, held); held.add(lease)
+      const session = warming ? undefined : callerSession ?? sessionOf(id), key = purpose === undefined ? id : `${id}${AUX_LANE}`
+      const held = active.get(key) ?? new Set<ActiveEntry>(); active.set(key, held)
+      const entry: ActiveEntry = { lease, ...session ? { session } : {}, ...session && sessions.isDisposed(session) ? { disposed: true } : {} }
+      held.add(entry)
+      endAcquire()
       let done = false
       const release = () => {
-        if (done) return; done = true; awakeHold.end(false); held.delete(lease)
+        if (done) return; done = true; awakeHold.end(false); held.delete(entry)
         if (!held.size && active.get(key) === held) active.delete(key)
-        if (purpose === undefined && !mainBusy(id)) sessionWarmer.resume(id)
+        if (purpose === undefined && !mainBusy(id, sessionOf(id))) sessionWarmer.resume(id)
       }
       return {
         ...lease,
+        get billing() { return lease.billing },
+        ...registry.get(lease.route)?.catalog?.overageConsent && { verifyPlanKey: () => lines.verifyPlanKey(lease.endpointId) },
         admit: () => {
           if (!current() || !isAllowedLease(lease) || (subscriptionOnly && lease.billing !== 'subscription') || !lease.admit()) {
             release(); lease.finish({ state: 'unsent' }); trace.admitted(false); return false
           }
           trace.admitted(true)
           if (session !== undefined) dispatches.admitted(session, lease, purpose)
-          if (purpose === undefined) for (const receive of observers.get(id) ?? []) { try { receive(lease.route, lease.endpointId) } catch { /* ignore */ } }
+          if (purpose === undefined) sessions.notifyDispatch(id, lease.route, lease.endpointId)
           record('request')
           return true
         },
@@ -357,17 +375,11 @@ export function apply(ctx: Context, options: {
     },
   }
 
-  // Do not create v2 files or take a second instance lock on a read-only startup.
-  const warmFile = resolveV2Paths(dshPath('state', V2_STATE_DIR_NAME)).configFile
-  const v2WarmOn = readV2Config(warmFile)?.keepWarm?.on
-  const legacyWarmRaw = readJsonFile(join(root, 'keep-warm.json'))
-  const legacyWarmOn = typeof (legacyWarmRaw as { on?: unknown } | undefined)?.on === 'boolean'
-    ? (legacyWarmRaw as { on: boolean }).on : undefined
-  const saveKeepWarm = (on: boolean) => writeKeepWarm(warmFile, on)
+  const { initialEnabled: keepWarmInitial, saveKeepWarm } = createKeepWarmConfig(root, dshPath('state', V2_STATE_DIR_NAME))
   const subscriptionAccounts = (fresh: boolean, endpoints: readonly (typeof bindings)[number][] = lines.endpointPlan().endpoints) => {
     const rows = warmProfiles(fresh)
     return endpoints.flatMap(ep => {
-      if (lines.billingOf(ep.route) !== 'subscription') return []
+      if (lines.billingOf(ep.route) !== 'subscription' && !registry.get(ep.route)?.catalog?.overageConsent) return []
       const provider = actualRef(ep, registry), profile = provider && rows?.get(provider)
       return provider && profile ? [{ id: ep.id, provider, route: ep.route, enabled: ep.enabled, ...profile }] : []
     })
@@ -376,21 +388,30 @@ export function apply(ctx: Context, options: {
   const sessionWarmer = new SessionWarmer({
     ctx, registry, onChange: hostChanged,
     accounts: fresh => subscriptionAccounts(fresh),
-    quotaOf: (sid, endpointId) => {
-      const view = lines.view(sid, modelOf(sid)), ep = view.endpoints.find(e => e.id === endpointId)
+    quotaOf: (sid, endpointId, model) => {
+      const viewModel = model === undefined ? modelOf(sid) : model === LIVE_MODEL ? undefined : model
+      const view = lines.view(sid, viewModel), ep = view.endpoints.find(e => e.id === endpointId)
       const meter = view.accounts.find(a => a.group === ep?.group)?.meter
       return { spent: ep?.status?.kind === 'quota' || ep?.status?.kind === 'floor', meter }
     },
     acquire: (sid, sig, req, purpose, opts) => routes.acquire(sid, sig, req, purpose, opts),
-    options: { minPayloadChars: 3_000, enabled: v2WarmOn ?? legacyWarmOn ?? true, ...options.sessionWarmer },
+    options: { minPayloadChars: 3_000, enabled: keepWarmInitial ?? true, ...options.sessionWarmer },
   })
+  bindDshLifecycle(ctx, { end, hp, lines, sessionWarmer })
   ctx.effect(() => () => sessionWarmer.dispose(), 'smart-flash: stop session cache warmer')
   ctx.on('credentials/reference-updated', ref => sessionWarmer.accountsChanged(String(ref)))
   ctx.on('settings/document-updated', () => { sessionWarmer.accountsChanged(); lines.accountsChanged() })
   ctx.on('llm/adapters-updated', () => sessionWarmer.accountsChanged())
+  // Archiving a whole workspace says this once per chat. A deleted chat is disposed, which already forgets it.
+  ctx.on('workspace/session-archived' as never, (({ sessionId }: { sessionId: unknown }) => sessionWarmer.forget(String(sessionId))) as never)
 
+  // Without HMR the running copy stays until DSH restarts, so nothing needs holding back.
+  const updating = () => ctx.get('hmr' as never) !== undefined && updates?.installing() === true
+  standIn.clear()
   installLiveAdapter(ctx, routes, registry, {
     messagesGate, paidSteps: paidSteps(root),
+    locale: () => hostLocale.get(),
+    accountMeter: (route, endpointId) => lines.accountMeter(route, endpointId),
     onRequestStart: (sid, lease) => sessionWarmer.begin(sid, lease),
     // The model the finished request asked for once the adapter reports it (Flash 1214 may come as undefined); the menu may have moved on since.
     onRequestSuccess: (info, lease) => sessionWarmer.touch({
@@ -414,7 +435,7 @@ export function apply(ctx: Context, options: {
     },
     onFailure(id, code, purpose, raw) {
       runLog.failure(id, code, purpose !== undefined, raw); dispatches.recordFailure(sessionOf(id), code, purpose)
-      if (purpose === undefined) for (const r of [...(failureObservers.get(id) ?? [])]) { try { r(code) } catch {} }
+      if (purpose === undefined) sessions.notifyFailure(id, code)
     },
     noteDifference: noteDiff, watched: id => !isT3Session(id) && !isBackgroundSession(id, sessionOf(id)?.header),
     copiedFrom: id => { const h = sessionOf(id)?.header; return h?.isSeeded && h.origin === 'subagent' ? h.parentSession : undefined },
@@ -424,9 +445,28 @@ export function apply(ctx: Context, options: {
   })
 
   ctx.provide(SUBSCRIPTIONS_SERVICE, access)
+  const updates = typeof __HB_VERSION__ === 'string' ? createUpdates({
+    root, version: buildVersion, signal: end.signal, changed: hostChanged, ended: () => stand?.ended(),
+    manager: () => ctx.get('pluginManager' as never) as UpdateManager | undefined,
+    busy: () => {
+      if (!current() || active.size || acquiring.size || gateway.busy()) return true
+      const agents = ctx.get('agents')
+      return !agents || agents.list().some((agent: { status: string; inbox: { nextTurn: readonly unknown[]; nextStep: readonly unknown[] } }) => agent.status === 'running' ||
+        agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0)
+    },
+  }) : undefined
+  let stand: ReturnType<typeof standIn> | undefined
+  ctx.effect(() => () => {
+    if (!updating()) return
+    // This context is on its way out, so the root one holds the place.
+    const models = hp.otherModels(), lang = hostLocale.get(), host = ctx[Symbol.for('cordis.root') as typeof Context.root]
+    stand = standIn(lang, stream => host.llm.registerAdapter([LIVE_PROVIDER],
+      Object.assign(new LiveFlashAdapter(undefined, { otherModels: () => models }, undefined, () => lang), { stream: stream as LiveFlashAdapter['stream'] })))
+  }, 'smart-flash: answer until the updated copy loads')
   registerRemote(ctx, createRemoteHandler({
+    owner: gateway, updates,
     ctx, root, store, registry, lines, providers, account, officialLocks, keepAwake, sessionWarmer, diffs, dispatches,
-    endSignal: end.signal, runtimeVersion: typeof __HB_VERSION__ === 'string' ? __HB_VERSION__ : undefined,
+    quotaFetch: options.quotaFetch, endSignal: end.signal, runtimeVersion: typeof __HB_VERSION__ === 'string' ? __HB_VERSION__ : undefined,
     record, sessionOf, isSubagentSession, syncSubagentPick, isAllowedRoute, canPick, modelOf, fullView, hostChanged, saveKeepWarm,
     syncDiscovery: hp.syncDiscovery, invalidateDiscovery: () => { hp.invalidateDiscovery(); sessionWarmer.accountsChanged() }, readGoModels: hp.readGoModels,
     askOllama: hp.askOllama, modelRows: hp.modelRows, setModelTicked: hp.setModelTicked, needsWindows: hp.needsWindows,

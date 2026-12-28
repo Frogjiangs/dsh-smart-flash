@@ -1,6 +1,7 @@
 /** No key of the user's leaves in an error, whichever line or part of DSH wrote it. All that a step yields passes here: the
  * answer as it is, the end of a failed one only once the keys in its text are covered. */
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
 import { closedError } from './endings.ts'
 import { safeFailure, type UpstreamPublicCode } from './failures.ts'
 import type { FinishChunk } from './history.ts'
@@ -77,7 +78,7 @@ export function hideKeys({ ctx, registry, hooks }: Live, serve: (outer: Generate
   }
 
   function notifyFailure(sessionId: string | undefined, code: UpstreamPublicCode | undefined, purpose: string | undefined, raw?: string): void {
-    if (sessionId === undefined || hooks?.onFailure === undefined) return
+    if (!sessionId?.trim() || isEphemeralAuxSessionId(sessionId) || hooks?.onFailure === undefined) return
     try { hooks.onFailure(sessionId, code, purpose, raw) } catch { /* telemetry cannot alter dispatch */ }
   }
 
@@ -90,7 +91,7 @@ export function hideKeys({ ctx, registry, hooks }: Live, serve: (outer: Generate
     const finished = async (chunk: FinishChunk): Promise<IteratorResult<StreamChunk>> => {
       if (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted') {
         const { keys, keep } = await knownSecrets()
-        const failure = safeFailure(chunk.reason.failure, keys, keep)
+        const failure = safeFailure(chunk.reason.failure, keys, keep, hooks?.locale?.() ?? 'zh')
         if (chunk.reason.kind === 'error') {
           notifyFailure(sessionId, failure.publicCode, purpose, failure.code)
           return { done: false, value: { type: 'finish', reason: { kind: 'error', failure } } }

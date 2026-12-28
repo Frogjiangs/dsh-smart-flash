@@ -1,6 +1,6 @@
 /** 「上下文压缩档位」 (0.2.27): the context window declared to DSH, capped by the owner's preset, and where DSH then
  * compacts. A smaller window compacts earlier, so a cache miss re-reads less of the conversation. Routing never reads it. */
-import { COMPACTION_PRESET_CAPS, DEFAULT_COMPACTION_PRESET, type CompactionPreset } from './contracts.ts'
+import { COMPACTION_PRESET_CAPS, DEFAULT_COMPACTION_PRESET, LIVE_MODEL, LIVE_PROVIDER, type CompactionPreset, type LiveCompaction } from './contracts.ts'
 
 /** The least a line must offer to be used, and what is declared while no line can be read. */
 export const LIVE_CONTEXT_WINDOW = 128_000
@@ -35,11 +35,63 @@ export function declaredContextWindow(lineMin: number, preset: CompactionPreset 
 /** Where this DSH starts compacting for `window` (`dsh-compaction-basic` resolveCompactSpec). Up to 0.3 that is
  * `min(0.8 * W, W - defaultOutput(W) - 65,536)`. From 0.4 on it is `min(0.9 * W, W - 32,768)`: DSH no longer sets the
  * whole output aside, it asks for a shorter answer when a long conversation leaves less room. */
-export function compactionTriggerTokens(window: number, dshVersion: string, outputCap = Infinity): number {
+export function compactionTriggerTokens(window: number, dshVersion: string, outputCap = Infinity, policy?: PressurePolicy): number {
   const safe = Number.isFinite(window) && window >= LIVE_CONTEXT_WINDOW ? Math.floor(window) : LIVE_CONTEXT_WINDOW
   const cap = Number.isFinite(outputCap) && outputCap > 0 ? Math.floor(outputCap) : Infinity
   const out = Math.min(defaultOutput(safe), cap)
+  const ratio = policy?.thresholdRatio ?? 0.9
+  const headroom = policy?.headroomTokens ?? 32_768
   return Math.floor(/^0\.[0-3]\./.test(dshVersion)
     ? Math.min(safe * 0.8, safe - out - HOST_MARGIN)
-    : Math.min(safe * 0.9, safe - 32_768))
+    : Math.min(safe * ratio, safe - (headroom < safe ? headroom : 32_768)))
+}
+
+type PressurePolicy = { thresholdRatio?: number; headroomTokens?: number }
+function pressurePolicy(value: unknown): PressurePolicy {
+  if (!value || typeof value !== 'object') return {}
+  const { thresholdRatio, headroomTokens } = value as PressurePolicy
+  return {
+    ...typeof thresholdRatio === 'number' && thresholdRatio > 0 && thresholdRatio <= 1 ? { thresholdRatio } : {},
+    ...typeof headroomTokens === 'number' && Number.isSafeInteger(headroomTokens) && headroomTokens >= 0 ? { headroomTokens } : {},
+  }
+}
+
+type Sections = readonly { ns: unknown; value?: unknown }[]
+interface CompactionHost {
+  settings: { describe(options: { redactSecrets: true }): Sections }
+  on(event: 'settings/document-updated', listener: (ns: unknown) => void, options?: { global: boolean }): unknown
+}
+
+/** Project the host's 0.4 pressure limits on the panel. Cache only the two numeric settings, never the settings document. */
+export function createCompactionProjection(ctx: CompactionHost, version: string) {
+  const enabled = version.startsWith('0.4.')
+  let policies: Map<string, PressurePolicy> | undefined
+  const invalidate = () => { policies = undefined }
+  if (enabled) {
+    ctx.on('settings/document-updated', ns => { if (String(ns) === 'compaction-basic') invalidate() })
+    ctx.on('loader/volatile-update' as never, invalidate, { global: true })
+  }
+  function capture(sections: Sections) {
+    const value = sections.find(row => String(row.ns) === 'compaction-basic')?.value
+    const base = pressurePolicy(value)
+    const overrides = (value as { modelPolicies?: unknown } | undefined)?.modelPolicies
+    const next = new Map([['', base]])
+    if (Array.isArray(overrides)) for (const row of overrides) {
+      if (row?.provider === LIVE_PROVIDER && typeof row.model === 'string' && row.model) {
+        next.set(row.model, { ...base, ...pressurePolicy(row) })
+      }
+    }
+    policies = next
+    return next
+  }
+  function project(status: LiveCompaction, model: string = LIVE_MODEL): LiveCompaction {
+    if (!enabled) return status
+    try {
+      // A compaction-only change may invalidate this map without invalidating the providers.
+      const current = policies ?? capture(ctx.settings.describe({ redactSecrets: true }))
+      const policy = current.get(model) ?? current.get('')
+      return { ...status, triggerTokens: compactionTriggerTokens(status.declaredWindow, version, undefined, policy) }
+    } catch { return status }
+  }
+  return Object.assign(project, { capture: enabled ? capture : undefined })
 }

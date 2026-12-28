@@ -1,23 +1,32 @@
 /** 管理页里和 DSH 提供商、名字有关的规矩：每条线默认用哪个提供商、下拉里有哪些可选、名字能不能用。只算，不画，不发。 */
 import {LIMIT_GUARD,beginsLikeKey,type EndpointConfig,type EndpointPlan} from '../src/endpoints.ts'
-import type {LiveView} from './contracts.ts'
+import type {LiveChannelInfo,LiveView} from './contracts.ts'
+import type {PlanNoticeKey} from './probe-format-i18n.mjs'
 import {CORE_ROUTE_IDS,ROUTE_DEFAULT_PROVIDERS,ROUTE_LABELS} from './profiles/builtin.ts'
 import {typedKey} from './secret-shape.ts'
-import {t,tr} from './client-i18n.ts'
+import {t,trBuiltinName} from './client-i18n.ts'
 
 const PARENT:Readonly<Record<string,string>>=ROUTE_LABELS
 /** 没另选过时，每条线用的 DSH 提供商。 */
 export const DEFAULT_REF:Readonly<Record<string,string>>=ROUTE_DEFAULT_PROVIDERS
 /** 每个人都有的两条订阅线，各要留一把密钥。 */
 export const CORE:readonly string[]=CORE_ROUTE_IDS
-export type RouteMeta=Readonly<Record<string,{name?:string;defaultProvider?:string|undefined;subscription?:boolean}>>
+export type RouteMeta=Readonly<Record<string,{name?:string;defaultProvider?:string|undefined;subscription?:boolean
+  /** Which plan notice to show (planNoticeKey), never the catalog code itself. */
+  overageWarning?:PlanNoticeKey
+  overageConsent?:LiveChannelInfo['overageConsent']}>>
 /** 服务列出的 DSH 提供商：编号、显示名、归哪条线。 */
 export type Providers=LiveView['providers']
 type Rows=Pick<EndpointPlan,'endpoints'>
 
 export const parentLabel=(route:string,meta?:RouteMeta):string=>{
   const name=meta?.[route]?.name??PARENT[route]??route
-  return name==='DeepSeek 官方余额'?t(name,'DeepSeek Official Balance'):tr(name)
+  return name===PARENT[route]?trBuiltinName(name):name
+}
+/** Only the registry's own provider and canonical label identify a built-in name. */
+export function providerLabel(id:string,name:string):string {
+  const builtin=Object.keys(DEFAULT_REF).find(route=>DEFAULT_REF[route]===id)
+  return builtin&&name===PARENT[builtin]?trBuiltinName(name):name
 }
 export const defaultRefOf=(route:string,meta?:RouteMeta):string=>meta?.[route]?.defaultProvider??DEFAULT_REF[route]??''
 /** 这把密钥真正在用的提供商。 */
@@ -28,7 +37,7 @@ const same=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase()
 function providersOf(list:Providers,route:string,meta?:RouteMeta):{id:string;label:string}[] {
   const def=defaultRefOf(route,meta)
   return (list??[]).filter(p=>(p.route?p.route===route:same(p.id,def))&&refOk(p.id))
-    .map(p=>({id:p.id,label:p.name&&labelProblem(p.name)===null?tr(p.name.trim()):p.id}))
+    .map(p=>({id:p.id,label:p.name&&labelProblem(p.name)===null?providerLabel(p.id,p.name.trim()):p.id}))
 }
 export const inDsh=(list:Providers,row:EndpointConfig,meta?:RouteMeta):boolean=>providersOf(list,row.route,meta).some(p=>same(p.id,refOf(row,meta)))
 /** 服务标了缺模型资料、要用户点头才补的。 */

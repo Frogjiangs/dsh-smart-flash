@@ -1,6 +1,14 @@
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { UpstreamPublicCode } from './failures.ts'
 import type { LiveAccountMeter, LiveLease, LiveMeter, LivePick, LiveRoute, LiveView } from './contracts.ts'
+import { mapLeaseBillingToV1, projectSubscription } from './harness/bridge-v1-facade.mjs'
+
+export { mapLeaseBillingToV1 }
+
+/** DSH seats already use the v1 name for paid leases. An absent or unclassified lease proves nothing. */
+export function leaseBillingOf(lease?: { readonly billing?: LiveLease['billing'] | 'official' }) {
+  return mapLeaseBillingToV1(lease?.billing)
+}
 
 export const SUBSCRIPTIONS_SERVICE = 'smartFlashSubscriptions'
 export const SUBSCRIPTIONS_API_VERSION = 1
@@ -60,8 +68,21 @@ export interface SubscriptionPicked {
   readonly at: number
 }
 
+/** Closed machine-readable reason code when a projected account/meter is unavailable or exhausted (omitted when healthy). */
+export type MeterReasonCode =
+  | 'METER_UNAVAILABLE'
+  | 'AUTH_INVALID'
+  | 'QUOTA_EXHAUSTED'
+  | 'MODEL_NOT_FOUND'
+  | 'UNSUPPORTED_QUOTA_KIND'
+
+export type ProjectedMeter = LiveMeter & { readonly meterReasonCode?: MeterReasonCode }
+
 /** 0.2.20: per-account remaining meter, concurrency and usability (same credential merged). */
-export type SubscriptionAccount = LiveAccountMeter
+export type SubscriptionAccount = Omit<LiveAccountMeter, 'meter'> & {
+  readonly meter?: ProjectedMeter
+  readonly meterReasonCode?: MeterReasonCode
+}
 
 export interface SubscriptionDispatch {
   readonly route: LiveRoute
@@ -93,7 +114,7 @@ export interface SubscriptionActivity {
 export interface SubscriptionProjection extends SubscriptionActivity {
   readonly pick: LivePick
   /** Cached readings only: a missing reading is omitted rather than reported as zero. */
-  readonly meters: LiveView['meters']
+  readonly meters: Partial<Record<LiveRoute, ProjectedMeter>>
   /** Requests carrying a host LLM `purpose` (e.g. titles) never displace the main request. */
   readonly auxiliary?: SubscriptionActivity
   /** 0.2.18, only while the main request waits for a lease. */
@@ -103,6 +124,10 @@ export interface SubscriptionProjection extends SubscriptionActivity {
   /** 0.2.19+: requests the enabled subscription lines admit at once right now, learned limits included. 0.6.13: the official
    * balance never counts, switched on or not: T3's work never pays (INV-04.3). */
   readonly lines?: number
+  /** 0.6.14: explicit numeric count (including 0) of currently available enabled subscription lines when known. */
+  readonly availableLines?: number
+  /** 0.6.14: true when enabled subscription accounts exist, yet work-routes.json leaves zero allowed subscription routes. */
+  readonly workRoutesRestricted?: boolean
   /** 0.2.21: enabled subscription route IDs (pay-as-you-go and unknown-billing excluded). */
   readonly subscriptionRoutes?: readonly LiveRoute[]
   /** 0.2.25: whether the DeepSeek official balance is switched on (quota 'deepseek', enabled, paidApproved). */
@@ -166,9 +191,7 @@ function activity(lane: Lane | undefined, lastFailureCode?: UpstreamPublicCode):
   }
 }
 
-/** The view marks every old reading `stale`, for the panel to grey. The Bridge takes `stale` as "cannot serve", so it
- * hears it only when the reading failed: nobody at the panel for two minutes is not a line that stopped working. */
-const told = ({ stale, ...m }: LiveMeter): LiveMeter => ({ ...m, ...stale && m.readFailed ? { stale } : {} })
+const workVerified = (m?: LiveMeter): boolean => m?.eligible === true && !m.readFailed && !m.quotaUnknown
 
 /** Only this plugin generation's open host sessions have dispatch observations. */
 export class SubscriptionDispatches {
@@ -220,42 +243,43 @@ export class SubscriptionDispatches {
     const tracks = session && this.#sessions.get(session)
     // Keep the actual official switch and in-flight counts visible even when work is restricted.
     const officialBalanceEnabled = channels?.some(c => c.enabled && c.quota === 'deepseek' && c.paidApproved === true)
+    const hadEnabledSub = channels !== undefined
+      ? channels.some(c => c.enabled && c.billing === 'subscription')
+      : (accounts?.length ?? 0) > 0
     if (only) {
       channels = channels?.filter(c => c.billing === 'subscription' && only.has(c.id))
-      accounts = accounts?.map(a => only.has(a.route) ? a : { ...a, usable: false, autoNext: undefined })
+      accounts = accounts?.map(a => only.has(a.route) && workVerified(a.meter) ? a : { ...a, usable: false, autoNext: undefined })
       meters = Object.fromEntries(Object.entries(meters).filter(([route]) => only.has(route)))
     }
     // INV-04.3: T3 never pays, so the Bridge's seats are subscription seats only, with the official balance on or not.
+    // P1-04: under work-routes.json, deduct unverified seats until quota readings confirm eligibility.
     const counted = (c: NonNullable<typeof channels>[number]) => c.enabled && c.billing === 'subscription'
     const pickIsActive = pick !== 'auto' && channels?.some(c => c.id === pick && c.enabled && c.billing === 'subscription') === true
+    const channelUsable = (c: NonNullable<typeof channels>[number]): number => {
+      const base = c.usable ?? c.limit
+      if (!only) return base
+      if (accounts !== undefined) {
+        const verifiedSeats = accounts
+          .filter(a => a.route === c.id && a.usable && workVerified(a.meter))
+          .reduce((sum, a) => sum + a.limit, 0)
+        return Math.min(base, verifiedSeats)
+      }
+      return workVerified(meters[c.id]) ? base : 0
+    }
     const rawLines = channels?.reduce((sum, c) => {
       if (!counted(c)) return sum
       if (pickIsActive && c.id !== pick) return sum
-      return sum + (c.usable ?? c.limit)
+      return sum + channelUsable(c)
     }, 0)
-    // The owner's cap on all lines at once (limit-modes.json `totalLimit`) caps what the Bridge opens, too.
-    const userCap = capacity?.userTotalLimit
-    const lines = rawLines !== undefined && userCap !== undefined && userCap > 0 ? Math.min(rawLines, userCap) : rawLines
-    const subscriptionRoutes = channels?.filter(c => c.billing === 'subscription' && c.enabled).map(c => c.id)
-    return {
-      pick, meters: Object.fromEntries(Object.entries(meters).map(([r, m]) => [r, m && told(m)])),
+    const subscriptionRoutes = channels?.filter(counted).map(c => c.id)
+    const workRoutesRestricted = only !== undefined && hadEnabledSub && (subscriptionRoutes?.length ?? 0) === 0
+    // v1 reports filtered capacity, even when every seat is occupied. Free seats belong to slots().
+    return projectSubscription({
+      pick, meters, accounts, picked, waiting, subscriptionRoutes, workRoutesRestricted, officialBalanceEnabled,
+      healthyCap: rawLines, userTotalLimit: capacity?.userTotalLimit,
       ...activity(tracks?.conversation, tracks?.conversationFailure),
       ...(tracks?.auxiliary === undefined && tracks?.auxiliaryFailure === undefined
         ? {} : { auxiliary: activity(tracks.auxiliary, tracks.auxiliaryFailure) }),
-      ...(waiting === undefined ? {} : { waiting: { ...waiting } }),
-      ...(picked === undefined ? {} : { picked: { ...picked } }),
-      ...(lines ? { lines } : {}),
-      ...(subscriptionRoutes === undefined ? {} : { subscriptionRoutes }),
-      ...(officialBalanceEnabled === undefined ? {} : { officialBalanceEnabled }),
-      officialBalanceServesT3: false,
-      ...(accounts === undefined ? {} : {
-        accounts: accounts.map(a => ({
-          ...a,
-          ...(a.meter === undefined ? {} : {
-            meter: { ...told(a.meter), ...(a.meter.windows ? { windows: a.meter.windows.map(w => ({ ...w })) } : {}) },
-          }),
-        })),
-      }),
-    }
+    })
   }
 }

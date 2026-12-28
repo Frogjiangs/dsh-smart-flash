@@ -1,9 +1,9 @@
-import {useEffect,useId,useLayoutEffect,useRef,useState,type CSSProperties,type JSX,type KeyboardEvent,type MouseEvent} from 'react'
+import {useEffect,useId,useLayoutEffect,useRef,useState,type JSX,type KeyboardEvent,type MouseEvent} from 'react'
 import {LIVE_MODEL,LIVE_PROVIDER,SIGN_IN,type LivePick} from './contracts.ts'
 import {
   AWAKE_FAILED,LIVE_MODEL_NAME,OFFICIAL_BALANCE_ROUTE,accountShort,accountsOf,accountsStatus,autoSpeedInfo,calloutIssue,
-  formatWaitingText,isOfficialBalanceRoute,isPaygRoute,noneAdded,pickName,pickShort,pickStatus,picksOf,plainRoute,
-  remainNow,remainText,routeAccountsStatus,routeName,safeText,sessionFacts,toldRoute,
+  anotherAccountHelps,formatWaitingText,isOfficialBalanceRoute,isPaygRoute,noneAdded,notSetUp,pickName,pickShort,pickStatus,picksOf,plainRoute,
+  routeAccountsStatus,routeName,safeRawText,safeText,sessionFacts,toldRoute,
   type ActionableIssue,type CapacitySummary,type IssueAction,type LiveViewExt,
 } from './client-live.tsx'
 import type {Diags,HomePosition,OpenManage,PanelProps} from './client-panel-types.ts'
@@ -12,21 +12,25 @@ import {openAddAccount} from './client-accounts.tsx'
 import {DifferenceCard,LOGIN_NOTICE_SUMMARY,isLoginNotice} from './client-differences.tsx'
 import {NotSaved} from './client-cells.tsx'
 import {goneEndpointsOf} from './client-endpoints.tsx'
+import {AddAccountRow,GlobalBar,QuotaBlock,ShareMode} from './client-home-parts.tsx'
 import {TopologyView,revealDetails} from './client-line-details.tsx'
 import {BackgroundCount,backgroundSpend,type BackgroundSwitch} from './client-manage.tsx'
 import {openDshModelSettings,type SettingsPage} from './client-open-settings.ts'
-import {IDLE_LABEL,IDLE_WHY,NOT_READ,UNREAD_CELL,credentialProblem,officialRow,ownAccount,quotaLines,type CellKind,type QuotaLine} from './client-quota.ts'
+import {officialRow,ownAccount,quotaLines} from './client-quota.ts'
 import {SessionAccount,ReceiptList,SentFacts,type IssueJump,type ReceiptSets} from './client-receipts.tsx'
 import {shareModeLabel} from './client-share.tsx'
-import {ChevronIcon,SrOnly,Switch} from './client-ui.tsx'
-import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
+import {ChevronIcon,SrOnly} from './client-ui.tsx'
+import {isEn,t,tr,useLocale} from './client-i18n.ts'
+
+export {TWO_LINES} from './client-home-parts.tsx'
 
 export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number};channels?:readonly {id:string;name:string}[]}):string{
   const p=view.picked
   if(!p||typeof p.at!=='number'||!Number.isFinite(p.at)||p.at<=0)return ''
   const valid=plainRoute(view.pick)
-  const routeLabel=usesShortNameInPickedNote(view.pick)?pickShort(view.pick):view.channels?.find(c=>c.id===view.pick)?.name??routeName(view.pick)
-  const to=view.pick==='auto'?t('「自动」','Auto'):!valid?undefined:t('只用 '+routeLabel,`${tr(routeLabel)} only`)
+  const routeLabel=usesShortNameInPickedNote(view.pick)?pickShort(view.pick):isOfficialBalanceRoute(view.pick)?routeName(view.pick)
+    :view.channels?.find(c=>c.id===view.pick)?.name??routeName(view.pick)
+  const to=view.pick==='auto'?t('「自动」','Auto'):!valid?undefined:t('只用 '+routeLabel,`${routeLabel} only`)
   if(to===undefined)return ''
   const d=new Date(p.at)
   const hm=[d.getHours(),d.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':')
@@ -42,14 +46,14 @@ export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number}
 
 export const PICK_REACH='换线路时，这个会话和它派出的任务一起换，已发出的消息不变'
 
-interface ScopePart {text:string;warn?:true}
+interface ScopePart {text:string;warn?:true;keep?:boolean}
 /** 主会话换线时，跟随任务的账号和可能费用。 */
 export function pickScope(view:LiveViewExt):ScopePart[]|undefined {
   const f=view.followers
   if(!f)return undefined
   const en=isEn(),who=en?`${f.total} ${f.total===1?'task':'tasks'}`:`${f.total} 个任务`
   if(isOfficialBalanceRoute(view.pick))return [{text:en?`${who} will also use Official Balance (billed).`:`${who}也会用官方余额，同样扣费。`,warn:true}]
-  const offShort=tr(pickShort(OFFICIAL_BALANCE_ROUTE,view))
+  const offShort=pickShort(OFFICIAL_BALANCE_ROUTE,view)
   const cost:ScopePart[]=!view.model&&officialRow(view)?.on
     ?[{text:en?` Choosing Auto or ${offShort} may also bill tasks.`:`选「自动」或「${offShort}」，任务也可能扣费。`,warn:true}]:[]
   const at=(f.accounts??[]).flatMap(({group,count}):{count:number;part:ScopePart}[]=>{
@@ -57,23 +61,27 @@ export function pickScope(view:LiveViewExt):ScopePart[]|undefined {
     // Switched off, its account is no longer listed, yet a request already out still pays.
     const route=a?.route??view.endpointPlan.groups.find(g=>g.id===group)?.route
     if(route!==undefined&&isOfficialBalanceRoute(route))return [{count,part:{text:en?'using Official Balance (billed)':'正在用官方余额，会扣费',warn:true}}]
-    return a?[{count,part:{text:en?`on ${tr(accountShort(view,a))}`:`在「${accountShort(view,a)}」`}}]:[]
+    return a?[{count,part:{text:en?`on ${accountShort(view,a)}`:`在「${accountShort(view,a)}」`}}]:[]
   })
-  if(f.accounts&&f.waiting>0)at.push({count:f.waiting,part:{text:en?'queued':'在排队'}})
+  if(f.accounts&&f.waiting>0)at.push({count:f.waiting,part:{text:en?'queued':'在排队',keep:true}})
   if(!at.length)return [{text:en?`${who}${f.waiting>0?` (${f.waiting} queued)`:''} will switch together.`:`${who}${f.waiting>0?`（${f.waiting} 个在排队）`:''}，换线路时一起换。`},...cost]
   const open=f.total-at.reduce((n,x)=>n+x.count,0)
-  if(open>0)at.push({count:open,part:{text:en?'unassigned':'还没定账号'}})
+  if(open>0)at.push({count:open,part:{text:en?'unassigned':'还没定账号',keep:true}})
   if(at.length===1)return en?[{text:`${who} ${f.total>1?'are all ':'is '}`},at[0]!.part,{text:'; switches together.'},...cost]
     :[{text:who+(f.total>1?'都':'')},at[0]!.part,{text:'，换线路时一起换。'},...cost]
-  return en?[{text:`${who}: `},...at.flatMap(({count,part},i)=>[{text:(i?', ':'')+count+' '},part]),{text:'. Switches together.'},...cost]
-    :[{text:who+'：'},...at.flatMap(({count,part},i)=>[{text:(i?'，':'')+count+' 个'},part]),{text:'。换线路时一起换。'},...cost]
+  const items=at.flatMap(({count,part},i):ScopePart[]=>{
+    const n=count+(en?' ':' 个')
+    return [...i?[{text:en?', ':'，'}]:[],...part.keep?[{text:n+part.text,keep:true}]:[{text:n,keep:true},part]]
+  })
+  return [{text:who+(en?': ':'：'),keep:true},...items,{text:en?'. Switches together.':'。换线路时一起换。'},...cost]
 }
 
 export function PickScope({view,id}:{view:LiveViewExt;id:string}):JSX.Element|null {
   useLocale()
   const scope=pickScope(view)
   return scope?<p id={id} className="sfl-note sfl-auto-next" data-sfl="pick-scope">
-    {scope.map((p,i)=>p.warn?<span key={i} className="sfl-warn-text">{p.text}</span>:p.text)}</p>:null
+    {scope.map((p,i)=>p.warn?<span key={i} className="sfl-warn-text">{p.text}</span>
+      :p.keep?<span key={i} style={{whiteSpace:'nowrap'}}>{p.text}</span>:p.text)}</p>:null
 }
 
 export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:CapacitySummary;issue:ActionableIssue|undefined;now:number;homePosition:HomePosition;wait:WaitLine|undefined;receipts:ReceiptSets
@@ -114,12 +122,14 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const needsModel=model.known&&!model.selected&&!model.switching
   const goneEps=goneEndpointsOf(view.endpointPlan,view.endpoints)
   const pinned=ownAccount(view)
-  const pinnedLabel=pinned&&safeText(pinned.label,48)
+  const pinnedLabel=pinned&&safeRawText(pinned.label,48)
   const preferred=pinned&&pinnedLabel?{...pinned,label:pinnedLabel}:undefined
-  const callout=(noneSetUp&&!(issue?.route&&isPaygRoute(view,issue.route)))||(wait?.resting&&issue?.route&&diags[issue.route]!.tone==='warn')?undefined:calloutIssue(issue)
+  const callout=view.endpointsLocked?calloutIssue(issue)
+    :(noneSetUp&&!(issue?.route&&isPaygRoute(view,issue.route)))||(wait?.resting&&issue?.route&&diags[issue.route]!.tone==='warn')?undefined:calloutIssue(issue)
   const calloutRoute=callout&&callout.kind!=='all-disabled'?(callout.route??(view.pick!=='auto'?view.pick:undefined)):undefined
   const nextLine=view.nextAuto&&callout?.kind!=='payg-fallback'?nextAutoText(view.nextAuto,view):undefined
   const hostNote=view.message===view.keepWarm?.offUnsaved?undefined:safeText(view.message,240)
+  const settingsNotice=safeText(view.settingsNotice,240)
   const defaultModel=view.defaultModel
   const resolvedDefaultName=defaultModel
     ?model.nameOf?.(defaultModel.provider,defaultModel.model)?.replace(/\s+/g,' ').trim().slice(0,80)
@@ -152,7 +162,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
     openAbortRef.current=ac
     let opened=false
     try {
-      opened=await (onOpenSettings?onOpenSettings():openDshModelSettings(doc,{page,signal:ac.signal}))
+      opened=await (onOpenSettings?onOpenSettings():openDshModelSettings(doc,{page,signal:ac.signal,signedIn:page==='account'?false:undefined}))
     } catch { /* Show the manual path at the entry the user chose. */ }
     if(!mountedRef.current||ac.signal.aborted)return
     openAbortRef.current=null
@@ -162,6 +172,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
     else setSettingsFallback(page)
   }
 
+  const addAccount=(doc:Document)=>{if(!openAddAccount())void triggerOpenSettings(doc)}
   const runIssueAction=(action:IssueAction,e:MouseEvent<HTMLButtonElement>)=>{
     if(action.kind==='refresh'){if(!refreshing)onRefresh()}
     else if(action.kind==='endpoints')openManage(undefined,e)
@@ -225,9 +236,10 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
           <PickScope view={view} id={scopeId}/>
         </div>
         {wait
-          ?<p className="sfl-note sfl-auto-next" data-sfl="waiting"><span className="sfl-warn-text">{tr(wait.text)}</span></p>
+          ?<p className="sfl-note sfl-auto-next" data-sfl="waiting"><span className="sfl-warn-text">{wait.text}</span></p>
           :<SessionAccount {...session} preferred={preferred}/>}
         {!wait&&!preferred&&view.pick==='auto'&&nextLine&&<p className="sfl-note sfl-auto-next" data-sfl="auto-next">{nextLine}</p>}
+        {wait?.canAdd&&<button type="button" className="sfl-btn" data-sfl="wait-add-account" onClick={e=>addAccount(e.currentTarget.ownerDocument)}>{t('加账号','Add account')}</button>}
         {!noneSetUp&&<ShareMode view={view} openManage={openManage}/>}
       </div>
       {picked&&<p className="sfl-note" data-sfl="picked-note">{picked}</p>}
@@ -241,7 +253,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
             <b>{t('添加一个订阅账号，填入 API 密钥。','Add a subscription account and enter its API key.')}</b>
             <button type="button" className="sfl-btn sfl-btn-primary" data-sfl="setup-add"
               aria-disabled={busy!==null||openingSettings||undefined} aria-busy={openingSettings||undefined}
-              onClick={e=>{if(!openAddAccount())void triggerOpenSettings(e.currentTarget.ownerDocument)}}>{openingSettings?t('正在打开设置…','Opening settings…'):t('加账号','Add account')}</button>
+              onClick={e=>addAccount(e.currentTarget.ownerDocument)}>{openingSettings?t('正在打开设置…','Opening settings…'):t('加账号','Add account')}</button>
             {settingsFallback==='models'&&<p className="sfl-note" role="status" data-sfl="setup-fallback">{t('请点左下角「更多 → 设置 → 模型」手动添加账号，保存后回到这里点右上角「刷新用量」。','Go to bottom-left “More → Settings → Models” to add an account, then return and click “Refresh usage” at top right.')}</p>}
           </li>
           {needsModel&&<li>{isEn()?<>Select <b>“{liveModelName}”</b> in the model menu.</>:<>在模型菜单选<b>「{LIVE_MODEL_NAME}」</b>。</>}{modelImpact}{useModelButton}</li>}
@@ -254,8 +266,9 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
         </p>}
       </div>}
     </section>
-    {callout?<IssueCallout primary={quietLoginNotice&&repairKey} issue={callout} blocked={calloutBlocked}
+    {callout?<IssueCallout primary={view.endpointsLocked===true||(quietLoginNotice&&repairKey)} issue={callout} blocked={calloutBlocked}
       canPick={model.selected} onAction={runIssueAction}/>:!foldDiff&&differenceCard}
+    {settingsNotice&&<p className="sfl-warn-text" role="status" data-sfl="settings-notice">{settingsNotice}</p>}
     {settingsFallback&&(settingsFallback==='account'||!noneSetUp)&&<p className="sfl-note" role="status" data-sfl="setup-fallback">{settingsFallback==='account'
       ?t(`没能自动打开，${SIGN_IN}。`,'Could not open automatically. Sign in to DeepSeek via bottom-left “More → Sign in”.')
       :t('请点左下角「更多 → 设置 → 模型」检查账号，改好回来点右上角「刷新用量」。','Go to bottom-left “More → Settings → Models” to check accounts, then click “Refresh usage” at top right.')}</p>}
@@ -269,13 +282,14 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
           aria-disabled={cleaning?.state==='saving'||undefined} onClick={cleanupGone}>{cleaning?.state==='saving'?t('清理中…','Cleaning…'):t('清理','Clean up')}</button>
         <NotSaved save={cleaning} again={cleanupGone}/>
       </div>}
-      {awakeFailed&&<p className="sfl-warn-text sfl-awake-banner" role="status" data-sfl="keep-awake-failed">{t(AWAKE_FAILED,'Could not prevent PC sleep. Adjust sleep settings in Windows Settings.')}</p>}
+      {awakeFailed&&<p className="sfl-warn-text sfl-awake-banner" role="status" data-sfl="keep-awake-failed">{t(AWAKE_FAILED,'Could not prevent sleep. Adjust the sleep timeout in system power settings.')}</p>}
     </details>}
-    {!noneSetUp&&quotaLines(view,now,cap).map(line=>{
+    {!noneSetUp&&quotaLines(view,now,cap).filter(line=>!notSetUp(diags[line.route]!)).map(line=>{
       const covered=callout?.action?.kind==='settings'&&calloutRoute===line.route
       const repair=covered||isPaygRoute(view,line.route)?undefined:{open:triggerOpenSettings,blocked:busy!==null||openingSettings}
       return <QuotaBlock key={line.route} line={line} repair={repair} openManage={openManage}/>
     })}
+    {!noneSetUp&&!view.endpointsLocked&&<AddAccountRow blocked={busy!==null||openingSettings} onAdd={addAccount}/>}
     {!noneSetUp&&<section className="sfl-section" aria-label={t('线路详情','Route details')} data-sfl="capacity-section">
       <TopologyView view={view} cap={cap} now={now} detailsRef={detailsRef} onToggle={onDetailsToggle}/>
     </section>}
@@ -285,7 +299,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
           <SrOnly>{t('，',', ')}</SrOnly>{t('新会话默认也是智能订阅','Default for new chats')}</span>}</div>
       {showDefaultModelHint&&<p className="sfl-note" data-sfl="default-model-hint">
         {resolvedDefaultName
-          ?t('新会话和自动化任务会用 '+resolvedDefaultName+'，不是智能订阅。',`New chats and automations use ${tr(resolvedDefaultName)} instead of Smart Subscription. `)
+          ?t('新会话和自动化任务会用 '+resolvedDefaultName+'，不是智能订阅。',`New chats and automations use ${resolvedDefaultName} instead of Smart Subscription. `)
           :t('新会话和自动化任务默认不用智能订阅。','New chats and automations do not use Smart Subscription by default. ')}{t('想改，就在输入栏右侧的模型菜单选。','Change it in the composer model menu.')}
       </p>}
       <SentFacts {...session} waiting={wait!==undefined} told={toldRoute(callout)}/>
@@ -302,11 +316,11 @@ function IssueCallout({issue,blocked,canPick,onAction,primary}:{
   return <div className="sfl-callout" data-tone={issue.tone==='bad'?'bad':issue.tone==='warn'?'warn':'mute'}
     data-sfl="actionable-issue" data-sfl-kind={issue.kind} role={issue.tone==='bad'?'alert':'status'}>
     <div className="sfl-callout-text">
-      <b>{tr(issue.summary)}</b>
-      {issue.next&&<span>{tr(issue.next)}</span>}
+      <b>{issue.summary}</b>
+      {issue.next&&<span>{issue.next}</span>}
     </div>
     {act&&<button type="button" className={primary?'sfl-btn sfl-btn-primary':'sfl-btn'} data-sfl={'issue-'+act.kind}
-      aria-disabled={actionDisabled||undefined} onClick={e=>{if(!actionDisabled)onAction(act,e)}}>{tr(act.label)}</button>}
+      aria-disabled={actionDisabled||undefined} onClick={e=>{if(!actionDisabled)onAction(act,e)}}>{act.label}</button>}
   </div>
 }
 
@@ -314,19 +328,19 @@ function IssueCallout({issue,blocked,canPick,onAction,primary}:{
 function nextAutoText(next:NonNullable<LiveViewExt['nextAuto']>,view:LiveViewExt):string {
   if(isPaygRoute(view,next.route))return t('新对话会用官方余额，会扣费：订阅账号都在忙或用不了','New chats will use Official Balance (billed): subscription accounts are busy or unavailable')
   const reason=next.reason.replace(/，(?:剩得最多|最多)$/,'，可用账号中最高')
-  return isEn()?`New chats start with ${tr(accountShort(view,next))}: ${tr(reason).replace(/，可用账号中最高$/,', highest among available')}`:`新对话先用 ${accountShort(view,next)}：${reason}`
+  return isEn()?`New chats start with ${accountShort(view,next)}: ${tr(reason).replace(/，可用账号中最高$/,', highest among available')}`:`新对话先用 ${accountShort(view,next)}：${reason}`
 }
 
 function autoSpeech(view:LiveViewExt,all:readonly string[],nextLine:string|undefined):string {
   // 没钱自动关掉的官方还列着，好让人看到原因，但不会用到它。
   const official=officialRow(view)?.on?all.filter(r=>isOfficialBalanceRoute(r)):[],subscriptions=all.filter(r=>!isOfficialBalanceRoute(r))
-  const sep=t('、',', '),names=(rs:readonly string[])=>rs.map(r=>tr(routeName(r,view))).join(sep)
+  const sep=t('、',', '),names=(rs:readonly string[])=>rs.map(r=>routeName(r,view)).join(sep)
   const spd=autoSpeedInfo(view)
-  const mode=tr(shareModeLabel(view.sharePolicy?.mode??'balance'))
+  const mode=shareModeLabel(view.sharePolicy?.mode??'balance')
   const base=official.length===0
     ?t(`${mode}，在 ${names(subscriptions)} 里自动选`,`${mode}; auto-select across ${names(subscriptions)}`)
     :t(`${mode}，先在 ${names(subscriptions)} 里选，都不够用才用 ${names(official)}，会扣费`,`${mode}; prefer ${names(subscriptions)}, fall back to ${names(official)} (billed)`)
-  return [base,nextLine,trOpt(spd.note)].filter(Boolean).join(t('；','; '))
+  return [base,nextLine,spd.note].filter(Boolean).join(t('；','; '))
 }
 
 function RouteChoice({pick,view,diags,now,description,locked,pending,onPick}:{
@@ -337,174 +351,19 @@ function RouteChoice({pick,view,diags,now,description,locked,pending,onPick}:{
   const status=(diag?routeAccountsStatus(diag,accountsOf(view,pick,now)):accountsStatus(view,now))??pickStatus(pick,diags,view)
   return <button type="button" className="sfl-seg-btn" data-sfl-route={pick} data-sfl-meter-state={diag?.state}
     aria-pressed={view.pick===pick} aria-disabled={locked||undefined} aria-busy={pending||undefined}
-    aria-label={tr(pickName(pick,view))+t('：',': ')+tr(status.tag)} aria-describedby={pick==='auto'?descId:undefined}
+    aria-label={pickName(pick,view)+t('：',': ')+tr(status.tag)} aria-describedby={pick==='auto'?descId:undefined}
     onClick={()=>{if(!locked)onPick(pick)}}>
-    {tr(pickShort(pick,view))}{pending?'…':''}
-    {pick==='auto'&&<SrOnly id={descId}>{description}</SrOnly>}
+    {pickShort(pick,view)}{pending?'…':''}
+    {pick==='auto'&&<span id={descId} className="sfl-sr">{description}</span>}
   </button>
 }
 
-function KindBar({kind,left=0}:{kind:CellKind;left?:number|undefined}):JSX.Element {
-  return <span className="sfl-qbar" data-kind={kind} style={{'--sfl-fill':left.toFixed(1)+'%'} as CSSProperties} aria-hidden="true"><i/></span>
-}
-
-interface CredentialRepair {
-  open:(doc:Document,failed:()=>void)=>Promise<void>
-  blocked:boolean
-}
-
-function CredentialSettings({account,repair}:{account:string;repair:CredentialRepair}):JSX.Element {
-  const noteId=useId()
-  const [manual,setManual]=useState(false)
-  const helpRef=useRef<HTMLSpanElement>(null)
-  useLayoutEffect(()=>{if(manual)helpRef.current?.scrollIntoView?.({block:'nearest'})},[manual])
-  const [opening,setOpening]=useState(false)
-  const openingRef=useRef(false)
-  const disabled=repair.blocked||opening
-  const note=manual
-    ?t('请点左下角「更多 → 设置 → 模型」核对密钥，改好后自动恢复。','Go to bottom-left “More → Settings → Models” to check the key; recovery is automatic.'):undefined
-  return <>
-    <button type="button" className="sfl-btn" data-sfl="credential-settings"
-      aria-label={t('去模型设置，检查'+account+'的密钥',`Open model settings to check ${tr(account)}’s key`)} aria-describedby={note?noteId:undefined}
-      aria-disabled={disabled||undefined} aria-busy={opening||undefined}
-      onClick={async e=>{
-        // Two activations in the same frame must share the first attempt's busy state.
-        if(disabled||openingRef.current)return
-        openingRef.current=true
-        const button=e.currentTarget
-        setOpening(true)
-        setManual(false)
-        try {
-          await repair.open(button.ownerDocument,()=>{
-            if(!button.isConnected)return
-            setManual(true)
-            if(button.ownerDocument.activeElement===button.ownerDocument.body)button.focus()
-          })
-        } finally {openingRef.current=false;setOpening(false)}
-      }}>{opening?t('正在打开…','Opening…'):t('去模型设置','Model settings')}</button>
-    {note&&<span ref={helpRef} id={noteId} role="status" className="sfl-note" data-sfl="credential-help">{note}</span>}
-  </>
-}
-
-const truncate={minWidth:0,overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'} as const
-/** 首字和速度各占一格，靠右对齐，每一行都落在同一个位置，竖着就能比。没测到的留空。第二格放得下「单路 230 tok/s」。 */
-const SPEED={display:'grid',flex:'none',gridTemplateColumns:'4.6em 6.6em',columnGap:6,textAlign:'right',whiteSpace:'nowrap'} as const
-/** 一个账号两行：上面是名字和余量，下面左边是在做什么、为什么没派活，右边是缓存、首字和速度。名字独占一格，点它去调这个账号。 */
-function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:CredentialRepair;openManage:OpenManage}):JSX.Element {
-  const cols={'--sfl-cols':Math.max(1,line.columns.length)} as CSSProperties
-  const hasFirst=line.accounts.some(a=>a.speed?.first),hasSingle=line.accounts.some(a=>a.speed?.single)
-  const speedStyle:CSSProperties=isEn()
-    ?{...SPEED,gridTemplateColumns:hasFirst&&hasSingle?'auto auto':hasSingle?'0 auto':'auto 0',columnGap:hasFirst&&hasSingle?6:0}
-    :hasFirst&&hasSingle?SPEED
-    :hasSingle?{...SPEED,gridTemplateColumns:'0 6.6em',columnGap:0}
-    :{...SPEED,gridTemplateColumns:'4.6em 0',columnGap:0}
-  const [why,setWhy]=useState<string>()
-  const peak=line.peak&&t('2× 峰时','2× Peak')+(line.peakUntil?t(' · 到 ',' · until ')+line.peakUntil:'')
-  const peakTip=line.peak?t('2× 峰时：现在用量按 2 倍算','2× Peak: usage currently counts at 2×')+(line.peakUntil?t('，到 ',', until ')+line.peakUntil:''):undefined
-  const sharedTip=line.shared?t('共享池：同线账号共用缓存，满了直接换另一个','Shared pool: accounts on this route share cache and fail over when full'):undefined
-  return <div className="sfl-qline" role="group" aria-label={[tr(line.speech),peakTip,sharedTip].filter(Boolean).join(t('；','; '))} data-sfl-line={line.route} data-sfl-mode={line.mode} data-sfl-pace={line.pace?'true':undefined}>
-    <div className="sfl-qhead" data-sfl-base="" aria-hidden="true">
-      <b>{tr(line.name)}</b>
-      {line.scope&&<span style={{...truncate,flex:'0 2 auto'}}>{tr(line.scope)}</span>}
-      {peak&&<span className="sfl-peak" data-tone="warn" data-sfl="peak-badge" data-sfl-peak="2" data-sfl-tip={peakTip}>{peak}</span>}
-      {line.shared&&<span className="sfl-shared" data-sfl="shared-pool" data-sfl-tip={sharedTip}>{t('共享池','Shared pool')}</span>}
-      <span className="sfl-qpool" data-sfl="pool" data-kind={line.poolKind}>
-        {line.pool!==undefined?<>{t('余 ','Left ')}<b>{remainText(line.pool)}</b></>:line.note?tr(line.note.text):t(NOT_READ,'No usage data yet')}</span>
-    </div>
-    {line.pool!==undefined&&<KindBar kind={line.poolKind} left={line.pool}/>}
-    {line.accounts.length>0&&<ul className="sfl-qrows" style={cols} aria-label={line.accounts.some(a=>a.speed?.single)?t('各账号的单路速度按一条请求计算','Per-account single-stream speed is measured per request'):undefined}>
-      {(line.columns.length>0||line.pace)&&<li className="sfl-qrow sfl-qcols" data-sfl-base="" aria-hidden="true"><span/>{line.columns.map(c=><span key={c} data-sfl-column={c}>{tr(c)}</span>)}{line.pace&&line.mode==='money'&&<span/>}{line.pace&&<span data-sfl="pace-head">{t('预计','Est.')}</span>}</li>}
-      {line.accounts.map(a=>{
-        const fix=credentialProblem(a.health)?repair:undefined
-        const {inFlight:flightNum,limit,speed,cache,idleReason}=a
-        const over=flightNum!==undefined&&limit!==undefined&&flightNum>limit
-        const slow=speed?.quality==='degraded',rawWord=a.word?.text||a.health.text||'—',word=tr(rawWord),tone=a.word?.tone??a.health.tone
-        const hasRunPrefix=/^(?:在跑|已满)/.test(rawWord)||/^(?:Running|Full)\b/.test(word),acctLabel=tr(a.label)
-        // 前面的状态词已经说了额度用完、限流或故障，就不再说一遍。
-        const idle=idleReason===a.health.code?undefined:idleReason
-        const spoken=[tr(a.speech),idle?t('没派活，'+IDLE_WHY[idle],'Not dispatched: '+tr(IDLE_WHY[idle])):slow&&t('最近比平时慢','Slower than usual lately'),trOpt(speed?.speech),trOpt(a.pace?.speech)].filter(Boolean).join(t('，',', '))
-        return <li key={a.group} className={fix?'sfl-qrow sfl-key-repair':'sfl-qrow'} data-sfl-account={a.group} data-sfl-base="" data-kind={a.kind} style={{minHeight:58,alignItems:fix?undefined:'baseline'}}
-        data-sfl-left={a.left===undefined?'unknown':String(remainNow(a.left))}
-        data-sfl-inflight={flightNum===undefined?undefined:String(flightNum)}
-        data-sfl-limit={a.limit===undefined?undefined:String(a.limit)}>
-        <span className="sfl-qname">
-          <span style={{display:'flex',minWidth:0}}>{fix?<span style={truncate} aria-hidden="true">{acctLabel}</span>
-            :<button type="button" className="sfl-acct-btn" data-sfl="adjust-account" style={{height:24,lineHeight:'24px'}}
-              aria-label={t(`调整 ${a.label}`,`Configure ${acctLabel}`)} onClick={e=>openManage({group:a.group},e)}>{acctLabel}<span aria-hidden="true"
-                style={{display:'inline-block',marginLeft:2,verticalAlign:-2,color:'var(--sfl-mute)'}}><ChevronIcon/></span></button>}</span>
-        </span>
-        <span className="sfl-qmetrics" style={{order:1,flex:'1 0 100%'}}>
-          <span className="sfl-qname" style={{flex:'1 1 auto'}}>
-            <b className="sfl-qword" aria-hidden="true" data-sfl="account-word" data-tone={tone} style={tone==='bad'?{color:'var(--sfl-bad-ink)'}:undefined}>{word}</b>
-            {flightNum!==undefined&&limit!==undefined&&<span className={over?'sfl-qcap sfl-warn-text':'sfl-qcap'}
-              data-sfl="account-cap" data-sfl-inflight={flightNum} data-sfl-limit={limit}>{hasRunPrefix?`${flightNum}/${limit}`:`${t('在跑','Running')} ${flightNum}/${limit}`}</span>}
-            {over&&<span className="sfl-warn-text">{t(`等 ${flightNum-limit} 条结束`,`Waiting for ${flightNum-limit} to finish`)}</span>}
-            {idle?<span data-sfl="idle-reason" data-sfl-idle-reason={idle} aria-hidden="true">{tr(IDLE_LABEL[idle])}</span>
-              :slow&&<span className="sfl-warn-text" aria-hidden="true">{t('较慢','Slow')}</span>}
-          </span>
-          {(cache||speed)&&<span className="sfl-qright">
-            {cache&&<span data-sfl="account-cache" data-sfl-samples={cache.samples} data-bleed={cache.low||undefined}
-              data-tone={cache.low?'warn':undefined} style={cache.low&&hasFirst?{marginRight:-6}:undefined}>{tr(cache.text)}</span>}
-            {(hasFirst||hasSingle)&&<span className={slow?'sfl-warn-text':undefined} style={speedStyle} data-sfl={speed?'account-speed':undefined}
-              data-sfl-quality={speed?.quality} aria-hidden="true"><span>{trOpt(speed?.first)}</span><span>{trOpt(speed?.single)}</span></span>}
-          </span>}
-        </span>
-        {fix?<CredentialSettings account={a.label} repair={fix}/>:<>
-        {a.unread?<span className="sfl-qcell" data-sfl="remain-unread" style={{gridColumn:'span '+Math.max(1,line.columns.length),whiteSpace:'normal'}} aria-hidden="true">{t(UNREAD_CELL,'Quota pending')}</span>
-          :a.windows.map(w=><span key={w.key} className="sfl-qcell" data-sfl-window={w.key} data-tight={w.tight||undefined} data-label={tr(w.name)} data-kind={w.kind} aria-hidden="true">
-          {w.kind!=='bad'&&<><b>{w.text}</b><KindBar kind={w.kind} left={w.left}/></>}</span>)}
-        {a.money?<span className="sfl-qcell sfl-qmoney" data-sfl="money" data-tight="" data-kind={a.money.kind} aria-hidden="true">
-          <span><b>{a.money.now}</b>{a.money.of?' / '+a.money.of:''}</span>{a.money.left!==undefined&&<KindBar kind={a.money.kind} left={a.money.left}/>}</span>
-          :a.kind==='bad'&&line.mode==='money'&&<span aria-hidden="true"/>}
-        {a.pace?.warn?<button type="button" className="sfl-qpace" data-sfl="pace" data-sfl-head={t('预计 ','Est. ')} data-warn="true" aria-label={t(a.label+' 预计 '+a.pace.text,`${acctLabel} est. ${tr(a.pace.text)}`)} aria-expanded={why===a.group}
-          onClick={()=>setWhy(why===a.group?undefined:a.group)}>{tr(a.pace.text)}</button>
-          :line.pace&&<span className="sfl-qpace" data-sfl="pace" data-sfl-head={a.pace&&t('预计本月重置时剩 ','Est. left at month reset ')} style={{paddingBottom:0}} aria-hidden="true">{a.pace?tr(a.pace.text):''}</span>}
-        {a.pace?.warn&&why===a.group&&<span className="sfl-note sfl-qwhy" data-sfl="pace-why">{tr(a.pace.speech)}</span>}
-        </>}
-        <SrOnly>{spoken}</SrOnly>
-      </li>})}
-    </ul>}
-  </div>
-}
-
-/** 「正在用谁」后面跟着按什么规矩分，点它去改。 */
-function ShareMode({view,openManage}:{view:LiveViewExt;openManage:OpenManage}):JSX.Element {
-  const mode=view.sharePolicy?.mode??'balance'
-  return <button type="button" className="sfl-foot-link" data-sfl="share-mode" data-sfl-share-mode={mode}
-    onClick={e=>openManage('share',e)}>
-    {t('分流：','Split: ')}{tr(shareModeLabel(mode))}<ChevronIcon/></button>
-}
-
-/** 两行小字：叫什么，现在怎样。字再长也只省略，旁边的按钮和开关不会被推走。 */
-export const TWO_LINES={display:'grid',flex:'1 1 0',minWidth:0,lineHeight:'15px'} as const
-/** 一格放并发，一格放保温，各占一半。窄窗装不下两格时一直是上下两行，和字数无关，所以到了上限也不会突然变高。 */
-const BAR_CELL={display:'flex',flex:'1 1 180px',alignItems:'center',gap:8,flexWrap:'nowrap'} as const
-function GlobalBar({props,cap}:{props:PanelProps&{view:LiveViewExt;openManage:OpenManage};cap:CapacitySummary}):JSX.Element {
-  const {view,openManage,onSetKeepWarm}=props,warm=view.keepWarm
-  const {totalInFlight:running,totalEffectiveLimit:limit,userTotalLimit,atTotalCap,queuedByTotalCap:queued}=cap
-  const over=running>limit&&t(`等 ${running-limit} 条结束`,`Waiting for ${running-limit} to finish`)
-  return <section className="sfl-global-bar" aria-label={t('全局控制','Global controls')} data-sfl="global-controls" data-sfl-base="" style={{minHeight:36,padding:'2px 10px',gap:'4px 14px'}}>
-    <div className="sfl-global-cap" data-sfl="global-cap" style={BAR_CELL}>
-      <span style={TWO_LINES}><b style={truncate}>{t('在跑','Running')} {running}/{limit}</b>
-        {atTotalCap?<span className="sfl-warn-text" data-sfl="at-total-cap" style={truncate}>{[t('已达总上限','At total cap'),queued&&t(`${queued} 条排队`,`${queued} queued`),over].filter(Boolean).join(' · ')}</span>
-          :over?<span className="sfl-warn-text" style={truncate}>{over}</span>
-          :<span className="sfl-note" style={truncate}>{t('总上限','Total cap')} {userTotalLimit??t('自动','Auto')}</span>}</span>
-      <button type="button" className="sfl-btn" data-sfl="adjust-total-limit" onClick={e=>openManage('total-limit',e)}>{t('调上限','Adjust cap')}</button>
-    </div>
-    {warm&&<div data-sfl="keep-warm-quick" style={BAR_CELL}>
-      <span style={TWO_LINES}><b style={truncate}>{t('缓存保温','Cache keep-warm')}</b>
-        <span className="sfl-note" style={truncate}>{!warm.on?t('没开','Off'):(warm.sessions>0?t(`照看 ${warm.sessions} 个会话`,`Warming ${warm.sessions} ${warm.sessions===1?'chat':'chats'}`):t('待机','Standby'))+t(' · 仅用订阅',' · Subscriptions only')}</span></span>
-      <Switch checked={warm.on} busy={!onSetKeepWarm||props.busy!==null} label={t('缓存保温，仅用订阅','Cache keep-warm, subscriptions only')} onChange={on=>onSetKeepWarm?.(on)}/>
-    </div>}
-  </section>
-}
-
-interface WaitLine {text:string;spoken:string;resting:boolean}
+interface WaitLine {text:string;spoken:string;resting:boolean;canAdd:boolean}
 /** 只在本会话没有在途请求时显示等待原因。 */
 export function waitLine(view:LiveViewExt,now:number,suppressed=false):WaitLine|undefined {
   const waiting=suppressed||view.projection?.active?undefined:view.projection?.waiting
   if(!waiting)return undefined
-  const text=tr(formatWaitingText(waiting,view.projection?.waitDetail,view,now))
+  const text=formatWaitingText(waiting,view.projection?.waitDetail,view,now)
   return {text,spoken:text.replace(isEn()?/\s*\([^)]*\)/g:/（[^）]*）/g,''),
-    resting:waiting.reason==='rate_limited'||waiting.reason==='quota_reset'}
+    resting:waiting.reason==='rate_limited'||waiting.reason==='quota_reset',canAdd:anotherAccountHelps(waiting,view)}
 }

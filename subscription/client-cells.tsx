@@ -3,12 +3,12 @@
  * 打着的字只在那一格手里。发出去以后怎么样了（正在存、存好了、没存上）都记在 useSaves，它挂在输入栏那一层，
  * 收起账号、翻页、关面板都不丢。每一格各存各的：不等别的设置，也不锁住别的设置。 */
 import {useEffect,useId,useRef,useState,type JSX,type KeyboardEvent,type ReactNode} from 'react'
-import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
+import {isEn,t,tr,trBuiltinName,trOpt,useLocale} from './client-i18n.ts'
 import type {LiveCommand} from './contracts.ts'
-import {RUN_BUSY,type Mutation,type RunResult} from './client-live.tsx'
+import {RUN_BUSY,isDefaultEndpoint,type Mutation,type RunResult} from './client-live.tsx'
 
 /** 存一格用的命令：只带改了的那一处。 */
-export type CellCommand=Extract<LiveCommand,{kind:'changePlan'}|{kind:'setMonthlyResetDay'}|{kind:'setLimitMode'}>
+export type CellCommand=Extract<LiveCommand,{kind:'changePlan'}|{kind:'setMonthlyResetDay'}|{kind:'setLimitMode'}|{kind:'setOverageConsent'}>
 export interface Save {
   state:'saving'|'saved'|'failed'
   /** 要存的那个值；存着的已经是它，「没存上」就不用再说。 */
@@ -49,12 +49,17 @@ const SAVE_ERRORS=new Map([
   ['上限没改成，请稍后再试。','Could not change the limit. Try again later.'],
   ['v2 配置文件读不了。请先执行默认重建。','Cannot read the v2 configuration. Restore defaults first.'],
   ['别处刚改过设置。请再试一次。','Settings changed elsewhere. Try again.'],
+  ['没读到这个套餐的密钥。请检查密钥，再勾一次。','Could not read this plan’s key. Check the key, then check the box again.'],
   ['磁盘写不进去。请稍后再试一次。','Could not write to disk. Try again later.'],
   ['磁盘写不进去。请稍后再点一次','Could not write to disk. Try again later.'],
+  ['线路设置读不了。请先到「管理线路和账号」点「用默认重建」，原来的设置会另存一份。','Route settings are unreadable. Open Manage routes & accounts and click "Restore defaults" first; your original settings will be backed up.'],
+  ['设置文件正被别的程序占用。请稍后再试，或先关掉那个程序。','The settings file is in use by another program. Try again later or close that program first.'],
+  ['磁盘满了，或设置文件是只读的。请先清出磁盘空间，再试一次。','The disk is full or the settings file is read-only. Free up disk space and try again.'],
 ])
-function failureReason(why:string|undefined){
-  const text=trOpt(why)
-  return text&&isEn()?SAVE_ERRORS.get(text)??text:text
+function failureReason(why:string|undefined):string|undefined {
+  if(!why||!isEn())return why
+  const stripped=why.replace(/^设置没存上：/,'')
+  return SAVE_ERRORS.get(why)??SAVE_ERRORS.get(stripped)??tr(why)
 }
 /** 「已保存」停多久。 */
 export const SAID_MS=1_600
@@ -137,7 +142,7 @@ export function NotSaved({save,now,says,again}:{save:Save|undefined;now?:string;
       e.currentTarget.closest('.sfl-field')?.querySelector<HTMLElement>('input,select')?.focus()
       ;(again??save.again)()
     }}>
-      {says===undefined?t('再试一次','Try again'):says?t('再存一次「'+says+'」',`Retry saving “${endpointLabel(says)}”`):t('再存一次（留空）','Retry with an empty value')}</button></p>
+      {says===undefined?t('再试一次','Try again'):says?t('再存一次「'+says+'」',`Retry saving “${says}”`):t('再存一次（留空）','Retry with an empty value')}</button></p>
 }
 
 /** 格子上面那一行：名字，存好了后面轻轻说一声。 */
@@ -147,14 +152,9 @@ export function CellHead({id,label,save}:{id:string;label:string;save:Save|undef
     {save?.state==='saved'&&<span className="sfl-saved" data-sfl="saved" aria-hidden="true">{t('已保存','Saved')}</span>}</span>
 }
 
-/** Translate generated labels while leaving custom names and stored IDs intact. */
-export function endpointLabel(label:string):string {
-  const text=tr(label)
-  if(!isEn())return text
-  if(text==='默认账号'||text==='默认额度组')return 'Default account'
-  if(text==='新账号')return 'New account'
-  if(text==='DeepSeek 官方余额')return 'DeepSeek Official Balance'
-  return text.replace(/^密钥 (\d+)$/,'Key $1').replace(/^接入点 (\d+)$/,'Endpoint $1')
+/** A key's text alone cannot distinguish an alias from a generated name. */
+export function endpointLabel(label:string,source?:{id:string;route:string}):string {
+  return source&&isDefaultEndpoint(label,source)?trBuiltinName(label):label
 }
 
 export const describedBy=(...ids:(string|false|undefined)[]):string|undefined=>ids.filter(Boolean).join(' ')||undefined
@@ -172,7 +172,7 @@ export function TextCell({cell,label,name,value,check,send,saves,className,input
   const save=saves.of(cell)
   // 最后送出去的那个，还没回话也算；没有在路上的，就是存着的。
   const latest=save?.state==='saving'?save.want:value
-  const shown=typed?.text??endpointLabel(latest),text=shown.trim()
+  const shown=typed?.text??latest,text=shown.trim()
   // 改回动手前的样子，或者正好就是最后送出去的，都不算改。
   const changed=typed!==null&&text!==typed.from.trim()&&text!==latest.trim()
   const wrong=changed?check(text):null
@@ -188,7 +188,7 @@ export function TextCell({cell,label,name,value,check,send,saves,className,input
   return <div className={'sfl-field '+(className??'')}>
     <CellHead id={id} label={label} save={typed?undefined:save}/>
     <input {...input} id={id} type="text" className={'sfl-input '+inputClass} data-sfl-field={cell} value={shown}
-      spellCheck={false} autoComplete="off" aria-label={trOpt(name)} placeholder={trOpt(input.placeholder)} aria-invalid={wrong!==null||undefined}
+      spellCheck={false} autoComplete="off" aria-label={name} placeholder={trOpt(input.placeholder)} aria-invalid={wrong!==null||undefined}
       aria-describedby={describedBy(wrong!==null&&id+'-error',describe)}
       onChange={e=>setTyped({text:e.target.value,from:typed?.from??shown})} onBlur={commit}
       onKeyDownCapture={e=>{
@@ -197,7 +197,7 @@ export function TextCell({cell,label,name,value,check,send,saves,className,input
         // 有打了没存的字，Esc 先变回原来的；没有就照旧往外退一层。
         else if(e.key==='Escape'&&typed){e.preventDefault();e.stopPropagation();setTyped(null)}
       }}/>
-    {wrong!==null&&<p id={id+'-error'} className="sfl-field-error">{tr(wrong)}</p>}
+    {wrong!==null&&<p id={id+'-error'} className="sfl-field-error">{wrong}</p>}
     {!typed&&<NotSaved save={save} now={value} says={save?.want}/>}
     {children}
   </div>
@@ -207,8 +207,8 @@ export function TextCell({cell,label,name,value,check,send,saves,className,input
 export function AskRemove({id,text,removing,yes=t('删掉','Delete'),busy=t('正在删…','Deleting…'),onYes,onKey}:{id:string;text:string;removing:boolean;yes?:string;busy?:string;onYes:()=>void;onKey:(e:KeyboardEvent)=>void}):JSX.Element {
   useLocale()
   return <div className="sfl-ask" data-sfl="ask-remove" onKeyDownCapture={onKey}>
-    <span id={id}>{tr(text)}</span>
+    <span id={id}>{text}</span>
     <button type="button" className="sfl-btn" data-sfl="remove-yes" aria-describedby={id} aria-disabled={removing||undefined}
-      onClick={()=>{if(!removing)onYes()}}>{tr(removing?busy:yes)}</button>
+      onClick={()=>{if(!removing)onYes()}}>{removing?busy:yes}</button>
   </div>
 }

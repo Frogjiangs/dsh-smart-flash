@@ -7,14 +7,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'
 import { ACCOUNT_PROVIDER } from './channels.ts'
 import type { NoteDifference } from './differences.ts'
+import { abortPropagates, isSupportedDshVersion } from './dsh-compat.mjs'
 import { waitFor } from './wait-for.ts'
 
-export { ACCOUNT_PROVIDER }
+export { ACCOUNT_PROVIDER, abortPropagates }
 export const ACCOUNT_MODEL = 'deepseek-flash'
 export const ACCOUNT_URL = 'https://api.deepseek.com/anthropic'
 export const ACCOUNT_HOST = 'api.deepseek.com'
 export const MESSAGES_PROVIDERS: ReadonlySet<string> = new Set([ACCOUNT_PROVIDER])
-const VERIFIED_DSH_VERSIONS = new Set(['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'])
 export const GATE_HEADER = 'x-deepseek-harness-smart-flash-gate'
 /** Registered as a request field so a refusal collides with the base body's `model` (DSH throws before fetch). */
 export const GATE_FIELD = 'model'
@@ -62,16 +62,8 @@ export function officialProvider(
   }
   if (r === ACCOUNT_PROVIDER) return accountReady ? ACCOUNT_PROVIDER : undefined
   if (piRows && Object.hasOwn(piRows, r)) return r
-  if ((r === 'deepseek' || r === 'deepseek-official') && accountReady) return ACCOUNT_PROVIDER
+  if ((piRows !== undefined || ref === undefined) && (r === 'deepseek' || r === 'deepseek-official') && accountReady) return ACCOUNT_PROVIDER
   return undefined
-}
-
-/** Self-check that Node's AbortSignal.any propagates an abort synchronously (DESIGN §3.4). */
-export function abortPropagates(): boolean {
-  const c = new AbortController()
-  const chain = AbortSignal.any([AbortSignal.any([AbortSignal.any([c.signal, new AbortController().signal])]), new AbortController().signal])
-  c.abort(new Error('probe'))
-  return chain.aborted === true
 }
 
 /** Turn `deepseekAccount.getBalance`'s answer into a meter (DESIGN §5). Failed and missing readings throw, never zero. */
@@ -132,7 +124,7 @@ export class MessagesGate implements MessagesGateLike {
 
   arm(ctx: Context, h: MessagesGateHandlers): void {
     this.#ctx = ctx
-    if (!VERIFIED_DSH_VERSIONS.has(APP_IDENTITY.version)) {
+    if (!isSupportedDshVersion(APP_IDENTITY.version)) {
       this.#note('host_api_changed', 'deepseek-account', 'checked Messages send order', 'DSH ' + String(APP_IDENTITY.version).slice(0, 24))
       return
     }

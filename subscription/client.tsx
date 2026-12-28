@@ -3,6 +3,7 @@
  * - conversation.input.right: 小条「每号一格」, one bar per account (client-quota.ts), click opens popover.
  * - One LiveDock per session (keyed by session id): no answer, reading or failure crosses sessions.
  * - conversation.input.model.options: one menu row that opens the same popover.
+ * - conversation.input.dock: one line while the message waits for a quota.
  * - conversation.composer.dock: passive reminder for queued user input while idle.
  * - settings.section: SettingsInfo (re-exported from client-settings.tsx, supports zero-session cold start).
  * Requests go through src/client/remote.ts `request`; bundle with define __SMART_CSS__. */
@@ -21,19 +22,21 @@ import {request,simulationPackage} from '../src/client/remote.ts'
 import {LIVE_MODEL,LIVE_PROVIDER,type LiveCommand,type LivePick} from './contracts.ts'
 import {
   OFFICIAL_BALANCE_ROUTE,PAYS_NEXT,UPDATED,accountsOf,activePickIssue,asLiveView,capacityOf,clock,cutOffText,
-  diagnoseRouteMeter,formatWaitingText,isOfficialBalanceRoute,isPaygRoute,isWaitingFault,noneAdded,notSetUp,
-  onRequestOpen,pickName,pickShort,pickStatus,publishPick,requestOpen,routesOf,sessionFacts,stateTone,useLive,useModel,usePublishedPick,
+  diagnoseRouteMeter,formatWaitingText,isOfficialBalanceRoute,isPaygRoute,isWaitingFault,mutationError,noneAdded,notSetUp,
+  onRequestOpen,pickName,pickShort,pickStatus,publishPick,publishQuotaWait,quotaWaitText,requestOpen,routesOf,sessionFacts,stateTone,useLive,useModel,usePublishedPick,
   type Channel,type LiveViewExt,type Mutation,
 } from './client-live.tsx'
 import {dayClock} from './client-health.ts'
+import {useDifferenceAck} from './client-differences.tsx'
 import {useSaves} from './client-cells.tsx'
 import {refCell} from './client-endpoints.tsx'
 import {DEFAULT_REF} from './client-providers.ts'
 import type {SharePolicyInput} from './client-share.tsx'
 import {PanelContent,type Note,type Page} from './client-panel.tsx'
 import {BoltIcon,type Tone} from './client-ui.tsx'
+import {accountInjections,connectHostUi,queueResumeAvailable} from './client/host-bridges.ts'
 import {accountsPlugin} from './client-accounts.tsx'
-import {PendingDock} from './client-pending.tsx'
+import {PendingDock,QuotaWaitLine} from './client-pending.tsx'
 import {chipWord,ownAccount,quotaLines,quotaSpeech,stripLines} from './client-quota.ts'
 import {SettingsInfo,composerRow,usePopoverBehavior,type ActiveDock,type SettingsHub} from './client-settings.tsx'
 import {isEn,t,tr,useLocale} from './client-i18n.ts'
@@ -45,7 +48,7 @@ export const name=simulationPackage+'/client'
 export const inject=['slots','remote','sessions','modelDirectories']
 
 export type DraftHost={ready:()=>boolean;open:(prompt:string)=>Promise<boolean>}
-type Seat={id:string;channel:Channel;directory?:ModelDirectory|undefined;readOnly:boolean;registerDock?:SettingsHub['registerDock'];draftHost?:DraftHost}
+type Seat={id:string;channel:Channel;gateway?:SettingsHub['gateway'];update?:(command:import('./update-contract.ts').UpdateAction)=>Promise<unknown>;directory?:ModelDirectory|undefined;readOnly:boolean;registerDock?:SettingsHub['registerDock'];draftHost?:DraftHost}
 type MenuSeat={id:string;directory?:ModelDirectory|undefined;readOnly:boolean}
 type Kit={useDocumentPortal?:(()=>FC<{children?:ReactNode}>)|undefined}
 
@@ -80,7 +83,7 @@ export function useFold(trigger:HTMLElement|null,recheck?:unknown):boolean {
   useEffect(()=>{
     const win=trigger?.ownerDocument.defaultView
     if(!trigger||!win?.ResizeObserver)return
-    const box=composerRow(trigger,win)
+    const box=composerRow(trigger,win)??trigger.parentElement
     if(!box)return
     const measure=()=>{
       const wasFold=trigger.dataset.sflFold,wasWaitCompact=trigger.dataset.sflWaitCompact
@@ -126,10 +129,10 @@ function SessionDock({useSession,...seat}:Seat&Kit&{useSession:SessionStandardPr
   return <LiveDock {...seat} turnKnown turnRunning={running} turnSubmitting={submitting} turnAttempted={attempted}/>
 }
 
-function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost,turnKnown=false,turnRunning=false,turnSubmitting=false,turnAttempted=false}:Seat&Kit&{
+function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registerDock,draftHost,turnKnown=false,turnRunning=false,turnSubmitting=false,turnAttempted=false}:Seat&Kit&{
   turnKnown?:boolean;turnRunning?:boolean;turnSubmitting?:boolean;turnAttempted?:boolean
 }):JSX.Element {
-  useLocale()
+  const locale=useLocale()
   const Portal=useDocumentPortal?.()
   const model=useModel(directory)
   const [open,setOpen]=useState(false)
@@ -191,7 +194,7 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
   const send=async(command:Mutation,done?:(view:LiveViewExt)=>Note,say=setNote)=>{
     setNote(null);setLimitNote(null)
     const result=await live.run(command)
-    if(!result.ok)say({tone:'error',text:tr(result.error)})
+    if(!result.ok)say({tone:'error',get text(){return mutationError(command.kind,result.error)}})
     else if(done)say(done(result.view))
   }
   const onSetOfficial=async(on:boolean,targetId?:string)=>{
@@ -208,7 +211,7 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
         const want=officialWant.current
         officialWant.current=null
         const result=await live.run(want)
-        setOfficialError(result.ok?undefined:tr(result.error))
+        setOfficialError(result.ok?undefined:result.error)
       }
     }finally{officialWant.current=null;officialRunning.current=false;setOfficialPending(undefined)}
   }
@@ -221,11 +224,11 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
         const next=pendingShare.current
         pendingShare.current=null
         const result=await live.run({kind:'setSharePolicy',policy:next})
-        setShareError(result.ok?undefined:tr(result.error))
+        setShareError(result.ok?undefined:result.error)
       }
     }finally{shareRunning.current=false}
   }
-  const onAckDiffs=(fingerprints?:string[])=>{void live.run({kind:'markDifferencesSeen',...(fingerprints?{fingerprints}:{})})}
+  const diffs=useDifferenceAck(live.run,view)
 
   const now=Date.now()
   const facts=view?sessionFacts(view):undefined
@@ -244,8 +247,10 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
 
   const waitingSuppressed=turnKnown&&!turnRunning&&!turnSubmitting
   const waiting=model.selected&&!inFlight&&!waitingSuppressed?view?.projection?.waiting:undefined
-  const fold=useFold(trigger,Boolean(waiting))
   const waitDetail=waiting?view?.projection?.waitDetail:undefined
+  const quotaWait=view&&quotaWaitText(waiting,view,now)
+  useEffect(()=>{publishQuotaWait(id,quotaWait)},[id,quotaWait])
+  useEffect(()=>()=>publishQuotaWait(id,undefined),[id])
   const strip=model.selected&&view?stripLines(quotaLines(view,now,cap),view.pick):[]
   const word=strip.length?chipWord(strip):undefined
   const officialUsable=(r:string):boolean=>diags?.[r]?.state==='ready'
@@ -261,9 +266,10 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
       :officialDiag?.balanceUsd!==undefined?'$'+officialDiag.balanceUsd.toFixed(2):t('余额','Balance'))
     :t('官方','Official')
   const waitAt=waiting?.until!==undefined&&waiting.until-now>24*3_600_000?dayClock(waiting.until,now):clock(waiting?.until)
-  const waitAtText=waitAt?tr(waitAt):undefined
+  // The entry has room for a day or an hour. The panel says both.
+  const waitAtText=waitAt?tr(waitAt).replace(/ \d\d:\d\d$/,''):undefined
   const waitFault=Boolean(waiting&&view&&isWaitingFault(waiting,view,waitDetail?.paysFrom===0&&!waitDetail.waitsFor))
-  const waitText=!waiting?undefined:waiting.reason==='quota_reset'?(waitAtText?t('等 '+waitAt,'Wait '+waitAtText):t('等额度恢复','Wait for reset'))
+  const waitText=!waiting?undefined:waiting.reason==='quota_reset'?(waitAtText?t('用完了，等 '+waitAtText,'Used up, back '+waitAtText):t('用完了，等恢复','Used up, waiting'))
     :waiting.reason==='capacity'?t('排队 · 线路忙','Queued · busy'):waitFault?t('排队 · 线路故障','Queued · route error'):waiting.reason==='rate_limited'?t('排队 · 等线路恢复','Queued · cooling'):t('排队 · 查额度','Queued · checking')
   const pickDiag=view&&diags&&view.pick!=='auto'?diags[view.pick]:undefined
   const unset=view?.pick==='auto'?diags!==undefined&&noneAdded(diags,view):pickDiag!==undefined&&notSetUp(pickDiag)
@@ -273,32 +279,33 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
       text=updated?t('请重开 DSH','Restart DSH'):live.error?t('未连接','Disconnected'):t('读取中','Loading')
       summary=updated?t(UPDATED,'Smart Flash was just updated. Please restart DSH.'):live.error?t('暂时查不到线路状态','Unable to read route status'):t('正在读取线路状态','Loading route status')
     }else{
-      const pShort=tr(pickShort(view.pick,view))
+      const pShort=pickShort(view.pick,view)
       if(inFlight){
-        const fShort=tr(pickShort(inFlight.route,view))
+        const fShort=pickShort(inFlight.route,view)
         if(inFlightOfficial)text=view.pick==='auto'||view.pick===inFlight.route?pShort:pShort+t(' · 官方回答中',' · Official replying')
         else text=view.pick==='auto'?pShort+' · '+fShort:view.pick!==inFlight.route?pShort+' · '+fShort+t(' 回答中',' replying'):pShort
       }else{
         const showLastRoute=view.pick==='auto'&&lastUsed&&!isOfficialBalanceRoute(lastUsed.route)
-        text=showLastRoute?pShort+' · '+tr(pickShort(lastUsed.route,view)):pShort
+        text=showLastRoute?pShort+' · '+pickShort(lastUsed.route,view):pShort
       }
       if(unset&&!inFlight&&!waiting)text=pShort+t(' · 未接入',' · Not connected')
       if(waitText)text=pShort+' · '+waitText
       const tag=diags?pickStatus(view.pick,diags,view).tag:undefined
       const chip=waiting&&waitDetail?.paysFrom!==undefined&&tag===PAYS_NEXT.tag?undefined:tag
-      const chipText=chip?tr(chip):undefined,pName=tr(pickName(view.pick,view))
+      const chipText=chip?tr(chip):undefined,pName=pickName(view.pick,view)
       summary=[
-        ...(live.error?[tr(cutOffText(live.viewAt))]:[]),
-        ...(strip.length?[tr(quotaSpeech(strip))]:[]),
+        ...(live.error?[cutOffText(live.viewAt)]:[]),
+        ...(strip.length?[quotaSpeech(strip)]:[]),
         isEn()?`Next: ${pName}${chipText?` (${chipText})`:''}`:'下次用 '+pName+(chipText?'（'+chipText+'）':''),
-        inFlight?(isEn()?`Using ${tr(pickName(inFlight.route,view))}${inFlightOfficial?', billed':''}`:'正在用 '+pickName(inFlight.route,view)+(inFlightOfficial?'，会扣费':'')):waiting?tr(formatWaitingText(waiting,waitDetail,view,now)):t('当前空闲','Idle'),
-        ...(lastUsed?[isEn()?`Last used ${tr(pickName(lastUsed.route,view))}`:'上次用的是 '+pickName(lastUsed.route,view)]:[]),
+        inFlight?(isEn()?`Using ${pickName(inFlight.route,view)}${inFlightOfficial?', billed':''}`:'正在用 '+pickName(inFlight.route,view)+(inFlightOfficial?'，会扣费':'')):waiting?formatWaitingText(waiting,waitDetail,view,now):t('当前空闲','Idle'),
+        ...(lastUsed?[isEn()?`Last used ${pickName(lastUsed.route,view)}`:'上次用的是 '+pickName(lastUsed.route,view)]:[]),
       ].join(t('；','; '))
     }
   }else{
     summary=model.switching?t('模型切换中','Switching model'):t('当前模型没用智能订阅，点开看怎么换','Smart Subscription is not active on this model. Click to switch.')
   }
 
+  const fold=useFold(trigger,[locale,text,waitText,word?.text].join('|'))
   const scopeRoutes=view?(view.pick==='auto'?routes.filter(r=>!isPaygRoute(view,r)):[view.pick]):[]
   const hasScopeBadFault=Boolean(view&&diags&&scopeRoutes.some(r=>{
     const d=diags[r]
@@ -315,32 +322,32 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
   }
   const diffN=view?.differences?.length??0,hasDiff=diffN>0
   const labelParts=[summary,hasDiff?t(`有 ${diffN} 处变化待查看`,`${diffN} change${diffN===1?'':'s'} to review`):''].filter(Boolean)
-  const lineName=tr(model.other??'Flash 1214')+t(' 订阅线路',' Subscription Routes')
+  const lineName=(model.other??'Flash 1214')+t(' 订阅线路',' Subscription Routes')
   const label=lineName+(labelParts.length?t('：',': ')+labelParts.join(t('；','; ')):'')
 
   const node=open?<div ref={setPanel} id={panelId} className="sfl sfl-panel" role="dialog" tabIndex={-1}
     aria-label={lineName} data-sfl="panel" data-sfl-page={page} onKeyDown={onPanelKey}>
-    {updated?<p className="sfl-body" role="status" data-sfl="updated">{t(UPDATED,'Smart Flash was just updated. Please restart DSH.')}</p>:<PanelContent view={view} viewAt={live.viewAt} error={live.error} busy={live.busy} refreshing={live.refreshing}
+    {updated?<p className="sfl-body" role="status" data-sfl="updated">{t(UPDATED,'Smart Flash was just updated. Please restart DSH.')}</p>:<PanelContent update={update} gateway={gateway} view={view} viewAt={live.viewAt} error={live.error} busy={live.busy} refreshing={live.refreshing}
       pendingPick={live.pendingPick} failure={live.failure} model={model} page={page} setPage={setPage}
-      saves={saves} note={note} setNote={changeNote} limitNote={limitNote}
+      saves={saves} note={page==='main'&&diffs.error&&hasDiff?{tone:'error',text:mutationError('markDifferencesSeen',diffs.error)}:note} setNote={changeNote} limitNote={limitNote}
       onPick={pick=>void onPick(pick)} onRefresh={onRefresh} onUseModel={onUseModel} onRetry={live.reread} settling={live.settling}
       onRebuild={()=>void send({kind:'rebuildEndpoints'},rebuilt=>rebuilt.endpointsLocked
-        ?{tone:'error',text:t('没能恢复默认线路，原来的设置没变，请稍后再试。','Could not restore default routes. Previous settings are unchanged. Please try again later.')}:{tone:'ok',text:t('已恢复默认线路，原来的设置另存了一份。','Default routes restored. A backup of your previous settings was saved.')})}
-      onFill={providerId=>void send({kind:'fillAccount',providerId},()=>({tone:'ok',text:t('已补齐，选的思考强度在这个账号上也会生效。','Model details filled. Selected reasoning effort now applies to this account too.')}))}
-      onSetTotalLimit={limit=>void send({kind:'setTotalLimit',limit},()=>({tone:'ok',text:limit===null?t('合计上限已改为自动。','Total cap set to Auto.'):t(`合计上限已设为 ${limit} 条。`,`Total cap set to ${limit}.`)}),setLimitNote)}
+        ?{tone:'error',get text(){return t('没能恢复默认线路，原来的设置没变，请稍后再试。','Could not restore default routes. Previous settings are unchanged. Please try again later.')}}:{tone:'ok',get text(){return t('已恢复默认线路，原来的设置另存了一份。','Default routes restored. A backup of your previous settings was saved.')}})}
+      onFill={providerId=>void send({kind:'fillAccount',providerId},()=>({tone:'ok',get text(){return t('已补齐，选的思考强度在这个账号上也会生效。','Model details filled. Selected reasoning effort now applies to this account too.')}}))}
+      onSetTotalLimit={limit=>void send({kind:'setTotalLimit',limit},()=>({tone:'ok',get text(){return limit===null?t('合计上限已改为自动。','Total cap set to Auto.'):t(`合计上限已设为 ${limit} 条。`,`Total cap set to ${limit}.`)}}),setLimitNote)}
       onSetKeepAwake={enabled=>void send({kind:'setKeepAwake',enabled})}
       onSetKeepWarm={on=>void send({kind:'setKeepWarm',on})}
       onSetCompactionPreset={preset=>void send({kind:'setCompactionPreset',preset})}
       onSetModel={(mid,on)=>void send({kind:'setModel',id:mid,on})}
-      onSetSharePolicy={policy=>void onSetSharePolicy(policy)} shareError={shareError}
-      onSetOfficial={(on,oid)=>void onSetOfficial(on,oid)} officialError={officialError} officialPending={officialPending} onClearOfficialError={clearOfficialError}
-      draftHost={draftHost} onAckDiffs={onAckDiffs}
+      onSetSharePolicy={policy=>void onSetSharePolicy(policy)} shareError={shareError&&mutationError('setSharePolicy',shareError)}
+      onSetOfficial={(on,oid)=>void onSetOfficial(on,oid)} officialError={officialError&&mutationError('setOfficial',officialError)} officialPending={officialPending} onClearOfficialError={clearOfficialError}
+      draftHost={draftHost} onAckDiffs={diffs.acknowledge}
       waitingSuppressed={waitingSuppressed}
       onSettingsOpened={()=>close(false)} onClose={()=>close(true)}/>}
   </div>:null
   const layer=node?Portal?<Portal>{node}</Portal>:trigger?createPortal(node,trigger.ownerDocument.body):null:null
 
-  const waitPrefix=view?tr(pickShort(view.pick,view))+' · ':''
+  const waitPrefix=view?pickShort(view.pick,view)+' · ':''
   return <span className="sfl sfl-dock">
     <button ref={setTrigger} type="button" className="sfl-trigger" data-sfl="trigger"
       data-sfl-selected={model.selected?'true':'false'} data-sfl-pick={view?.pick}
@@ -361,7 +368,7 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
       <span className="sfl-bolt-wrap"><BoltIcon/>{hasDiff&&<span className="sfl-diff-dot" data-sfl="diff-dot" aria-hidden="true"/>}</span>
       {strip.length>0&&<span className="sfl-chip" data-sfl="cells" data-sfl-stale={live.error?'true':undefined} aria-hidden="true">
         {strip.map(l=><Fragment key={l.route}>
-          <span className="sfl-chip-line" data-on={l.on?'true':undefined}>{tr(l.short)}</span>
+          <span className="sfl-chip-line" data-on={l.on?'true':undefined}>{l.short}</span>
           <span className="sfl-cells" data-sfl-line={l.route}>
             {l.accounts.map(a=><span key={a.group} className="sfl-cell" data-sfl-cell={a.group} data-kind={a.kind}
               style={{'--sfl-fill':(a.left??0).toFixed(1)+'%'} as CSSProperties}><i/></span>)}
@@ -372,7 +379,7 @@ function LiveDock({id,channel,directory,useDocumentPortal,registerDock,draftHost
         ?<span className="sfl-trigger-text" data-sfl="chip-word" data-tone={waiting.reason==='quota_reset'||waiting.reason==='rate_limited'?'warn':undefined}>
           {strip.length?null:<span className="sfl-trigger-prefix">{waitPrefix}</span>}{waitText}</span>
         :strip.length>0
-          ?word&&<span className="sfl-trigger-text" data-sfl="chip-word" data-tone={word.tone}>{tr(word.text)}</span>
+          ?word&&<span className="sfl-trigger-text" data-sfl="chip-word" data-tone={word.tone}>{word.text}</span>
           :text&&<span className="sfl-trigger-text" data-sfl="chip-text">{text}</span>}
       {showOfficialBadge&&<span className="sfl-trigger-pct" data-sfl="entry-payg" data-tone="warn" aria-hidden="true">{officialBadgeText}</span>}
       {dot&&<span className="sfl-dot" data-sfl="chip-dot" data-tone={dot} aria-hidden="true"/>}
@@ -398,10 +405,10 @@ export function MenuEntry({id,directory,readOnly,dismiss}:MenuSeat&{dismiss:()=>
   const pick=usePublishedPick(id)
   const mounted=useDockMounted(id)
   if(readOnly||!mounted)return null
-  const value=model.selected?(pick?.label?tr(pick.label):t('已选用','Active')):t('未使用','Inactive')
+  const value=model.selected?(pick?.label??t('已选用','Active')):t('未使用','Inactive')
   return <button type="button" role="menuitem" className="sfl sfl-menu-entry" data-sfl="menu-entry"
     onClick={()=>{dismiss();requestOpen(id)}}>
-    <span className="sfl-menu-label"><BoltIcon/>{tr(model.other??'Flash 1214')}{t(' 线路',' Routes')}</span>
+    <span className="sfl-menu-label"><BoltIcon/>{model.other??'Flash 1214'}{t(' 线路',' Routes')}</span>
     <span className="sfl-menu-value">{value}</span>
   </button>
 }
@@ -446,35 +453,43 @@ export function apply(ctx:Context):void {
       return ()=>{if(activeDocks.get(sessionId)===entry){activeDocks.delete(sessionId);notifyActive()}}
     },
     call:async(sessionId,command)=>asLiveView(await request(ctx,sessionId,command)),
+    gateway:command=>request(ctx,'',command),
   }
   ctx.effect(()=>{
     const sheet=document.createElement('style')
     sheet.setAttribute('data-sfl-styles','')
     sheet.textContent=typeof __SMART_CSS__==='string'?__SMART_CSS__:''
     document.head.appendChild(sheet)
-    return ()=>{sheet.remove();activeDocks.clear();activeListeners.clear()}
+    const disconnect=connectHostUi(ctx,document)
+    return ()=>{disconnect();sheet.remove();activeDocks.clear();activeListeners.clear()}
   },'smart-flash-live: styles')
   ctx.slots.inject('conversation.input.right',()=>ctx.slots.register({
     name:'conversation.input.right',id:'sf-live-route',order:95,
     inject:sessionId=>({
       id:String(sessionId),directory:directoryOf(ctx,sessionId),readOnly:isSubagent(ctx,sessionId),
+      update:command=>request(ctx,'',command),
       channel:async(command:LiveCommand)=>asLiveView(await request(ctx,String(sessionId),command)),
-      registerDock:hub.registerDock,draftHost:createDraftHost(ctx,String(sessionId)),
+      gateway:hub.gateway,registerDock:hub.registerDock,draftHost:createDraftHost(ctx,String(sessionId)),
     } satisfies Seat),
   },Dock))
   ctx.slots.inject('conversation.input.model.options',()=>ctx.slots.register({
     name:'conversation.input.model.options',id:'sf-live-menu',
     inject:sessionId=>({id:String(sessionId),directory:directoryOf(ctx,sessionId),readOnly:isSubagent(ctx,sessionId)} satisfies MenuSeat),
   },MenuEntry))
+  ctx.slots.inject('conversation.input.dock',()=>ctx.slots.register({
+    name:'conversation.input.dock',id:'sf-quota-wait',order:90,
+    inject:sessionId=>({id:String(sessionId),readOnly:isSubagent(ctx,sessionId)}),
+  },QuotaWaitLine))
   ctx.slots.inject('conversation.composer.dock',()=>ctx.slots.register({
     name:'conversation.composer.dock',id:'sf-pending-notice',
     inject:sessionId=>({
       id:String(sessionId),directory:directoryOf(ctx,sessionId),readOnly:isSubagent(ctx,sessionId),
+      resumeQueue:queueResumeAvailable(ctx),
       connection:(ctx.get?.('connection') as ConnectionHandle|undefined)?.state,
     }),
   },PendingDock))
-  ctx.plugin(accountsPlugin)
+  ctx.plugin({...accountsPlugin,inject:accountInjections(ctx)})
   ctx.slots.inject('settings.section',()=>ctx.slots.register({
-    name:'settings.section',id:'smart-flash-live',order:45,label:t('Flash 1214 · 订阅线路','Flash 1214 · Subscription Routes'),inject:()=>({hub}),
+    name:'settings.section',id:'smart-flash-live',order:45,label:()=>t('Flash 1214 · 订阅线路','Flash 1214 · Subscription Routes'),inject:()=>({hub}),
   },SettingsInfo))
 }

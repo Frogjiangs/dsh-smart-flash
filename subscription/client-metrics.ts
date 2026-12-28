@@ -33,7 +33,8 @@ export function summarizeRequests(rows: readonly LiveReceiptExt[], channels?: Li
   let completed=0, measured=0, reported=0, input=0, hits=0, limited=0
   for(const r of rows){
     const ch=DEFAULT_REGISTRY.get(r.route)??channels?.find(c=>c.id===r.route)
-    if(isAuxiliaryReceipt(r)||ch?.billing!=='subscription')continue
+    // A built-in plan that has to prove itself first (NanoGPT, MiniMax) is `unknown` here. What it answered was on the plan.
+    if(isAuxiliaryReceipt(r)||!(ch?.billing==='subscription'||ch?.billing==='unknown'&&'catalog' in ch&&ch.catalog))continue
     if(r.refusal==='rate')limited++
     if(r.state!=='ok')continue
     completed++

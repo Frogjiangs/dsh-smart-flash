@@ -10,6 +10,7 @@ import type {CellCommand} from '../../../subscription/client-cells.tsx'
 import {changePlan} from '../../../subscription/plan-change.ts'
 import {asLiveView,type LiveViewExt} from '../../../subscription/client-live.tsx'
 import {Dock} from '../../../subscription/client.tsx'
+import type {GatewayCall} from '../../../subscription/gateway-contract.ts'
 import {served} from './served.ts'
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -165,7 +166,7 @@ export type Handler=(cmd:LiveCommand,current:LiveViewExt)=>Promise<LiveViewExt>|
 export const cleanups:(()=>void)[]=[]
 
 /** Mounts one Dock for session `id`. Without a handler the fake Host applies picks and changed cells in memory. */
-export async function mountDock(container:HTMLElement,initial:LiveViewExt,opts:{handler?:Handler;id?:string;directory?:ModelDirectory}={}) {
+export async function mountDock(container:HTMLElement,initial:LiveViewExt,opts:{handler?:Handler;id?:string;directory?:ModelDirectory;gateway?:GatewayCall}={}) {
   let current=initial
   const sent:LiveCommand[]=[]
   const channel=vi.fn(async(cmd:LiveCommand)=>{
@@ -185,7 +186,7 @@ export async function mountDock(container:HTMLElement,initial:LiveViewExt,opts:{
   container.append(host)
   const root:Root=createRoot(host)
   await act(async()=>{
-    root.render(<Dock id={opts.id??'sess-f06'} channel={channel} directory={directory} readOnly={false}/>)
+    root.render(<Dock id={opts.id??'sess-f06'} channel={channel} directory={directory} readOnly={false} gateway={opts.gateway}/>)
     await tick()
   })
   let unmounted=false

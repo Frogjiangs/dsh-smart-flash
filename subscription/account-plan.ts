@@ -9,11 +9,30 @@ import {
   type ChannelRegistry,type StoredProviderProfile,
 } from './channels.ts'
 import {
-  CORE_SUBSCRIPTION_ROUTES,SUBSCRIPTION_PLANS,coreSubscriptionOf,coreSubscriptionRank,matchCustomHost,type CoreSubscriptionRoute,
+  CATALOG_SUBSCRIPTION_PLANS,CORE_SUBSCRIPTION_ROUTES,SUBSCRIPTION_PLANS,
+  catalogSubscriptionPlanOf,catalogSubscriptionRank,coreSubscriptionOf,matchCustomHost,type CoreSubscriptionRoute,
 } from './profiles/builtin.ts'
 import {typedKey} from './secret-shape.ts'
 
 export const PI_AI_NS='llm-pi-ai'
+
+/** The host and the probe button must select the same saved provider and revision. */
+export function savedProviderRow(provider:string, directory:readonly {provider:string;settingsNs:unknown;settingsPath?:readonly string[]}[],
+  sections:readonly {ns:unknown;value?:unknown;revision:number}[]) {
+  const lookup=(ns:string,path:readonly string[])=>{
+    const section=sections.find(s=>String(s.ns)===ns)
+    let row=section?.value
+    for(const part of path)row=record(row)&&Object.hasOwn(row,part)?row[part]:undefined
+    return {ns,revision:section?.revision,row}
+  }
+  for(let i=directory.length-1;i>=0;i--){
+    const item=directory[i]!
+    if(item.provider!==provider||String(item.settingsNs)===PI_AI_NS)continue
+    const saved=lookup(String(item.settingsNs),item.settingsPath??[])
+    if(saved.row!=null&&(!record(saved.row)||Object.keys(saved.row).length))return saved
+  }
+  return lookup(PI_AI_NS,['providers',provider])
+}
 export type AccountRoute=string
 /** Must stay equal to native.mjs subscriptionProfile, which re-checks every binding on the Host. */
 export const SUBSCRIPTIONS:Readonly<Record<CoreSubscriptionRoute,{readonly provider:string;readonly api:string;readonly baseURL:string;readonly model:string}>>=SUBSCRIPTION_PLANS
@@ -31,6 +50,8 @@ export type AccountSource={
   route:string;displayName:string;subscription?:AccountRoute;profile:StoredProfile
   /** Not in DSH yet: adding it makes the provider itself, not a second account. */
   first?:true
+  /** Non-core catalog subscription: requires explicit opt-in (`addProvider`) after saving config. */
+  optIn?:true
 }
 export type Unavailable={route:string;displayName:string;reason:string}
 
@@ -43,9 +64,12 @@ export function subscriptionOf(route:string,profile:StoredProfile,registry?:Chan
     const s=SUBSCRIPTIONS[key]
     if(route===s.provider||url===s.baseURL)return key
   }
+  // The copy-account form defaults to joining a subscription. Opt-in products
+  // are added through the explicit addProvider action after the key is saved.
+  if(DEFAULT_REGISTRY.matchProvider(route,profile)?.enrollment==='opt-in')return undefined
   const lower=route.toLowerCase()
   for(const ch of DEFAULT_REGISTRY.list()){
-    if(ch.billing!=='subscription')continue
+    if(ch.billing!=='subscription'||ch.enrollment==='opt-in')continue
     if([ch.defaultProvider,...ch.match.providerIds??[]].some(id=>id?.toLowerCase()===lower))return ch.id
     if(url&&[...ch.match.baseURLs??[],...ch.approvedBaseURLs??[]].some(u=>u.replace(/\/+$/,'')===url))return ch.id
   }
@@ -80,7 +104,7 @@ export const shownName=(provider:string,name:string):string=>name!==provider?nam
  * resolved llm-pi-ai `providers` dictionary; only routes it holds are configured there.
  */
 export function listSources(rows:readonly DirectoryRow[],profiles:Record<string,unknown>,
-  configuredElsewhere:ReadonlySet<string>=new Set()):{sources:AccountSource[];unavailable:Unavailable[]} {
+  configuredElsewhere:ReadonlySet<string>=new Set(),options?:{includeCatalog?:boolean}):{sources:AccountSource[];unavailable:Unavailable[]} {
   const sources:AccountSource[]=[],unavailable:Unavailable[]=[]
   const validProfiles:Record<string,StoredProviderProfile>=Object.create(null)
   for(const [k,v] of Object.entries(profiles))if(record(v))validProfiles[k]=v as StoredProviderProfile
@@ -101,12 +125,12 @@ export function listSources(rows:readonly DirectoryRow[],profiles:Record<string,
     const subscription=subscriptionOf(row.provider,profile,customRegistry)
     sources.push({route:row.provider,displayName,...subscription?{subscription}:{},profile})
   }
-  for(const subscription of CORE_SUBSCRIPTION_ROUTES){
-    const route=SUBSCRIPTIONS[subscription].provider
-    if(!Object.hasOwn(profiles,route))
-      sources.push({route,displayName:DEFAULT_REGISTRY.get(subscription)!.name,subscription,profile:{},first:true})
+  const have=new Set(Object.keys(profiles).map(id=>id.toLowerCase()))
+  for(const plan of CATALOG_SUBSCRIPTION_PLANS){
+    if((options?.includeCatalog||plan.core)&&!have.has(plan.provider.toLowerCase()))
+      sources.push({route:plan.provider,displayName:plan.name,profile:{},first:true,...plan.joinable?{subscription:plan.route}:{},...plan.optIn?{optIn:true}:{}})
   }
-  const rank=(s:AccountSource)=>coreSubscriptionRank(s.subscription)
+  const rank=(s:AccountSource)=>catalogSubscriptionRank(s.subscription??(s.first?s.route:undefined))
   sources.sort((a,b)=>Number(!!a.first)-Number(!!b.first)||rank(a)-rank(b)||a.displayName.localeCompare(b.displayName,'zh'))
   return {sources,unavailable}
 }
@@ -141,6 +165,7 @@ export type AccountPlan={
   dropped:string[]
   subscription?:AccountRoute
   first?:true
+  optIn?:true
 }
 
 const PROTOCOL_ORDER=['openai-completions','openai-responses','anthropic-messages','google-generative-ai']
@@ -188,10 +213,14 @@ export function planAccount(source:AccountSource,input:{name:string;route:string
   catalog:readonly CatalogModel[]|undefined,row?:Pick<DirectoryRow,'defaultBaseURL'>):AccountPlan {
   const coreSub=coreSubscriptionOf(source.subscription)
   const p=source.profile,sub=coreSub?SUBSCRIPTIONS[coreSub]:undefined
+  const catPlan=!sub&&source.first?catalogSubscriptionPlanOf(source.subscription??source.route):undefined
   const parsedModels=Array.isArray(p.models)?p.models.filter(record).filter(m=>str(m.id)):[]
   const ownModels=parsedModels.length?parsedModels:undefined
   let api=str(p.api),baseURL=str(p.baseURL),models:Record<string,unknown>[]=[],dropped:string[]=[]
-  if(!sub&&api&&baseURL&&ownModels?.length){
+  if(catPlan){
+    api=catPlan.api;baseURL=catPlan.baseURL
+    models=catPlan.models.map(m=>({...m}))
+  }else if(!sub&&api&&baseURL&&ownModels?.length){
     models=ownModels.map(m=>({...m}))
   }else{
     if(sub){api=sub.api;baseURL=sub.baseURL}
@@ -213,13 +242,13 @@ export function planAccount(source:AccountSource,input:{name:string;route:string
   const ref=keyRefOf(input.route)
   return {route:input.route,ref,displayName:name,api,baseURL,dropped,
     profile:{displayName:name,api,baseURL,apiKeyEnv:ref,models},
-    ...source.subscription?{subscription:source.subscription}:{},...source.first?{first:true}:{}}
+    ...source.subscription?{subscription:source.subscription}:{},...source.first?{first:true}:{},...source.optIn?{optIn:true}:{}}
 }
 
 /** The single fenced edit: add the route, never touch another one. DSH ships OpenCode Go itself: as on its own Models
  * page only the key's name is written, so the address and all of its models stay DSH's. */
 export const settingsOps=(plan:AccountPlan)=>[{op:'set' as const,path:['providers',plan.route],
-  value:plan.first&&DEFAULT_REGISTRY.get(plan.subscription!)?.match.allowBuiltinBare?{apiKeyEnv:plan.ref}:plan.profile}]
+  value:plan.first&&(DEFAULT_REGISTRY.get(plan.subscription!)?.match.allowBuiltinBare||catalogSubscriptionPlanOf(plan.subscription)?.allowBuiltinBare)?{apiKeyEnv:plan.ref}:plan.profile}]
 
 /** Same rules as the Models page key box: no blank, quoted, VAR=value or non-printable input. */
 export function keyProblem(draft:string):string|undefined {

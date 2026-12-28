@@ -8,14 +8,16 @@
  *
  * A disk-backed add must finish syncing before send-gate can approve the request. A failed cancellation
  * leaves the mark in place. Only memory-only scopes evict old steps without a cancellation. */
-import { closeSync, existsSync, fdatasyncSync, fsyncSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
-import { renameWithRetry, writeDurableFile } from './files.ts'
+import { closeSync, constants, fdatasyncSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { writeDurableFile } from './files.ts'
+import { canonicalizePaidScope, ensurePrivateFile } from './posix-perms.mjs'
 
 const MEMORY_MAX = 1_024
 const COMPACT_EVERY = 4_096
+const COMPACT_RETRY_MS = 30_000
+let lastCompactStamp = 0
 const SHARED = Symbol.for('smart-flash/paid-steps/1')
-const HAS_SEP = /[\\/]/
 export const PAID_STEPS_FILE = 'paid-steps.jsonl'
 
 export interface PaidSteps {
@@ -24,15 +26,11 @@ export interface PaidSteps {
   delete?(sessionId: string, step: string): void
 }
 
-function isDiskScope(scope: string | undefined): scope is string {
-  if (!scope || !HAS_SEP.test(scope)) return false
-  if (isAbsolute(scope)) return true
-  try { return existsSync(scope) } catch { return false }
-}
-
 function appendDurable(file: string, line: string): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const fd = openSync(file, 'a', 0o600)
+  ensurePrivateFile(file)
+  const append = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW
+  const fd = openSync(file, process.platform === 'win32' ? 'a' : append, 0o600)
   try {
     writeFileSync(fd, line, 'utf8')
     try { fdatasyncSync(fd) } catch (err) {
@@ -47,31 +45,35 @@ function appendDurable(file: string, line: string): void {
 }
 
 /** Whether the journal now is just these marks; if not, the old one stands as it was. */
-function compactJournal(file: string, marks: ReadonlySet<string>): boolean {
-  const tmp = `${file}.tmp.${process.pid}.${Date.now()}`
+function compactJournal(file: string, marks: ReadonlyMap<string, number | undefined>): 'done' | 'busy' | 'failed' {
+  lastCompactStamp = Math.max(Date.now(), lastCompactStamp + 1)
+  const tmp = `${file}.tmp.${process.pid}.${lastCompactStamp}`
+  let created = false
   try {
-    const now = Date.now()
     const lines: string[] = []
-    for (const mark of marks) {
+    for (const [mark, at] of marks) {
       const sep = mark.indexOf('\u0000')
       if (sep < 0) continue
-      lines.push(JSON.stringify({ op: 'add', s: mark.slice(0, sep), k: mark.slice(sep + 1), at: now }))
+      lines.push(JSON.stringify({ op: 'add', s: mark.slice(0, sep), k: mark.slice(sep + 1), at }))
     }
     writeDurableFile(tmp, lines.length ? `${lines.join('\n')}\n` : '')
-    renameWithRetry(tmp, file)
-    return true
-  } catch {
-    try { unlinkSync(tmp) } catch { /* the synced append is still in the original journal */ }
-    return false
+    created = true
+    // The append is already durable. Retry cleanup on a later write, never sleep on a locked journal.
+    renameSync(tmp, file)
+    return 'done'
+  } catch (err) {
+    if (created) try { unlinkSync(tmp) } catch { /* the synced append is still in the original journal */ }
+    const code = (err as NodeJS.ErrnoException)?.code
+    return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES' ? 'busy' : 'failed'
   }
 }
 
 const id = (sessionId: string, step: string): string => `${sessionId}\u0000${step}`
-type JournalState = { ops: number; dirty: boolean }
+type JournalState = { ops: number; dirty: boolean; retryAt?: number }
 
-function loadJournal(file: string, marks: Set<string>): JournalState | undefined {
+function loadJournal(file: string, marks: Map<string, number | undefined>): JournalState | undefined {
   let raw: string
-  try { raw = readFileSync(file, 'utf8') } catch (err) {
+  try { raw = readFileSync(file, 'utf8').replace(/^\uFEFF/, '') } catch (err) {
     return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { ops: 0, dirty: false } : undefined
   }
   const state = { ops: 0, dirty: raw.includes('\0') || raw.includes('}{"op":"add",') || (raw.length > 0 && !raw.endsWith('\n')) }
@@ -82,9 +84,9 @@ function loadJournal(file: string, marks: Set<string>): JournalState | undefined
     let parsed: unknown
     try { parsed = JSON.parse(line) } catch { state.dirty = true; continue }
     if (!parsed || typeof parsed !== 'object') continue
-    const rec = parsed as { op?: unknown; s?: unknown; k?: unknown }
+    const rec = parsed as { op?: unknown; s?: unknown; k?: unknown; at?: unknown }
     if (typeof rec.s !== 'string' || typeof rec.k !== 'string') continue
-    if (rec.op === 'add') marks.add(id(rec.s, rec.k))
+    if (rec.op === 'add') marks.set(id(rec.s, rec.k), typeof rec.at === 'number' ? rec.at : undefined)
     else if (rec.op === 'delete' || rec.op === 'del') marks.delete(id(rec.s, rec.k))
     else continue
     state.ops++
@@ -93,29 +95,32 @@ function loadJournal(file: string, marks: Set<string>): JournalState | undefined
 }
 
 function fresh(journal?: string): PaidSteps {
-  const marks = new Set<string>()
+  const marks = new Map<string, number | undefined>()
   let state = journal === undefined ? undefined : loadJournal(journal, marks)
   // An unreadable journal cannot prove the step is new. Recheck when a temporary lock clears.
   const ready = (): boolean => journal === undefined || (state ??= loadJournal(journal, marks)) !== undefined
   function record(op: 'add' | 'delete', s: string, k: string): boolean {
     if (!ready()) return false
+    const at = Date.now()
     if (journal && state) {
       // Keep the next mark readable even if we crash before the optional cleanup below.
-      const row = JSON.stringify({ op, s, k, at: Date.now() })
+      const row = JSON.stringify({ op, s, k, at })
       try { appendDurable(journal, `${state.dirty ? '\n' : ''}${row}\n`) } catch {
         state.dirty = true
         return false
       }
     }
-    if (op === 'add') marks.add(id(s, k))
+    if (op === 'add') marks.set(id(s, k), at)
     else marks.delete(id(s, k))
     if (journal && state) {
       state.ops++
-      if (state.dirty || state.ops - marks.size >= COMPACT_EVERY) {
+      if ((state.dirty || state.ops - marks.size >= COMPACT_EVERY) && at >= (state.retryAt ?? 0)) {
         // Not compacted: a torn line is still in there, and the next row must still start on a line of its own.
-        if (compactJournal(journal, marks)) state = { ops: marks.size, dirty: false }
+        const result = compactJournal(journal, marks)
+        if (result === 'done') state = { ops: marks.size, dirty: false }
+        else if (result === 'busy') state.retryAt = at + COMPACT_RETRY_MS
       }
-    } else if (marks.size > MEMORY_MAX) marks.delete(marks.values().next().value!)
+    } else if (marks.size > MEMORY_MAX) marks.delete(marks.keys().next().value!)
     return true
   }
   return {
@@ -123,7 +128,7 @@ function fresh(journal?: string): PaidSteps {
       if (!ready()) return true
       if (step !== '') return marks.has(id(sessionId, step))
       const own = id(sessionId, '')
-      for (const mark of marks) if (mark.startsWith(own)) return true
+      for (const mark of marks.keys()) if (mark.startsWith(own)) return true
       return false
     },
     add(sessionId, step) {
@@ -145,10 +150,14 @@ export function paidSteps(scope?: string): PaidSteps {
   if (scope === undefined) return fresh()
   const host = globalThis as { [SHARED]?: Map<string, PaidSteps> }
   const all = (host[SHARED] ??= new Map())
-  let one = all.get(scope)
+  const location = canonicalizePaidScope(scope)
+  const dir = location.disk ? location.dir : undefined
+  // Keep the cache key format shared with earlier versions during hot reload.
+  const key = dir ?? scope
+  let one = all.get(key)
   if (one === undefined) {
-    const journal = isDiskScope(scope) ? join(scope, PAID_STEPS_FILE) : undefined
-    all.set(scope, (one = fresh(journal)))
+    const journal = dir === undefined ? undefined : join(dir, PAID_STEPS_FILE)
+    all.set(key, (one = fresh(journal)))
   }
   return one
 }

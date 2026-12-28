@@ -10,66 +10,54 @@ import {
   GO_CHAT_URL, GO_FLASH_MODEL, GO_ORIGIN, GO_PROVIDER, GO_SNAPSHOT,
   OFFICIAL_BALANCE_ROUTE, OLLAMA_CHAT_URL, OLLAMA_FLASH_MODEL, OLLAMA_PROVIDER,
   matchCustomHost,
-  type BuiltinProfileDef, type ProfileBillingKind, type ProfileLimitSource, type ProfileQuotaKind,
+  type ProfileBillingKind, type ProfileLimitSource, type ProfileQuotaKind,
 } from './profiles/builtin.ts'
-import { hideSecrets, typedKey } from './secret-shape.ts'
+import { getCatalogProfileByBase } from './profiles/catalog-0615.mjs'
+import { matchPlan, optInProduct } from './profiles/resolve.ts'
+import { unsupportedTencentUrlReason } from './profiles/tencent-profiles.mjs'
+import type { ChannelDescriptor, StoredProviderProfile, DiscoveredChannel } from './quota-dto.ts'
+export type { ChannelMatchRule, ChannelDescriptor, StoredProviderProfile, DiscoveryStatus, DiscoveredChannel } from './quota-dto.ts'
+import {
+  LIVE_MODEL_ID, SUPPORTED_NEW_APIS, UNSUPPORTED_API_REASON,
+  customBaseURL, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelKey,
+  nonEmptyStr, otherModels, providerName, providerNamed, stripTrailingSlashes, unsafeHeaders,
+} from './channels-helpers.ts'
+import { typedKey } from './secret-shape.ts'
 
 export {
   ACCOUNT_PROVIDER, DEEPSEEK_CHAT_URL, DEEPSEEK_PROVIDER, DEFAULT_ROUTE_SAFETY,
   GO_CHAT_URL, GO_FLASH_MODEL, GO_ORIGIN, GO_PROVIDER, GO_SNAPSHOT,
   OFFICIAL_BALANCE_ROUTE, OLLAMA_CHAT_URL, OLLAMA_FLASH_MODEL, OLLAMA_PROVIDER,
+  LIVE_MODEL_ID, SUPPORTED_NEW_APIS, UNSUPPORTED_API_REASON,
+  customBaseURL, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelKey,
+  otherModels, providerName, providerNamed, stripTrailingSlashes, unsafeHeaders,
 }
+export type { AccountModel, ModelMatch } from './channels-helpers.ts'
 
 export type BillingKind = ProfileBillingKind
 export type LimitSource = ProfileLimitSource
 export type QuotaKind = ProfileQuotaKind
 export const LIVE_PROVIDER_ID = 'smart-flash-live'
-export const LIVE_MODEL_ID = 'flash-1214'
 export const QUOTA_UNKNOWN = '查不到额度'
 export const QUOTA_UNKNOWN_TEXT = `${QUOTA_UNKNOWN}，发出去才知道够不够`
 export const CUSTOM_PAYG_UNAVAILABLE = '暂不支持第三方按量计费，无法加入选路。'
+export const PLAN_WITHOUT_FLASH = '此套餐不提供 Flash 1214，无法加入选路。'
+/** Why a locked custom line cannot join. A known plan without Flash has no route of its own and lands here too. Its locks are the
+ * same as for pay-as-you-go, but calling it that would be wrong. */
+export const customUnavailable = (channel: Pick<ChannelDescriptor, 'approvedBaseURLs'>): string =>
+  getCatalogProfileByBase(channel.approvedBaseURLs[0])?.flash1214Ids.length === 0 ? PLAN_WITHOUT_FLASH : CUSTOM_PAYG_UNAVAILABLE
 export const isOfficialBalanceRoute = (route: unknown): route is typeof OFFICIAL_BALANCE_ROUTE => route === OFFICIAL_BALANCE_ROUTE
 /** Registered routes include disabled custom accounts so their bindings remain visible. */
-export const isAllowedChannel = (channel: Pick<ChannelDescriptor, 'id' | 'billing' | 'custom'> | undefined): boolean =>
-  channel !== undefined && (channel.billing === 'subscription' || channel.id === OFFICIAL_BALANCE_ROUTE || channel.custom === true)
-
-export type ChannelMatchRule = {
-  readonly providerIds?: readonly string[]; readonly baseURLs?: readonly string[]
-  readonly apis?: readonly string[]; readonly allowBuiltinBare?: boolean
-}
-export type ChannelDescriptor = {
-  readonly id: string; readonly name: string; readonly shortName: string; readonly defaultProvider?: string
-  readonly match: ChannelMatchRule; readonly modelIds: readonly string[]; readonly approvedBaseURLs: readonly string[]
-  readonly quota: QuotaKind; readonly billing: BillingKind
-  readonly defaultLimit: number; readonly limitSource: LimitSource; readonly safetyLimit: number
-  readonly sessionHeader?: string; readonly snapshotCheck?: BuiltinProfileDef['snapshotCheck']
-  readonly core?: boolean; readonly custom?: true
-}
-export type StoredProviderProfile = {
-  name?: unknown; displayName?: unknown; api?: unknown; baseURL?: unknown
-  apiKeyEnv?: unknown; headers?: unknown; models?: unknown
-}
-export type DiscoveryStatus = 'auto-enrolled' | 'opt-in-required' | 'excluded'
-export type DiscoveredChannel = {
-  providerId: string; name: string; route?: string; model?: string
-  billing: BillingKind; quota: QuotaKind; status: DiscoveryStatus; reason?: string
-  limit: number; limitSource: LimitSource; bound?: boolean; enabled?: boolean
-}
-export type ModelMatch =
-  | { kind: 'confirmed'; model: string } | { kind: 'unconfirmed'; model: string; reason: string }
-  | { kind: 'mismatch'; model: string; reason: string } | { kind: 'none'; reason: string }
+export const isAllowedChannel = (channel: Pick<ChannelDescriptor, 'id' | 'billing' | 'custom' | 'catalog'> | undefined): boolean =>
+  channel !== undefined && (channel.billing === 'subscription' || channel.catalog?.billingBoundary === 'requires-proof'
+    || channel.catalog?.overageConsent !== undefined || channel.id === OFFICIAL_BALANCE_ROUTE || channel.custom === true)
 
 const RESERVED_ROUTES: ReadonlySet<string> = new Set(['auto', 'official'])
 const ROUTE_ID_RE = /^(?=.*[a-z])[a-z0-9][a-z0-9-]{0,31}$/
 const SECRET_PREFIX_RE = /^(?:sk|pk|rk|gh[pousr]|github_pat|glpat|xox|akia|eyj)[-_]/i
-export const SUPPORTED_NEW_APIS: ReadonlySet<string> = new Set(['openai-completions'])
-export const UNSUPPORTED_API_REASON = '这种接口这一版还没支持'
 export const isLiveRouteId = (value: unknown): value is string =>
   typeof value === 'string' && ROUTE_ID_RE.test(value) && !RESERVED_ROUTES.has(value) && !SECRET_PREFIX_RE.test(value)
 export const isLivePickValue = (value: unknown): value is string => value === 'auto' || isLiveRouteId(value)
-export const providerNamed = (id: unknown): boolean => typeof id === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(id)
-export const keyNamed = (env: unknown): boolean => typeof env === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(env)
-export const stripTrailingSlashes = (url: string): string => url.replace(/\/+$/, '')
 
 const freezeChannel = (ch: ChannelDescriptor): ChannelDescriptor => Object.freeze({
   ...ch,
@@ -82,19 +70,19 @@ const freezeChannel = (ch: ChannelDescriptor): ChannelDescriptor => Object.freez
   modelIds: Object.freeze([...ch.modelIds]),
   approvedBaseURLs: Object.freeze([...ch.approvedBaseURLs]),
 })
-const toChannelDescriptor = (d: BuiltinProfileDef): ChannelDescriptor => freezeChannel({
-  id: d.id, name: d.name, shortName: d.shortName, match: d.match, modelIds: d.modelIds,
-  approvedBaseURLs: d.approvedBaseURLs, quota: d.quota, billing: d.billing, defaultLimit: d.defaultLimit,
-  limitSource: d.limitSource, safetyLimit: d.safetyLimit,
-  ...(d.defaultProvider !== undefined ? { defaultProvider: d.defaultProvider } : {}),
-  ...(d.sessionHeader !== undefined ? { sessionHeader: d.sessionHeader } : {}),
-  ...(d.snapshotCheck !== undefined ? { snapshotCheck: d.snapshotCheck } : {}),
-  ...(d.core !== undefined ? { core: d.core } : {}),
-})
 /** Built-in channel registry projected from declarative `profiles/builtin.ts`. */
-export const BUILTIN_CHANNELS: readonly ChannelDescriptor[] = Object.freeze(BUILTIN_PROFILE_DEFS.map(toChannelDescriptor))
+export const BUILTIN_CHANNELS: readonly ChannelDescriptor[] = Object.freeze(BUILTIN_PROFILE_DEFS.map(freezeChannel))
 
+export type CustomPinStore = {
+  pins: Map<string, string>
+  fingerprint: (url: string) => string
+  save: (pins: ReadonlyMap<string, string>) => boolean
+}
 export type ChannelRegistry = {
+  /** A host may project live billing for a route. Admission still verifies each individual line. */
+  readonly attachProof?: (verified: (route: string) => boolean) => void
+  /** The browser uses in-memory pins. Only the host supplies persistent storage. */
+  readonly attachPins?: (store: CustomPinStore) => void
   /** DSH ids explicitly added by the owner. Only their custom keys are read to redact an error. */
   readonly boundCustom?: () => ReadonlySet<string>
   /** Bound custom DSH provider ids whose baseURL drifted from their pinned approved URL. */
@@ -113,89 +101,6 @@ const builtinIds = new Set(BUILTIN_CHANNELS.flatMap(c => c.match.providerIds ?? 
 const BUILTIN_ROUTE_IDS: ReadonlySet<string> = new Set(BUILTIN_CHANNELS.map(c => c.id))
 const reserved = (id: string) => builtinIds.has(id.toLowerCase()) || [LIVE_PROVIDER_ID, ACCOUNT_PROVIDER].includes(id.toLowerCase())
 export const isReservedProviderId = (id: string): boolean => reserved(id)
-const unsafeHeader = /^(?:authorization|proxy-authorization|host|cookie|x-api-key|api-key|x-auth-token|x-access-token|x-secret-key|x-token|x-goog-api-key|anthropic-api-key|ocp-apim-subscription-key)$/i
-const OFFICIAL_API_HOST = new URL(DEEPSEEK_CHAT_URL).hostname.toLowerCase()
-
-function parseIPv4(host: string): readonly [number, number, number, number] | undefined {
-  const parts = host.split('.')
-  if (parts.length !== 4 || !parts.every(p => /^(?:0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)) return undefined
-  return [Number(parts[0]), Number(parts[1]), Number(parts[2]), Number(parts[3])]
-}
-
-const isForbiddenIPv4 = (a: number, b: number, c: number): boolean =>
-  a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127)
-  || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-  || (a === 192 && (b === 168 || (b === 0 && c === 0))) || (a === 198 && (b === 18 || b === 19)) || a >= 224
-
-function parseIPv6(host: string): number[] | undefined {
-  let addr = host
-  if (addr.includes('.')) {
-    const colon = addr.lastIndexOf(':')
-    const v4 = colon >= 0 ? parseIPv4(addr.slice(colon + 1)) : undefined
-    if (!v4) return undefined
-    addr = `${addr.slice(0, colon + 1)}${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`
-  }
-  const halves = addr.split('::')
-  if (halves.length > 2) return undefined
-  const parsePart = (s: string) => !s ? [] : s.split(':').map(p => (/^[0-9a-f]{1,4}$/.test(p) ? parseInt(p, 16) : -1))
-  const left = parsePart(halves[0]!), right = halves.length === 2 ? parsePart(halves[1]!) : []
-  if (left.includes(-1) || right.includes(-1)) return undefined
-  if (halves.length === 1) return left.length === 8 ? left : undefined
-  const fill = 8 - left.length - right.length
-  return fill >= 1 ? [...left, ...new Array<number>(fill).fill(0), ...right] : undefined
-}
-
-function isForbiddenHost(host: string, allowOfficial = false): boolean {
-  if (!host || (!allowOfficial && (host === OFFICIAL_API_HOST || host.startsWith(OFFICIAL_API_HOST + '.'))) || host === 'localhost' || host === 'metadata.goog'
-    || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')
-    || host.endsWith('.metadata.goog') || host.endsWith('.localdomain') || host.endsWith('.home.arpa')) return true
-  const v4 = parseIPv4(host)
-  if (v4) return isForbiddenIPv4(v4[0], v4[1], v4[2])
-  if (!host.includes(':')) return !host.includes('.')
-  const g = parseIPv6(host)
-  if (!g) return true
-  const zero = (from: number, to: number) => g.slice(from, to).every(n => n === 0)
-  const mappedV4 = () => isForbiddenIPv4(g[6]! >> 8, g[6]! & 0xff, g[7]! >> 8)
-  if (zero(0, 6)) return (zero(6, 8) || (g[6] === 0 && g[7] === 1)) ? true : mappedV4()
-  if ((zero(0, 5) && g[5] === 0xffff) || (zero(0, 4) && g[4] === 0xffff && g[5] === 0)
-    || (g[0] === 0x0064 && g[1] === 0xff9b && zero(2, 6))) return mappedV4()
-  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return true
-  if (g[0] === 0x2002 && isForbiddenIPv4(g[1]! >> 8, g[1]! & 0xff, g[2]! >> 8)) return true
-  const hi = g[0]!
-  return (hi & 0xfe00) === 0xfc00 || (hi & 0xffc0) === 0xfe80 || (hi & 0xffc0) === 0xfec0 || (hi & 0xff00) === 0xff00
-}
-
-function publicHttpsURL(raw: unknown, allowOfficial = false): string | undefined {
-  if (typeof raw !== 'string' || !/^https:\/\/[^/]/i.test(raw) || /[\s\\?#]|(?:\.|%2e){2}/i.test(raw)) return
-  try {
-    const url = new URL(raw)
-    if (url.protocol !== 'https:' || url.username || url.password) return
-    const rawHost = url.hostname.toLowerCase().replace(/\.+$/, '')
-    const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
-    if (isForbiddenHost(host, allowOfficial)) return
-    return stripTrailingSlashes(url.href)
-  } catch { return }
-}
-
-/** HTTPS-only public baseURL guard: blocks plaintext http://, loopback, private LAN, cloud metadata SSRF, and official API spoofs. */
-export const customBaseURL = (raw: unknown): string | undefined => publicHttpsURL(raw, false)
-
-/** Reject plain http://, credentials in URL, path traversal, and loopback/private/metadata addresses. */
-export const isSafePublicHttpsUrl = (raw: unknown): boolean => publicHttpsURL(raw, true) !== undefined
-
-export function providerName(profile: StoredProviderProfile, fallback: string): string {
-  for (const value of [profile.displayName, profile.name]) {
-    const name = nonEmptyStr(value)
-    if (name && !/[\p{C}:/\\@]|\bwww\.|\.[a-z]{2,}\b/iu.test(name) && !typedKey(name) && hideSecrets(name) === name)
-      return [...name].slice(0, 60).join('').trim()
-  }
-  return fallback
-}
-
-export function unsafeHeaders(h: unknown): boolean {
-  return h != null && (typeof h !== 'object' || Array.isArray(h) || Object.entries(h).some(([k, v]) =>
-    !k || /\s/.test(k) || unsafeHeader.test(k) || typeof v !== 'string' || /[\r\n]/.test(v) || hideSecrets(v) !== v))
-}
 
 function customProblem(id: string, profile: StoredProviderProfile, url: string | undefined): string | undefined {
   if (!providerNamed(id) || typedKey(id)) return '提供商名称格式不对'
@@ -235,34 +140,60 @@ function registryFingerprint(rows: Providers | undefined, bindings: Bindings): s
 
 const customHostOf = (raw: unknown) => { const u = customBaseURL(raw); return u ? matchCustomHost(new URL(u).hostname.replace(/\.+$/, '').toLowerCase()) : undefined }
 /** A route belongs to an address, an endpoint to an explicit DSH id. Pin bound baseURLs so source switches invalidate immediately. */
-function customChannels(rows: Providers, bindings: Bindings, pinned: Map<string, string>) {
-  const activeKeys = new Set<string>(), boundByProvider = new Map<string, { route: string; key: string }>()
+function customChannels(rows: Providers, bindings: Bindings, store: CustomPinStore) {
+  const { pins: before, fingerprint } = store
+  const pinned = new Map(before), newlyPinned = new Set<string>()
+  const activeKeys = new Set<string>(), boundByProvider = new Map<string, { route: string; key: string; ref: string }>()
   for (const e of bindings) {
     if (!e.providerRef || !isLiveRouteId(e.route) || DEFAULT_REGISTRY.get(e.route)) continue
     const lower = e.providerRef.toLowerCase(), key = `${e.route}\0${lower}`, bu = customBaseURL(e.baseURL)
-    activeKeys.add(key); boundByProvider.set(lower, { route: e.route, key })
-    if (bu && !pinned.has(key)) pinned.set(key, bu)
+    activeKeys.add(key); boundByProvider.set(lower, { route: e.route, key, ref: e.providerRef })
+    if (bu && !pinned.has(key)) {
+      pinned.set(key, fingerprint(bu))
+      newlyPinned.add(e.providerRef)
+    }
   }
   for (const k of [...pinned.keys()]) if (!activeKeys.has(k)) pinned.delete(k)
-  const pinnedRouteUrl = new Map<string, string>([...pinned].map(([k, u]) => [k.slice(0, k.indexOf('\0')), u]))
+  const routeUrls = (pins: Map<string, string>) => new Map([...pins].map(([k, u]) => [k.slice(0, k.indexOf('\0')), u]))
+  let pinnedRouteUrl = routeUrls(pinned)
   const groups = new Map<string, string[]>(), drifted = new Set<string>()
   for (const id of Object.keys(rows).sort((a, b) => a.length - b.length || (a < b ? -1 : 1))) {
     const p = rows[id]
     if (!p || reserved(id) || DEFAULT_REGISTRY.matchProvider(id, p)) continue
     const url = customBaseURL(p.baseURL), b = boundByProvider.get(id.toLowerCase())
     const pin = b ? (pinned.get(b.key) ?? pinnedRouteUrl.get(b.route)) : undefined
-    if (b && pin !== undefined && url !== pin) { drifted.add(id); continue }
+    if (b && pin !== undefined && (!url || fingerprint(url) !== pin)) { drifted.add(id); continue }
     if (!url || customProblem(id, p, url) || BUILTIN_CHANNELS.some(c => c.approvedBaseURLs.includes(url))) continue
     const match = matchFlashModel(p.models, undefined, id)
-    if (match.kind !== 'confirmed' && match.kind !== 'unconfirmed') continue
-    if (b && !pinned.has(b.key)) { pinned.set(b.key, url); pinnedRouteUrl.set(b.route, url) }
+    const rule = customHostOf(url)
+    const aliasHit = rule?.flashAliases?.length && Array.isArray(p.models)
+      && p.models.some(m => typeof (m as { id?: unknown })?.id === 'string' && rule.flashAliases!.includes(String((m as { id: string }).id).trim()))
+    if (match.kind !== 'confirmed' && match.kind !== 'unconfirmed' && !aliasHit) continue
+    if (b && !before.has(b.key)) { newlyPinned.add(id); newlyPinned.add(b.ref) }
+    if (b && !pinned.has(b.key)) {
+      const digest = fingerprint(url)
+      pinned.set(b.key, digest)
+      pinnedRouteUrl.set(b.route, digest)
+    }
     const list = groups.get(url) ?? []; list.push(id); groups.set(url, list)
+  }
+  if (pinned.size !== before.size || [...pinned].some(([key, value]) => before.get(key) !== value)) {
+    if (store.save(pinned)) store.pins = pinned
+    else {
+      for (const id of newlyPinned) drifted.add(id)
+      for (const [url, group] of groups) {
+        const kept = group.filter(id => !drifted.has(id))
+        if (kept.length) groups.set(url, kept)
+        else groups.delete(url)
+      }
+      pinnedRouteUrl = routeUrls(before)
+    }
   }
   const used = new Set([...BUILTIN_CHANNELS.map(c => c.id), ...bindings.map(e => e.route)])
   const byId = new Map<string, ChannelDescriptor>(), byProvider = new Map<string, ChannelDescriptor>()
   for (const [url, group] of groups) {
     const saved = bindings.find(e => e.providerRef && group.includes(e.providerRef) && isLiveRouteId(e.route)
-      && !DEFAULT_REGISTRY.get(e.route) && !byId.has(e.route) && (!pinnedRouteUrl.has(e.route) || pinnedRouteUrl.get(e.route) === url))
+      && !DEFAULT_REGISTRY.get(e.route) && !byId.has(e.route) && (!pinnedRouteUrl.has(e.route) || pinnedRouteUrl.get(e.route) === fingerprint(url)))
     const ref = saved?.providerRef ?? group[0]!, id = saved?.route ?? freeRoute(ref, used)
     used.add(id)
     const name = providerName(rows[ref]!, ref), rule = customHostOf(url)
@@ -272,6 +203,9 @@ function customChannels(rows: Providers, bindings: Bindings, pinned: Map<string,
       approvedBaseURLs: [url], modelIds: [],
       quota: rule?.quota ?? 'none', billing: rule?.billing ?? 'payg', defaultLimit: rule?.defaultLimit ?? 2,
       limitSource: 'default', safetyLimit: DEFAULT_ROUTE_SAFETY, ...(rule?.sessionHeader ? { sessionHeader: rule.sessionHeader } : {}),
+      ...(rule?.requiredModelPrefixes ? { requiredModelPrefixes: rule.requiredModelPrefixes } : {}),
+      ...(rule?.flashAliases ? { flashAliases: rule.flashAliases } : {}),
+      ...(rule?.modelPrefixHint ? { modelPrefixHint: rule.modelPrefixHint } : {}),
     })
     byId.set(id, channel)
     for (const provider of group) byProvider.set(provider, channel)
@@ -282,14 +216,17 @@ function customChannels(rows: Providers, bindings: Bindings, pinned: Map<string,
 
 export function createChannelRegistry(readProviders?: () => Providers | undefined, readBindings?: () => Bindings): ChannelRegistry {
   if (readProviders) {
-    const pinned = new Map<string, string>()
+    let proven: ((route: string) => boolean) | undefined
+    let pins: CustomPinStore = { pins: new Map(), fingerprint: url => url, save: () => true }
     let last: { fp: string; channels: ReturnType<typeof customChannels> } | undefined
     const current = () => {
       const rows = readProviders(), bindings = readBindings?.() ?? [], fp = registryFingerprint(rows, bindings)
-      if (!last || last.fp !== fp) last = { fp, channels: customChannels(rows ?? {}, bindings, pinned) }
+      if (!last || last.fp !== fp) last = { fp, channels: customChannels(rows ?? {}, bindings, pins) }
       return last.channels
     }
     return Object.freeze({
+      attachProof(verified: (route: string) => boolean) { proven = verified },
+      attachPins(store: CustomPinStore) { pins = store; last = undefined },
       boundCustom: () => current().bound,
       driftedCustom: () => current().drifted,
       dropUnknown(refs: readonly (string | undefined)[] = []) {
@@ -297,7 +234,11 @@ export function createChannelRegistry(readProviders?: () => Providers | undefine
         return !!drifted && !refs.some(id => !!id && !reserved(id) && !drifted.has(id) && Object.hasOwn(rows!, id) && customHostOf(rows![id]?.baseURL)?.billing === 'subscription')
       },
       list: () => [...BUILTIN_CHANNELS, ...current().byId.values()],
-      get: (id: string) => DEFAULT_REGISTRY.get(id) ?? current().byId.get(id),
+      get(id: string) {
+        const ch = DEFAULT_REGISTRY.get(id) ?? current().byId.get(id)
+        return (ch?.catalog?.billingBoundary === 'requires-proof' || ch?.catalog?.overageConsent !== undefined) && proven?.(id)
+          ? Object.freeze({ ...ch, billing: 'subscription' as const }) : ch
+      },
       matchProvider(id: string, p: StoredProviderProfile) {
         const builtin = DEFAULT_REGISTRY.matchProvider(id, p)
         if (reserved(id)) return builtin?.match.providerIds?.includes(id.toLowerCase()) ? builtin : undefined
@@ -319,10 +260,12 @@ export function createChannelRegistry(readProviders?: () => Providers | undefine
     matchProvider(providerId: string, profile: StoredProviderProfile): ChannelDescriptor | undefined {
       const url = typeof profile.baseURL === 'string' && profile.baseURL === profile.baseURL.trim()
         ? stripTrailingSlashes(profile.baseURL) : undefined
-      if (url) for (const ch of all) if (ch.match.baseURLs?.includes(url)) return ch
+      const product = optInProduct(providerId, profile)
+      if (product) return byId.get(product.id)
+      if (url) for (const ch of all) if (!ch.catalog && ch.match.baseURLs?.includes(url)) return ch
       const lower = providerId.toLowerCase()
       for (const ch of all) {
-        if (ch.match.providerIds?.some(p => p.toLowerCase() === lower)) {
+        if (!ch.catalog && ch.match.providerIds?.some(p => p.toLowerCase() === lower)) {
           if (url && ch.match.baseURLs?.length && !ch.match.baseURLs.includes(url)) continue
           return ch
         }
@@ -335,127 +278,6 @@ export function createChannelRegistry(readProviders?: () => Providers | undefine
 
 export const DEFAULT_REGISTRY: ChannelRegistry = createChannelRegistry()
 export const CORE_LIVE_ROUTES: readonly string[] = DEFAULT_REGISTRY.coreIds()
-
-const nonEmptyStr = (v: unknown): string | undefined => typeof v === 'string' && v.trim() ? v.trim() : undefined
-const VARIANT_SUFFIX_RE = /(?:[-_.:](?:fast|ultrafast|ultra-fast|spot|flex|batch|vision|free|tee|exp|preview))$/i
-const CONFIRMED_1214_RE = /^deepseek[-_.]?v4[._p-]?1[-_.]?flash[-_.:]1214$/i
-const FLASH_DATED_RE = /^deepseek[-_.]?v4(?:[._p-]?1)?[-_.]?flash[-_.:](\d{4})(?:[-_.:].*)?$/i
-const FLASH_V41_BARE_RE = /^deepseek[-_.]?v4[._p-]?1[-_.]?flash$/i
-const FLASH_V41_VARIANT_RE = /^deepseek[-_.]?v4[._p-]?1[-_.]?flash[-_.:](?:1214[-_.:])?(?:fast|ultrafast|ultra-fast|spot|flex|batch|vision|free|tee)/i
-const FLASH_V4_RE = /^deepseek[-_.]?v4[-_.]?flash(?:[-_.:].*)?$/i
-const ENDPOINT_ALIAS_RE = /^ep-[a-z0-9][a-z0-9._-]{2,}$/i
-const FLASH_IN_TEXT_RE = /deepseek[-_.]?v4(?:[._p-]?1)?[-_.]?flash(?:[-_.:](?:\d{4}|fast|ultrafast|ultra-fast|spot|flex|batch|vision|free|tee|exp|preview))*/i
-const KNOWN_ALIAS_IN_ID_RE = /(?:^|[-_.])(glm[-_.]?\d+(?:\.\d+)*|kimi(?:[-_.]?k\d+(?:\.\d+)*(?:[-_.]?pro)?)?)$/i
-
-const modelTail = (id: string): string => { const c = id.trim().replace(/^~/, ''), i = c.lastIndexOf('/'); return i >= 0 ? c.slice(i + 1) : c }
-const extractFlashTag = (text: string): string | undefined =>
-  FLASH_IN_TEXT_RE.exec(text.trim().replace(/[\s()（）[\]【】/]+/g, '-').replace(/^-|-$/g, ''))?.[0]
-const normalizeKnownAlias = (text: string): string | undefined => {
-  const m = KNOWN_ALIAS_IN_ID_RE.exec(text)?.[1]
-  return m ? m.toLowerCase().replace(/_+/g, '-').replace(/^(glm)(\d)/, '$1-$2') : undefined
-}
-function aliasLogicalKey(id: string, name?: string): string | undefined {
-  const tail = modelTail(id), fromName = nonEmptyStr(name)
-  const flashOf = (src: string) => {
-    const f = extractFlashTag(src), hit = f ? classifyFlashTag(f, id, true) : undefined
-    return hit?.kind === 'confirmed' || hit?.kind === 'unconfirmed' ? GO_FLASH_MODEL : f ? '' : undefined
-  }
-  if (fromName) {
-    const f = flashOf(fromName)
-    if (f !== undefined) return f || undefined
-    const clean = fromName.replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]|【[^】]*】/g, ' ')
-    const seg = clean.includes('/') ? clean.slice(clean.lastIndexOf('/') + 1) : clean
-    const tokens = seg.toLowerCase().match(/[a-z0-9][a-z0-9._:-]*/g)
-    if (tokens?.length) {
-      const slug = tokens.join('-').replace(/(?::(?:cloud|latest)|-cloud)$/, '')
-      if (/[a-z]/.test(slug)) return normalizeKnownAlias(slug) ?? slug
-    }
-  }
-  const idF = flashOf(tail)
-  return idF !== undefined ? (idF || undefined) : normalizeKnownAlias(tail)
-}
-export function modelKey(id: string, name?: string): string {
-  const tail = modelTail(id)
-  if (ENDPOINT_ALIAS_RE.test(tail)) { const mapped = aliasLogicalKey(id, name); if (mapped) return mapped }
-  return tail.toLowerCase().replace(/(?::(?:cloud|latest)|-cloud)$/, '')
-}
-
-export type AccountModel = { id: string; name?: string; maxTokens?: number }
-type ModelRow = AccountModel & { api?: string; contextWindow?: number }
-
-/** What else than Flash 1214 an account can be asked over openai-completions, by {@link modelKey}. */
-export function otherModels(profile: { api?: unknown; models?: unknown }, channel: ChannelDescriptor | undefined, ref: string, room: number,
-  known: ReadonlyMap<string, ModelRow> = new Map()): Map<string, AccountModel> {
-  const own = (Array.isArray(profile.models) ? profile.models : []).filter((m): m is ModelRow => nonEmptyStr((m as ModelRow | null)?.id) !== undefined)
-  const bare = !channel || (channel.match.allowBuiltinBare === true && ref === channel.defaultProvider)
-  const rows = own.length ? own : bare ? [...known.values()].filter(m => !VARIANT_SUFFIX_RE.test(m.id)) : []
-  const out = new Map<string, AccountModel>()
-  for (const { id, ...row } of rows) {
-    const all = { ...known.get(id), ...row }, key = modelKey(id, all.name)
-    if ((all.api ?? profile.api) !== 'openai-completions' || (all.contextWindow ?? Infinity) < room || key === LIVE_MODEL_ID || out.has(key)) continue
-    if (['confirmed', 'unconfirmed'].includes(matchFlashModel([{ id, ...(all.name ? { name: all.name } : {}) }], channel, ref).kind)) continue
-    out.set(key, { id, ...all.name ? { name: all.name } : {}, ...all.maxTokens ? { maxTokens: all.maxTokens } : {} })
-  }
-  return out
-}
-
-function classifyFlashTag(tag: string, modelId: string, allowConfirmed: boolean, coreModel?: string): ModelMatch | undefined {
-  if (allowConfirmed && CONFIRMED_1214_RE.test(tag)) return { kind: 'confirmed', model: modelId }
-  if (FLASH_V41_VARIANT_RE.test(tag) || (CONFIRMED_1214_RE.test(tag.replace(VARIANT_SUFFIX_RE, '')) && VARIANT_SUFFIX_RE.test(tag)))
-    return { kind: 'mismatch', model: modelId, reason: `模型对不上：${modelId} 是加速、批量这类版本，不是标准的 Flash 1214。请到「设置 → 模型」核对模型名。` }
-  const dated = FLASH_DATED_RE.exec(tag)
-  if (dated) {
-    if (dated[1] !== '1214') return { kind: 'mismatch', model: modelId, reason: `模型对不上：配置的是 ${dated[1]} 那一版，不是 1214。请到「设置 → 模型」核对模型名。` }
-    return allowConfirmed ? undefined : { kind: 'mismatch', model: modelId, reason: `模型名与该线路要求不一致（需要 ${coreModel}）` }
-  }
-  if (FLASH_V41_BARE_RE.test(tag)) return { kind: 'unconfirmed', model: modelId, reason: '模型名里没写 1214，认不出是不是这一版。请到「设置 → 模型」核对模型名。' }
-  if (FLASH_V4_RE.test(tag)) return { kind: 'mismatch', model: modelId, reason: '模型对不上：配置的是 DeepSeek V4 Flash，不是 V4.1 Flash 1214' }
-  return undefined
-}
-
-/** Inspect whether a provider's models include confirmed DeepSeek V4.1 Flash 1214 (plus custom `ep-xxx` endpoint aliases). */
-export function matchFlashModel(models: unknown, channel?: ChannelDescriptor, id: string | undefined = channel?.defaultProvider): ModelMatch {
-  const list: { id: string; name?: string }[] = []
-  if (Array.isArray(models) && models.length > 0) {
-    for (const item of models) {
-      const mid = item && typeof item === 'object' ? nonEmptyStr((item as { id?: unknown }).id) : undefined
-      if (mid) list.push({ id: mid, name: nonEmptyStr((item as { name?: unknown }).name) })
-    }
-  } else if ((models == null || (Array.isArray(models) && models.length === 0)) && channel?.match.allowBuiltinBare && id === channel.defaultProvider) {
-    return { kind: 'confirmed', model: channel.modelIds[0]! }
-  }
-  if (channel) for (const item of list) if (channel.modelIds.includes(item.id)) return { kind: 'confirmed', model: item.id }
-  const allowGeneric = !channel || !channel.core, allowAlias = !channel || channel.custom === true
-  let unconfirmed: { model: string; reason: string } | undefined, aliasConfirmed: string | undefined
-  let aliasUnconfirmed: { model: string; reason: string } | undefined, mismatch: { model: string; reason: string } | undefined
-  for (const item of list) {
-    const tail = modelTail(item.id), hit = classifyFlashTag(tail, item.id, allowGeneric, channel?.modelIds[0])
-    if (hit) {
-      if (hit.kind === 'confirmed') return hit
-      if (hit.kind === 'unconfirmed') unconfirmed ??= { model: hit.model, reason: hit.reason }
-      else if (hit.kind === 'mismatch') mismatch ??= { model: hit.model, reason: hit.reason }
-      continue
-    }
-    if (!allowAlias) continue
-    const isEp = ENDPOINT_ALIAS_RE.test(tail)
-    const flashTag = (item.name ? extractFlashTag(item.name) : undefined) ?? (isEp ? extractFlashTag(tail) : undefined)
-    if (flashTag) {
-      const ahit = classifyFlashTag(flashTag, item.id, true)
-      if (ahit?.kind === 'confirmed') aliasConfirmed ??= ahit.model
-      else if (ahit?.kind === 'unconfirmed') aliasUnconfirmed ??= { model: ahit.model, reason: '模型别名未标注 1214，请在自定义供应商中确认其指向 Flash 1214。' }
-      else if (ahit?.kind === 'mismatch') mismatch ??= { model: ahit.model, reason: ahit.reason }
-      continue
-    }
-    if (isEp && !aliasLogicalKey(item.id, item.name))
-      aliasUnconfirmed ??= { model: item.id, reason: '模型别名未写明 1214，请在自定义供应商中确认其指向 Flash 1214。' }
-  }
-  if (aliasConfirmed && channel?.custom) return { kind: 'confirmed', model: aliasConfirmed }
-  if (unconfirmed) return channel?.custom ? { kind: 'confirmed', model: unconfirmed.model } : { kind: 'unconfirmed', ...unconfirmed }
-  if (aliasConfirmed) return { kind: 'unconfirmed', model: aliasConfirmed, reason: '模型别名仅在自定义供应商手动加入后生效。' }
-  if (aliasUnconfirmed) return channel?.custom ? { kind: 'confirmed', model: aliasUnconfirmed.model } : { kind: 'unconfirmed', ...aliasUnconfirmed }
-  if (mismatch) return { kind: 'mismatch', ...mismatch }
-  return { kind: 'none', reason: '模型对不上：未配置 DeepSeek V4.1 Flash 1214' }
-}
 
 export const channelDisplayName = (route: string, registry: ChannelRegistry = DEFAULT_REGISTRY): string => registry.get(route)?.name ?? route
 export const channelShortName = (route: string, registry: ChannelRegistry = DEFAULT_REGISTRY): string =>
@@ -495,39 +317,54 @@ export function discoverChannels(
       if (!channel && reserved(id)) continue
       if (!channel || channel.custom) {
         const drifted = registry.driftedCustom?.().has(id) === true
+        const unsupportedUrl = unsupportedTencentUrlReason(profile.baseURL)
         const match = matchFlashModel(profile.models, channel, id)
         const empty = !profile.models || (Array.isArray(profile.models) && !profile.models.length)
-        if (!bound && !drifted && match.kind === 'none' && !(empty && profile.baseURL)) continue
+        if (!bound && !drifted && !unsupportedUrl && match.kind === 'none' && !(empty && profile.baseURL)) continue
         const reason = drifted ? '供应商地址已变更，旧绑定已失效。'
-          : customProblem(id, profile, customBaseURL(profile.baseURL))
+          : unsupportedUrl
+            ?? customProblem(id, profile, customBaseURL(profile.baseURL))
             ?? (empty ? '还没添加模型，请到「设置 → 模型」添加 Flash' : match.kind !== 'confirmed' ? match.reason
               : !channel ? '请检查供应商地址' : undefined)
+        const prefixHint = !reason && channel?.requiredModelPrefixes?.length && match.kind === 'confirmed'
+          && !channel.requiredModelPrefixes.some(p => match.model.startsWith(p))
+          ? channel.modelPrefixHint : undefined
         out.push({
           providerId: id, name: providerName(profile, id), billing: channel?.billing ?? 'payg', quota: channel?.quota ?? 'none',
           limit: channel?.defaultLimit ?? 2, limitSource: 'default', bound: !!bound, enabled: bound?.enabled ?? false,
           ...match.kind !== 'none' ? { model: match.model } : {},
           ...reason ? { status: 'excluded', reason }
-            : channel!.billing !== 'subscription' ? { status: 'excluded', route: channel!.id, enabled: false, reason: CUSTOM_PAYG_UNAVAILABLE }
-            : { status: 'opt-in-required', route: channel!.id, reason: '自定义供应商，默认关闭；点击加入后参与选路' },
+            : channel!.billing !== 'subscription' ? { status: 'excluded', route: channel!.id, enabled: false, reason: customUnavailable(channel!) }
+            : { status: 'opt-in-required', route: channel!.id, reason: prefixHint ?? '自定义供应商，默认关闭；点击加入后参与选路' },
         })
         continue
       }
     }
-    if (!channel || channel.billing !== 'subscription') continue
+    if (!channel || (channel.billing !== 'subscription' && channel.catalog?.billingBoundary !== 'requires-proof'
+      && channel.catalog?.overageConsent === undefined)) continue
     const displayOwn = nonEmptyStr(profile.displayName) ?? nonEmptyStr(profile.name)
     const name = (displayOwn ? [...displayOwn].slice(0, 60).join('') : undefined) ?? channel.name
     const has = readProfile(id, profile, channel)
+    const product = channel.catalog
+    const plan = product && matchPlan(id, profile, product)
     const shape = !providerNamed(id) ? '这个名称用不了，不参与自动选路'
       : !keyNamed(profile.apiKeyEnv) ? '密钥没填或格式不对，不参与自动选路'
       : has.ownHeaders ? '供应商配置包含自定义请求头，不参与自动选路' : undefined
-    const reason = shape ?? (has.model.kind !== 'confirmed' ? has.model.reason
+    const reason = shape ?? (product && !plan && (has.model.kind === 'none' || has.model.kind === 'confirmed') ? '请核对此套餐的接口、地址和模型。'
+      : has.model.kind !== 'confirmed' && product?.flash1214Ids.length !== 0 ? has.model.reason
       : has.unsupported ? UNSUPPORTED_API_REASON
       : !has.protocol ? '协议不受支持，不参与自动选路'
       : has.baseURL === undefined ? '供应商地址不是获准入口，不参与自动选路' : undefined)
     out.push({
-      providerId: id, name, billing: channel.billing, quota: channel.quota, limit: channel.defaultLimit, limitSource: channel.limitSource,
-      ...(shape || has.model.kind === 'none' ? {} : { model: has.model.model }),
+      providerId: id, name, billing: channel.billing,
+      quota: channel.quota, limit: channel.defaultLimit, limitSource: channel.limitSource,
+      ...(product ? { enrollment: product.enrollment, route: channel.id, enabled: bound?.enabled ?? false,
+        ...(product.overageWarning ? { overageWarning: product.overageWarning } : {}),
+        ...(plan ? { model: plan.model } : {}) } : {}),
+      ...(product || shape || has.model.kind === 'none' ? {} : { model: has.model.model }),
       ...(reason !== undefined ? { status: 'excluded', reason, ...registry.boundCustom && bound ? { bound: true } : {} }
+        : product ? { status: 'opt-in-required', bound: !!bound,
+          ...!product.flash1214Ids.length ? { reason: '可查套餐积分，此模型不提供 Flash 1214。' } : {} }
         : { status: 'auto-enrolled', route: channel.id, ...(bound ? { bound: true, enabled: bound.enabled } : { bound: false, enabled: true }) }),
     })
   }

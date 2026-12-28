@@ -47,7 +47,14 @@ export function effectiveAllowanceOf(meter: LiveMeter | undefined, now: number, 
     }
   }
   const shortLow = shortPct !== undefined && shortPct <= SHORT_LOW_PCT
-  if (!monthly) return { ...shortLow ? { shortLow } : {}, ...shortPct !== undefined ? { shortPct } : {} }
+  if (!monthly) {
+    const dailyRate = weeklyLeft !== undefined && weeklyDays !== undefined ? weeklyLeft / weeklyDays : undefined
+    return {
+      ...dailyRate !== undefined ? { dailyRate } : {},
+      ...shortLow ? { shortLow } : {},
+      ...shortPct !== undefined ? { shortPct } : {},
+    }
+  }
   let dailyRate = monthly.dailyRate
   if (weeklyLeft !== undefined && weeklyDays !== undefined) {
     const weeklyCap = weeklyLeft / Math.min(weeklyDays, monthly.daysLeft)

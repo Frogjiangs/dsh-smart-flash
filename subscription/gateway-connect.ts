@@ -1,0 +1,366 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Dependencies, Flags, WritableClient } from '../scripts/cli/contracts.js'
+import { configTarget } from '../scripts/cli/config-targets.mjs'
+import { doctor } from '../scripts/cli/doctor.mjs'
+import { init, settingsFor } from '../scripts/cli/init.mjs'
+import { registry } from '../scripts/cli/registry.mjs'
+import { runScan } from '../scripts/cli/scan-cmd.mjs'
+import { runStatus } from '../scripts/cli/status-cmd.mjs'
+import { publicCode } from '../scripts/cli/usage.mjs'
+import { writeDurableFile } from './files.ts'
+import { tokenVariable, type GatewayClientSummary, type GatewayModelSummary, type GatewayPreview, type GatewaySelection } from './gateway-contract.ts'
+import { wireOf, type GatewayGrants } from './gateway-grants.ts'
+import { windowsUserEnv, type UserEnv } from './gateway-user-env.ts'
+import type { Gateway } from './harness/gateway-server.mjs'
+import { formerLimits, getHarness, takesContextWindow, takesOutputLimit } from './harness/templates/index.mjs'
+import { entry, removeEntry, removeStart, saveReceipt, upgrade, type Receipt } from './gateway-upgrade.ts'
+import { contentDigest, extraState, installExtra, launcher, removeExtra, written } from './gateway-launch.ts'
+
+export interface ConnectionOptions extends Pick<Dependencies, 'env' | 'homedir' | 'beforePublish'> {
+  windows?: boolean
+  userEnv?: UserEnv
+}
+
+type Preview = GatewaySelection & GatewayPreview & { receipt: Receipt }
+const failed = (error = 'WRITE_FAILED') => ({ ok: false as const, error })
+const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0
+
+// Use the installed package even when it isn't on PATH. Windows PowerShell and sh quote paths differently.
+function cliCommand(windows: boolean) {
+  const path = fileURLToPath(new URL('../scripts/smart-flash-cli.mjs', import.meta.url))
+  return "node '" + path.replaceAll("'", windows ? "''" : "'\\''") + "'"
+}
+
+export function createConnections(dir: string, options: ConnectionOptions = {}) {
+  const { windows = process.platform === 'win32', userEnv = windowsUserEnv(), ...config } = options
+  const deps = { ...config, panelBackup: true }
+  const cli = registry(deps), creating = new Set<string>()
+  const rotations = new Map<string, { previous: string; saving?: Promise<unknown> }>()
+  const pending = new Map<string, Preview>(), busy = new Set<string>()
+  // The v1 grant file stays readable by earlier releases. A receipt contains only the public patch parameters.
+  const receipts = new Map<string, Receipt>(), session = new Map<string, string>()
+  const changed = new Set<string>(), updateFailed = new Set<string>()
+  const file = (id: string) => join(dir, 'connection-' + id + '.json')
+  function restore(grants: GatewayGrants) {
+    pending.clear()
+    receipts.clear()
+    changed.clear()
+    updateFailed.clear()
+    for (const { clientId } of grants.list()) {
+      const path = file(clientId), stat = lstatSync(path, { throwIfNoEntry: false })
+      if (!stat?.isFile() || stat.nlink !== 1 || stat.size > 8192) continue
+      try {
+        const r = JSON.parse(readFileSync(path, 'utf8'))
+        if (positive(r.port) && r.port <= 65535 && typeof r.owned === 'boolean' &&
+          (r.target === undefined || typeof r.target === 'string' && r.target.startsWith('~/')) &&
+          (r.extra === undefined || typeof r.extra === 'string') &&
+          [r.mainDigest, r.createdDigest, r.extraDigest].every(v => v === undefined || typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) &&
+          [r.extraBytes, r.contextWindow].every(v => v === undefined || positive(v)) &&
+          (r.maxOutputTokens === undefined || positive(r.maxOutputTokens))) receipts.set(clientId, r)
+      } catch { /* A damaged receipt never authorizes a configuration edit. */ }
+    }
+    for (const id of session.keys()) if (!receipts.has(id)) session.delete(id)
+  }
+
+  function tools() {
+    let installed: string[] = []
+    try {
+      installed = runScan({ json: true, env: deps.env, home: deps.homedir }).harnesses
+        .filter(row => row.status === 'configured' || row.status === 'detected-unconfigured').map(row => row.id)
+    } catch { /* Detection is optional. All catalog entries are still available. */ }
+    return { installed, windows, cli: cliCommand(windows) }
+  }
+
+  /** `former`: as a release before 0.9.0 wrote it, to recognize its files. */
+  function recipe(scope: GatewaySelection, r: Receipt, former = false) {
+    const { harnessId: id, model } = scope, row = getHarness(id)!, wire = wireOf[scope.wire]
+    const env = tokenVariable(id)
+    const flags: Flags = { wire, model, port: String(r.port), 'token-env': env }
+    if (row.shells.length) flags.shell = windows ? 'pwsh' : 'sh'
+    const told = former ? formerLimits(id, wire, r.maxOutputTokens) : { window: takesContextWindow(id), output: takesOutputLimit(id, wire) }
+    if (r.contextWindow && told.window) flags['context-window'] = String(r.contextWindow)
+    if (r.maxOutputTokens && told.output) flags['max-output-tokens'] = String(r.maxOutputTokens)
+    const settings = settingsFor(row, flags, 'en')
+    return { row, env, flags, settings }
+  }
+
+  function connection(scope: GatewaySelection, r: Receipt, former = false) {
+    const { row, env, settings } = recipe(scope, r, former)
+    if (!row.patch && !row.shells.length) throw Error('MANUAL')
+    return { env, windows, ...launcher(dir, deps, windows, row, settings) }
+  }
+
+  function list(grants: GatewayGrants) {
+    return grants.list().filter(c => !creating.has(c.clientId)).map(c => {
+      const receipt = receipts.get(c.clientId)
+      if (receipt) try {
+        const { launch, env } = connection(c, receipt)
+        return { ...c, connection: { launch, env, windows, changed: changed.has(c.clientId), updateFailed: updateFailed.has(c.clientId) } }
+      } catch {}
+      return c
+    })
+  }
+
+  const display = (id: string) => {
+    const t = configTarget(id as WritableClient, deps)
+    return '~/' + relative(t.directories[0]!, t.file).split(sep).join('/')
+  }
+
+  async function rendered(c: GatewaySelection, r: Receipt, former = false) {
+    const { extra } = connection(c, r, former), { row, settings } = recipe(c, r, former)
+    return { extra, settings, patch: r.owned ? (await (await cli).plan(row, settings)).patch : undefined }
+  }
+
+  async function refresh(grants: GatewayGrants, active: () => boolean) {
+    for (const c of grants.list()) {
+      const { clientId, harnessId } = c, r = receipts.get(clientId)
+      if (!active()) return
+      if (!r || creating.has(clientId)) continue
+      try {
+        const { extra, settings, patch } = await rendered(c, r)
+        const id = harnessId as WritableClient
+        const previous = id === 'cline' && r.target !== display(id) ? configTarget(id, deps, true) : undefined
+        if (previous && (!r.owned || r.target !== previous.display)) throw Error('CONFIG_CHANGED')
+        if (r.owned && (!patch || (!previous && r.target !== display(id)))) throw Error('CONFIG_CHANGED')
+        const former = r.owned && !r.mainDigest || extra && !r.extraDigest ? await rendered(c, r, true) : undefined
+        if (!active()) return
+        const main = patch ? { id, settings, target: configTarget(id, deps), patch, previous } : undefined
+        const result = await upgrade(file(clientId), r, main, extra, {
+          async beforePublish() {
+            await deps.beforePublish?.()
+            if (!active()) throw Error('GATEWAY_OFF')
+          },
+        }, former)
+        if (active() && result === 'changed') changed.add(clientId)
+      } catch (e) {
+        if (!active()) return
+        const code = publicCode(e, (e as Error).message)
+        if (['CONFIG_CHANGED', 'CONFIG_INVALID', 'CONFIG_CONFLICT'].includes(code)) changed.add(clientId)
+        else updateFailed.add(clientId)
+      }
+    }
+  }
+
+  async function inspect(scope: GatewaySelection, r: Receipt) {
+    const { row, flags, env } = recipe(scope, r)
+    if (!row.patch) return { action: 'launch' as const, env }
+    const target = display(row.id)
+    const result = await init(row.id, { ...flags, write: true, 'dry-run': true }, 'en', deps, await cli)
+    if (!result.ok) return { ...failed(result.error), target }
+    const action = result.write?.action ?? 'unchanged'
+    if (action !== 'created' && action !== 'updated' && action !== 'unchanged') return failed()
+    return { action, target, env } as const
+  }
+
+  function eligible(scope: GatewaySelection, models: readonly GatewayModelSummary[]) {
+    const model = models.find(m => m.id === scope.model && m.wires.includes(scope.wire))
+    if (!model) throw Error('NO_ELIGIBLE_MODEL')
+    return model
+  }
+
+  async function preview(scope: GatewaySelection, port: number, models: readonly GatewayModelSummary[], grants: GatewayGrants) {
+    const { contextWindow, maxOutputTokens } = eligible(scope, models)
+    const id = scope.harnessId
+    const receipt: Receipt = { port, contextWindow, maxOutputTokens, owned: false }
+    if (busy.has(id) || grants.list().some(c => c.harnessId === id && receipts.has(c.clientId))) return failed('CONNECTED')
+    try {
+      const { extra } = connection(scope, receipt)
+      if (extra) {
+        if (extraState(extra) !== 'absent') return { ...failed('CONFIG_CONFLICT'), target: extra.target.display }
+        receipt.extra = extra.target.display
+        Object.assign(receipt, written(extra))
+      }
+      const result = await inspect(scope, receipt)
+      if ('error' in result) return result
+      if (windows) {
+        try { if (await userEnv.read(result.env)) return failed('ENV_CONFLICT') } catch { return failed('ENV_FAILED') }
+      }
+      const plan: GatewayPreview = { ...result, windows, ticket: randomUUID(), ...(extra && { extra: extra.target.display }) }
+      receipt.target = plan.target
+      receipt.created = plan.action === 'created'
+      receipt.owned = plan.action === 'created' || plan.action === 'updated'
+      pending.set(id, { ...scope, ...plan, receipt })
+      return { ok: true, ...plan }
+    } catch (e) { return failed(publicCode(e, 'CONFIG_UNSAFE')) }
+  }
+
+  async function remember(clientId: string, env: string, token: string, old = '') {
+    if (windows) await userEnv.replace(env, old, token)
+    else session.set(clientId, token)
+    return { ok: true, clientId, ...(windows ? {} : { setup: ' export ' + env + "='" + token + "'" }) }
+  }
+
+  async function clearEnv(env: string, digest: string, previous?: string) {
+    if (!windows) return true
+    try {
+      const value = await userEnv.read(env)
+      if (!value) return true
+      const found = createHash('sha256').update(value, 'ascii').digest('hex')
+      if (found !== digest && found !== previous) return false
+      await userEnv.replace(env, value, '')
+      return true
+    } catch { return false }
+  }
+
+  function forget(id: string) {
+    session.delete(id)
+    changed.delete(id)
+    updateFailed.delete(id)
+    if (receipts.delete(id)) try { unlinkSync(file(id)) } catch { /* Stale receipts have no grant. */ }
+  }
+
+  async function connect(ticket: string, gateway: Gateway, grants: GatewayGrants, models: () => readonly GatewayModelSummary[],
+    active: () => boolean, revoke: (id: string) => boolean) {
+    const plan = [...pending.values()].find(p => p.ticket === ticket)
+    if (!plan) return failed('CONFIG_CHANGED')
+    const { harnessId: id, receipt, env } = plan
+    pending.delete(id)
+    if (busy.has(id) || grants.list().some(c => c.harnessId === id && receipts.has(c.clientId))) return failed('CONNECTED')
+    busy.add(id)
+    let installed: ReturnType<typeof launcher>['extra']
+    let issued: { clientId: string; token: string } | undefined, reason = 'CONFIG_CHANGED', published = false
+    try {
+      const now = await inspect(plan, receipt)
+      if ('error' in now) return now
+      if (now.action !== plan.action || now.target !== plan.target || gateway.port !== receipt.port) return failed(reason)
+      const model = eligible(plan, models())
+      if (!active() || model.contextWindow !== receipt.contextWindow || model.maxOutputTokens !== receipt.maxOutputTokens) return failed(reason)
+      reason = 'STORE_ERROR'
+      issued = grants.create(plan, gateway.issueToken)
+      creating.add(issued.clientId)
+      writeDurableFile(file(issued.clientId), JSON.stringify(receipt))
+      receipts.set(issued.clientId, receipt)
+      reason = 'ENV_FAILED'
+      const made = await remember(issued.clientId, env, issued.token)
+      reason = 'CONFIG_CHANGED'
+      if (!active() || !grants.get(made.clientId)) throw Error(reason)
+      const { extra } = connection(plan, receipt)
+      if (extra) {
+        if (extra.target.display !== receipt.extra || contentDigest(extra.body) !== receipt.extraDigest || extraState(extra) !== 'absent') throw Error(reason)
+        installExtra(extra)
+        installed = extra
+      }
+      if (receipt.owned) {
+        reason = 'WRITE_FAILED'
+        const { flags, settings } = recipe(plan, receipt)
+        const result = await init(id, { ...flags, write: true }, 'en', { ...deps,
+          onPlannedWrite(bytes) {
+            receipt.mainDigest = entry(id as WritableClient, settings, bytes).digest
+            if (receipt.created) receipt.createdDigest = contentDigest(bytes)
+            saveReceipt(file(made.clientId), receipt)
+          },
+          async beforePublish() {
+            await deps.beforePublish?.()
+            if (!active() || !grants.get(made.clientId)) throw Error('GATEWAY_OFF')
+          },
+        }, await cli)
+        published = !!result.write?.published
+        if (!result.ok) { reason = result.error ?? reason; throw Error(reason) }
+        if (!receipt.mainDigest) throw Error('CONFIG_CHANGED')
+      }
+      return made
+    } catch (e) {
+      if (!issued) return failed(publicCode(e, reason))
+      if (grants.get(issued.clientId) && !revoke(issued.clientId)) return failed('REVOKE_FAILED')
+      forget(issued.clientId)
+      const extraLeft = installed && !removeExtra(installed) ? installed.target.display : undefined
+      const envLeft = !await clearEnv(env, createHash('sha256').update(issued.token, 'ascii').digest('hex'))
+      return { ...failed(reason), envLeft, configLeft: published, ...(extraLeft && { extraLeft }) }
+    } finally {
+      if (issued) creating.delete(issued.clientId)
+      busy.delete(id)
+    }
+  }
+
+  function cancelPending(gateway: Gateway) {
+    pending.clear()
+    for (const id of creating) gateway.revokeToken(id)
+  }
+
+  async function rotate(client: GatewayClientSummary & {digest: string}, gateway: Gateway, grants: GatewayGrants,
+    revoke: (id: string) => boolean) {
+    const { clientId, harnessId } = client, env = tokenVariable(harnessId)
+    if (busy.has(harnessId) || rotations.has(clientId)) return failed('CONNECTED')
+    const lock: { previous: string; saving?: Promise<unknown> } = { previous: client.digest }
+    rotations.set(clientId, lock)
+    try {
+      const old = windows ? await userEnv.read(env) : ''
+      if (grants.get(clientId) !== client || !receipts.has(clientId)) return failed('ROTATE_FAILED')
+      if (old && grants.issuer.verify('Bearer ' + old) !== clientId) return failed('ENV_CONFLICT')
+      const token = gateway.issueToken(clientId)
+      const replacement = grants.get(clientId)!
+      try {
+        const saving = remember(clientId, env, token, old)
+        lock.saving = saving
+        const result = await saving
+        return grants.get(clientId) === replacement ? result : failed('ROTATE_FAILED')
+      } catch {
+        if (!grants.get(clientId)) return failed('ROTATE_FAILED')
+        const result = await disconnect(replacement, revoke, true)
+        return { ...result, ok: false, error: 'ROTATE_FAILED' }
+      }
+    } catch { return failed('ROTATE_FAILED') }
+    finally { rotations.delete(clientId) }
+  }
+
+  async function check(c: GatewayClientSummary, grants: GatewayGrants, port: number) {
+    const r = receipts.get(c.clientId)
+    if (!r || port !== r.port) return failed('CONFIG_CHANGED')
+    try {
+      const { row, env, settings } = recipe(c, r)
+      const { extra } = connection(c, r)
+      if (extra?.target.display !== r.extra || (extra && !['ours', 'grown'].includes(extraState(extra, r))) ||
+          (r.owned && (!r.mainDigest || r.target !== display(row.id)))) {
+        changed.add(c.clientId)
+        return failed('CONFIG_CHANGED')
+      }
+      const token = windows ? await userEnv.read(env) : session.get(c.clientId) ?? deps.env?.[env] ?? process.env[env]
+      if (!token || grants.issuer.verify('Bearer ' + token) !== c.clientId) return failed('TOKEN_MISSING')
+      const verifyEntry = (bytes: Buffer) => entry(row.id as WritableClient, settings, bytes).digest === r.mainDigest
+      const local = await doctor(row, settings, false, { ...deps, ...(r.owned && { verifyEntry }),
+        env: { ...deps.env ?? process.env, [env]: token } }, await cli)
+      if (!local.ok) {
+        if (local.error?.startsWith('CONFIG_')) changed.add(c.clientId)
+        return failed(local.error)
+      }
+      changed.delete(c.clientId)
+      const probe = await runStatus({ port, token, tokenEnvVar: env, json: true, probeWires: true })
+      return probe.ok ? { ok: true } : failed(probe.error)
+    } catch { return failed('CHECK_FAILED') }
+  }
+
+  async function disconnect(c: GatewayClientSummary & { digest: string }, revoke: (id: string) => boolean, remove: boolean) {
+    const { clientId, harnessId: id } = c, r = receipts.get(clientId)
+    if (!r || !revoke(clientId)) return failed('REVOKE_FAILED')
+    const rotation = rotations.get(clientId)
+    forget(clientId)
+    busy.add(id)
+    let configLeft = false, extraLeft = false, envLeft = false
+    // Revocation is synchronous. A replacement already in flight must finish before we compare and clear it.
+    await rotation?.saving?.catch(() => {})
+    if (r.extra) {
+      try {
+        const { extra } = connection(c, r)
+        if (extra?.target.display !== r.extra) throw Error('CONFIG_CHANGED')
+        await removeStart(extra!, r, deps)
+      } catch { extraLeft = true }
+    }
+    try {
+      if (remove && r.owned) {
+        if (display(id) !== r.target) throw Error('CONFIG_CHANGED')
+        const target = configTarget(id as WritableClient, deps)
+        await removeEntry(id as WritableClient, recipe(c, r).settings, target, r, deps)
+      }
+    } catch { configLeft = true }
+    finally {
+      envLeft = !await clearEnv(tokenVariable(id), c.digest, rotation?.previous)
+      busy.delete(id)
+    }
+    return { ok: !configLeft && !envLeft && !extraLeft, revoked: true, configLeft, envLeft,
+      ...(extraLeft && { extraLeft: r.extra }), ...(r.target && { target: r.target }), env: tokenVariable(id) }
+  }
+  return { tools, list, restore, refresh, cancelPending, preview, connect, check, disconnect, rotate, managed: (id: string) => receipts.has(id) }
+}

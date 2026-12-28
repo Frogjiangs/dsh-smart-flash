@@ -38,6 +38,8 @@ export interface PanelProps {
   onRefresh: () => void
   onRebuild?: () => void
   onRetry: () => void
+  gateway?: import('./gateway-contract.ts').GatewayCall
+  update?: (command: import('./update-contract.ts').UpdateAction) => Promise<unknown>
   /** The model was just chosen, and DSH's new default for new sessions has not been read back yet. */
   settling?: boolean
   onSetLimitMode?: (groupId: string, mode: LimitMode, limit?: number) => void

@@ -50,7 +50,7 @@ export function handoverFailure(prior: Deferred, next: FinishChunk): FinishChunk
   const from = prior.finish.reason.failure, then = next.reason.failure
   // A code DSH words itself would hide ours (「设置 → 模型」): the router's code goes instead, the status stays.
   const code = HOST_WORDED.has(from.code) ? then.code : from.code
-  // Both texts only for the public code, which is read off them; the user reads what failures.ts makes of the two.
+  // Preserve the original code, status and text on "from" for public classification. "then" explains the failed handover.
   const official = isOfficialBalanceRoute(prior.route) ? { official: true } as const : {}
   return { type: 'finish', reason: { kind: 'error', failure: tell({ ...from, code, message: `${from.message}；${then.message}` }, { from, then, ...official }) } }
 }

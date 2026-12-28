@@ -1,158 +1,86 @@
-# Contributing to Smart Flash
+# Contributing
 
-Thanks for your interest in contributing to Smart Flash (`@personal/dsh-smart-flash`), a multi-account subscription routing plugin for DeepSeek Harness (DSH) Desktop `0.3.x` and `0.4.x`.
+**English** · [简体中文](#参与贡献)
 
-This guide covers repository layout, architectural invariants, bilingual UI updates, and local verification. For security vulnerabilities or unexpected billing charges, see [SECURITY.md](./SECURITY.md) instead of opening a public issue or PR.
+Thank you for helping. Bug reports, provider requests, translations and code are all welcome.
 
-## Prerequisites & Setup
+## Set up
 
-- **Node.js**: Node 22+ for local checks and CI (see `package.json` `engines.node` and `engines.dsh` for desktop runtime targets: `^0.3.0-rc.2 || ^0.4.0-rc.1`).
-- **Package manager**: `pnpm` (`packageManager` in `package.json`).
-- **DSH host packages**: `@deepseek-ai/dsh-*` and `@deepseek-ai/cordis` peer and dev dependencies are supplied by a DSH host workspace or a configured npm registry. If you are developing inside a DSH workspace or against a private registry, configure your workspace/registry before installing:
+You need Node.js 24 (from `24.22.3`) and pnpm 11.
 
-```bash
-pnpm install
+```sh
+pnpm install --ignore-scripts
+node scripts/ci-hygiene.mjs                  # repository rules
+node scripts/l1-micro-probes.mjs --repo .    # quick checks, a few seconds
+pnpm check                                   # type checks
+pnpm test                                    # all tests
 ```
 
-Note that `pnpm-workspace.yaml` explicitly disables native lifecycle build scripts (`allowBuilds`) for packages such as `esbuild`, `koffi`, and `protobufjs`.
+## House rules
 
-## Project Layout
+`scripts/ci-hygiene.mjs` checks these on Linux, macOS and Windows:
 
-```text
-.
-├── src/                        # Core endpoint contracts, SQLite endpoint store, and remote RPC layer
-│   ├── client/                 # Client-side remote transport helpers
-│   ├── contracts.ts
-│   ├── endpoint-store.ts
-│   ├── endpoints.ts
-│   └── remote.ts
-├── subscription/               # Routing engine, scheduler, send gate, billing policy, and cockpit UI
-│   ├── profiles/               # Declarative provider profiles (OpenCode Go, Ollama Cloud, Qwen Token Plan)
-│   │                           # and custom host matchers (Command Code, Synthetic)
-│   ├── quota-adapters/         # Provider quota readers and SSRF guards
-│   ├── storage/                # Local JSON/WAL persistence helpers
-│   ├── index.ts                # Host plugin composition root (server entry)
-│   ├── client.tsx              # Desktop panel & settings entry (client entry)
-│   ├── client-i18n.ts          # Bilingual EN / 中文 locale store and React hook
-│   ├── client-i18n-map.ts      # Pure server-text ZH -> EN mapper (zero internal imports)
-│   └── ...                     # Routing (choose.ts), queue/seats (lines.ts), health (line-health.ts),
-│                               # streaming & watchdogs (step.ts, send.ts), dual send gate (send-gate.ts),
-│                               # official billing locks (host-providers.ts, account-line.ts),
-│                               # and read-only bridge projection (bridge-port.ts)
-├── tests/                      # Vitest test suites (tests/**/*.spec.ts and tests/**/*.spec.tsx)
-│   └── r6/
-│       ├── nextgen-lock/       # Static & runtime invariant locks (DAG, file size, billing, UI)
-│       ├── official-balance/   # Official-balance lock and Pay Never contract tests
-│       └── ...
-├── scripts/                    # Helper utilities (e.g. DSH-native connectivity preflight & log summary)
-└── docs/                       # Architecture, installation, and benchmark documentation
+- Files in `src/` and `subscription/` have at most 500 lines. Split by topic instead of growing one file.
+- UTF-8 without a byte order mark, and LF line endings.
+- No circular imports, and no `node:` modules in anything that runs in the panel.
+- No runtime dependencies.
+- No keys, tokens or personal paths, not even in tests.
+- `package.json` and `RELEASE.version` have the same version.
+- User-visible changes go into [CHANGELOG.md](./CHANGELOG.md) under `[Unreleased]`, in Chinese and English. Keep the format described at the top of the file, because release notes are generated from it.
+
+Text in the interface needs both Chinese and English. Fix a bug by first adding a test that fails.
+
+Storage must survive going back to an older version. Do not add fields to the SQLite table `endpoint_config_v2`. Put new data in its own versioned file, as described in [JSON and storage formats](./docs/SCHEMA-CONTRACTS-V1.md).
+
+## New DSH versions
+
+DSH publishes to npm every day or two. [`dsh-canary.yml`](./.github/workflows/dsh-canary.yml) looks once a day, runs all tests on a version it has not seen, and opens an issue if something broke. The issue names the tests, the DSH interface behind them and where we use it. To try a version by hand, in a copy of the repository because `pin` rewrites `package.json` and `pnpm-workspace.yaml`:
+
+```sh
+node scripts/dsh-canary/cli.mjs pin 0.4.0-rc.1 && npx --yes pnpm@11.21.0 install --ignore-scripts --no-frozen-lockfile
+node scripts/dsh-canary/cli.mjs run 0.4.0-rc.1 --out canary/0.4.0-rc.1
 ```
 
-For a deeper walkthrough of the five-layer architecture and request lifecycle, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+`scripts/dsh-canary/base.json` holds the version everything is compared with. Change it when we move to a newer DSH.
 
-## Key Architectural Invariants
+## Adding a subscription provider
 
-Smart Flash enforces core structural and billing invariants automatically in `tests/r6/nextgen-lock/`. Any PR that violates these checks will fail Vitest.
+Please bring:
 
-### 1. ≤ 600 Lines per Production File
-Every production code module (`.ts`, `.tsx`, `.mjs`, excluding `.d.ts` and `.d.mts`) under `src/` and `subscription/` must remain **at or below 600 lines** (`tests/r6/nextgen-lock/inv-12-arch-dag-and-no-hardcode.spec.ts`). When a feature grows a module past this ceiling, split along clear layer boundaries rather than compacting formatting.
+1. Links to the official plan page, terms of service and API reference.
+2. The exact address, key format, region and model names.
+3. Proof of what happens when quota runs out. If the API cannot show that extra charges are off, the plan can only be added as quota-only.
+4. Tests with made-up replies: a valid one, broken ones, a wrong region and a wrong key prefix.
 
-### 2. Zero Circular Imports (0-Cycle DAG)
-The module dependency graph across `src/` and `subscription/` must be a strict directed acyclic graph with **zero cycles** (Tarjan SCC count = 0) for both:
-- the runtime value import graph, and
-- the full static module graph (including `import type` and `export type`).
+## Adding a coding tool
 
-### 3. Declarative Provider Rules & Host Decoupling
-- **No scattered vendor hardcoding**: Provider-specific rules, route IDs, custom host matchers, and private headers belong in `subscription/profiles/` and `subscription/quota-adapters/`, not in routing, queueing, transport, or UI modules.
-- **Shrink-only host boundaries**: Direct imports of `@deepseek-ai/dsh-*` and `@deepseek-ai/cordis` are restricted to explicit adapter allowlists in `inv-12-arch-dag-and-no-hardcode.spec.ts`. Pure core modules must remain host-independent.
+Automatic setup needs all of these:
 
-### 4. `Pay Never` for Background, Auxiliary, and T3 Traffic
-DeepSeek official balance is **off by default**. Even when a user explicitly enables it for interactive chats, the following traffic classes must **never** route to official balance:
-- Smart Flash auxiliary requests (such as titles and compaction routed by the plugin),
-- Cache warming requests, and
-- T3 / Harness Bridge work sessions and their child tasks (`officialBalanceServesT3: false` in `subscription/bridge-port.ts`, enforced in `subscription/lines.ts` and `subscription/send-gate.ts`).
+1. The tool can read its key from an environment variable and does not write it to disk. Show where in its code or documentation.
+2. Writing twice gives the same result, and the user's own settings and MCP servers stay untouched.
+3. `remove` takes out only what was added.
+4. You say clearly what you really ran and what you only simulated.
 
-### 5. Dual-Lock Official Billing
-When official balance is enabled, the selected funding source — **signed-in DeepSeek wallet** vs. **DeepSeek API key** — is locked in both directions (`subscription/host-providers.ts`, `subscription/account-line.ts`, `subscription/host-commands.ts`):
-- Choosing the signed-in wallet must never silently switch charges to an API key if the user signs out or adds a key.
-- Choosing an API key must never silently switch charges to the signed-in wallet if that key is removed or invalid.
-- Cold-start initialization must avoid falsely locking a source before host credentials are hydrated.
+## Before you open a pull request
 
-## Updating Bilingual UI Strings (`EN` / `中文`)
+Run the commands above. If you changed packaging, also run:
 
-Smart Flash supports live `EN / 中文` switching across the dashboard, quick panel, composer, settings, and developer diagnostics via two files:
-
-1. **`subscription/client-i18n.ts`** — Client locale store and React integration:
-   - Call `useLocale()` inside React components so they re-render immediately on language toggle.
-   - Use `t(zh, en)` for inline UI labels, headings, descriptions, and button copy:
-
-```tsx
-import { t, useLocale } from './client-i18n.ts'
-
-export function ExampleBadge() {
-  useLocale()
-  return <span>{t('自动选路', 'Auto-route')}</span>
-}
+```sh
+npm pack
+node scripts/verify-release-tgz.mjs --fix-0755 <package>.tgz --json
+node scripts/verify-release-tgz.mjs --verify <package>.tgz --json
 ```
 
-   - Use `tr(text)` or `trOpt(text)` when rendering dynamic or server-emitted Chinese strings that need translation in English mode.
+---
 
-2. **`subscription/client-i18n-map.ts`** — Pure server-string mapper:
-   - Maps server-emitted Chinese status, failure, receipt, and route strings to English via `EXACT` and `translateServerText()`.
-   - **Must keep zero internal imports** so it never introduces a cycle in `subscription/`.
-   - When adding a new server-emitted Chinese status or label, add its exact English mapping to `EXACT` in `subscription/client-i18n-map.ts` and wrap its UI rendering with `tr()` / `trOpt()`.
+## 参与贡献
 
-### Testing Both Locales
-Under Vitest (`VITEST` / `NODE_ENV=test`), `getLocale()` defaults to `'zh'` so existing Chinese assertions remain stable. To test English rendering, call `setLocale('en')` in your test and always clean up with `resetLocaleForTests()` in `afterEach`:
+报告问题、想要新的服务商、改翻译、写代码，都欢迎。
 
-```ts
-import { afterEach, expect, it } from 'vitest'
-import { resetLocaleForTests, setLocale, t } from '../../subscription/client-i18n.ts'
-
-afterEach(() => {
-  resetLocaleForTests()
-})
-
-it('renders English copy when locale is en', () => {
-  setLocale('en')
-  expect(t('官方余额', 'Official Balance')).toBe('Official Balance')
-})
-```
-
-## Running Typechecks and Tests
-
-Run both TypeScript entry checks and the Vitest suite before opening a pull request:
-
-```bash
-# Typecheck server and client live bundles
-pnpm run check
-
-# Or run each tsconfig individually
-pnpm exec tsc -p tsconfig.live.json
-pnpm exec tsc -p tsconfig.live-client.json
-
-# Run the full Vitest suite
-pnpm test
-```
-
-You can also target specific invariant or feature suites while iterating:
-
-```bash
-# Architectural guardrails (0-cycle DAG, <= 600 lines, no vendor hardcoding, host decoupling)
-pnpm exec vitest run tests/r6/nextgen-lock/inv-12-arch-dag-and-no-hardcode.spec.ts
-
-# All invariant lock specs
-pnpm exec vitest run tests/r6/nextgen-lock/
-
-# Official balance & Pay Never contract tests
-pnpm exec vitest run tests/r6/official-balance/
-```
-
-## Submitting a Pull Request
-
-1. Keep changes scoped to a single fix or cohesive feature.
-2. Add or update Vitest regression tests for behavior changes and bug fixes.
-3. Verify `pnpm run check` and `pnpm test` pass without regressions.
-4. Confirm both `EN` and `中文` copy are updated for any UI changes.
-5. Review your diff for zero secrets, zero credentials, zero private account identifiers, and zero local machine paths.
-6. Complete the checklist in the pull request template.
+- **准备环境**：Node.js 24 和 pnpm 11，命令见上面。
+- **代码**：`src/` 和 `subscription/` 里每个文件最多 500 行，UTF-8、LF，不加运行依赖，不循环引用。修 bug 先加一条会失败的测试。界面文字中英文都要有。
+- **更新日志**：用户能感觉到的变化，写进 `CHANGELOG.md` 的 `[Unreleased]` 一节，中文英文都写。格式照文件开头那行说明，发版正文是从这里自动生成的。
+- **DSH 新版**：[`dsh-canary.yml`](./.github/workflows/dsh-canary.yml) 每天查一次 npm，有没测过的 DSH 就跑全部测试，坏了会开一个 issue，写明坏了哪些测试、是哪个 DSH 接口、我们在哪里用到。手动试的命令见上面。`scripts/dsh-canary/base.json` 里是拿来对比的版本，换主测版时改它。
+- **存储**：要能退回旧版本，新数据放进单独的、带版本号的文件。
+- **加服务商**：带上官方的套餐页、条款和接口文档。最重要的是说清楚额度用完以后会不会另外扣费，查不清的只能看余量。
+- **加编程工具**：它要能从环境变量读密钥，不把密钥写进文件。请写清楚哪些是真跑过的，哪些是模拟的。

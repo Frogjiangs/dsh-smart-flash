@@ -1,191 +1,33 @@
 /** What the files of the lines share, one object per plugin, handed over as the first argument: each line as it stands, what
  * each conversation remembers, who waits, what the owner set. And the questions all of them ask, which change nothing. */
-import { LIMIT_GUARD, type EndpointConfig, type EndpointPlan, type EndpointStore, type LimitMode } from '../src/endpoints.ts'
-import { DEFAULT_ROUTE_SAFETY, isAllowedChannel, isOfficialBalanceRoute, type BillingKind, type ChannelRegistry } from './channels.ts'
-import { choose, type Account, type Decision, type Limits, type LineNow, type Rule, type Want as Wanted, type Who } from './choose.ts'
-import type { LiveAcquireHandover, LiveBinding, LiveLease, LiveMeter, LivePick, LiveRoute, LiveSharePolicy, LiveView } from './contracts.ts'
-import type { Pause, Rest } from './failures.ts'
+import { dirname, join } from 'node:path'
+import { LIMIT_GUARD, type EndpointConfig, type EndpointPlan } from '../src/endpoints.ts'
+import { DEFAULT_REGISTRY, DEFAULT_ROUTE_SAFETY, isAllowedChannel, isOfficialBalanceRoute, type BillingKind } from './channels.ts'
+import { choose, type Decision, type LineNow, type Rule, type Who } from './choose.ts'
+import type { LivePick, LiveRoute } from './contracts.ts'
+import {
+  ACTIVE_HOME_MS, WAIT, adjustBackoff, freshWindows, liveProof, workFacts,
+  type AccountBinding, type Choice, type Line, type LinesDeps, type LiveWait, type ModesSnapshot,
+  type OfficialOffBy, type Own, type Result, type SavedLines, type Sess, type SharePolicySnapshot,
+  type StateFile, type Target, type Waiter, type Want,
+} from './lines-types.ts'
+import { PlanConsent } from './plan-consent.ts'
 import { hasSharedAccountCache } from './profiles/builtin.ts'
 import { sessionTag } from './run-log.ts'
 
-/** The only numbers the rules use (tests may shorten them). */
-export const WAIT = {
-  attendedMs: 120_000, unattendedMs: 6 * 3_600_000, restMs: 2_000, restMaxMs: 60_000, rateMaxMs: 30_000,
-  /** A rest of our own is this much shorter or longer at random (rule 3); upstream's time is kept as said. */
-  jitter: 0.2,
-  /** A seat with no sign of life for this long ends as unknown (a bug backstop: the adapter always returns its seats,
-   * and a send that keeps flowing says so through `alive()`). */
-  seatMaxMs: 1_800_000,
-  /** First retry of a state write the disk refused (doubles, up to a minute). */
-  diskRetryMs: 1_000,
-  /** Quota is read again for the panel at most this often per line. */
-  readEveryMs: 60_000,
-  /** …and at most this often while a line works and nobody looks (0.2.27 read a busy line every 10 s; 15 s keeps
-   * two lines of one Ollama account within its 10 readings a minute). */
-  workReadMs: 15_000,
-  /** A reset already past while upstream still says used up: read again after this, doubling, at most restMaxMs. */
-  lateLookMs: 10_000,
-  /** Learning adds a seat on one line at a time across all lines, at least this far apart (rule 5). */
-  probeGapMs: 15_000,
-  /** While someone waits the queue is looked at at least this often: a timer set hours ahead comes late when the computer
-   * slept or its clock was put right. */
-  lookMs: 30_000,
-  /** …and this often while a line that went silent cannot be read either: the network may be back any moment. */
-  lostMs: 5_000,
-  /** A wait whose end was slept through gets this much longer: the network and the quota readings come back first. */
-  wokeMs: 60_000,
-}
-/** A moment missed by this much was slept through, not just served late. */
-export const SLEPT_MS = 10_000
-/** How long a foreground user's home endpoint stays soft-reserved against background floods (5 min). */
-export const ACTIVE_HOME_MS = 5 * 60_000
-export const CACHE_WINDOW = 20
-export const CLOSED = '智能订阅已停用'
-export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-export type Target = { route: LiveRoute; provider: string; model: string; baseURL: string; maxTokens?: number }
-export type AccountBinding = { readonly id: string; readonly provider: string; readonly route: string; readonly ref: string; readonly url?: string }
-/** Retries share the step deadline. T3 stays subscription-only, including legacy `sending` requests. */
-export type AcquireOptions = LiveAcquireHandover & {
-  readonly workRoutes?: ReadonlySet<string>
-  readonly background?: boolean; readonly sending?: boolean
-  /** Supplied by the live session adapter, never by an endpoint or the model. */
-  readonly primary?: boolean; readonly afterCheckpoint?: boolean
-}
-export type Result = Parameters<LiveLease['finish']>[0]
-export type Receipt = LiveView['receipts'][number]
-export type Seat = LiveLease & { receipt(): Readonly<Receipt>; /** The thinking level it was sent with. */ level(): string | undefined }
-export type LiveWait = { reason: 'capacity' | 'quota_check' | 'rate_limited' | 'quota_reset'; route?: string;
-  accountWait?: true; since: number; until?: number }
-export interface SharePolicySnapshot extends Required<LiveSharePolicy> { version: 1 }
-export type ModesSnapshot = { version: 1; groups: Record<string, LimitMode>; endpoints: Record<string, LimitMode>; totalLimit?: number }
-/** Why the official balance is off in memory but not yet on disk: a 402, or the owner's switch the store refused. */
-export type OfficialOffBy = 'balance' | 'user'
-/** The state files Lines writes (state-files.ts write), beside endpoints.sqlite. */
-export type StateFile = 'lines' | 'modes' | 'share' | 'picks'
-export type SavedLines = { lines?: Record<string, { limit?: unknown; score?: unknown; scoreAt?: unknown; spent?: unknown; rekeyed?: unknown }>; officialOff?: unknown; offBy?: unknown }
-/** What a line went through with one model, and how fast it answers it. */
-export type Own = {
-  /** Health: ok, cooling (`restUntil` ahead) or paused (`paused`: why; a settings change, a refresh or the user's own
-   * next message getting through lifts it). */
-  restUntil: number; strikes: number; restKind?: Rest; paused?: Pause
-  /** A subscription whose last send got no answer, or lost it halfway: the line's trouble, or the network's (line-health.ts read). */
-  silent?: boolean
-  retrySource?: 'provider' | 'router'
-  /** Nobody said when this rest ends: the time is ours. */
-  guess?: boolean
-  score?: number; ttft?: number; samples: number; speedAt: number
-  /** EWMA output speed (tokens/sec) from non-auxiliary replies with outputTokens >= 30 and genMs >= 200. */
-  tps?: number
-  /** Low-concurrency (wasBusy <= 2) baseline speed (tokens/sec) and TTFT (ms). */
-  baseTps?: number; baseTtft?: number
-  /** Consecutive high-concurrency replies showing slowdown or queueing. */
-  degradedRun?: number
-  /** Consecutive high-concurrency replies confirming severe slowdown or queueing. */
-  severeRun?: number
-  /** Timestamp of the latest degradation sample (for 5-minute half-life decay). */
-  degradedAt?: number
-  /** Quality-degradation cooldown end (epoch ms) and reason. */
-  qualityUntil?: number; qualityReason?: 'tps' | 'ttft'
-}
-export type Line = Own & {
-  ep: EndpointConfig
-  /** Per-key prompt counters only, in memory. Revision orders completions across keys even within one millisecond. */
-  cacheSamples?: { input: number; cacheRead?: number; revision: number }[]
-  cacheCursor?: number
-  /** Every other model than Flash 1214: what it alone went through here. Flash 1214's trouble is the line's, for all. */
-  others: Map<string, Own>
-  // In-flight slots belong to the row. Health, readings and admission belong to its current provider.
-  slots: { busy: number; admitted: number }; limit: number; fixed?: number
-  /** In-flight seats on this line, each tracking the peak concurrency it overlapped with. */
-  open: Set<{ peak: number }>
-  /** When it last got a fresh chance, as a count (line-health.ts lift): a step's refusal from before then stands no more. */
-  lifted?: number
-  /** When a rate refusal last took a seat away (rule 5: at most one a minute). */
-  decAt: number
-  /** Good answers in a row, and whether it was used to its limit, since the limit last moved: both are asked for before a
-   * lowered limit goes back up by one (line-health.ts, INV-03a: never above what the owner set). */
-  okRun: number; full: boolean
-  /** When it last went up; not before `nextProbeAt` again. `probeHoldMs`: that wait, doubled each time the seat had to go again. */
-  probedAt?: number; nextProbeAt?: number; probeHoldMs?: number
-  meter?: LiveMeter; readAt: number; reading?: Promise<void>
-  /** The latest reading says the quota is used up: `back` when upstream says it returns (past: when it is read again;
-   * unknown: none), `look` when it is read again, `late` how often in a row the reset came and the quota did not,
-   * `floor` when stopped by the route's low-balance floor rather than zero/threshold exhaustion. */
-  spent?: { back?: number; look: number; late?: number; floor?: true }
-  spentUntil?: number
-  /** A rate refusal may be the quota running out (0.2.27 marked its reading stale): once the rest is over, the next
-   * request reads it again first (`due`), and while that reading is out (`reading`) the line takes no new work. */
-  recheck?: 'due' | 'reading'
-  /** A request was answered after the usage page last refused this key: the key works, whatever that page says. */
-  answered?: true
-}
-export const owns = (l: Line): Own[] => [l, ...l.others.values()]
-export const silent = (l: Line): boolean => owns(l).some(o => o.silent)
-/** When a line that went silent was last read in vain: perhaps the network is down. Infinity: it was not. */
-export const lostAt = (l: Line): number => silent(l) && l.meter?.readFailed ? l.meter.lastAttemptAt ?? l.meter.checkedAt : Infinity
-export type Sess = {
-  pick: LivePick
-  /** The line it used last, for the panel, and for which other model than Flash 1214. */
-  last?: string; model?: string
-  /** The subscription that last answered a main request, in this run or by the conversation's own history. */
-  account?: Account
-  /** Main requests sent, the official line's too: with none, an automatic choice is the first (choose.ts) */
-  sent?: number
-  /** Only requests made here. Follows the lifetime of this session, including deferred disposal. */
-  receipts?: Receipt[]
-  // A forced return remains independent of the parent even after the switch is back on.
-  picked?: { by?: 't3' | 'user'; at: number } | { by: 'fallback'; note?: string }
-  t3: number; follow?: string; disposed?: boolean
-  /** The step it asks for now, told by its deadline (the same on every try), and when that step first asked. `seat`,
-   * `noQuota`: its limits since lines.ts extend moved them. */
-  step?: { until: number; at: number; seat?: number; noQuota?: boolean }
-  /** Endpoint whose tryStopped probe just hit a transient 5xx/connect failure on this session (allows same-step reprobe without clearing paused). */
-  reprobe?: string
-}
-/** What a session was told to use, and by whom: all that picks.json keeps of it. */
-export type Choice = Pick<Sess, 'pick' | 'picked'>
-export type Want = Wanted & { sessionId: string; cacheWarm: boolean; paidOnce?: boolean; workRoutes?: ReadonlySet<string>; reprobe?: string }
-export function withinWorkRoutes(only: ReadonlySet<string> | undefined, route: string, meter?: LiveMeter): boolean {
-  return !only || (only.has(route) && meter?.eligible === true && !meter.stale && !meter.readFailed && !meter.quotaUnknown)
-}
-// Leave every busy count in place for the global and per-account caps.
-export const workFacts = (want: Want, facts: LineNow[]): LineNow[] => !want.workRoutes && want.reprobe === undefined ? facts : facts.map(l => {
-  const off = want.workRoutes !== undefined && !withinWorkRoutes(want.workRoutes, l.route, l.meter)
-  const unpause = want.reprobe === l.id && l.paused !== undefined
-  return !off && !unpause ? l : { ...l, ...off ? { on: false } : {}, ...unpause ? { paused: undefined } : {} }
-})
-export type Waiter = {
-  want: Want; /** When this try asked, and when its step first did. */ since: number; asked: number; limit: Limits
-  wakeAt: number
-  step?: Sess['step']
-  resolve: (seat: Seat) => void; reject: (error: Error) => void; cleanup: () => void
-}
-export type LinesDeps = {
-  store: EndpointStore
-  registry: ChannelRegistry
-  /** The line's send target for Flash 1214 or another model, or throws when it is not configured.
-   * When `strict` is true (cross-account replay), also verify the host's live effective config fail-closed. */
-  target(ep: EndpointConfig, model?: string, strict?: boolean): Target
-  check?(ep: EndpointConfig, signal: AbortSignal): Promise<LiveBinding>
-  contextWindow?(ep: EndpointConfig, model?: string): number | undefined
-  supportsImage?(ep: EndpointConfig, model?: string): boolean
-  /** Cancel background warming. Its normal settlement gives the seat back and wakes the queue. */
-  yieldWarm?(): void
-  /** State files; leave out to keep everything in memory. */
-  file?: string
-  sharePolicyFile?: string
-  /** 0.2.25/0.2.26 `limit-modes.json`: which groups the user fixed, and the cap on all lines at once. */
-  modesFile?: string
-}
-export const offIn = (plan: EndpointPlan): EndpointPlan => ({
-  ...plan,
-  endpoints: plan.endpoints.map(e => isOfficialBalanceRoute(e.route) ? { ...e, enabled: false, paidApproved: false } : e),
-})
-/** The official balance on, or consented to, in a stored plan: what an off still has to clear. */
-export const officialOnIn = (plan: EndpointPlan): boolean =>
-  plan.endpoints.some(e => isOfficialBalanceRoute(e.route) && (e.enabled || e.paidApproved === true))
+export {
+  ACTIVE_HOME_MS, CACHE_WINDOW, CLOSED, SLEPT_MS, WAIT, finite, lostAt, offIn, officialOnIn, owns, silent,
+  withinWorkRoutes, workFacts, workMeterVerified,
+  type AccountBinding, type AccountHealth, type AcquireOptions, type Choice, type Line, type LinesDeps, type LiveWait,
+  type ModesSnapshot, type OfficialOffBy, type Own, type Receipt, type Result, type SavedLines, type Seat, type Sess,
+  type SharePolicySnapshot, type StateFile, type Target, type Waiter, type Want,
+} from './lines-types.ts'
 
-type ActiveSeat = { sessionId: string; warmEndpoint?: string; release: (r: Result) => void }
+export type GatewayOccupant = { readonly committed: boolean; preempt(): void }
+type ActiveSeat = { sessionId: string; warmEndpoint?: string; release: (r: Result) => void
+  /** The line, when someone at the desktop waits for this answer. */
+  desk?: string
+  external?: { id: string; occupant: GatewayOccupant } }
 /** Taking a seat does not wake the queue. Releasing one already calls wake() after learning. */
 class ActiveSeats extends Set<ActiveSeat> {
   readonly #changed: () => void
@@ -206,6 +48,14 @@ export class LinesState {
   readonly sessions = new Map<string, Sess>()
   /** picks.json: by session tag, what the owner picked, latest last. It outlives the session and this process. */
   picks = new Map<string, Choice>()
+  /** Lightweight choice records for idle hand-picked sessions evicted past HARD_SESSIONS when not in `picks` (P2-19). */
+  readonly memPicks = new Map<string, Choice & { follow?: string }>()
+  /** Learned effective concurrency cap for multi-key groups tightened under account-level 429/degradation (P2-12). */
+  readonly groupLearned = new Map<string, number>()
+  readonly groupDecAt = new Map<string, number>()
+  readonly consent: PlanConsent
+  /** Monotonic suffix for tombstoned busy-disposed sessions detached on rapid recreate (CORE-09). */
+  disposeSeq = 0
   /** Each row bound to another provider in this run, with the provider it left: what a history says about the two is from
    * before, and stays so when the row is bound back. */
   readonly left = new Set<string>()
@@ -214,6 +64,8 @@ export class LinesState {
   readBindings?: (endpoints: readonly EndpointConfig[]) => readonly AccountBinding[]
   readonly queue: Waiter[] = []
   readonly seats = new ActiveSeats(() => this.changed())
+  /** Lines where an outside tool had to give its seat to the desktop, each with the moments the desktop has let go of a seat since. */
+  readonly takenBack = new Map<string, number[]>()
   /** Total in-flight seats that have passed `admit()` across all lines (atomic TOCTOU ledger). */
   #admittedTotal = 0
   get admittedTotal(): number { return this.#admittedTotal }
@@ -242,6 +94,8 @@ export class LinesState {
   bootLines?: SavedLines['lines']
   /** State files the disk has not taken yet (state-files.ts flush retries them: 1 s, doubling, at most a minute; once more at the end). */
   readonly unsaved = new Set<StateFile>()
+  /** Small settings files that were corrupt on startup with no valid `.bak`, cleared once the owner re-saves them. */
+  readonly unreadableSettings = new Set<'share' | 'modes'>()
   retries = 0
   retryTimer: ReturnType<typeof setTimeout> | undefined
   /** When a lowered limit last went up on any line: one line at a time. */
@@ -260,24 +114,59 @@ export class LinesState {
 
   constructor(d: LinesDeps, wake: () => void, apply: (officialOffNote?: string) => void) {
     this.d = d
+    this.consent = new PlanConsent(d.file && join(dirname(d.file), 'plan-consent.json'), async id => {
+      const line = this.lines.get(id)
+      return line && await d.keyStamp?.(line.ep)
+    })
+    d.registry.attachProof?.(route => this.provenRoute(route))
     this.wake = wake
     this.apply = apply
     this.storedPlan = this.normalized(d.store.read())
     this.plan = this.composePlan(this.storedPlan)
   }
 
-  billing(route: LiveRoute): BillingKind { return this.d.registry.get(route)?.billing ?? 'unknown' }
+  /** A plan that can also bill, and the user has not said about this account that it does not: nothing is sent. */
+  needsConsent(line: Line): boolean {
+    return DEFAULT_REGISTRY.get(line.ep.route)?.catalog?.overageConsent !== undefined && !this.consent.has(line.ep.id)
+  }
+  private provenRoute(route: LiveRoute): boolean {
+    return !this.closed && [...this.lines.values()].some(l => l.ep.enabled && l.ep.route === route && !this.needsConsent(l) && !this.needsProof(l))
+  }
+  billing(route: LiveRoute): BillingKind {
+    const cat = DEFAULT_REGISTRY.get(route)?.catalog
+    if (cat?.billingBoundary === 'requires-proof' || cat?.overageConsent !== undefined) {
+      return this.provenRoute(route) ? 'subscription' : 'unknown'
+    }
+    return this.d.registry.get(route)?.billing ?? 'unknown'
+  }
+  /** It may be used, but only on a good reading of its quota, and a confirmed one only with the key it was confirmed for. */
+  needsProof(line: Line): boolean {
+    // The built-in list first: for its routes, the lines' own registry asks back here whether they are proven.
+    const catalog = (DEFAULT_REGISTRY.get(line.ep.route) ?? this.d.registry.get(line.ep.route))?.catalog
+    if (!catalog?.overageConsent) return catalog?.billingBoundary === 'requires-proof' && !liveProof(line.meter)
+    if (this.needsConsent(line)) return false
+    return !this.consent.holds(line.ep.id)
+      || (catalog.meterMode === 'http' ? !freshWindows(line.meter) : this.d.check !== undefined && (!line.meter || line.meter.readFailed === true))
+  }
   cap(route: LiveRoute): number { return this.d.registry.get(route)?.safetyLimit ?? DEFAULT_ROUTE_SAFETY }
   allowedRoute(route: LiveRoute): boolean { return isAllowedChannel(this.d.registry.get(route)) }
   /** True for DeepSeek official balance AND any custom `billing: 'payg'` provider (enforces all 6 payg locks). */
   paid(line: Line): boolean { return isOfficialBalanceRoute(line.ep.route) || this.billing(line.ep.route) === 'payg' }
-  /** Account-level configured cap for a group (never multiplied by key count; single-key legacy plans honor ep.limit). */
-  groupCap(groupId: string): number {
+  /** Configured account-level ceiling for a group (never multiplied by key count; single-key legacy plans honor ep.limit). */
+  configuredGroupCap(groupId: string): number {
     const g = this.plan.groups.find(x => x.id === groupId)
     if (!g) return LIMIT_GUARD
     const own = this.plan.endpoints.filter(e => e.group === groupId)
     const raw = own.length === 1 ? Math.max(g.limit, own[0]!.limit) : g.limit
     return Math.max(1, Math.min(this.cap(g.route), LIMIT_GUARD, Math.round(raw)))
+  }
+  /** Effective account-level concurrent cap for a group, incorporating learned multi-key backoff when in auto mode (P2-12). */
+  groupCap(groupId: string): number {
+    const configured = this.configuredGroupCap(groupId)
+    const g = this.plan.groups.find(x => x.id === groupId)
+    if (!g || isOfficialBalanceRoute(g.route) || this.modes.groups[groupId] === 'fixed') return configured
+    const learned = this.groupLearned.get(groupId)
+    return learned !== undefined ? Math.max(1, Math.min(configured, learned)) : configured
   }
   /** Effective per-line concurrent cap, bounded by its account group's hard cap. */
   limit(line: Line): number { return Math.max(1, Math.min(this.groupCap(line.ep.group), line.fixed ?? line.limit)) }
@@ -314,28 +203,67 @@ export class LinesState {
   on(ep: EndpointConfig): boolean {
     if (!ep.enabled || !this.allowedRoute(ep.route)) return false
     if (isOfficialBalanceRoute(ep.route)) return ep.paidApproved === true && this.insufficient === undefined
-    return this.billing(ep.route) === 'subscription'
+    const channel = this.d.registry.get(ep.route)
+    return channel?.billing === 'subscription' || channel?.catalog?.billingBoundary === 'requires-proof'
+      || channel?.catalog?.overageConsent !== undefined
   }
 
   safeTarget(l: Line, model?: string, strict = false): Target | undefined { try { return this.d.target(l.ep, model, strict) } catch { return undefined } }
-  usable(line: Line, model?: string): boolean { return this.on(line.ep) && this.safeTarget(line, model) !== undefined }
+  usable(line: Line, model?: string): boolean {
+    return this.on(line.ep) && !this.needsConsent(line) && !this.needsProof(line) && this.safeTarget(line, model) !== undefined
+      && (!DEFAULT_REGISTRY.get(line.ep.route)?.catalog?.overageConsent || this.consent.current(line.ep.id))
+  }
+  /** True when `line` is enabled and has a valid provider/model target for Flash 1214 or any configured subscription model (P2-16). */
+  canRead(line: Line, model?: string): boolean {
+    if (!this.on(line.ep)) return false
+    if (this.safeTarget(line, model) !== undefined) return true
+    if (model !== undefined && this.safeTarget(line) !== undefined) return true
+    if (this.paid(line)) return false
+    const candidates = new Set<string>([
+      ...this.d.models?.() ?? [],
+      ...this.d.registry.get(line.ep.route)?.catalog?.supportedModelIds ?? [],
+      ...line.others.keys(),
+      ...this.queue.flatMap(w => w.want.model ? [w.want.model] : []),
+    ])
+    for (const m of candidates) if (this.safeTarget(line, m) !== undefined) return true
+    return false
+  }
+  /** True when a work-routes allowed line still has a bounded quota verification read available or in flight (P1-04). */
+  canWorkVerify = (endpointId: string, now = Date.now()): boolean => {
+    if (!this.d.check) return false
+    const l = this.lines.get(endpointId)
+    if (!l || !this.canRead(l)) return false
+    if (l.reading !== undefined) return true
+    const wr = l.workRead
+    if (!wr || wr.tries < 2) return true
+    return wr.failedAt !== undefined && now - wr.failedAt >= WAIT.readEveryMs
+  }
 
   own(line: Line, model?: string): Own {
     if (model === undefined) return line
     if (!line.others.has(model)) line.others.set(model, { restUntil: 0, strikes: 0, samples: 0, speedAt: 0 })
     return line.others.get(model)!
   }
-  /** The line as this model finds it: its own trouble, and the account's. Flash 1214 refused by name or permission says
-   * nothing about another model. */
+  /** The line as this model finds it: its own per-model trouble/cache/speed plus account-level auth/rate/quota/billing (P1-06/P2-15). */
   as(line: Line, model?: string): Line {
     const own = this.own(line, model)
-    if (own === line) return line
-    const { restUntil, restKind, guess, retrySource } = own.restUntil > line.restUntil ? own : line
-    return { ...line, score: undefined, ttft: undefined, tps: undefined, baseTps: undefined, baseTtft: undefined,
+    const acct = line.acct
+    const now = Date.now()
+    adjustBackoff(own, now)
+    adjustBackoff(acct, now)
+    const rest = own.restUntil >= acct.restUntil ? own : acct
+    const paused = acct.paused ?? own.paused
+    return {
+      ...line,
+      score: undefined, ttft: undefined, tps: undefined, baseTps: undefined, baseTtft: undefined,
       degradedRun: undefined, severeRun: undefined, degradedAt: undefined, qualityUntil: undefined, qualityReason: undefined,
-      ...own, restUntil, restKind, guess, retrySource,
-      paused: own.paused ?? (line.paused === 'auth' || line.paused === 'login' ? line.paused : undefined),
-      strikes: Math.max(line.strikes, own.strikes), silent: line.silent || own.silent }
+      cacheSamples: undefined, cacheCursor: undefined,
+      ...own,
+      restUntil: rest.restUntil, restKind: rest.restKind, guess: rest.guess, retrySource: rest.retrySource,
+      paused,
+      strikes: Math.max(own.strikes, acct.strikes),
+      silent: own.silent,
+    }
   }
 
   /** Enabled and allowed, but DSH has no such provider (yet): the panel says 「未接入」, never 「已停用」. */
@@ -351,6 +279,8 @@ export class LinesState {
    * decision needs it for every line many times over, and nothing changes them while the pass runs. */
   ready(model?: string): ReadonlyMap<Line, Target> {
     return new Map([...this.lines.values()].flatMap((l): [Line, Target][] => {
+      if (this.needsConsent(l)) return []
+      if (this.needsProof(l) && !l.reading && !l.spent) return []
       const target = this.on(l.ep) ? this.safeTarget(l, model) : undefined
       return target ? [[l, target]] : []
     }))
@@ -364,8 +294,14 @@ export class LinesState {
       if (e.route === 'official') return true
       if (isOfficialBalanceRoute(e.route)) return e.paidApproved !== true
       const ch = this.d.registry.get(e.route)
+      if (!ch) {
+        // P2-17: preserve saved enabled intent when a known custom subscription temporarily disappears on startup
+        // (zero sends while unregistered because state.on() requires allowedRoute + subscription billing).
+        if (e.paidApproved === true || !e.providerRef || !this.d.registry.dropUnknown) return true
+        return this.d.registry.dropUnknown([e.providerRef]) === true
+      }
       if (!isAllowedChannel(ch)) return true
-      if (ch?.custom === true) return ch.billing !== 'subscription' || !e.providerRef || e.paidApproved === true
+      if (ch.custom === true) return ch.billing !== 'subscription' || !e.providerRef || e.paidApproved === true
       return false
     }
     if (!plan.endpoints.some(e => off(e) && (e.enabled || e.paidApproved === true))) return plan
@@ -383,8 +319,9 @@ export class LinesState {
 
   /** `model`: another one than Flash 1214, which alone may use the official balance: there it goes by 「自动」. */
   pickOf(id: string, model?: string): LivePick {
-    // The conversation a task follows may not be open yet after a restart.
-    const own = (sid: string): Choice & { follow?: string } | undefined => this.sessions.get(sid) ?? this.picks.get(sessionTag(sid))
+    // The conversation a task follows may not be open yet after a restart (or evicted to lightweight memPicks, P2-19).
+    const own = (sid: string): Choice & { follow?: string } | undefined =>
+      this.sessions.get(sid) ?? this.memPicks.get(sid) ?? this.picks.get(sessionTag(sid))
     let cur = own(id)
     const seen = new Set([id])
     for (let d = 0; d < 8 && cur?.follow !== undefined && cur.picked === undefined; d++) {
@@ -405,11 +342,11 @@ export class LinesState {
         id: l.ep.id, route: l.ep.route, group: l.ep.group, groupAt, resetDay: groups[groupAt]?.monthlyResetDay,
         quota: d.registry.get(l.ep.route)?.quota,
         sharedAccountCache: hasSharedAccountCache(l.ep.route),
-        paid: this.paid(l), on: this.on(l.ep), at: ready.get(line), busy: l.slots.busy, limit: this.limit(l),
+        paid: this.paid(l), on: this.on(l.ep) && !this.needsConsent(l), at: ready.get(line), busy: l.slots.busy, limit: this.limit(l),
         groupLimit: this.groupCap(l.ep.group),
         // 账号在，只是模型名没写或写错：和发出去才发现“找不到模型”的一样说。
         paused: l.paused ?? (this.notSetUp(l) && this.problem(l, model) === 'MODEL_NOT_CONFIGURED' ? 'model' : undefined), restUntil: l.restUntil, restKind: l.restKind, guess: l.guess, strikes: l.strikes, lifted: l.lifted,
-        silent: l.silent, spent: l.spent, reading: l.reading !== undefined, recheck: l.recheck, meter: l.meter,
+        silent: l.silent, spent: l.spent, reading: l.reading !== undefined, recheck: l.reading && this.needsProof(l) ? 'reading' : l.recheck, meter: l.meter,
         score: l.score, ttft: l.ttft, ...l.score !== undefined ? { speedAt: l.speedAt } : {},
         sees: d.supportsImage?.(l.ep, model) === true, window: d.contextWindow?.(l.ep, model) ?? 0,
       }
@@ -424,14 +361,16 @@ export class LinesState {
         if (!facts.has(model)) facts.set(model, this.facts(model, ready.get(model)))
         return facts.get(model)!
       },
-      again: () => facts.clear(),
+      again: () => { ready.clear(); facts.clear() },
     }
   }
 
   /** What a request wants, and what its conversation remembers now. */
   who(want: Want): Who {
-    const { account, sent, receipts }: Partial<Sess> = this.sessions.get(want.sessionId) ?? {}
-    return { ...want, pick: this.pickOf(want.sessionId, want.model), account, sent, receipts }
+    const { account, sent, receipts, declined }: Partial<Sess> = this.sessions.get(want.sessionId) ?? {}
+    const declinedRoute = declined && declined.model === want.model && want.inputTokens !== undefined && want.inputTokens >= declined.inputTokens
+      ? declined.route : undefined
+    return { ...want, pick: this.pickOf(want.sessionId, want.model), account, sent, receipts, declinedRoute }
   }
 
   get rule(): Rule {
@@ -444,7 +383,7 @@ export class LinesState {
 
   /** What this request does now. Read only: the panel asks it too, so what it says is what happens. */
   choose(w: Waiter, now: number, facts = this.facts(w.want.model)): Decision {
-    return choose({ ...this.who(w.want), since: w.since, asked: w.asked, limit: w.limit }, workFacts(w.want, facts), this.rule, now)
+    return choose({ ...this.who(w.want), since: w.since, asked: w.asked, limit: w.limit }, workFacts(w.want, facts, id => this.canWorkVerify(id, now)), this.rule, now)
   }
 
   /** Enqueue and cancellation may not touch a seat. Publish their revision before synchronous wait listeners run. */

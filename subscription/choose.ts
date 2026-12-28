@@ -9,166 +9,32 @@
  *   三、它自己的账号呢？（homeOf）    有空位就用；明显慢的，他发新消息时换去快的；2×峰时<=150k可切1×免费订阅；共享池满载0s分流同路由兄弟；隔离商短等<=15s
  *   四、几个都空着，谁先？（rank）    订阅在前，按量/官方最后；长 aux 粘主会话热端点；有人在等的新对话先用快的
  *   五、一个都没有，等多久？          等到期限；没有一个会在期限内回来就当场说 */
-import { effectiveAllowanceOf } from './allowance.ts'
-import type { LiveMeter, LiveRouteReason, LiveView, QuotaKind, ShareMode } from './contracts.ts'
+import type { LiveRouteReason } from './contracts.ts'
+import {
+  DEFAULT_WEIGHT, accountsOf, freeInLine, freeSeats, groupStats, share, totalSeats,
+  type Account, type Ask, type Decision, type GroupStats, type LineNow, type None, type Place, type Preview, type Ranked,
+  type Rule, type ShareAccount, type Who,
+} from './choose-share.ts'
 import { doubleNow } from './double-hours.ts'
-import type { Pause, Rest } from './failures.ts'
 import { hasSharedAccountCache } from './profiles/builtin.ts'
 
-// ------------------------------------------------------------------ 吃进来的
-
-/** 一条线此刻的事实。开着没开着的都在，照管理页里的顺序。 */
-export interface LineNow {
-  readonly id: string; readonly route: string
-  /** 哪个账号（一个账号可以有几把 Key），它在管理页里排第几。 */
-  readonly group: string; readonly groupAt: number
-  /** 按量计费（DeepSeek 官方余额或未知自定义 payg 商）。其余均为订阅。 */
-  readonly paid: boolean
-  /** 开着（按量/官方还要已明确同意且未欠费）。 */
-  readonly on: boolean
-  /** DSH 里它接的是哪个服务商的哪个模型；没接好就没有。 */
-  readonly at?: { readonly provider: string; readonly model: string }
-  readonly busy: number; readonly limit: number
-  /** 所属账号组（同 group 所有 Key）共享的总并发硬上限；未填时仅受单线 limit 约束。 */
-  readonly groupLimit?: number
-  /** 同路由多账号间上游是否 100% 共享 KV 缓存（共享池 0s 自由分流，隔离商短等 <=15s + 前台软预留）。 */
-  readonly sharedAccountCache?: boolean
-  /** 只有人能修的毛病：Key 失效、没权限、模型名不对。 */
-  readonly paused?: Pause
-  readonly restUntil: number; readonly restKind?: Rest; readonly guess?: boolean; readonly strikes: number
-  readonly silent?: boolean
-  readonly spent?: { readonly back?: number; readonly look: number }
-  readonly reading: boolean; readonly recheck?: 'due' | 'reading'
-  readonly lifted?: number
-  readonly score?: number; readonly ttft?: number; readonly speedAt?: number
-  readonly meter?: LiveMeter; readonly resetDay?: number; readonly quota?: QuotaKind
-  readonly sees: boolean; readonly window: number
-}
-
-export interface Account { readonly id: string; readonly provider: string; readonly model: string }
-
-/** 这条消息要什么。 */
-export interface Want {
-  model?: string
-  /** 谁在问，小的先挑：0 主对话与压缩；1 自动续步；2 子任务与 T3；3 起标题等可丢弃辅助。 */
-  rank: number
-  /** 有人等着它答完：他自己发的话、T3 派来的任务。先挑答得快的（quickOf）。 */
-  quick?: boolean
-  aux: boolean
-  primary: boolean; compare: boolean
-  pay: 'auto' | 'never'
-  image: boolean; minContext?: number
-  reads: boolean
-  writer?: string
-  exclude: ReadonlySet<string>; avoid: ReadonlySet<string>
-  refusedSubscriptions?: readonly { readonly endpointId: string; readonly route: string; readonly provider?: string; readonly lifts?: number }[]
-  rest?: { readonly endpoints: ReadonlySet<string>; readonly until: number }
-}
-
-export interface Who extends Readonly<Want> {
-  readonly pick: string
-  readonly account?: Account
-  readonly sent?: number; readonly receipts?: LiveView['receipts']
-}
-
-export interface Limits {
-  readonly seat: number
-  readonly quota: number
-  readonly undated: boolean
-}
-
-export interface Ask extends Who {
-  readonly since: number; readonly asked: number
-  readonly limit: Limits
-}
-
-export interface Rule {
-  readonly mode: ShareMode
-  readonly weights: Readonly<Record<string, number>>; readonly order: readonly string[]; readonly counts: Readonly<Record<string, number>>
-  readonly balanceTurn?: Readonly<Record<string, number>>
-  readonly cap?: number
-  readonly attendedMs: number
-  /** 近 5 分钟活跃前台主会话用过的热端点集合（用于隔离商软预留 1 槽给前台）。 */
-  readonly activeUserHomes?: ReadonlySet<string>
-}
-
-// ------------------------------------------------------------------ 吐出去的
-
-export interface Place {
-  readonly line: LineNow
-  readonly seat: 'free' | 'kept' | 'checking' | 'none'
-  readonly out?: Rest
-  readonly back: number; readonly look: number
-}
-
-export type Decision = {
-  readonly places: readonly Place[]; readonly home?: Place
-} & ({
-  readonly kind: 'take'; readonly line: LineNow; readonly why?: LiveRouteReason; readonly ranked: readonly Ranked[]
-} | {
-  readonly kind: 'wait' | 'end'
-  readonly on: 'seat' | 'rest' | 'quota'
-  readonly first?: { readonly place: Place; readonly until: number }
-  readonly wakeAt: number
-})
-
-export type None = { readonly why: 'unset' | 'signin' | 'off' | 'unfit' } | { readonly why: 'paused'; readonly lines: readonly LineNow[] }
+export {
+  DEFAULT_WEIGHT, share, stepWeight,
+  type Account, type Ask, type Decision, type Limits, type LineNow, type None, type Place, type Preview, type Ranked,
+  type Rule, type ShareAccount, type Want, type Who,
+} from './choose-share.ts'
 
 /** 隔离商同路由存在空闲兄弟账号时的有界粘性短等上限（保本地 KV 且拒 120s 死等）。 */
 const ISOLATED_SIBLING_WAIT_MS = 15_000
 /** 2× 峰时破粘性切 1× 时的护热阈值：超过 150k 上下文不再冷迁移。 */
 const PEAK_BREAK_MAX_CONTEXT = 150_000
-/** 周期长 aux（如大上下文摘要）保持主会话热端点粘性的上下文阈值。 */
-const LONG_AUX_CONTEXT = 32_000
+/** 周期长 aux（如大上下文摘要）保持主会话热端点粘性的上下文阈值（与 step.ts 入口 8k 统一）。 */
+const LONG_AUX_CONTEXT = 8_000
 
 const dearOf = (l: LineNow, now: number, model?: string): boolean =>
   doubleNow(l.route, now, model) || (l.quota !== undefined && doubleNow(l.quota, now, model))
 
 const isShared = (l: LineNow): boolean => l.sharedAccountCache ?? hasSharedAccountCache(l.route)
-
-// ------------------------------------------------------------------ 账号组级容量统计
-
-type GroupStats = { readonly busy: Map<string, number>; readonly cap: Map<string, number> }
-
-function groupStats(lines: readonly LineNow[]): GroupStats {
-  const busy = new Map<string, number>(), cap = new Map<string, number>()
-  for (const l of lines) {
-    busy.set(l.group, (busy.get(l.group) ?? 0) + l.busy)
-    if (l.groupLimit !== undefined) {
-      const prev = cap.get(l.group)
-      cap.set(l.group, prev === undefined ? l.groupLimit : Math.min(prev, l.groupLimit))
-    }
-  }
-  return { busy, cap }
-}
-
-const freeInLine = (l: LineNow, stats: GroupStats): number => {
-  const epFree = Math.max(0, l.limit - l.busy)
-  const gCap = stats.cap.get(l.group)
-  return gCap === undefined ? epFree : Math.min(epFree, Math.max(0, gCap - (stats.busy.get(l.group) ?? 0)))
-}
-
-function freeSeats(subset: readonly LineNow[], stats: GroupStats): number {
-  const epFree = new Map<string, number>()
-  for (const l of subset) epFree.set(l.group, (epFree.get(l.group) ?? 0) + Math.max(0, l.limit - l.busy))
-  let total = 0
-  for (const [g, n] of epFree) {
-    const gCap = stats.cap.get(g)
-    total += gCap === undefined ? n : Math.min(n, Math.max(0, gCap - (stats.busy.get(g) ?? 0)))
-  }
-  return total
-}
-
-function totalSeats(subset: readonly LineNow[], stats: GroupStats): number {
-  const epTot = new Map<string, number>()
-  for (const l of subset) epTot.set(l.group, (epTot.get(l.group) ?? 0) + l.limit)
-  let total = 0
-  for (const [g, n] of epTot) {
-    const gCap = stats.cap.get(g)
-    total += gCap === undefined ? n : Math.min(n, gCap)
-  }
-  return total
-}
 
 // ------------------------------------------------------------------ 从头问一遍
 
@@ -184,18 +50,23 @@ export function choose(ask: Ask, lines: readonly LineNow[], rule: Rule, now: num
   const well = home !== undefined && home.out === undefined
   const places = home?.seat === 'free' ? all : keepGood(ask, all, lines, now, stats)
   const free = places.filter(p => p.seat === 'free')
-  const sameRouteFree = well ? free.filter(p => p.line !== home.line && !p.line.paid && p.line.route === home.line.route) : []
+  // Don't move proactively to a route that rejected this much history, or to a line failing repeatedly.
+  // Neither condition removes a fallback when the home wait expires or a manual pick requires it.
+  const alternatives = well ? free.filter(p => !p.line.paid && p.line !== home.line
+    && p.line.strikes < 2 && p.line.route !== ask.declinedRoute) : []
+  const sameRouteFree = well ? alternatives.filter(p => p.line.route === home.line.route) : []
   const homeShared = well && isShared(home.line)
   // 共享缓存池（如 Go）原号满载且同路由有空闲健康兄弟：0ms 立刻分流零队头阻塞（INV-02c）。
   const sharedPool = homeShared && home.seat !== 'free' && sameRouteFree.length > 0
-  // 3 行 2× 峰时破粘性切 1×：仅切非付费 1× 订阅（!dst.paid）；若已知上下文须 <=150k，未知时仅限首轮（绝不盲迁 >150k 热会话）。
-  const peakBreakSafe = ask.minContext !== undefined
-    ? ask.minContext <= PEAK_BREAK_MAX_CONTEXT
+  // 3 行 2× 峰时破粘性切 1×：仅切非付费 1× 订阅（!dst.paid）；按纯输入估算判断 <=150k，未知时仅限首轮。
+  const cacheTokens = ask.inputTokens ?? ask.minContext
+  const peakBreakSafe = cacheTokens !== undefined
+    ? cacheTokens <= PEAK_BREAK_MAX_CONTEXT
     : ask.sent !== undefined && ask.sent <= 1
-  const quicker = well ? quickerThan(home.line, ask, free, lines, rule, now, idle, stats) : []
+  const quicker = well ? quickerThan(home.line, ask, alternatives, lines, rule, now, idle, stats) : []
   const peakBreak = auto && well && rule.mode === 'balance' && dearOf(home.line, now, ask.model)
     && peakBreakSafe
-    ? free.filter(p => !p.line.paid && !dearOf(p.line, now, ask.model) && !ask.avoid.has(p.line.id) && !ask.avoid.has(p.line.route)
+    ? alternatives.filter(p => !dearOf(p.line, now, ask.model) && !ask.avoid.has(p.line.id) && !ask.avoid.has(p.line.route)
       && (!ask.image || p.line.sees) && (ask.rank < 2 || freeInLine(p.line, stats) >= 2)) : []
   // 隔离商同路由有空闲兄弟时粘性短等收紧为 15s（先溢同路由兄弟，避免跨商自毁缓存；全满或超 attendedMs 才跨商，INV-02d/e）。
   const baseSince = places.some(p => p.line.paid) ? ask.asked : ask.since
@@ -285,16 +156,22 @@ export function placesOf(ask: Who, lines: readonly LineNow[], rule: Rule, now: n
   const stats = groupStats(lines)
   const mine = able(ask, lines, now), subs = subscriptionsAtWork(lines, now)
   const cap = rule.cap ?? Infinity, room = cap - lines.reduce((n, l) => n + l.busy, 0) + gives
-  const may = ask.rank < 2 ? 'any' : lastSeat(freeSeats(subs, stats), Math.min(cap, totalSeats(subs, stats)), room)
+  const may = ask.rank < 2 || ask.last ? 'any' : lastSeat(freeSeats(subs, stats), Math.min(cap, totalSeats(subs, stats)), room)
   const checking = mine.some(l => (l.spent && (l.reading || l.spent.look <= now)) || l.recheck === 'reading')
+  const activeGroups = rule.activeUserHomes?.size
+    ? new Set(lines.filter(l => rule.activeUserHomes!.has(l.id)).map(l => l.group))
+    : undefined
   const raw = mine.map((line): Place => {
     const rest = ask.rest?.endpoints.has(line.id) ? Math.max(line.restUntil, ask.rest.until) : line.restUntil
     const out = line.spent ? 'quota' : rest > now && !(line.silent && line.recheck === 'reading') ? line.restKind ?? 'fault' : undefined
     const gBusy = stats.busy.get(line.group) ?? line.busy, gCap = stats.cap.get(line.group) ?? Infinity
-    // INV-08d: 隔离商且 limit>=2 的活跃前台 home 对 bg/t3（rank>=2）软预留 1 槽，绝不锁共享缓存池。
-    const softReserved = ask.rank >= 2 && !line.paid && !isShared(line)
-      && rule.activeUserHomes?.has(line.id) === true && line.limit >= 2
-      && (line.busy >= line.limit - 1 || (gCap < Infinity && gCap >= 2 && gBusy >= gCap - 1))
+    // INV-08d: 隔离商活跃前台 home 对 bg/t3（rank>=2）在单 Key 与多 Key 组级均软预留 1 槽，绝不锁共享缓存池。
+    const homeHere = rule.activeUserHomes?.has(line.id) === true
+    const groupHome = activeGroups?.has(line.group) === true
+    const softReserved = ask.rank >= 2 && !line.paid && !isShared(line) && (
+      (homeHere && line.limit >= 2 && line.busy >= line.limit - 1)
+      || (groupHome && gCap < Infinity && gCap >= 2 && gBusy >= gCap - 1)
+    )
     const seat = out ? 'none'
       : line.recheck === 'reading' ? 'checking'
       : !idle && (room <= 0 || line.busy >= line.limit || gBusy >= gCap) ? 'none'
@@ -340,8 +217,6 @@ export const homeOf = (was: Account | undefined, lines: readonly LineNow[]): Lin
 
 // ------------------------------------------------------------------ 四、几个都空着，谁先
 
-export type Ranked = { readonly line: LineNow; readonly quick: boolean; readonly share: number; readonly keys: readonly number[] }
-
 /** 慢一半以上才算真的慢；每日余量不到最宽裕那个的一半，就不再多用它；几天内量到的快慢都算数。 */
 const PACE_SLOW = 1.5, PACE_ROOM = 0.5
 export const PACE_KEEP_MS = 7 * 86_400_000
@@ -375,8 +250,8 @@ function quickerThan(home: LineNow, ask: Who, free: readonly Place[], lines: rea
 }
 
 function rank(ask: Who, from: readonly LineNow[], lines: readonly LineNow[], rule: Rule, now: number, idle = false, stats = groupStats(lines)): Ranked[] {
-  // INV-08c-2: 阻塞型 aux（compaction/auto-review）、携带读前文（reads）或大上下文长 aux（>=32k）保留主会话热端点粘性。
-  const stickyAux = ask.rank < 3 || ask.reads || (ask.minContext ?? 0) >= LONG_AUX_CONTEXT
+  // INV-08c-2: 阻塞型 aux（compaction/auto-review）、携带读前文（reads）或大上下文长 aux（>=8k）保留主会话热端点粘性。
+  const stickyAux = ask.rank < 3 || ask.reads || (ask.inputTokens ?? ask.minContext ?? 0) >= LONG_AUX_CONTEXT
   const own = !ask.aux || stickyAux ? homeOf(ask.account, lines) : undefined
   const avoid = [...ask.avoid]
   const accounts = accountsOf(from, rule, now, idle, ask.rank, stats), quick = ask.account ? undefined : quickOf(ask, from, lines, accounts, rule, now, stats)?.groups
@@ -419,107 +294,8 @@ function whyOf(ask: Who, line: LineNow, moved: LiveRouteReason | undefined, plac
   return picked ? 'manual' : undefined
 }
 
-// ------------------------------------------------------------------ 平时怎么分
-
-export const DEFAULT_WEIGHT = 50
-export const stepWeight = (v: unknown): number | undefined =>
-  typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(0, Math.min(100, v)) / 10) * 10 : undefined
-const NEAR_TOP = 0.9
-
-export type ShareAccount = {
-  group: string; remainPct?: number; dailyRate?: number; steps: number; weight: number; order: number
-  busy?: number; limit?: number; turn?: number; shortLow?: boolean; shortPct?: number
-}
-
-function loadCmp(a: ShareAccount, b: ShareAccount): number {
-  const ab = a.busy ?? 0, bb = b.busy ?? 0
-  if (ab === 0 && bb > 0) return -1
-  if (bb === 0 && ab > 0) return 1
-  if (ab > 0 && bb > 0) {
-    const al = Math.max(1, a.limit ?? 1), bl = Math.max(1, b.limit ?? 1)
-    const ratio = ab * bl - bb * al
-    if (ratio !== 0) return ratio
-    return ab - bb
-  }
-  return 0
-}
-
-export function share(mode: ShareMode, accounts: readonly ShareAccount[]): ShareAccount[] {
-  const anyRatio = mode === 'ratio' && accounts.some(a => a.weight > 0)
-  const healthy = accounts.filter(a => !a.shortLow)
-  const pool = healthy.some(a => a.dailyRate !== undefined) ? healthy : accounts
-  const top = Math.max(0, ...pool.map(a => a.dailyRate ?? 0))
-  const far = (a: ShareAccount): number => top > 0 && (a.dailyRate ?? -1) >= top * NEAR_TOP ? 0 : 1
-  return [...accounts].sort((a, b) => {
-    if (mode === 'order') return a.order - b.order
-    if (mode === 'ratio') {
-      if (!anyRatio) return a.steps - b.steps || a.order - b.order
-      const az = a.weight > 0 ? 0 : 1, bz = b.weight > 0 ? 0 : 1
-      if (az !== bz) return az - bz
-      if (az === 0) {
-        const diff = a.steps * b.weight - b.steps * a.weight
-        if (diff !== 0) return diff
-      }
-      return a.steps - b.steps || a.order - b.order
-    }
-    const low = +(a.shortLow === true) - +(b.shortLow === true)
-    if (low) return low
-    const band = far(a) - far(b)
-    if (band) return band
-    if (!far(a)) {
-      const load = loadCmp(a, b)
-      if (load) return load
-      const at = a.turn ?? 0, bt = b.turn ?? 0
-      if (at !== bt) return at - bt
-      if (a.steps !== b.steps) return a.steps - b.steps
-    }
-    const ar = a.dailyRate === undefined ? -1 : Math.round(a.dailyRate * 10_000)
-    const br = b.dailyRate === undefined ? -1 : Math.round(b.dailyRate * 10_000)
-    if (ar !== br) return br - ar
-    if (a.dailyRate === undefined && b.dailyRate === undefined) {
-      if ((a.shortPct ?? -1) !== (b.shortPct ?? -1)) return (b.shortPct ?? -1) - (a.shortPct ?? -1)
-      const load = loadCmp(a, b)
-      if (load) return load
-      const at = a.turn ?? 0, bt = b.turn ?? 0
-      if (at !== bt) return at - bt
-      if (a.steps !== b.steps) return a.steps - b.steps
-      return a.order - b.order
-    }
-    const load = loadCmp(a, b)
-    if (load) return load
-    return a.order - b.order
-  })
-}
-
-function accountsOf(lines: readonly LineNow[], rule: Rule, now: number, idle = false, _rank = 0, stats = groupStats(lines)): ShareAccount[] {
-  const groups = new Map<string, LineNow[]>()
-  for (const l of lines) if (!l.paid) groups.set(l.group, [...groups.get(l.group) ?? [], l])
-  return [...groups].map(([group, own]) => {
-    const meter = own.flatMap(l => l.meter ?? []).sort((a, b) => b.checkedAt - a.checkedAt)[0], at = rule.order.indexOf(group)
-    const allowance = effectiveAllowanceOf(meter, now, own[0]!.resetDay)
-    const spreadLoad = !idle
-    const busy = spreadLoad ? (stats.busy.get(group) ?? own.reduce((n, l) => n + l.busy, 0)) : 0
-    const rawLim = own.reduce((n, l) => n + l.limit, 0), gCap = stats.cap.get(group)
-    const limit = Math.max(1, gCap === undefined ? rawLim : Math.min(rawLim, gCap))
-    const turn = rule.balanceTurn ? (rule.balanceTurn[group] ?? 0) : undefined
-    return {
-      group, ...allowance,
-      steps: rule.counts[group] ?? 0, weight: rule.weights[group] ?? DEFAULT_WEIGHT,
-      busy, limit, ...turn !== undefined ? { turn } : {},
-      order: at < 0 ? 1_000 + own[0]!.groupAt : at,
-    }
-  })
-}
-
 // ------------------------------------------------------------------ 面板写的“下一个新对话走某某”
 
-export interface Preview {
-  readonly line: LineNow
-  /** 中文在 panel-view.ts 的 NEXT_WORDS。 */
-  readonly why: 'paid' | 'busy' | 'first' | 'before-full' | 'before-out' | 'all-zero' | 'zero' | 'due-full' | 'due'
-    | 'quick' | 'quick-full' | 'most-full' | 'other-full' | 'open' | 'turn' | 'sooner' | 'most'
-  readonly pct?: number; readonly nth?: number
-}
 const NONE: ReadonlySet<string> = new Set()
 /** 他此刻发一条新消息。 */
 const said = (now: number, pays: boolean, model?: string): Ask => ({

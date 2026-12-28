@@ -9,6 +9,29 @@ export type UiLocale='zh'|'en'
 const STORAGE_KEY='smart-flash.locale'
 const listeners=new Set<()=>void>()
 let override:UiLocale|undefined
+type LocaleBridge={
+  getLocale():UiLocale
+  subscribe(listener:(lang:UiLocale)=>void):()=>void
+  dispose():void
+}
+let host:LocaleBridge|undefined
+const notify=()=>{for(const fn of listeners)fn()}
+
+/** The bridge supplies only the host default. Existing explicit controls stay in this store. */
+export function followHostLocale(bridge:LocaleBridge):()=>void {
+  host=bridge
+  const unsubscribe=bridge.subscribe(notify)
+  notify()
+  return ()=>{
+    unsubscribe()
+    bridge.dispose()
+    if(host===bridge){host=undefined;notify()}
+  }
+}
+
+export function browserLocale():UiLocale {
+  return readEnvLocale('DSH_LOCALE')??readDocumentLang()??readHostLocale()??'zh'
+}
 
 function normalizeLocale(raw:string|null|undefined):UiLocale|undefined {
   if(!raw)return undefined
@@ -31,11 +54,17 @@ function readStorage():UiLocale|undefined {
   }
 }
 
-function readDocumentLocale():UiLocale|undefined {
+function readDocumentOverride():UiLocale|undefined {
   try {
-    const el=globalThis.document?.documentElement
-    if(!el)return undefined
-    return normalizeLocale(el.dataset?.sflLocale)??normalizeLocale(el.getAttribute('lang'))
+    return normalizeLocale(globalThis.document?.documentElement?.dataset?.sflLocale)
+  } catch {
+    return undefined
+  }
+}
+
+function readDocumentLang():UiLocale|undefined {
+  try {
+    return normalizeLocale(globalThis.document?.documentElement?.getAttribute('lang'))
   } catch {
     return undefined
   }
@@ -52,9 +81,9 @@ function readQueryLocale():UiLocale|undefined {
   }
 }
 
-function readEnvLocale():UiLocale|undefined {
+function readEnvLocale(key='SMART_FLASH_LOCALE'):UiLocale|undefined {
   const proc=(globalThis as {process?:{env?:Record<string,string|undefined>}}).process
-  return normalizeLocale(proc?.env?.SMART_FLASH_LOCALE??proc?.env?.DSH_LOCALE)
+  return normalizeLocale(proc?.env?.[key])
 }
 
 function readHostLocale():UiLocale|undefined {
@@ -67,8 +96,12 @@ function readHostLocale():UiLocale|undefined {
   }
 }
 
+function explicitLocale():UiLocale|undefined {
+  return override??readStorage()??readDocumentOverride()??readQueryLocale()??readEnvLocale()
+}
+
 export function getLocale():UiLocale {
-  return override??readStorage()??readDocumentLocale()??readQueryLocale()??readEnvLocale()??readHostLocale()??'zh'
+  return explicitLocale()??host?.getLocale()??browserLocale()
 }
 
 export function isEn():boolean {
@@ -82,7 +115,7 @@ export function setLocale(next:UiLocale):void {
     const el=globalThis.document?.documentElement
     if(el)el.dataset.sflLocale=next
   } catch {}
-  for(const fn of listeners)fn()
+  notify()
 }
 
 export function toggleLocale():UiLocale {
@@ -91,14 +124,21 @@ export function toggleLocale():UiLocale {
   return next
 }
 
-export function resetLocaleForTests():void {
+export function clearLocaleOverride():void {
   override=undefined
   try { globalThis.localStorage?.removeItem(STORAGE_KEY) } catch {}
   try {
     const el=globalThis.document?.documentElement
     if(el)delete el.dataset.sflLocale
   } catch {}
-  for(const fn of listeners)fn()
+  notify()
+}
+
+export const resetLocaleForTests=clearLocaleOverride
+
+export function useLocalePreference():UiLocale|'auto'|undefined {
+  const preference=():UiLocale|'auto'|undefined=>host?explicitLocale()??'auto':undefined
+  return useSyncExternalStore(subscribe,preference,preference)
 }
 
 function subscribe(fn:()=>void):()=>void {
@@ -123,4 +163,30 @@ export function tr(text:string):string {
 /** Optional variant of `tr`. */
 export function trOpt(text:string|undefined):string|undefined {
   return text===undefined?undefined:tr(text)
+}
+
+const BUILTIN_ACCOUNT_NAMES:Readonly<Record<string,string>>={
+  '默认':'Default',
+  '默认账号':'Default account',
+  '默认额度组':'Default account',
+  '主账号':'Main account',
+  '新账号':'New account',
+  '官方':'Official',
+  '官方余额':'Official Balance',
+  'DeepSeek 官方':'DeepSeek Official',
+  'DeepSeek 官方余额':'DeepSeek Official Balance',
+  'Go 主号':'Go Main',
+  'Ollama 主号':'Ollama Main',
+  'Ollama 云端':'Ollama Cloud',
+}
+
+/** Call only for a known system label. The text alone cannot identify its source. */
+export function trBuiltinName(raw:string):string {
+  if(getLocale()!=='en'||!raw)return raw
+  if(Object.hasOwn(BUILTIN_ACCOUNT_NAMES,raw))return BUILTIN_ACCOUNT_NAMES[raw]!
+  const key=/^密钥\s*(\d+)$/.exec(raw)
+  if(key)return `Key ${key[1]}`
+  const ep=/^接入点\s*(\d+)$/.exec(raw)
+  if(ep)return `Endpoint ${ep[1]}`
+  return raw
 }

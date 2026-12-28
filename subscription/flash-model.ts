@@ -7,13 +7,20 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import { LIVE_CONTEXT_WINDOW, defaultOutput } from './compaction.ts'
 import { LIVE_MODEL, LIVE_PROVIDER } from './contracts.ts'
+import { isChatCatalogModel } from './dsh-compat.mjs'
 import { LIVE_CODES } from './failures.ts'
+import type { HostLocale } from './host-locale.ts'
 
 export const LIVE_MODEL_NAME = 'Flash 1214 · 智能订阅'
+export const LIVE_MODEL_NAME_EN = 'Flash 1214 · Smart Subscription'
 export const LIVE_PROVIDER_NAME = '智能订阅'
+export const LIVE_PROVIDER_NAME_EN = 'Smart Subscription'
 const OTHER_DESCRIPTION = '用你开着的订阅账号，自动选、满了自动换。不用官方余额。'
+const OTHER_DESCRIPTION_EN = 'Uses your enabled subscription accounts with automatic selection and failover. Does not use Official Balance.'
 export const NOT_OFFERED = ['这个模型没放进「智能订阅」', '请点输入栏的闪电，到「管理线路和账号」里勾上，或者在模型菜单换一个'] as const
+const NOT_OFFERED_EN = ['This model is not included in Smart Subscription', 'Click the lightning icon in the input bar and enable it under "Manage routes & accounts", or pick another model from the menu'] as const
 const LIVE_MODEL_DESCRIPTION = 'DeepSeek V4.1 Flash 1214，用 OpenCode Go 或 Ollama Cloud 的订阅额度；打开官方余额后可能扣费。'
+const LIVE_MODEL_DESCRIPTION_EN = 'DeepSeek V4.1 Flash 1214 routed across your enabled subscription accounts; enabling Official Balance may incur charges. '
 
 /** Times the host redoes one step whose subscription answer broke off. */
 export const LIVE_STEP_RETRIES = 2
@@ -79,6 +86,8 @@ export const LIVE_MODEL_INFO: Readonly<LlmResolvedModelInfo> = Object.freeze({
   defaultMaxTokens: defaultOutput(LIVE_CONTEXT_WINDOW),
 })
 const IMAGE_DESCRIPTION = LIVE_MODEL_DESCRIPTION + '带图片的消息交给能看图的线路。'
+const TEXT_DESCRIPTION_EN = LIVE_MODEL_DESCRIPTION_EN + 'Text and tools only, no images.'
+const IMAGE_DESCRIPTION_EN = LIVE_MODEL_DESCRIPTION_EN + 'Image messages route to vision-capable routes.'
 
 type ImageRef = Parameters<LlmAdapter['imageRequestTarget']>[2]
 type ImageTarget = ReturnType<LlmAdapter['imageRequestTarget']>
@@ -96,7 +105,7 @@ export interface LiveImageHooks {
   readonly imagePricing?: (model: string) => LlmImageRequestPricing | undefined
   readonly imageTarget?: (image: ImageRef, model: string) => ImageTarget | undefined
   /** The models offered besides Flash 1214. `output`: the most every line may be asked to write, once their windows are read. */
-  readonly otherModels?: () => readonly { readonly id: string; readonly name: string; readonly output: number }[]
+  readonly otherModels?: () => readonly { readonly id: string; readonly name: string; readonly output: number; readonly type?: string }[]
 }
 
 /** The logical adapter: a catalog entry with no transport of its own. */
@@ -110,13 +119,23 @@ export class LiveFlashAdapter extends LlmAdapter {
     private readonly window: (signal: AbortSignal | undefined, model: string) => Promise<number> = () => Promise.resolve(LIVE_CONTEXT_WINDOW),
     private readonly images: LiveImageHooks = {},
     private readonly reasoning: (signal: AbortSignal | undefined, model: string) => Promise<LlmModelReasoningInfo | undefined> = () => Promise.resolve(undefined),
+    private readonly locale: () => HostLocale = () => 'zh',
   ) { super() }
 
-  #other(model: string) { try { return this.images.otherModels?.().find(m => m.id === model) } catch { return undefined } }
-  #others() { try { return this.images.otherModels?.() ?? [] } catch { return [] } }
+  #isEn(): boolean { return this.locale() === 'en' }
+  #providerName(): string { return this.#isEn() ? LIVE_PROVIDER_NAME_EN : LIVE_PROVIDER_NAME }
+  #modelName(): string { return this.#isEn() ? LIVE_MODEL_NAME_EN : LIVE_MODEL_NAME }
+  #flashDescription(hasImage: boolean): string {
+    if (this.#isEn()) return hasImage ? IMAGE_DESCRIPTION_EN : TEXT_DESCRIPTION_EN
+    return hasImage ? IMAGE_DESCRIPTION : LIVE_MODEL_INFO.description!
+  }
+  #otherDescription(): string { return this.#isEn() ? OTHER_DESCRIPTION_EN : OTHER_DESCRIPTION }
+
+  #other(model: string) { return this.#others().find(m => m.id === model) }
+  #others() { try { return this.images.otherModels?.().filter(isChatCatalogModel) ?? [] } catch { return [] } }
 
   override providerInfo(provider: string): LlmProviderInfo {
-    return { id: provider, name: LIVE_PROVIDER_NAME }
+    return { id: provider, name: this.#providerName() }
   }
 
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy {
@@ -155,20 +174,26 @@ export class LiveFlashAdapter extends LlmAdapter {
   }
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    const badge = { text: '订阅', tone: 'info' } as const, inputModalities = await this.#modalities(LIVE_MODEL)
+    const en = this.#isEn(), providerName = this.#providerName()
+    const badge = { text: en ? 'Subscription' : '订阅', tone: 'info' } as const
+    const inputModalities = await this.#modalities(LIVE_MODEL)
+    const otherDesc = this.#otherDescription()
     return [{
       provider,
       id: LIVE_MODEL,
-      name: LIVE_MODEL_NAME,
-      description: inputModalities.includes('image') ? IMAGE_DESCRIPTION : LIVE_MODEL_INFO.description!,
+      name: this.#modelName(),
+      description: this.#flashDescription(inputModalities.includes('image')),
       inputModalities,
       badge,
     }, ...await Promise.all(this.#others().map(async ({ id, name }) =>
-      ({ provider, id, name: `${name} · ${LIVE_PROVIDER_NAME}`, description: OTHER_DESCRIPTION, inputModalities: await this.#modalities(id), badge })))]
+      ({ provider, id, name: `${name} · ${providerName}`, description: otherDesc, inputModalities: await this.#modalities(id), badge })))]
   }
 
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    if (model !== LIVE_MODEL && !this.#other(model)) throw new LlmError(NOT_OFFERED.join('。') + '。', 'UNKNOWN_MODEL')
+    if (model !== LIVE_MODEL && !this.#other(model)) {
+      const msg = this.#isEn() ? NOT_OFFERED_EN.join('. ') + '.' : NOT_OFFERED.join('。') + '。'
+      throw new LlmError(msg, 'UNKNOWN_MODEL')
+    }
     const [rawWindow, inputModalities, reasoning] = await Promise.all([
       this.window(signal, model).catch(() => LIVE_CONTEXT_WINDOW),
       this.#modalities(model, signal),
@@ -177,9 +202,12 @@ export class LiveFlashAdapter extends LlmAdapter {
     const contextWindow = Number.isFinite(rawWindow) && rawWindow > 0 ? rawWindow : LIVE_CONTEXT_WINDOW
     const other = this.#other(model)
     const outputCap = other?.output !== undefined && Number.isFinite(other.output) && other.output > 0 ? other.output : Infinity
+    const providerName = this.#providerName()
     return {
       ...LIVE_MODEL_INFO, provider, inputModalities, context: { contextWindow }, defaultMaxTokens: Math.min(defaultOutput(contextWindow), outputCap),
-      ...other ? { id: model, name: `${other.name} · ${LIVE_PROVIDER_NAME}`, description: OTHER_DESCRIPTION } : inputModalities.includes('image') ? { description: IMAGE_DESCRIPTION } : {},
+      name: other ? `${other.name} · ${providerName}` : this.#modelName(),
+      description: other ? this.#otherDescription() : this.#flashDescription(inputModalities.includes('image')),
+      ...other ? { id: model } : {},
       ...reasoning === undefined ? {} : { reasoning },
     }
   }

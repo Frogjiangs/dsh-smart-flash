@@ -17,10 +17,10 @@ import {SrOnly,Tag,type Tone} from './client-ui.tsx'
 function receiptDisplay(fact:DispatchFact,view:LiveViewExt) {
   const {route,endpointId,label,provider,state}=fact
   const official=isOfficialBalanceRoute(route)
-  const name=official?'DeepSeek':tr(routeName(route,view))
+  const name=official?'DeepSeek':routeName(route,view)
   return {
-    name:official&&(label==='DeepSeek 官方余额'||label==='官方余额')?name:tr(accountName(name,endpointId,label&&endpointLabel(label))),
-    tip:trOpt([endpointId,provider].filter(Boolean).join(' · ')||undefined),
+    name:official&&(label==='DeepSeek 官方余额'||label==='官方余额')?name:accountName(name,endpointId,label&&endpointLabel(label,{route,id:endpointId})),
+    tip:[endpointId,provider].filter(Boolean).join(' · ')||undefined,
     showBadge:official&&state!=='unsent',
   }
 }
@@ -41,18 +41,17 @@ export function SessionAccount({view,facts,preferred}:SessionProps&{preferred:Li
   const why=trOpt(routeReasonName(run?.routeReason))
   const same=run!==undefined&&isPreferred(run)
   const follows=run!==undefined&&!isPaygRoute(view,run.route)
-  const end=same?t('，',', '):t('。','. ')
+  const end=same?t('，',','):t('。','.'), space=t('',' ') // A space inside the inline-block name would collapse.
   const full=preferred&&hasSharedAccountCache(preferred.route)?t('已满，优先换同线空闲号。','At capacity. An available account on this route gets priority.')
     :t('已满，后面的消息要等空位。','At capacity. New messages will wait for a slot.')
   return <>
     {run&&<p className="sfl-note sfl-auto-next sfl-session-now" data-sfl="session-now">
-      {t('本会话正在用 ','This session is using ')}<span className="sfl-session-name"><FactName fact={run} view={view}/>{why?'':end}</span>
-      {why?t(`（${why}）${end}`,` (${why})${end}`):''}{same?t('也是首选账号。','also the preferred account.'):''}</p>}
+      {t('本会话正在用 ','This session is using ')}<span className="sfl-session-name"><FactName fact={run} view={view}/>{why?'':end}</span>{why?t(`（${why}）${end}`,` (${why})${end}`):''}{space}{same?t('也是首选账号。','also the preferred account.'):''}</p>}
     {preferred&&!same&&<p className="sfl-note sfl-auto-next" data-sfl="session-account">
       {run?t('首选账号还是 ','The preferred account is still '):t('本会话首选 ','This session prefers ')}
-      <span className="sfl-session-name">{tr(accountName(tr(routeName(preferred.route,view)),preferred.id,preferred.label&&endpointLabel(preferred.label)))}{follows?t('，','. '):t('。','. ')}</span>
+      <span className="sfl-session-name">{accountName(routeName(preferred.route,view),preferred.id,endpointLabel(preferred.label,preferred))}{follows?t('，','.'):t('。','.')}</span>{space}
       {run?follows&&t('这次成功后才换。','The preference changes only if this request succeeds.')
-        :<>{last&&!isPreferred(last)&&<>{t('上次请求用的是 ','The last request used ')}<span className="sfl-session-name"><FactName fact={last} view={view}/>{t('。','. ')}</span></>}
+        :<>{last&&!isPreferred(last)&&<>{t('上次请求用的是 ','The last request used ')}<span className="sfl-session-name"><FactName fact={last} view={view}/>{t('。','.')}</span>{space}</>}
           {preferred.state==='full'?full:t('空闲时不占名额。','An idle session uses no slots.')}</>}</p>}
   </>
 }
@@ -61,15 +60,15 @@ export function SessionAccount({view,facts,preferred}:SessionProps&{preferred:Li
 const LINE_DEFAULT=['思考：这条线路不能选强度，用它的默认值','思考：按这条线路自己的默认（它不能指定思考强度）']
 const LEVELS:Record<string,string>={'不思考':'Off','极低':'Minimal','低':'Low','中':'Medium','高':'High','很高':'Extra high','最高':'Max'}
 function effortText(note:string):string {
-  const text=tr(note)
-  if(!isEn()||!text.startsWith('思考：'))return text
-  if(text==='思考：不指定强度（这条线路按用量扣费，免得多扣钱）')return 'Reasoning: Unspecified to avoid extra usage charges on this route.'
-  const level=(s:string)=>Object.hasOwn(LEVELS,s)?LEVELS[s]:s
-  const reduced=/^思考：降到(.+)（你选的是“(.+)”，这条线路最高只有“(.+)”）$/.exec(text)
-  if(reduced)return `Reasoning: Reduced to ${level(reduced[1])} (requested ${level(reduced[2])}, route maximum ${level(reduced[3])})`
-  const raised=/^思考：(.+)（这条线路没有“(.+)”）$/.exec(text)
-  if(raised)return `Reasoning: ${level(raised[1])} (${level(raised[2])} unavailable on this route)`
-  return 'Reasoning: '+level(text.slice(3))
+  if(!isEn())return note
+  if(!note.startsWith('思考：'))return tr(note)
+  if(note==='思考：不指定强度（这条线路按用量扣费，免得多扣钱）')return 'Reasoning: Unspecified to avoid extra usage charges on this route.'
+  const level=(s:string)=>Object.hasOwn(LEVELS,s)?LEVELS[s]!:tr(s)
+  const reduced=/^思考：降到(.+)（你选的是“(.+)”，这条线路最高只有“(.+)”）$/.exec(note)
+  if(reduced)return `Reasoning: Reduced to ${level(reduced[1]!)} (requested ${level(reduced[2]!)}, route maximum ${level(reduced[3]!)})`
+  const raised=/^思考：(.+)（这条线路没有“(.+)”）$/.exec(note)
+  if(raised)return `Reasoning: ${level(raised[1]!)} (${level(raised[2]!)} unavailable on this route)`
+  return 'Reasoning: '+level(note.slice(3))
 }
 function effortNote(effort?:string):JSX.Element|null {
   if(!effort)return null

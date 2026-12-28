@@ -26,17 +26,19 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_REGISTRY, isOfficialBalanceRoute, type ChannelRegistry } from './channels.ts'
 import { LIVE_CONTEXT_WINDOW, LIVE_DEFAULT_MAX_TOKENS } from './compaction.ts'
 import { LIVE_MODEL, LIVE_PROVIDER, type LiveAcquireHandover, type LiveLease, type LiveRoute, type LiveRouting } from './contracts.ts'
+import { isChatCatalogModel } from './dsh-compat.mjs'
 import { UNLOADED, aborted, closedError, continuable, failureOf, handoverFailure, offline, refusal, terminal } from './endings.ts'
 import { LIVE_CODES, tell } from './failures.ts'
 import { LiveFlashAdapter, NOT_OFFERED } from './flash-model.ts'
 import { hideKeys } from './hide-keys.ts'
 import { analyzeHistory, lastSubscription, unseenImage, type FinishChunk } from './history.ts'
-import { isBackgroundAuxiliary, SLEPT_MS, WAIT } from './lines.ts'
+import { SLEPT_MS, WAIT } from './lines.ts'
 import { CallScope, createLive, type Live, type LiveAdapterHooks, type LiveAttempt } from './live-state.ts'
 import { approve, estimateRequestTokens, isUnattended, readingMs, stepKey } from './request.ts'
 import { gateKey, installSendGate, type SendGate } from './send-gate.ts'
 import type { Deferred } from './send-types.ts'
-import { notTaken, returnUnused, sendOnce, settle } from './send.ts'
+import { notTaken, returnUnused, sendOnce, settle, STREAM_STALL_TIMEOUT_MS } from './send.ts'
+import { isBackgroundAuxiliary, resolveSessionRouting } from './session-routing.ts'
 import { waitFor } from './wait-for.ts'
 
 /** The user's fresh message: if no line has answered anything (a status or a chunk) by then, the network looks down. */
@@ -103,7 +105,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
     yield refusal(LIVE_CODES.CLOSED, UNLOADED)
     return
   }
-  if (outer.model !== LIVE_MODEL && !hooks?.otherModels?.().some(m => m.id === outer.model)) {
+  if (outer.model !== LIVE_MODEL && !hooks?.otherModels?.().some(m => isChatCatalogModel(m) && m.id === outer.model)) {
     yield terminal(tell({ code: 'UNKNOWN_MODEL', message: NOT_OFFERED.join('。') }, { own: NOT_OFFERED }))
     return
   }
@@ -112,27 +114,27 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
     yield terminal(approved)
     return
   }
-  if (outer.sessionId === undefined || !String(outer.sessionId).trim()) {
-    yield refusal(LIVE_CODES.NO_SESSION, 'the request names no session, so no subscription lease can be taken')
+  const routing = resolveSessionRouting(outer)
+  if (!routing.ok) {
+    yield refusal(routing.code, routing.message)
     return
   }
-  const sessionId = String(outer.sessionId)
+  const { sessionId, ephemeral } = routing
   const aux = outer.purpose !== undefined
   const analyzed = analyzeHistory(outer.messages)
   if (analyzed.blocked !== undefined) {
     yield refusal(LIVE_CODES.HISTORY, analyzed.blocked)
     return
   }
-  const account = lastSubscription(outer.messages, hooks?.copiedFrom?.(sessionId))
+  const account = ephemeral ? undefined : lastSubscription(outer.messages, hooks?.copiedFrom?.(sessionId))
   // Filter by the space needed on the smaller lines. Reserving a million-window subscription's
   // entire output here would make even a one-word prompt ineligible for ordinary fallback.
   const sharedOutput = Math.min(approved.maxTokens, LIVE_DEFAULT_MAX_TOKENS)
-  const auxInputTokens = aux ? estimateRequestTokens(outer.messages, outer.tools, 0, outer.system) : 0
-  const estimatedTokens = estimateRequestTokens(outer.messages, outer.tools, sharedOutput, outer.system)
-  const minContextTokens = estimatedTokens > LIVE_CONTEXT_WINDOW
-    ? estimatedTokens
-    : aux && auxInputTokens >= LONG_AUX_TOKENS ? auxInputTokens : undefined
-  const shortAux = aux && isBackgroundAuxiliary(outer.purpose) && auxInputTokens < LONG_AUX_TOKENS
+  // P2-09 & P2-10: compute pure input token estimate for all requests so 150k cache preservation & 8k hot-aux stay decoupled from minContextTokens.
+  const inputTokens = estimateRequestTokens(outer.messages, outer.tools, 0, outer.system)
+  const estimatedTokens = inputTokens + sharedOutput
+  const minContextTokens = estimatedTokens > LIVE_CONTEXT_WINDOW ? estimatedTokens : undefined
+  const shortAux = aux && isBackgroundAuxiliary(outer.purpose) && inputTokens < LONG_AUX_TOKENS
   // A picture no model has seen yet prefers a line that can see it; elsewhere it goes as a text note.
   const requireImage = outer.purpose === undefined && ctx.get('attachments') !== undefined && unseenImage(outer.messages) !== undefined
   const unattended = isUnattended(outer.messages)
@@ -140,21 +142,21 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   // context for the redo). A step already sent to the official line asks for subscriptions only, in this call and in
   // any redo of it (paid-steps.ts).
   const key = stepKey(outer.messages)
-  const last = brokenSteps.get(sessionId)
+  const last = ephemeral ? undefined : brokenSteps.get(sessionId)
   const redo = last?.key === key ? last : undefined
-  const paidStep = (): boolean => ledger.has(sessionId, key)
+  const paidStep = (): boolean => !ephemeral && ledger.has(sessionId, key)
   // The user's own fresh message, someone looking at it: not what the Bridge sends for T3, nor a word to a subagent.
   const attended = !unattended && outer.purpose === undefined && hooks?.watched?.(sessionId) === true
   // Rule 3: the step's own deadline, shared by every try (a droppable auxiliary call never waits). The redo of a step
   // that already went to the official line keeps the short one and never waits for quota: the user then decides
   // whether to pay again.
   const paidRedo = paidStep()
-  const until = Date.now() + (isBackgroundAuxiliary(outer.purpose) ? 0
-    : unattended || (attended && !paidRedo) ? WAIT.unattendedMs : WAIT.attendedMs)
+  const until = Date.now() + (routing.untilOffsetMs ?? (
+    unattended || (attended && !paidRedo) ? WAIT.unattendedMs : WAIT.attendedMs))
   const exclude = new Set<string>()
   /** Lines left only because they said nothing for the whole first-token time: asked again after 1, 2, 4… minutes. They
    * may be fine by then, while the others can be hours away. */
-  const silentLines = new Set<string>()
+  const silentLines = new Map<string, LiveRoute>()
   let silentUntil = Infinity
   let silentRestMs = WAIT.restMaxMs
   const refusedSubscriptions: (Pick<LiveLease, 'endpointId' | 'route' | 'provider'> & { lifts?: number })[] = []
@@ -181,7 +183,9 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   let elsewhereBy: number | undefined
   // The line that wrote the unfinished turn is preferred, never required: the history is rewritten for any line.
   let prefer = analyzed.pin?.provider
-  const scope = new CallScope(outer.signal === undefined ? cancel : AbortSignal.any([outer.signal, cancel]))
+  // A sessionless request has no session disposal event to interrupt a hung acquire or prepare.
+  const caller = outer.signal === undefined ? cancel : AbortSignal.any([outer.signal, cancel])
+  const scope = new CallScope(ephemeral ? AbortSignal.any([caller, AbortSignal.timeout(STREAM_STALL_TIMEOUT_MS)]) : caller)
   scopes.add(scope)
   try {
     let prior: Deferred | undefined
@@ -194,13 +198,18 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         yield offline(prior)
         return
       }
+      const timedOutOthers = [...new Set(silentLines.values())].filter(route => route !== prior?.route)
       const options: LiveAcquireHandover = {
         until: Math.min(until, elsewhereBy ?? until), ...outer.model === LIVE_MODEL ? {} : { model: outer.model },
         ...account ? { answered: account } : {},
         ...unattended ? { unattended } : {}, ...requireImage ? { requireImage } : {},
-        ...paidStep() ? { subscriptionOnly: true, paidOnce: true } : aux ? { subscriptionOnly: true } : {},
+        ...(routing.subscriptionOnly || aux) ? { subscriptionOnly: true, allowOfficialFallback: false } : {},
+        ...paidStep() ? { subscriptionOnly: true, paidOnce: true } : {},
         ...paidRedo ? { noQuotaWait: true } : {}, ...elsewhereBy === undefined ? {} : { subscriptionOnly: true, ...unattended ? {} : { noQuotaWait: true } },
-        ...minContextTokens !== undefined ? { minContextTokens } : {}, ...exclude.size ? { excludeEndpoints: [...exclude] } : {},
+        ...minContextTokens !== undefined ? { minContextTokens } : {},
+        estimatedInputTokens: inputTokens,
+        ...timedOutOthers.length ? { timedOutOthers } : {},
+        ...exclude.size ? { excludeEndpoints: [...exclude] } : {},
         ...refusedSubscriptions.length ? { refusedSubscriptions: [...refusedSubscriptions] } : {},
         ...failed.size ? { avoidEndpoints: [...failed.keys()], avoidRoutes: [...failed.values()] } : {},
         ...failedAgain.size ? { rest: { endpoints: failedAgain, until: restUntil } } : {},
@@ -215,7 +224,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
       if (!('lease' in acquired)) {
         if (check?.signal.aborted && !scope.signal.aborted) {
           if (Date.now() >= silentUntil) {
-            for (const id of silentLines) exclude.delete(id)
+            for (const id of silentLines.keys()) exclude.delete(id)
             silentLines.clear()
             silentUntil = Infinity
           }
@@ -225,7 +234,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         // their time comes, the step staying in the queue till then. Someone looking at it hears of the silence instead.
         if (!attended && silentLines.size && silentUntil < until && !scope.signal.aborted && !live.disposed
           && acquired.finish.reason.kind === 'error' && acquired.finish.reason.failure.code === LIVE_CODES.NO_ROUTE) {
-          for (const id of silentLines) { exclude.delete(id); failedAgain.add(id) }
+          for (const id of silentLines.keys()) { exclude.delete(id); failedAgain.add(id) }
           restUntil = Math.max(restUntil, silentUntil)
           silentLines.clear()
           silentUntil = Infinity
@@ -246,6 +255,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         ...quietSince === undefined ? {} : { silence: { since: quietSince, by: quietSince + silentMs } },
         ...shortAux ? { shortAux: true } : {},
       }
+      if (!aux) try { acquired.lease.bindStep?.(scope.signal) } catch { /* optional statistics */ }
       const deferred = yield* sendOnce(live, gate, scope, outer, approved, acquired.lease, sessionId, facts)
       if (deferred === undefined) return
       const failure = deferred.finish.reason.kind === 'error' ? deferred.finish.reason.failure : undefined
@@ -297,7 +307,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         // A timeout after an empty shell or a usage row is the same silence: the network is up, the line said nothing.
         // The official line is not waited for: this step went there once, and never goes again.
         if ((deferred.silent || failure?.code === 'TIMEOUT') && !isPaid(acquired.lease)) {
-          silentLines.add(endpointId)
+          silentLines.set(endpointId, route)
           silentUntil = Date.now() + silentRestMs
           silentRestMs *= 2
         }
@@ -338,7 +348,17 @@ function release(live: Live, attempt: LiveAttempt, options: GenerateOptions, nex
   if (options.provider !== attempt.lease.provider || options.model !== attempt.lease.model) {
     return single(refusal(LIVE_CODES.UNLICENSED, 'the send names another provider or model than its lease'))
   }
-  return next()
+  const { verifyPlanKey } = attempt.lease
+  if (!verifyPlanKey) return next()
+  // Re-read after the host has prepared the physical call. Its credential notification can still be pending.
+  return (async function* () {
+    if (await waitFor(verifyPlanKey(), { signal: attempt.signal }) !== true) {
+      attempt.gate = { code: LIVE_CODES.NOT_ADMITTED, message: 'The account needs confirmation.' }
+      yield refusal(attempt.gate.code, attempt.gate.message)
+      return
+    }
+    yield* next()
+  })()
 }
 
 /** Whether a physical `llm/stream` call inside an attempt's async context is a resend of that attempt. */
@@ -394,7 +414,7 @@ export function installLiveAdapter(
 ): void {
   const live = createLive(ctx, registry, hooks)
   const { tickets, context, scopes, attempts, brokenSteps } = live
-  ctx.llm.registerAdapter([LIVE_PROVIDER], new LiveFlashAdapter(hooks?.contextWindow, hooks, hooks?.reasoning))
+  ctx.llm.registerAdapter([LIVE_PROVIDER], new LiveFlashAdapter(hooks?.contextWindow, hooks, hooks?.reasoning, hooks?.locale))
   ctx.effect(() => () => {
     live.disposed = true
     const reason = closedError(UNLOADED)

@@ -185,8 +185,9 @@ export class FakeRouter implements LiveRouting {
   }
 
   acquire(sessionId: string, _signal: AbortSignal, required?: string, purpose?: string, options?: LiveAcquireHandover): Promise<LiveLease> {
-    // The step's deadline (`until`) is new and time-dependent: recorded calls keep the old shape without it.
-    const { until: _until, ...rest } = options ?? {}
+    // Validate the estimate separately. Record routing intent without the deadline or size metadata.
+    const { until: _until, estimatedInputTokens, ...rest } = options ?? {}
+    if (!Number.isSafeInteger(estimatedInputTokens) || estimatedInputTokens! < 0) throw Error('Invalid input token estimate')
     options = Object.keys(rest).length ? rest : undefined
     const argc = options !== undefined ? 5 : purpose !== undefined ? 4 : 3
     const call: AcquireCall = {

@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en" data-l="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSH Smart Flash</title>
+<meta name="description" content="A plugin for DeepSeek Harness that uses all your coding plans as one. 几份编程套餐，在 DSH 里合成一份用。">
+<link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
+<script>
+(() => {
+  let saved
+  try { saved = localStorage.getItem('sf-lang') } catch {}
+  const l = new URLSearchParams(location.search).get('lang') || saved || (navigator.language.startsWith('zh') ? 'zh' : 'en')
+  document.documentElement.dataset.l = l === 'zh' ? 'zh' : 'en'
+  document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en'
+})()
+</script>
+<style>
+/* Two colours carry one meaning on the whole page: blue is read from cache or works, orange is read again or does not. */
+:root{color-scheme:light dark;--bg:#fff;--ink:#0f1b33;--mute:#56637c;--line:#dbe3f0;--soft:#f4f7fc;--blue:#1f5fe0;--hot:#c2410c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1220;--ink:#e8edf7;--mute:#9aa7bf;--line:#25324d;--soft:#121b2e;--blue:#6ea3ff;--hot:#ff8a4c;--on:#0b1220}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:20px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html[data-l=zh] body{line-height:1.8}
+html[data-l=zh] .en,html[data-l=en] .zh{display:none!important}
+header,main,footer{max-width:1168px;margin:0 auto;padding:0 24px}
+a{color:var(--blue);text-underline-offset:3px}
+img{display:block;max-width:100%;height:auto}picture{display:block}
+/* The bolt as DSH draws it, not as an emoji. */
+.bolt{display:inline-block;width:.78em;height:1em;vertical-align:-.13em;margin:0 .08em;background:currentColor;font-size:1em;-webkit-mask:var(--b) center/contain no-repeat;mask:var(--b) center/contain no-repeat;--b:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linejoin='round'%3E%3Cpath d='M10.5 2 2 13.5h6.2L7 22l9-12.2H9.6z'/%3E%3C/svg%3E")}
+code{font:.9em ui-monospace,Consolas,monospace;background:var(--soft);border:1px solid var(--line);border-radius:5px;padding:1px 6px;overflow-wrap:anywhere}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+h1,h2,h3,p,dl,dd,figure,ul,ol{margin:0;padding:0}
+h1{font-size:clamp(33px,4.4vw,52px);line-height:1.18;letter-spacing:-.025em;font-weight:800;text-wrap:balance}@media(min-width:1180px){.nar{display:none}}
+h2{font-size:clamp(25px,2.8vw,34px);line-height:1.3;letter-spacing:-.015em;font-weight:750;text-wrap:balance}
+h3{font-size:18px;line-height:1.5;font-weight:700}
+section{padding-top:104px}
+section p+p{margin-top:14px}
+p{max-width:44em;text-wrap:pretty}h2+p{margin-top:12px}
+.mute{color:var(--mute)}.small{font-size:15px}.wide{max-width:none;margin-top:12px}.nb{white-space:nowrap}
+
+header{display:flex;align-items:center;gap:22px;padding-top:18px;padding-bottom:18px;font-size:15px}
+header b{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:17px;white-space:nowrap}
+header nav{display:flex;gap:22px}
+header a{color:var(--mute);text-decoration:none}header a:hover{color:var(--ink)}
+button{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:8px;padding:4px 12px;cursor:pointer;white-space:nowrap}button:hover{border-color:var(--blue)}
+
+.top{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px 64px;align-items:start;padding-top:40px}
+.top h1{grid-column:1/-1}
+.top .lead{font-size:18.5px}
+.get{grid-column:1/-1;grid-row:3}.get .copy{width:fit-content;max-width:100%}
+.copy{display:flex;align-items:stretch;margin-top:10px;border:1px solid var(--blue);border-radius:9px;overflow:hidden;background:var(--soft)}
+.copy code{flex:1;min-width:0;border:0;background:none;padding:10px 14px;font-size:14px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.copy button{border:0;border-radius:0;background:var(--blue);color:var(--on);font-weight:650;padding:0 18px}.copy button:focus-visible{outline-color:var(--ink);outline-offset:-4px}
+.facts{display:grid;grid-template-columns:auto 1fr;font-size:16px;line-height:1.6}
+.facts dt,.facts dd{padding:10px 0;border-top:1px solid var(--line)}.facts dt{color:var(--mute);padding-right:26px}
+
+.idle{padding-top:72px}
+figure{margin-top:28px}figure img{width:100%}
+figcaption{margin-top:12px;color:var(--mute);font-size:15px;max-width:60em}
+.after{display:grid;grid-template-columns:1fr 1fr;gap:14px 56px;margin-top:28px}.after p{margin:0}
+
+.panel{display:grid;grid-template-columns:400px minmax(0,1fr);gap:0 64px}
+.panel h2{grid-column:2}.panel{grid-template-rows:auto auto 1fr}.panel>picture{grid-row:1/4;grid-column:1}
+.says dt{font-weight:700;padding-top:18px;margin-top:18px;border-top:1px solid var(--line)}.says dt:first-child{border:0;margin-top:0;padding-top:12px}
+.says dd{color:var(--mute);margin-top:4px}.says dd b{color:var(--ink);font-weight:650}
+
+table{border-collapse:collapse;width:100%;margin-top:26px;font-size:16px;line-height:1.6}
+th{font-weight:600;color:var(--mute);font-size:15px;text-align:left}
+th,td{padding:12px 20px 12px 0;border-bottom:1px solid var(--line);vertical-align:top}td:last-child,th:last-child{padding-right:0}
+.plans td:first-child{font-weight:650;width:27%}.plans td:nth-child(2),.plans td:nth-child(3){white-space:nowrap;width:11%}
+.yes{color:var(--blue);font-weight:700}.no{color:var(--mute)}
+.plans tr.off td:first-child{font-weight:400;color:var(--mute)}
+.terms{display:grid;grid-template-columns:280px minmax(0,1fr);gap:8px 56px;margin-top:44px}
+
+.names h3{margin-top:40px}.names h3 span{color:var(--mute);font-weight:400}
+.names ul{list-style:none;columns:4;column-gap:32px;margin-top:10px;font-size:16px}
+.names li{break-inside:avoid;padding:3px 0}.names li b{color:var(--blue)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 64px}.pair ul{columns:2}
+.proof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:20px 64px;align-items:start;margin-top:48px}.proof table{margin:0;font-variant-numeric:tabular-nums}.proof td+td,.proof th+th{text-align:right;padding-right:0;padding-left:16px}.proof td:first-child,.proof th:nth-child(2){white-space:nowrap}
+
+.steps{list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:52px 56px;margin-top:30px;counter-reset:s}
+.steps li{counter-increment:s;display:grid;grid-template-columns:34px 1fr;align-content:start}
+.steps li::before{content:counter(s);font-weight:800;font-size:22px;line-height:1.35;color:var(--blue)}
+.steps .copy{grid-column:1/-1;margin-top:12px}.steps picture{grid-column:1/-1;margin-top:16px}.steps img{width:100%;border:1px solid var(--line);border-radius:12px}
+.later{display:grid;grid-template-columns:1fr 1fr;gap:10px 56px;margin-top:44px;padding-top:24px;border-top:1px solid var(--line)}.later p{margin:0}
+
+.two{display:grid;grid-template-columns:1fr 1fr;gap:56px 64px}.two picture{margin-top:22px;max-width:480px}
+.side{display:grid;grid-template-columns:280px minmax(0,1fr);gap:20px 56px}
+.not dt{font-weight:700;padding-top:16px;border-top:1px solid var(--line)}.not dd{color:var(--mute);padding-bottom:16px}
+.not dt:first-child{border:0;padding-top:4px}
+.line{list-style:none}.line>li{display:grid;grid-template-columns:64px 58px minmax(0,1fr);gap:0 14px;padding:10px 0;border-top:1px solid var(--line)}.line>li:first-child{border:0;padding-top:2px}
+.line time{color:var(--mute);font-variant-numeric:tabular-nums}.line ul{grid-column:3;padding-left:1.1em;margin:8px 0 8px;color:var(--mute);font-size:16px}.line ul li{margin:6px 0}.line p{grid-column:3;margin:0 0 8px;color:var(--mute);font-size:16px}
+footer{border-top:1px solid var(--line);margin-top:112px;padding-top:26px;padding-bottom:48px;font-size:15px;color:var(--mute)}
+footer nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}
+
+@media(max-width:1040px){.panel{grid-template-columns:330px minmax(0,1fr);gap:0 40px}.names ul{columns:3}.names .pair ul{columns:2}.terms,.side{grid-template-columns:200px minmax(0,1fr);gap:16px 40px}.top{gap:26px 40px}.steps{gap:44px 32px}}
+@media(max-width:860px){
+  header nav{display:none}
+  .top,.panel,.terms,.proof,.two,.side{grid-template-columns:minmax(0,1fr)}
+  .after,.pair,.steps,.later{column-gap:32px}
+  .get{grid-row:auto}.panel{grid-template-rows:none}.panel h2,.panel>picture{grid-column:1;grid-row:auto}.panel h2{order:-3}.panel>p{order:-2}.panel>picture{order:-1;margin:20px auto 12px;max-width:420px}
+  section{padding-top:76px}.top{padding-top:26px}.idle{padding-top:60px}
+}
+@media(max-width:620px){
+  header,main,footer{padding-left:18px;padding-right:18px}header{gap:16px}
+  body{font-size:16.5px}.top .lead{font-size:17px}
+  .after,.pair,.steps,.later{grid-template-columns:minmax(0,1fr)}
+  .names ul,.pair ul{columns:2;column-gap:20px;font-size:15.5px}
+  .plans thead{display:none}.plans tr{display:grid;grid-template-columns:auto 1fr;gap:2px 22px;padding:14px 0;border-bottom:1px solid var(--line)}
+  .plans td{padding:0;border:0;width:auto!important}.plans td:first-child,.plans td:last-child{grid-column:1/-1}
+  .plans td[data-k]::before{content:attr(data-k) " ";color:var(--mute);font-weight:400}
+  .proof td+td,.proof th+th{padding-left:10px}.proof th{font-size:13px;line-height:1.4;vertical-align:bottom}html[data-l=zh] .proof th{white-space:nowrap}html[data-l=en] .proof th{white-space:normal}
+  .line>li{grid-template-columns:58px 1fr}.line>li>span,.line ul,.line p{grid-column:1/-1}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header>
+<b><img src="./assets/logo.svg" width="30" height="30" alt="">DSH Smart Flash</b>
+<nav class="zh"><a href="#plans">套餐</a><a href="#tools">编程工具</a><a href="#install">安装</a><a href="#cost">花钱和密钥</a><a href="#not-yet">还不行的</a><a href="#news">更新</a></nav>
+<nav class="en"><a href="#plans-en">Plans</a><a href="#tools-en">Tools</a><a href="#install-en">Install</a><a href="#cost-en">Cost and keys</a><a href="#not-yet-en">Not yet</a><a href="#news-en">Updates</a></nav>
+<a href="https://github.com/Frogjiangs/dsh-smart-flash">GitHub</a>
+<button type="button" id="lang"><span class="zh" lang="en">English</span><span class="en" lang="zh-CN">中文</span></button>
+</header>
+
+<main class="zh" lang="zh-CN">
+<section class="top">
+<h1>几份编程套餐，<br class="nar">在 DSH 里合成一份用</h1>
+<div>
+<p class="lead">DSH Smart Flash 是 DeepSeek Harness（简称 DSH，一个桌面编程工具）的插件。把手里的套餐都加进来，聊天时它自己挑一份用，这份用完了就接着用下一份。你走开一个小时再回来，它已经替你保住了服务商那边存着的前文，下一句不用从头读，套餐就能多用一阵。</p>
+</div>
+<div class="get">
+<p>在 DSH 的「添加插件」里贴上这行，就能装。<a href="#install">看步骤</a></p>
+<div class="copy"><code>https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v{{version}}/dsh-smart-flash-{{version}}.tgz</code><button type="button" data-done="已复制">复制</button></div>
+</div>
+<dl class="facts">
+<dt>价钱</dt><dd>免费，源码公开，不能商用。套餐要你自己有，只有一份也能用。</dd>
+<dt>系统</dt><dd>Windows，桌面版 DSH 0.3 或 0.4。Mac 上还没试过。</dd>
+<dt>模型</dt><dd>DeepSeek 的 Flash 1214。小米 MiMo 套餐用它自家的模型。</dd>
+</dl>
+</section>
+
+<section class="idle">
+<h2>走开 66 分钟，回来再问一句</h2>
+<p>你每问一句，DSH 都要把整段对话重新发给服务商。服务商会把刚读过的前文存一阵子，这叫缓存。从缓存里读，只算重新读的 1/50。放久了缓存会被清掉，再问一句就得从头读。</p>
+<figure>
+<picture><source media="(max-width:620px) and (prefers-color-scheme:dark)" srcset="./assets/zh/idle-phone-dark.svg"><source media="(max-width:620px)" srcset="./assets/zh/idle-phone-light.svg"><source media="(max-width:900px) and (prefers-color-scheme:dark)" srcset="./assets/zh/idle-mid-dark.svg"><source media="(max-width:900px)" srcset="./assets/zh/idle-mid-light.svg"><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/idle-wide-dark.svg"><img src="./assets/zh/idle-wide-light.svg" alt="两段一样长的对话，8:12 同时放下，9:18 各问一句。开着保温的续过两次，34,775 token 里 34,560 来自缓存；关掉的 34,914 token 全部重读。下面是走开多久缓存丢了几次：20 分钟以内 0/177，30 分钟 1/80，45 分钟 2/42，60 分钟 6/52，75 分钟 2/9，90 分钟 2/18，120 分钟 7/8，3 小时以上 30/30"></picture>
+<figcaption>token 是模型计字数的单位。12 月 28 日用真实的 OpenCode Go 账号测的。这样的对照做了三组：开着的三次都还在，关着的三次丢了一次，图上画的是丢的那组。</figcaption>
+</figure>
+<div class="after">
+<p>所以 OpenCode Go 的对话闲下来以后，它每 30 分钟替你续一次，最多续 3 小时。续一次只让模型回 1 个 token，花的额度大约是从头读一遍的 1/50。你一发消息它就让开，聊天记录里也看不到它。不想要，面板上有开关。</p>
+<p>一段 20 万 token 的对话再问一句，按 DeepSeek 官方价，全部重读值 $0.0300，97.9% 来自缓存值 $0.0012。别家的缓存能放多久还没量过，先按每 4 分钟续一次。</p>
+</div>
+</section>
+
+<section class="panel">
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/panel-dark.webp"><img src="./assets/zh/panel-light.webp" loading="lazy" width="880" height="1620" alt="插件的面板：在跑几条、缓存保温开关、本月省了多少、每份套餐还剩多少、官方余额开关"></picture>
+<h2>点开 ⚡，每个数是什么意思</h2>
+<p class="mute small">这是 DSH 里的真面板，账号和数字是示例。</p>
+<dl class="says">
+<dt>在跑 3/8</dt><dd>同时在跑几条。后台任务再多，你正在聊的这条排最前面。</dd>
+<dt>省约 $16.97</dt><dd>这个月从缓存读的部分，要是全部重读得多花多少。按 DeepSeek 官方非高峰价算，保温花掉的已经减了。</dd>
+<dt>5 小时 81%，本周 69%，本月 62%</dt><dd>这份套餐还剩多少。用完了，下一句自动换到别的套餐，不用你切，也不用重发。</dd>
+<dt>缓存 98.1%，首字 1.7s</dt><dd>有多少前文来自缓存，等第一个字等了多久。缓存存在哪个账号，老对话就一直用哪个账号，满了才换。我们记过 1,162 步真实开发，97.9% 的输入来自缓存，第一个字通常等 0.8 到 1.7 秒。<b>有两次换到了没存过这段对话的账号，重读了 19.6 万和 43.8 万个 token，第一个字等了 18.9 秒和 86.6 秒</b>（含排队和重试）。</dd>
+<dt>官方余额，没开，不扣费</dt><dd>DeepSeek 余额的开关。你不打开，它一分钱也不会动。</dd>
+</dl>
+</section>
+
+<section id="plans">
+<h2>哪些套餐能用</h2>
+<p>能聊天的有十家，加账号时直接选。「给别的工具用」指 Claude Code、Codex 这些，下一节讲。</p>
+<table class="plans">
+<thead><tr><th>套餐</th><th>在 DSH 聊天</th><th>给别的工具用</th><th>先要做什么</th></tr></thead>
+<tbody>
+<tr><td>OpenCode Go</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>新账号先在控制台 Settings › Privacy › Regions 选上 Global。给别的工具用之前，关掉 Use balance（套餐用完接着扣余额）。</td></tr>
+<tr><td>Ollama Cloud</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>给别的工具用之前，确认没开超额扣费，套餐自带的额度至少剩 1 美元。</td></tr>
+<tr><td>NanoGPT 订阅 *</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>别开超额扣费。每次用之前它会自己查，查不到就不用这个账号。</td></tr>
+<tr><td>小米 MiMo 中国区个人版 *</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>在模型菜单里选 MiMo 的模型，这份套餐里没有 Flash 1214。</td></tr>
+<tr><td>阶跃星辰 Step Plan 中国区 *</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>用个人账号的密钥。Flash 每月最多用掉套餐的 10%。</td></tr>
+<tr><td>Chutes 订阅 *</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>月费满 10 美元，预充余额是 0，没开后付费。</td></tr>
+<tr><td>MiniMax M 中国区、国际区 *</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>到 MiniMax 后台关掉积分包自动扣除，再到账号卡片里打勾。</td></tr>
+<tr><td>腾讯云 Token Plan 个人版 *</td><td class="yes" data-k="聊天">能</td><td class="yes" data-k="给别的工具">能</td><td>在账号卡片里确认买的是个人版。还剩多少，要到腾讯云控制台看。</td></tr>
+<tr><td>Command Code</td><td class="yes" data-k="聊天">能</td><td class="no" data-k="给别的工具">不能</td><td>不用做什么。</td></tr>
+<tr><td>Synthetic *</td><td class="yes" data-k="聊天">能</td><td class="no" data-k="给别的工具">不能</td><td>不用做什么。</td></tr>
+<tr class="off"><td>Kimi Code</td><td class="no" data-k="聊天">不能，只看余量</td><td class="no" data-k="给别的工具">不能</td><td class="mute">它的接口没写清楚，超出套餐会不会另外扣钱。</td></tr>
+<tr class="off"><td>通义千问 Token Plan、百炼、火山方舟</td><td class="no" data-k="聊天">不能</td><td class="no" data-k="给别的工具">不能</td><td class="mute">查不到用完以后会不会接着扣钱。百炼 Coding Plan 还只许在交互式编程工具里用。</td></tr>
+<tr class="off"><td>百度千帆 Token Plan 个人版</td><td class="no" data-k="聊天">不能</td><td class="no" data-k="给别的工具">不能</td><td class="mute">没有 Flash 1214，也查不到余量。</td></tr>
+<tr class="off"><td>智谱 GLM Coding Plan</td><td class="no" data-k="聊天">不能</td><td class="no" data-k="给别的工具">不能</td><td class="mute">只许在它指定的工具里用，DSH 不在名单里。</td></tr>
+<tr class="off"><td>阶跃星辰国际区，小米 MiMo 新加坡、阿姆斯特丹</td><td class="no" data-k="聊天">不能</td><td class="no" data-k="给别的工具">不能</td><td class="mute">认得出是哪份套餐，但现在还不用它。</td></tr>
+</tbody></table>
+<p class="mute small" style="margin-top:14px">* 照官方文档接的，还没用真账号验过。每家的地址、密钥格式和计费规则在<a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/PROVIDERS.zh-CN.md">这一页</a>。</p>
+<div class="terms"><h3>同一家开两个账号，先看条款</h3><p>这个插件是给不同家的套餐合着用的。OpenCode、NanoGPT、Command Code、Ollama 和 Chutes 的条款都不许靠多个账号绕开用量限制，NanoGPT 和 Command Code 写明一人一个账号。阶跃星辰和腾讯云的套餐只限本人用。违反了，账号可能被停。Synthetic 和 MiniMax 的条款我们没看到。<span class="mute">（12 月 28 日看的）</span></p></div>
+</section>
+
+<section id="tools" class="names">
+<h2>Claude Code、Codex 这些也能用同一批套餐</h2>
+<p>在 DSH「设置 → Flash 1214 · 订阅线路」里打开「给其他编程工具用」，选一个工具，点「接好」。它先告诉你要改哪个文件，你确认了才动手。然后新开一个终端，运行它给的那行命令。以后重开 DSH 不用再接。不想用了点「断开」，写进去的东西一起删掉。</p>
+<figure><picture><source media="(max-width:620px) and (prefers-color-scheme:dark)" srcset="./assets/zh/connect-phone-dark.webp"><source media="(max-width:620px)" srcset="./assets/zh/connect-phone-light.webp"><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/connect-dark.webp"><img src="./assets/zh/connect-light.webp" loading="lazy" alt="左边是接 Codex 之前的确认，写着要改哪个文件、令牌放在哪。右边是接好以后，有启动命令、测一下和断开"></picture></figure>
+<h3>点一下就能接，35 个 <span>蓝色的四个用真账号跑过</span></h3>
+<ul><li><b>Claude Code</b><li><b>Codex CLI</b><li><b>OpenCode</b><li><b>Pi</b><li>Gemini CLI<li>Copilot CLI<li>VS Code 里的 Copilot<li>Cline CLI<li>Hermes Agent<li>OpenClaw<li>OpenHands<li>Qwen Code<li>Kimi Code CLI<li>CodeBuddy CLI<li>MiMo Code<li>Goose<li>Aider<li>Continue<li>Crush<li>Zed<li>Kilo Code<li>Factory Droid<li>Junie CLI<li>Mistral Vibe<li>Grok Build<li>Command Code CLI<li>Open Interpreter<li>Deep Agents Code<li>Oh My Pi<li>Codewhale<li>Nanocoder<li>nanobot<li>ZeroClaw<li>jcode<li>OpenAI、Anthropic、Gemini 的 SDK</ul>
+<p class="mute small wide">Hermes 有一处例外：你在它的 <code>auxiliary</code> 或 <code>fallback_providers</code> 里指定过别家的话，起标题这类小任务和失败后的重试仍走那家。想全走套餐，先去掉那几项。别的工具各有什么要注意，<span class="nb">看<a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/CLIENTS.zh-CN.md">完整名单</a>。</span></p>
+<div class="pair">
+<div><h3>照着步骤自己填，11 个</h3><ul><li>JetBrains AI<li>Trae<li>Warp<li>Cherry Studio<li>ForgeCode<li>Letta Code<li>Avante<li>CodeCompanion<li>gptel<li>PicoClaw<li>NanoClaw</ul></div>
+<div><h3>要另外装 <a href="https://github.com/Frogjiangs/harness-bridge">Harness Bridge</a>，11 个</h3><ul><li>Cursor<li>Windsurf<li>Claude Desktop<li>Kiro<li>Antigravity<li>Amp<li>Augment<li>Amazon Q<li>Rovo Dev<li>T3 Code<li>Qoder</ul></div>
+</div>
+<p style="margin-top:20px">没列出来的，只要能改接口地址，多半也能接：选「通用」，把地址和令牌填进去。</p>
+<div class="proof">
+<p>四个工具用一个真实的 OpenCode Go 账号，各做了三段编程活，共 123 个来回。做到一半，我们把 DSH 这头的入口关了 10 秒再打开，四个都自己接着做完了。</p>
+<table><thead><tr><th>工具</th><th>来回</th><th>来自缓存<br>（第二句起）</th><th>来自缓存<br>（歇 6 分钟后）</th></tr></thead><tbody>
+<tr><td>Claude Code</td><td>28</td><td>97.6%</td><td>98.7%</td></tr><tr><td>Codex</td><td>47</td><td>98.0%</td><td>98.5%</td></tr><tr><td>OpenCode</td><td>25</td><td>96.4%</td><td>97.5%</td></tr><tr><td>Pi</td><td>23</td><td>93.9%</td><td>97.0%</td></tr></tbody></table>
+</div>
+</section>
+
+<section id="install">
+<h2>怎么装</h2>
+<ol class="steps">
+<li><p>在 DSH 左边点「插件」，再点右上角「添加插件」。把下面这行网址贴进去，点「安装」。</p>
+<div class="copy"><code>https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v{{version}}/dsh-smart-flash-{{version}}.tgz</code><button type="button" data-done="已复制">复制</button></div>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/step-add-dark.webp"><img src="./assets/zh/step-add-light.webp" loading="lazy" alt="DSH 的「添加插件」窗口，地址已经填好"></picture></li>
+<li><p>看到「已安装」，点「立即启用」。</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/step-enable-dark.webp"><img src="./assets/zh/step-enable-light.webp" loading="lazy" alt="「已安装」窗口，下面是「立即启用」按钮"></picture></li>
+<li><p>点「新会话」，不用重启。输入框右下角多了一个 ⚡，点它，再点「加账号」，选套餐，贴密钥。密钥在服务商网站上建，OpenCode Go 的在 opencode.ai/console。</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/step-key-dark.webp"><img src="./assets/zh/step-key-light.webp" loading="lazy" alt="「加账号」窗口，选了 OpenCode Go，密钥已经贴上"></picture></li>
+<li><p>点「选用」，发一句话。再点 ⚡ 往下翻，「本会话」里写着这句是哪个账号答的。</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/step-session-dark.webp"><img src="./assets/zh/step-session-light.webp" loading="lazy" alt="面板里的「本会话」，写着上一句由哪个账号回答"></picture></li>
+</ol>
+<div class="later">
+<p><b>更新。</b>有新版时，⚡ 面板顶上会提示，点「更新」就换好，一般不用重启，面板会写「已更新到」哪一版。把新版的网址照第 1 步再贴一次也行。0.8.0 和更早的版本用的是另一个名字，要先在「插件」里卸载旧的，保留数据，再装。</p>
+<p><b>卸载。</b>先把用过它的对话换回原来的模型，再到「插件」里卸载。顺序反了，那些对话会报错。</p>
+</div>
+</section>
+
+<section id="cost" class="two">
+<div><h2>会不会多花钱</h2>
+<p>套餐都用完了，消息就排着，等额度回来再答，输入框上方会写明几点恢复。最多等 6 小时，随时能停。它不会自己去扣 DeepSeek 余额，那个开关平时是关着的。你打开以后，哪一句要扣余额，输入框会先写出「官方」和还剩多少钱。</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/composer-dark.webp"><img src="./assets/zh/composer-light.webp" loading="lazy" width="840" height="388" alt="上面的输入框列着几份套餐，下面的输入框写着「官方」和余额 86.20 元"></picture>
+<p style="margin-top:20px">有一样它管不了：服务商网站上的超额扣费和自动充值。OpenCode Go 的控制台里叫 Use balance，开着的话，套餐用完会接着扣你的余额。只想花月费，就去那边关掉。</p></div>
+<div><h2>密钥放在哪</h2>
+<p>密钥存在 DSH 自己的「设置 → 模型」里，插件不另外存。对话只发给这一句选中的那家服务商。</p>
+<p>日志留在你电脑上，记时间、用量和账号名，不记对话和密钥，最多留 14 天。</p>
+<p>Claude Code 这些工具连的是这台电脑上的一个入口，别的电脑连不进来。每个工具发一个单独的令牌，随时能收回，它们拿不到你的密钥。</p></div>
+</section>
+
+<section id="not-yet" class="side">
+<h2>现在还不行的</h2>
+<dl class="not">
+<dt>Mac</dt><dd>没试过，不敢说能用。</dd>
+<dt>七家没用真账号验过</dt><dd>NanoGPT、小米 MiMo、Synthetic、阶跃星辰、Chutes、MiniMax、腾讯云是照官方文档接的。碰到问题请<a href="https://github.com/Frogjiangs/dsh-smart-flash/issues">告诉我们</a>。</dd>
+<dt>缓存能放多久，只量过 OpenCode Go</dt><dd>别家先按 4 分钟续一次，可能续勤了，也可能不够。</dd>
+<dt>Codex 接上以后会少几样功能</dt><dd>联网搜索、子代理、目标和中途提问，套餐的接口不支持，所以是关着的。</dd>
+<dt>还没人在 Zed 里聊过</dt><dd>只核对过它的配置写得对。</dd>
+</dl>
+</section>
+
+<section id="news" class="side">
+<h2>最近更新了什么</h2>
+{{timeline:zh}}
+</section>
+</main>
+
+<main class="en" lang="en">
+<section class="top">
+<h1>Use all your coding plans <br class="nar">as one, inside DSH</h1>
+<div>
+<p class="lead">DSH Smart Flash is a plugin for DeepSeek Harness (DSH), a desktop coding tool. Add the plans you already pay for. It picks one for each chat, and when that one runs out it carries on with the next. If you leave for an hour, it keeps the provider’s saved copy of your chat alive, so your next question doesn’t pay to read the whole thing again.</p>
+</div>
+<div class="get">
+<p>To install it, paste this line into Add plugin in DSH. <a href="#install-en">See the steps</a></p>
+<div class="copy"><code>https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v{{version}}/dsh-smart-flash-{{version}}.tgz</code><button type="button" data-done="Copied">Copy</button></div>
+</div>
+<dl class="facts">
+<dt>Price</dt><dd>Free, source available, noncommercial. You bring your own plan. One is enough.</dd>
+<dt>Runs on</dt><dd>Windows, with DSH 0.3 or 0.4 for desktop. Not tried on a Mac yet.</dd>
+<dt>Model</dt><dd>DeepSeek’s Flash 1214. Xiaomi MiMo plans use MiMo’s own models.</dd>
+</dl>
+</section>
+
+<section class="idle">
+<h2>You leave for 66 minutes, then ask one more thing</h2>
+<p>Every question sends the whole chat to the provider again. Providers keep what they have just read for a while, in what is called a cache, and reading from it counts as 1/50 of reading it fresh. Leave it too long and the cache is cleared. Then your next question starts from the top.</p>
+<figure>
+<picture><source media="(max-width:620px) and (prefers-color-scheme:dark)" srcset="./assets/en/idle-phone-dark.svg"><source media="(max-width:620px)" srcset="./assets/en/idle-phone-light.svg"><source media="(max-width:900px) and (prefers-color-scheme:dark)" srcset="./assets/en/idle-mid-dark.svg"><source media="(max-width:900px)" srcset="./assets/en/idle-mid-light.svg"><source media="(prefers-color-scheme:dark)" srcset="./assets/en/idle-wide-dark.svg"><img src="./assets/en/idle-wide-light.svg" alt="Two chats of the same length, both left at 8:12 and both asked one more question at 9:18. With keep-warm on it was refreshed twice and 34,560 of 34,775 tokens came from cache. With it off all 34,914 tokens were read again. Below, how often the cache was gone after this long: up to 20 min 0/177, 30 min 1/80, 45 min 2/42, 60 min 6/52, 75 min 2/9, 90 min 2/18, 120 min 7/8, 3 hours or more 30/30"></picture>
+<figcaption>Tokens are how models count text. Measured on December 28 with a real OpenCode Go account. We ran three pairs like this. With Cache keep-warm on, all three were still cached. With it off, one of three was gone, and that is the pair shown.</figcaption>
+</figure>
+<div class="after">
+<p>That is why an idle OpenCode Go chat gets refreshed every 30 minutes, for up to 3 hours. A refresh asks the model for a single token and uses about 1/50 of a full reread. It gets out of the way when you send something, and it never shows up in the chat. There is a switch if you don’t want it.</p>
+<p>One more question on a 200,000-token chat is worth $0.0300 at DeepSeek’s list price if everything is read again, and $0.0012 if 97.9% comes from cache. We haven’t measured how long other providers keep their cache, so those chats are refreshed every 4 minutes for now.</p>
+</div>
+</section>
+
+<section class="panel">
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/en/panel-dark.webp"><img src="./assets/en/panel-light.webp" loading="lazy" width="880" height="1620" alt="The plugin’s panel: running requests, the keep-warm switch, savings this month, what is left of each plan, and the Official Balance switch"></picture>
+<h2>What the numbers behind ⚡ mean</h2>
+<p class="mute small">This is the real panel in DSH, with sample accounts and numbers.</p>
+<dl class="says">
+<dt>Running 3/8</dt><dd>How many requests are running. However many background tasks there are, the chat you are typing in goes first.</dd>
+<dt>~$16.97 saved</dt><dd>What this month’s cached reading would have cost if it had all been read again, at DeepSeek’s off-peak list price. The cost of keeping chats warm is already taken off.</dd>
+<dt>5h 81%, Week 69%, Month 62%</dt><dd>What is left of this plan. When it runs out, your next message goes to another plan. You don’t switch anything or send it twice.</dd>
+<dt>Cache hit rate 98.1%, First token 1.7s</dt><dd>How much of the chat came from cache, and how long you waited for the first word. The cache lives with one account, so a chat stays with that account until it is full. We logged 1,162 steps of our own work: 97.9% of the input came from cache, and the first word usually took 0.8 to 1.7 seconds. <b>Twice a chat landed on an account that had never seen it. That meant rereading 196,000 and 438,000 tokens, and the first word took 18.9 and 86.6 seconds</b>, queueing and retries included.</dd>
+<dt>Official Balance: Off, no charges</dt><dd>The switch for your DeepSeek balance. Until you turn it on, none of it is spent.</dd>
+</dl>
+</section>
+
+<section id="plans-en">
+<h2>Which plans work</h2>
+<p>Ten of them can run chats, and you pick them from a list when you add an account. “Other tools” means Claude Code, Codex and the rest of the next section.</p>
+<table class="plans">
+<thead><tr><th>Plan</th><th>Chats in DSH</th><th>Other tools</th><th>What to do first</th></tr></thead>
+<tbody>
+<tr><td>OpenCode Go</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>On a new account, select Global under Settings › Privacy › Regions in the console. Before other tools use it, turn off Use balance, which charges your balance once the plan runs out.</td></tr>
+<tr><td>Ollama Cloud</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>Before other tools use it, make sure overage is off and at least $1 of the included credit is left.</td></tr>
+<tr><td>NanoGPT subscription *</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>Keep overage off. The plugin checks every time and skips the account if it can’t tell.</td></tr>
+<tr><td>Xiaomi MiMo CN Personal *</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>Pick a MiMo model in the model menu. This plan doesn’t include Flash 1214.</td></tr>
+<tr><td>StepFun Step Plan CN *</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>Use a key from a personal account. Flash can take up to 10% of the plan each month.</td></tr>
+<tr><td>Chutes subscription *</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>The plan costs $10 a month or more, the prepaid balance is $0 and invoice billing is off.</td></tr>
+<tr><td>MiniMax M, CN and Global *</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>Turn off automatic credit pack deduction on MiniMax’s site, then tick the box on the account card.</td></tr>
+<tr><td>Tencent Cloud Token Plan Personal *</td><td class="yes" data-k="Chats">Yes</td><td class="yes" data-k="Other tools">Yes</td><td>Confirm on the account card that yours is the Personal edition. What is left can only be seen in the Tencent Cloud console.</td></tr>
+<tr><td>Command Code</td><td class="yes" data-k="Chats">Yes</td><td class="no" data-k="Other tools">No</td><td>Nothing.</td></tr>
+<tr><td>Synthetic *</td><td class="yes" data-k="Chats">Yes</td><td class="no" data-k="Other tools">No</td><td>Nothing.</td></tr>
+<tr class="off"><td>Kimi Code</td><td class="no" data-k="Chats">No, quota only</td><td class="no" data-k="Other tools">No</td><td class="mute">Its API doesn’t say whether going over the plan costs extra.</td></tr>
+<tr class="off"><td>Qwen Token Plan, Bailian, Volcengine Ark</td><td class="no" data-k="Chats">No</td><td class="no" data-k="Other tools">No</td><td class="mute">There is no way to tell whether they keep charging after the plan runs out. The Bailian Coding Plan is also limited to interactive coding tools.</td></tr>
+<tr class="off"><td>Baidu Qianfan Token Plan Personal</td><td class="no" data-k="Chats">No</td><td class="no" data-k="Other tools">No</td><td class="mute">It has no Flash 1214, and its quota can’t be read.</td></tr>
+<tr class="off"><td>GLM Coding Plan</td><td class="no" data-k="Chats">No</td><td class="no" data-k="Other tools">No</td><td class="mute">It may only be used in listed tools, and DSH isn’t on the list.</td></tr>
+<tr class="off"><td>StepFun Global, Xiaomi MiMo Singapore and Amsterdam</td><td class="no" data-k="Chats">No</td><td class="no" data-k="Other tools">No</td><td class="mute">Recognised, but not used for now.</td></tr>
+</tbody></table>
+<p class="mute small" style="margin-top:14px">* Built from the official docs and not checked with a real account yet. Addresses, key formats and billing rules for each one are on <a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/PROVIDERS.md">this page</a>.</p>
+<div class="terms"><h3>Two accounts with the same provider? Read the terms first</h3><p>The plugin is meant for combining plans from different providers. OpenCode, NanoGPT, Command Code, Ollama and Chutes all forbid using several accounts to get around usage limits, and NanoGPT and Command Code allow one account per person. StepFun and Tencent Cloud plans are for the subscriber only. Breaking the terms can get an account closed. We couldn’t see the terms for Synthetic and MiniMax. <span class="mute">(Read on December 28.)</span></p></div>
+</section>
+
+<section id="tools-en" class="names">
+<h2>Claude Code, Codex and others can use the same plans</h2>
+<p>In DSH, open Settings → Flash 1214 · Subscription Routes and turn on Connect other coding tools. Pick a tool and click Connect. It shows which file it will change and waits for your OK. Then open a new terminal and run the command it gives you. You don’t need to do this again after restarting DSH. Disconnect removes everything it wrote.</p>
+<figure><picture><source media="(max-width:620px) and (prefers-color-scheme:dark)" srcset="./assets/en/connect-phone-dark.webp"><source media="(max-width:620px)" srcset="./assets/en/connect-phone-light.webp"><source media="(prefers-color-scheme:dark)" srcset="./assets/en/connect-dark.webp"><img src="./assets/en/connect-light.webp" loading="lazy" alt="Left: the review before connecting Codex, with the files it changes and where the token goes. Right: Codex connected, with its start command, Test connection and Disconnect"></picture></figure>
+<h3>One click, 35 of them <span>The four in blue have run on a real account</span></h3>
+<ul><li><b>Claude Code</b><li><b>Codex CLI</b><li><b>OpenCode</b><li><b>Pi</b><li>Gemini CLI<li>Copilot CLI<li>Copilot in VS Code<li>Cline CLI<li>Hermes Agent<li>OpenClaw<li>OpenHands<li>Qwen Code<li>Kimi Code CLI<li>CodeBuddy CLI<li>MiMo Code<li>Goose<li>Aider<li>Continue<li>Crush<li>Zed<li>Kilo Code<li>Factory Droid<li>Junie CLI<li>Mistral Vibe<li>Grok Build<li>Command Code CLI<li>Open Interpreter<li>Deep Agents Code<li>Oh My Pi<li>Codewhale<li>Nanocoder<li>nanobot<li>ZeroClaw<li>jcode<li>OpenAI, Anthropic and Gemini SDKs</ul>
+<p class="mute small wide">Hermes has one exception. If you named another service under <code>auxiliary</code> or <code>fallback_providers</code>, titles, other small tasks and retries after a failure still go there. Remove those entries if everything should use your plans. The <a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/CLIENTS.md">full list</a> has notes on the others.</p>
+<div class="pair">
+<div><h3>Fill it in yourself with our steps, 11</h3><ul><li>JetBrains AI<li>Trae<li>Warp<li>Cherry Studio<li>ForgeCode<li>Letta Code<li>Avante<li>CodeCompanion<li>gptel<li>PicoClaw<li>NanoClaw</ul></div>
+<div><h3>Needs <a href="https://github.com/Frogjiangs/harness-bridge">Harness Bridge</a> as well, 11</h3><ul><li>Cursor<li>Windsurf<li>Claude Desktop<li>Kiro<li>Antigravity<li>Amp<li>Augment<li>Amazon Q<li>Rovo Dev<li>T3 Code<li>Qoder</ul></div>
+</div>
+<p style="margin-top:20px">Anything else that lets you change its API address will probably work too. Choose the generic option and paste in the address and token.</p>
+<div class="proof">
+<p>Four tools did three coding jobs each on one real OpenCode Go account, 123 round trips in all. Halfway through we switched the DSH side off for 10 seconds. All four picked up where they were and finished.</p>
+<table><thead><tr><th>Tool</th><th>Round trips</th><th>From cache<br>(second turn on)</th><th>From cache<br>(after 6 idle min)</th></tr></thead><tbody>
+<tr><td>Claude Code</td><td>28</td><td>97.6%</td><td>98.7%</td></tr><tr><td>Codex</td><td>47</td><td>98.0%</td><td>98.5%</td></tr><tr><td>OpenCode</td><td>25</td><td>96.4%</td><td>97.5%</td></tr><tr><td>Pi</td><td>23</td><td>93.9%</td><td>97.0%</td></tr></tbody></table>
+</div>
+</section>
+
+<section id="install-en">
+<h2>Installing it</h2>
+<ol class="steps">
+<li><p>In DSH, click Plugins on the left, then Add plugin at the top right. Paste the address below and click Install.</p>
+<div class="copy"><code>https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v{{version}}/dsh-smart-flash-{{version}}.tgz</code><button type="button" data-done="Copied">Copy</button></div>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/en/step-add-dark.webp"><img src="./assets/en/step-add-light.webp" loading="lazy" alt="The Add plugin window in DSH with the address filled in"></picture></li>
+<li><p>When it says Installed, click Enable now.</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/en/step-enable-dark.webp"><img src="./assets/en/step-enable-light.webp" loading="lazy" alt="The Installed window with the Enable now button"></picture></li>
+<li><p>Click New Session. No restart is needed. There is now a ⚡ at the bottom right of the message box. Click it, then Add account. Choose your plan and paste its key. You create the key on the provider’s site. For OpenCode Go that is opencode.ai/console.</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/en/step-key-dark.webp"><img src="./assets/en/step-key-light.webp" loading="lazy" alt="The Add account window with OpenCode Go chosen and a key pasted in"></picture></li>
+<li><p>Click Select and send a message. Open ⚡ again and scroll down. This chat shows which account answered.</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/en/step-session-dark.webp"><img src="./assets/en/step-session-light.webp" loading="lazy" alt="This chat in the panel, saying which account gave the last reply"></picture></li>
+</ol>
+<div class="later">
+<p><b>Updating.</b> When there is a new version, the top of the ⚡ panel says so. Click Update and it switches over, usually without a restart, then says which version you are on. Pasting the new version’s address as in step 1 works too. Versions up to 0.8.0 had a different name, so uninstall those under Plugins first, keep the data, then install.</p>
+<p><b>Uninstalling.</b> First switch the chats that used it back to your old model, then remove it under Plugins. The other way round, those chats will show errors.</p>
+</div>
+</section>
+
+<section id="cost-en" class="two">
+<div><h2>Can it cost me extra?</h2>
+<p>When every plan is used up, your message waits for quota to come back, and a line above the message box says when that is. It waits up to 6 hours, and you can stop it at any time. It does not turn to your DeepSeek balance on its own. That switch is off until you turn it on. Once it is on, the message box shows Official and the amount left before a message that would be charged.</p>
+<picture><source media="(prefers-color-scheme:dark)" srcset="./assets/en/composer-dark.webp"><img src="./assets/en/composer-light.webp" loading="lazy" width="840" height="376" alt="The upper message box lists several plans. The lower one says Official and shows the balance"></picture>
+<p style="margin-top:20px">One thing is out of its hands: overage and automatic top-ups on the provider’s site. In the OpenCode Go console the switch is called Use balance. If it is on, usage beyond your plan comes out of your balance. If you only want to pay the monthly fee, turn it off there.</p></div>
+<div><h2>Where do my keys go?</h2>
+<p>They stay in DSH, under Settings → Models. The plugin keeps no copy. Your chat goes only to the provider picked for that message.</p>
+<p>The log stays on your computer for up to 14 days. It has times, usage and account names, but no chats and no keys.</p>
+<p>Claude Code and the other tools connect to an address on this computer that no other computer can reach. Each tool gets its own token, which you can take back at any time. They never see your keys.</p></div>
+</section>
+
+<section id="not-yet-en" class="side">
+<h2>What doesn’t work yet</h2>
+<dl class="not">
+<dt>Mac</dt><dd>We haven’t tried it, so we can’t say it works.</dd>
+<dt>Seven providers haven’t been checked with a real account</dt><dd>NanoGPT, Xiaomi MiMo, Synthetic, StepFun, Chutes, MiniMax and Tencent Cloud were built from their official docs. Please <a href="https://github.com/Frogjiangs/dsh-smart-flash/issues">tell us</a> if something is off.</dd>
+<dt>Cache lifetime is only measured for OpenCode Go</dt><dd>Everyone else is refreshed every 4 minutes, which may be too often or not often enough.</dd>
+<dt>Codex loses a few features when connected</dt><dd>Web search, subagents, goals and mid-task questions don’t work through plan endpoints, so they are switched off.</dd>
+<dt>Nobody has chatted from Zed yet</dt><dd>We only checked that its settings are written correctly.</dd>
+</dl>
+</section>
+
+<section id="news-en" class="side">
+<h2>What changed lately</h2>
+{{timeline:en}}
+</section>
+</main>
+
+<footer>
+<nav class="zh"><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/INSTALL.zh-CN.md">安装说明</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/HOW-IT-WORKS.zh-CN.md">它是怎么工作的</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/TROUBLESHOOTING.zh-CN.md">出错了怎么办</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/TESTING.zh-CN.md">这些数是怎么测的</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/CHANGELOG.md">完整更新日志</a></nav>
+<nav class="en"><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/INSTALL.md">Install guide</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/HOW-IT-WORKS.md">How it works</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/TROUBLESHOOTING.md">Troubleshooting</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/TESTING.md">How these numbers were measured</a><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/CHANGELOG.md">Full changelog</a></nav>
+<p class="zh" lang="zh-CN"><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/LICENSE">个人非商用许可</a>，不许 AI 爬虫抓取或拿去训练。从 @liyuk/dsh-quota-router 2.0.1 改起，感谢原作者。</p><p class="en" lang="en"><a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/LICENSE">Personal, noncommercial license</a>. No AI crawling or training. Started from @liyuk/dsh-quota-router 2.0.1, with thanks.</p>
+</footer>
+<script>
+for (const b of document.querySelectorAll('.copy button')) b.onclick = async () => {
+  const code = b.previousElementSibling, was = b.textContent
+  try { await navigator.clipboard.writeText(code.textContent) } catch { getSelection().selectAllChildren(code); return }
+  b.textContent = b.dataset.done; setTimeout(() => { b.textContent = was }, 1600)
+}
+// The other language opens at the section that is being read.
+document.getElementById('lang').onclick = () => {
+  const root = document.documentElement, l = root.dataset.l === 'zh' ? 'en' : 'zh', parts = c => [...document.querySelectorAll('main.' + c + '>section')]
+  const from = parts(root.dataset.l), i = from.findIndex(s => s.getBoundingClientRect().bottom > 120), top = from[i]?.getBoundingClientRect().top
+  root.dataset.l = l; root.lang = l === 'zh' ? 'zh-CN' : 'en'
+  if (i > 0) scrollTo({ top: scrollY + parts(l)[i].getBoundingClientRect().top - Math.min(top, 120), behavior: 'instant' })
+  try { localStorage.setItem('sf-lang', l) } catch {}
+}
+</script>
+</body>
+</html>

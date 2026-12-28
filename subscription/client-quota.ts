@@ -5,14 +5,15 @@ import {doubleNow} from './double-hours.ts'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import {accountCache,accountSpeed} from './client-metrics.ts'
 import {hasSharedAccountCache,quotaDisplayModeOf} from './profiles/builtin.ts'
-import {WORDS,backAt,brokenKeys,clock,dayText,healthCounts,isBusy,statusHealth,type Health} from './client-health.ts'
+import {WORDS,backAt,brokenKeys,clock,dayText,healthCounts,healthOf,isBusy,statusHealth,type Health} from './client-health.ts'
 import {
   QUOTA_UNKNOWN,WINDOW,accountsOf,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,
-  isPaygRoute,isRecord,isUnnamed,notSetUp,pickShort,remainText,remainTone,routeName,routesOf,usd,windowRank,
+  isPaygRoute,isRecord,notSetUp,pickShort,remainText,remainTone,routeName,routesOf,usd,windowRank,
   type AccountRemain,type CapacitySummary,type LiveViewExt,
 } from './client-live.tsx'
 import type {LiveIdleReason,LivePick,LiveRoute} from './contracts.ts'
 import {cycleOfDay,cycleOfReset,paceWords,weekOfReset,windowPace,type Cycle} from './client-pace.ts'
+import {PROBE_I18N,type ProbeI18nKey} from './probe-format-i18n.mjs'
 
 /** 快用完的门槛只有 remainTone 那一处（剩余 < 25 %）。 */
 const isLow=(left:number):boolean=>remainTone(left,false,false)==='warn'
@@ -31,14 +32,14 @@ export interface QuotaWindow {
 }
 
 export interface QuotaAccount {
-  route:LiveRoute;group:string;label:string
+  route:LiveRoute;group:string;label:string;unnamed?:boolean
   /** 最紧窗口剩余 0–100（小条格子的高度）；没读数、已失效、余额不足时没有（不留上次的旧数）。 */
   left?:number
   kind:CellKind;health:Health;word?:{text:string;tone:Tone};busy:boolean
   /** 此账号正在处理的请求数。只有状态而缺读数时不猜数量。 */
   inFlight?:number
   limit?:number;speed?:ReturnType<typeof accountSpeed>;cache?:ReturnType<typeof accountCache>
-  idleReason?:LiveIdleReason;next:boolean;stale:boolean
+  idleReason?:LiveIdleReason;next:boolean;stale:boolean;overageHint?:string
   /** 与 columns 对齐，未读到用量显示 —，失效账号清空旧数据。 */
   windows:QuotaWindow[]
   /** 在跑，但用量一次也没读到：余量那一格写 UNREAD_CELL，状态词仍是在跑。 */
@@ -89,12 +90,19 @@ export const IDLE_WHY:Record<LiveIdleReason,string>={
 export const UNREAD_CELL='余量待更新',NOT_READ='还没读到用量'
 const notRead=()=>t(NOT_READ,'No usage data yet')
 
+/** 要先核对清楚才用的套餐（MiniMax、Chutes），这一刻为什么没在用：读数过期，正在重读；或者账户里有余额之类，会多扣钱。 */
+function notUsed(h:Health,account:LiveViewExt['accounts'][number]|undefined):Health {
+  if(account?.usable!==false||h.code!=='unread'&&h.code!=='ok')return h
+  const {meter}=account,why=PROBE_I18N[isEn()?'en':'zh'][`detail_${meter?.reason}` as ProbeI18nKey]
+  if(meter?.reason?.startsWith('CHUTES_')&&why){const word=t('暂不使用','Not used for now');return {...healthOf('unread',why),word,text:word,tone:'warn'}}
+  return h.note?h:healthOf('unread',meter&&t('读数过期，正在重读','Out-of-date reading, reading it again'),'expired')
+}
 /** 一个账号现在怎样，主面板、管理页和读屏同用这一份：服务给的词，小字写恢复时刻和坏掉的其他密钥。
  * 关掉的官方余额还有请求没结束时也说出来：那几条照样扣费。 */
 export function accountStatus(view:LiveViewExt,group:string,now:number):Health {
   const keys=view.endpoints.filter(e=>isRecord(e)&&e.group===group)
   const account=view.accounts?.find(a=>a.group===group),status=account?.status??keys[0]?.status
-  const h=statusHealth(status,now)
+  const h=notUsed(statusHealth(status,now),account)
   const flight=keys.reduce((n,e)=>n+(finite(e.inFlight)?e.inFlight:0),0)
   const paying=h.code==='off'&&flight>0&&isOfficialBalanceRoute(keys[0]?.route)
     ?t('已发出的 '+flight+' 条仍在扣费',`${flight} active ${flight===1?'request is':'requests are'} still billable`):undefined
@@ -133,6 +141,7 @@ const barKind=(left:number|undefined,row:CellKind,stale:boolean,spent=false):Cel
 function wordOf(a:AccountRemain,h:Health,kind:CellKind,next:boolean,resetDay:number|undefined):{text:string;tone:Tone}|undefined {
   const say=(...parts:(string|undefined)[])=>parts.filter(Boolean).join(' · ')
   if(kind==='low')return {text:say(WORDS.low.word,trOpt(a.reset)??dayText(resetDay),h.note),tone:WORDS.low.tone}
+  if(h.code==='confirm')return {text:say(h.text,t('确认后才会用它','Used only after you confirm it')),tone:h.tone}
   if(h.code==='ok'&&!h.note)return next?{text:WORDS.next.word,tone:WORDS.next.tone}:undefined
   return h.code==='none'?undefined:{text:say(h.text,h.note),tone:h.tone}
 }
@@ -201,18 +210,20 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
     const accounts=rows.map(({a,health,busy,inFlight,limit,grp,idle,resetDay}):QuotaAccount=>{
       const stale=a.diag.expired
       // 已失效、余额不足：上次的金额、百分比和细条都不再画、不再念，只留名字和原因（小条那格本来就是空红框）。
+      // 实时 429 判成额度用完（status.kind==='quota'，不含 $1 保护线 floor）而旧表仍是正数余量：清掉旧百分比和细条，按 0% 算合计。
       const blocked=blockedAccount(health)
-      const left=blocked?undefined:a.low?.left
+      const liveExhausted=!blocked&&a.diag.status?.kind==='quota'&&!a.meters.some(m=>m.spent||(m.left!==undefined&&m.left<=0))&&!(mode==='money'&&a.diag.includedUsd!==undefined&&a.diag.includedUsd<=0)
+      const left=blocked?undefined:liveExhausted?0:a.low?.left
       const next=nextGroup!==undefined&&nextGroup===a.group&&(go===undefined||go.route===route)
       const kind=cellKind(health,left,stale,busy,next)
       const word=wordOf(a,health,kind,next,resetDay)
       const windows=columns.map((name):QuotaWindow=>{
-        const m=a.meters.find(x=>x.name===name),wLeft=blocked?undefined:m?.left
+        const m=a.meters.find(x=>x.name===name),wLeft=blocked||liveExhausted?undefined:m?.left
         return {key:m?.key??name,name,...wLeft!==undefined?{left:wLeft}:{},text:wLeft===undefined?'—':remainText(wLeft),
-          kind:blocked?'bad':barKind(wLeft,kind,stale,m?.spent),tight:!blocked&&m!==undefined&&m.key===a.low?.key}
+          kind:blocked?'bad':liveExhausted?'out':barKind(wLeft,kind,stale,m?.spent),tight:!blocked&&!liveExhausted&&m!==undefined&&m.key===a.low?.key}
       })
       const bal=a.diag.includedUsd,total=a.diag.allowanceUsd
-      const money=mode==='money'&&bal!==undefined&&!blocked
+      const money=mode==='money'&&bal!==undefined&&!blocked&&!liveExhausted
         ?{now:usd(bal)!,...total!==undefined?{of:usd(total)!.replace(/\.00$/,'')}:{},...left!==undefined?{left}:{},kind:barKind(left,kind,stale)}
         :undefined
       const speed=blocked?undefined:accountSpeed(grp?.speed)
@@ -221,18 +232,19 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
       const inferred=zeroWeight?'weight-0':speed?.quality==='degraded'?'slow':undefined
       const idleReason:LiveIdleReason|undefined=busy?undefined:idle??(blocked||view.revision!==undefined?undefined:inferred)
       const unread=isBusy(health)&&a.meters.length===0&&!a.diag.quotaUnknown
-      const said=unread?t(UNREAD_CELL,'Remaining quota pending'):a.meters.map(m=>tr(m.speech)).join(t('，',', '))
+      const said=unread?t(UNREAD_CELL,'Remaining quota pending'):liveExhausted?'':a.meters.map(m=>tr(m.speech)).join(t('，',', '))
       const state=word?.text??(blocked?health.text:''),running=!inFlight?undefined:t('在跑 '+inFlight+' 条请求',`${inFlight} ${inFlight===1?'request':'requests'} running`)
-      const sep=t('；','. '),label=tr(a.label)
+      const sep=t('；','. '),label=a.label
       const activity=(running&&health.code==='running'&&kind!=='low'?[running,health.note]:[state,running]).filter(Boolean).join(sep)
-      const speech=label+t('：',', ')+(blocked?activity:(activity?activity+sep:'')+(said||notRead())+(stale?t(`（${WORDS.unread.word}）`,` (${WORDS.unread.word})`):''))
+      const speech=label+t('：',', ')+(blocked||liveExhausted||health.code==='confirm'?activity:(activity?activity+sep:'')+(said||notRead())+(stale?t(`（${WORDS.unread.word}）`,` (${WORDS.unread.word})`):''))
       const pace=paceOf(a,health,mode,resetDay,now)
-      return {route,group:a.group,label,...left!==undefined?{left}:{},kind,health,
+      return {route,group:a.group,label,...a.unnamed?{unnamed:true}:{},...a.diag.overageHint?{overageHint:a.diag.overageHint}:{},...left!==undefined?{left}:{},kind,health,
         ...word?{word}:{},busy,...inFlight!==undefined?{inFlight}:{},...limit!==undefined?{limit}:{},...speed?{speed}:{},...cache?{cache}:{},...idleReason?{idleReason}:{},
         next,stale,windows,...unread?{unread}:{},...money?{money}:{},...pace?{pace}:{},speech}
     })
     const counted=accounts.filter(x=>x.left!==undefined)
-    const raw=mode==='money'?rows.filter(r=>counted.some(c=>c.group===r.a.group)).map(r=>r.a.diag):[]
+    const liveOut=new Set(accounts.filter(x=>x.kind==='out'&&x.left===0&&x.windows.every(w=>w.left===undefined)&&x.money===undefined).map(x=>x.group))
+    const raw=mode==='money'?rows.filter(r=>counted.some(c=>c.group===r.a.group)).map(r=>liveOut.has(r.a.group)?{...r.a.diag,includedUsd:0}:r.a.diag):[]
     const pool=!counted.length?undefined:mode==='money'&&raw.every(d=>d.includedUsd!==undefined&&(d.allowanceUsd??0)>0)
       ?Math.min(100,raw.reduce((s,d)=>s+d.includedUsd!,0)/raw.reduce((s,d)=>s+d.allowanceUsd!,0)*100)
       :counted.reduce((s,x)=>s+x.left!,0)/counted.length
@@ -242,7 +254,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
     const allOld=staleCount>0&&staleCount===counted.length,old=!staleCount?undefined:allOld?WORDS.unread.word:t('部分'+WORDS.unread.word,'Some readings are out of date')
     const poolKind:CellKind=pool===undefined?'unknown':allOld?'stale':isLow(pool)?'low':old?'stale':on?'cur':'ok'
     const note=notSetUp(diag)?WORDS.unset.word
-      :diag.state==='disabled'||accounts.length===0?WORDS[diag.code==='absent'?'absent':'off'].word
+      :diag.state==='disabled'||accounts.length===0?WORDS[diag.code==='absent'||diag.code==='confirm'?diag.code:'off'].word
       :diag.quotaUnknown?diag.code==='ok'&&!DEFAULT_REGISTRY.get(route)?tr(diag.tag):t(QUOTA_UNKNOWN,'Quota unknown')
       :diag.status?.reading?WORDS.reading.word
       :pool===undefined&&accounts.some(a=>a.money)?t('剩余金额','Amount left'):undefined
@@ -252,9 +264,10 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
       :t(n+' 个账号，只算了 '+counted.length+' 个',`${counted.length} of ${n} accounts included`)
     const scope=[count,old].filter(Boolean).join(' · ')||undefined
     const ch=view.channels.find(c=>c.id===route)
-    const modelName=view.model?view.model.id+' '+view.model.name:undefined
+    const modelId=view.model?.id
     const shared=accounts.length>0&&hasSharedAccountCache(route)
-    const peak=accounts.length>0&&(ch?.peakMultiplier===2||doubleNow(route,now,modelName)||(ch?.quota!==undefined&&doubleNow(ch.quota,now,modelName)))
+    const peak=accounts.length>0&&(ch?.peakMultiplier!==undefined?ch.peakMultiplier===2
+      :doubleNow(route,now,modelId)||ch?.quota!==undefined&&doubleNow(ch.quota,now,modelId))
     const ends=ch?.peakEndsAt,peakUntil=peak&&finite(ends)&&ends>now?clock(ends):undefined
     const remaining=pool===undefined?note??notRead():isEn()?remainText(pool)+' left'+(old?' ('+old+')':''):'余 '+remainText(pool)+(old?'（'+old+'）':'')
     const speech=name+(count?' '+count:'')+' '+remaining
@@ -263,19 +276,25 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
   })
 }
 
-/** 小条上画哪些线：自动画全部订阅线；选了某条线只画那条；选了官方余额一格也不画（小条另有「官方」字样）。 */
+/** 没这个模型的、等你确认的都还用不上，小条上不画。
+ * 小条上画哪些线：自动画全部订阅线；选了某条线只画那条；选了官方余额一格也不画（小条另有「官方」字样）。 */
 export const stripLines=(lines:readonly QuotaLine[],pick:LivePick):QuotaLine[]=>
-  lines.map(l=>({...l,accounts:l.accounts.filter(a=>a.health.code!=='absent')})).filter(l=>l.accounts.length>0&&(pick==='auto'||l.route===pick))
+  lines.map(l=>({...l,accounts:l.accounts.filter(a=>a.health.code!=='absent'&&a.health.code!=='confirm')})).filter(l=>l.accounts.length>0&&(pick==='auto'||l.route===pick))
 
 /** 名字占几个半角宽；超过 8（四个汉字、「Ollama 1」）小条上就写「1 个…」，免得把字挤没（useFold 量到截断会收掉整段字）。 */
 const wide=(s:string):number=>[...s].reduce((n,c)=>n+(c.charCodeAt(0)>255?2:1),0)
 
 /** 小条出事时补的几个字（宽窗才显示）：要处理的 > 额度用完 > 线路故障 > 限流中 > 快用完；一个号写名字，几个号写个数。 */
 export function chipWord(lines:readonly QuotaLine[]):{text:string;tone:Tone}|undefined {
-  // Beside every line's cells: an account nobody named goes by its line.
-  const all=lines.flatMap(l=>l.accounts.map(a=>isUnnamed(a.label)?{...a,label:l.short}:a))
-  const say=(hit:readonly QuotaAccount[],word:string,tone:Tone)=>hit.length===0?undefined
-    :{text:hit.length===1&&wide(hit[0]!.label)<=8?tr(hit[0]!.label)+' '+word:t(hit.length+' 个'+word,word+' × '+hit.length),tone}
+  // Only alias an unnamed account to its line name when it is the sole account on that line,
+  // or for an actionable red fault (key/permission/model) where knowing which provider failed helps.
+  // For multi-account quota/rate/fault/low while sibling accounts exist, use count form so "Go 额度用完" never fires falsely.
+  type ChipItem=QuotaAccount&{unnamedMulti?:true}
+  const all:ChipItem[]=lines.flatMap(l=>l.accounts.map(a=>a.unnamed
+    ?(l.accounts.length===1||a.kind==='bad'?{...a,label:l.short}:{...a,unnamedMulti:true as const})
+    :a))
+  const say=(hit:readonly ChipItem[],word:string,tone:Tone)=>hit.length===0?undefined
+    :{text:hit.length===1&&!hit[0]!.unnamedMulti&&wide(hit[0]!.label)<=8?hit[0]!.label+' '+word:t(hit.length+' 个'+word,word+' × '+hit.length),tone}
   const bad=all.filter(a=>a.kind==='bad'),reds=healthCounts(bad.map(a=>a.health))
   if(bad.length)return say(bad,reds.length===1?reds[0]!.word:t('要处理','Needs attention'),'bad')
   for(const code of ['quota','fault','rate'] as const){
@@ -287,7 +306,7 @@ export function chipWord(lines:readonly QuotaLine[]):{text:string;tone:Tone}|und
 
 /** 小条的读屏句：每条线的合计，再一个号一句。 */
 export const quotaSpeech=(lines:readonly QuotaLine[]):string=>
-  lines.map(l=>tr(l.speech)+t('：','. ')+l.accounts.map(a=>tr(a.speech)).join(t('；','. '))).join(t('。','. '))
+  lines.map(l=>l.speech+t('：','. ')+l.accounts.map(a=>a.speech).join(t('；','. '))).join(t('。','. '))
 
 const officialOn=(e:{enabled?:unknown;paidApproved?:unknown})=>e.enabled===true&&e.paidApproved===true
 

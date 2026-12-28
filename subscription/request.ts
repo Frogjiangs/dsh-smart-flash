@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import type { GenerateOptions, LlmFailure, RequestMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { LIVE_DEFAULT_MAX_TOKENS, LIVE_MAX_OUTPUT } from './compaction.ts'
 import { LIVE_CODES, tell } from './failures.ts'
+import { estimateTextTokens } from './estimate-text.mjs'
 import { EFFORT_LEVELS } from './flash-model.ts'
 
 /** Logical controls. Apply the paid ceiling before preparing and validating an individual attempt. */
@@ -44,22 +45,6 @@ function textSize(value: unknown, depth = 0): number {
   return n
 }
 export const readingMs = (messages: readonly RequestMessage[]): number => Math.round(textSize(messages) * READ_MS_PER_CHAR)
-
-/** Fast lower-bound token estimate for one string, sampling at most 512 code units to account for CJK density. */
-function estimateTextTokens(text: string): number {
-  const len = text.length
-  if (len === 0) return 0
-  const step = len <= 512 ? 1 : Math.floor(len / 512)
-  let sampled = 0
-  let wide = 0
-  for (let i = 0; i < len; i += step) {
-    sampled++
-    if (text.charCodeAt(i) >= 0x2E80) wide++
-  }
-  const wideRatio = sampled > 0 ? wide / sampled : 0
-  const tokensPerChar = 0.25 * (1 - wideRatio) + 0.8 * wideRatio
-  return Math.ceil(len * tokensPerChar)
-}
 
 /** Fast context-size estimate (input + reserved output) used to steer long sessions away from smaller lines. */
 export function estimateRequestTokens(

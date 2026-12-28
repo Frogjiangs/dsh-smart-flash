@@ -9,79 +9,64 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { defaultEndpoints, type EndpointConfig, type EndpointPlan, type EndpointStore } from '../src/endpoints.ts'
-import { ACCOUNT_MODEL, ACCOUNT_PROVIDER, ACCOUNT_URL, MESSAGES_PROVIDERS, officialProvider, type AccountLine } from './account-line.ts'
+import type { EndpointConfig, EndpointStore } from '../src/endpoints.ts'
+import { ACCOUNT_PROVIDER, MESSAGES_PROVIDERS, type AccountLine } from './account-line.ts'
 import { catalogOf, completeAccounts, type CatalogModel, type ProfileHost } from './accounts.ts'
 import {
-  UNSUPPORTED_API_REASON, customBaseURL, discoverChannels, isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute,
-  keyNamed, modelKey, otherModels, providerName, readProfile, stripTrailingSlashes, unsafeHeaders,
+  discoverChannels, isOfficialBalanceRoute, keyNamed, modelKey, otherModels, unsafeHeaders,
   type AccountModel, type ChannelRegistry, type DiscoveredChannel, type StoredProviderProfile,
 } from './channels.ts'
 import { LIVE_CONTEXT_WINDOW, LIVE_DEFAULT_MAX_TOKENS } from './compaction.ts'
-import { LIVE_MODEL, LIVE_PROVIDER, type LiveBinding, type LiveModelRow, type LiveRoute, type LiveView } from './contracts.ts'
+import { LIVE_MODEL, LIVE_PROVIDER, type LiveBinding, type LiveModelRow, type LiveView } from './contracts.ts'
 import { describeShape, type NoteDifference } from './differences.ts'
 import { asObject, readJsonFile, writeJsonFile } from './files.ts'
 import { lineLevels } from './flash-model.ts'
+import { localeFromSections, type HostLocale } from './host-locale.ts'
+import {
+  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, routeProfile, withTimeoutSignal,
+  type DefaultModel, type EffectiveProfiles, type ImageLine, type Providers, type Windows,
+} from './host-providers-helpers.ts'
 import type { Lines } from './lines.ts'
-import { createSubscriptionReader, subscriptionProfile, type Profile, type Target } from './native.mjs'
+import { createSubscriptionReader, type Profile, type Target } from './native.mjs'
 import { BUILTIN_PROFILE_DEFS, DEEPSEEK_PROVIDER, GO_PROVIDER, OFFICIAL_BALANCE_ROUTE, OLLAMA_PROVIDER } from './profiles/builtin.ts'
+import { isValidCredentialForKind } from './profiles/catalog-0615.mjs'
+import { planKey } from './plan-consent.ts'
+import { projectQuotaBinding } from './quota-projection.ts'
+import { customPinStore, type OfficialLocks } from './provider-state.ts'
+import { attachWarmLines } from './session-warmer.ts'
 import { waitFor } from './wait-for.ts'
 
-export type Providers = () => Record<string, Profile> | undefined
-export type DefaultModel = () => LiveView['defaultModel']
-export type ImageLine = { provider: string; model: string }
-export type Windows = { key: string; map: Map<string, number>; images: Map<string, ImageLine>; levels: string[][]; output: number }
+export { createOfficialLocks, type OfficialLocks } from './provider-state.ts'
+export {
+  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, configuredProviders,
+  effectiveProfileMatches, planForDesktop, routeProfile, waitAtMost, withTimeoutSignal,
+  type DefaultModel, type EffectiveCheck, type EffectiveProfiles, type ImageLine, type Providers,
+  type Windows,
+} from './host-providers-helpers.ts'
 
-export const PROVIDERS_NS = 'llm-pi-ai'
-export const DEFAULT_MODEL_NS = 'agent-default-model'
+export type QuotaReadHost = Pick<Context, 'llm' | 'settings' | 'credentials' | 'on'>
+type WarmProfiles = ReadonlyMap<string, { ref: string; url?: string }>
 const SETTINGS_KEPT_MS = 600_000
 
-const CATALOG_ROUTE = BUILTIN_PROFILE_DEFS.find(d => d.defaultProvider === GO_PROVIDER)?.id ?? ''
-const DISCOVER_ROUTE = BUILTIN_PROFILE_DEFS.find(d => d.defaultProvider === OLLAMA_PROVIDER)?.id ?? ''
-const OFFICIAL_PROVIDER_IDS: readonly string[] =
-  BUILTIN_PROFILE_DEFS.find(d => d.id === OFFICIAL_BALANCE_ROUTE)?.match.providerIds ?? [DEEPSEEK_PROVIDER]
-
-export function planForDesktop(registry: ChannelRegistry): EndpointPlan {
-  const plan = defaultEndpoints()
-  for (const ep of plan.endpoints) {
-    if (ep.route === 'official') { ep.enabled = false; continue }
-    const ch = registry.get(ep.route)
-    if (ch?.defaultProvider) ep.providerRef = ch.defaultProvider
-    if (ch) ep.label = ch.name
-  }
-  const officialCh = registry.get(OFFICIAL_BALANCE_ROUTE)
-  if (officialCh && !plan.endpoints.some(e => e.route === OFFICIAL_BALANCE_ROUTE)) {
-    plan.groups.push({ id: `${OFFICIAL_BALANCE_ROUTE}-main`, route: OFFICIAL_BALANCE_ROUTE, label: '默认账号', limit: officialCh.defaultLimit })
-    plan.endpoints.push({
-      id: `${OFFICIAL_BALANCE_ROUTE}-1`, label: officialCh.name, route: OFFICIAL_BALANCE_ROUTE,
-      group: `${OFFICIAL_BALANCE_ROUTE}-main`, limit: officialCh.defaultLimit, enabled: false,
-      providerRef: officialCh.defaultProvider ?? DEEPSEEK_PROVIDER,
-    })
-  }
-  return plan
-}
-
-export const actualRef = (ep: EndpointConfig, registry: ChannelRegistry): string | undefined =>
-  ep.providerRef ?? (ep.route === 'official' ? undefined : registry.get(ep.route)?.defaultProvider)
-
-type WarmProfiles = ReadonlyMap<string, { ref: string; url?: string }>
-export type EffectiveProfiles = ReadonlyMap<string, StoredProviderProfile>
-export type EffectiveCheck = { profiles: EffectiveProfiles | undefined; strict?: boolean }
-
-export function configuredSettings(ctx: Context, onDiff?: NoteDifference): {
-  providers: Providers; defaultModel: DefaultModel; stored: () => ReturnType<ProfileHost['read']>
+export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
+  captureCompaction?: (sections: readonly { ns: unknown; value?: unknown }[]) => void): {
+  providers: Providers; defaultModel: DefaultModel; savedLocale: () => HostLocale | undefined; stored: () => ReturnType<ProfileHost['read']>
   warmProfiles: (fresh?: boolean) => WarmProfiles | undefined
   /** `strict`: never from a reading older than DSH's last word that something changed. Every request with an answer of
    * another account in its history asks, so it must not cost a settings read each time. */
   effectiveProfiles: (strict?: boolean) => EffectiveProfiles | undefined
   isProviderNs: (ns: unknown) => boolean
+  hasSnapshot: () => boolean
+  withSnapshot: <T>(fn: () => T) => T
 } {
   type Reading = {
     rows?: Record<string, Profile>; stored?: ReturnType<ProfileHost['read']>
-    defaultModel: LiveView['defaultModel']; warm: WarmProfiles; effective: EffectiveProfiles
+    defaultModel: LiveView['defaultModel']; warm: WarmProfiles; effective: EffectiveProfiles; locale?: HostLocale
   }
   type Source = { provider: string; settingsNs: string; settingsPath?: readonly string[] }
-  let kept: (Reading & { at: number }) | undefined, freshTurn: Reading | undefined, freshToken = 0
+  let projecting = false
+  let kept: (Reading & { until: number }) | undefined, freshTurn: Reading | undefined, freshToken = 0
+  const hasSnapshot = () => !!kept && performance.now() < kept.until
   const dropFresh = () => { freshTurn = undefined; freshToken++ }
   // Flash also announces its own adapter. Only a new settings source invalidates the reading.
   const sources = (): Source[] => {
@@ -105,10 +90,10 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference): {
   /** DSH 说过配置有变动，之后还没重读过。那一行可能是原地改的（名单看不出来），所以严格核对时要重读一次。 */
   let doubted = false, warmDoubted = false
   // 原地改的只通知那个插件自己，不加 global 听不到。
-  ctx.on('loader/volatile-update' as never, (() => { dropFresh(); doubted = true; warmDoubted = true }) as never, { global: true })
+  ctx.on('loader/volatile-update' as never, (() => { dropFresh(); kept = undefined; doubted = true; warmDoubted = true }) as never, { global: true })
   ctx.on('settings/document-updated', ns => {
     dropFresh()
-    if (isProviderNs(ns) || String(ns) === DEFAULT_MODEL_NS) kept = undefined
+    if (isProviderNs(ns) || String(ns) === DEFAULT_MODEL_NS || String(ns) === 'locale') kept = undefined
   })
   ctx.on('llm/adapters-updated', () => {
     dropFresh()
@@ -119,13 +104,15 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference): {
   })
   const read = (fresh = false): Reading | undefined => {
     if (freshTurn) return freshTurn
-    if (!fresh && kept && performance.now() - kept.at < SETTINGS_KEPT_MS) return kept
+    if (!fresh && hasSnapshot()) return kept
+    if (projecting) return undefined
     try {
       const sections = ctx.settings.describe({ redactSecrets: true })
       if (!Array.isArray(sections)) {
         onDiff?.('host_api_changed', 'dsh', 'ctx.settings.describe -> array', describeShape(sections))
         return undefined
       }
+      captureCompaction?.(sections)
       const section = sections.find(row => String(row.ns) === PROVIDERS_NS)
       const rows = (section?.value as { providers?: Record<string, Profile> } | undefined)?.providers
       const user = (section?.user as { providers?: unknown } | undefined)?.providers
@@ -158,13 +145,16 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference): {
         ...rows && typeof rows === 'object' ? { rows } : {},
         ...section && user && typeof user === 'object' ? { stored: { providers: user as Record<string, unknown>, revision: section.revision } } : {},
         defaultModel: provider && model ? { provider, model } : undefined,
+        locale: localeFromSections(sections),
       }
+      // Retry a transient directory failure on the next lookup. If that fresh read also fails,
+      // share its short-lived empty result across the remaining accounts.
+      kept = { ...reading, until: performance.now() + (directoryOk && reading.rows ? SETTINGS_KEPT_MS : 1000) }
+      warmDoubted = !directoryOk && !fresh
       if (directoryOk) {
         doubted = false
-        warmDoubted = false
-        kept = reading.rows ? { ...reading, at: performance.now() } : undefined
         if (fresh) { freshTurn = reading; const token = ++freshToken; queueMicrotask(() => { if (freshToken === token) freshTurn = undefined }) }
-      } else { kept = undefined; dropFresh() }
+      } else { doubted = true; dropFresh() }
       return reading
     } catch (e) {
       if (e instanceof TypeError) onDiff?.('host_api_changed', 'dsh', 'ctx.settings.describe', 'TypeError')
@@ -172,161 +162,21 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference): {
     }
   }
   return {
-    providers: () => read()?.rows, defaultModel: () => read()?.defaultModel, stored: () => read()?.stored,
-    warmProfiles: fresh => read(fresh || warmDoubted)?.warm, effectiveProfiles: strict => read(strict && doubted)?.effective, isProviderNs,
-  }
-}
-
-export function configuredProviders(
-  providers: Providers,
-  registry: ChannelRegistry,
-  fill: ReadonlySet<string> = new Set(),
-): { id: string; name: string; route?: LiveRoute; fill?: true }[] {
-  const rows = providers() as Record<string, StoredProviderProfile> | undefined
-  if (!rows) return []
-  return Object.keys(rows).filter(id => id !== LIVE_PROVIDER).sort().map(id => {
-    const row = rows[id]
-    const profile = row && typeof row === 'object' ? row : {}
-    const ch = registry.matchProvider(id, profile)
-    const route = ch?.id
-    return { id, name: providerName(profile, ch?.name ?? id), ...(route ? { route } : {}), ...(fill.has(id) ? { fill: true as const } : {}) }
-  })
-}
-
-/** Verify a resolved target against the host's actual effective provider config (including standalone ProviderRow overrides). */
-export function effectiveProfileMatches(
-  target: Target,
-  profile: StoredProviderProfile | undefined,
-  registry: ChannelRegistry,
-  strictHeaders = true,
-): boolean {
-  if (!profile || typeof profile !== 'object') return false
-  const channel = registry.get(target.route)
-  if (!channel) return false
-  const bare = channel.match.allowBuiltinBare === true && target.ref === channel.defaultProvider
-  if (strictHeaders && (!keyNamed(profile.apiKeyEnv) || unsafeHeaders(profile.headers))) return false
-  const { api, baseURL, models } = profile
-  const apis = channel.match.apis ?? ['openai-completions']
-  if (api !== undefined ? typeof api !== 'string' || !apis.includes(api) : !bare) return false
-  if (baseURL !== undefined) {
-    const url = channel.custom ? customBaseURL(baseURL)
-      : typeof baseURL === 'string' && baseURL === baseURL.trim() ? stripTrailingSlashes(baseURL) : undefined
-    if (url === undefined || url !== target.baseURL || !channel.approvedBaseURLs.includes(url)) return false
-  } else if (!bare) return false
-  if (models != null) {
-    if (!Array.isArray(models)) return false
-    if (models.length > 0 && !models.some(m => { const id = asObject(m)?.id; return typeof id === 'string' && id.trim() === target.model })) return false
-    if (models.length === 0 && !bare) return false
-  } else if (!bare) return false
-  return true
-}
-
-/** Resolve one endpoint against DSH's `llm-pi-ai` (or login wallet). `lockedOfficial` enforces INV-04.4. */
-export function routeProfile(
-  providers: Providers,
-  ep: EndpointConfig,
-  registry: ChannelRegistry,
-  account?: AccountLine,
-  other?: (profile: Profile, ref: string) => AccountModel | undefined,
-  lockedOfficial?: string,
-  effective?: EffectiveCheck,
-): { profile: Profile | undefined; target: Target } {
-  const channel = registry.get(ep.route)
-  const provider = actualRef(ep, registry)
-  const rows = providers()
-  if (provider && registry.driftedCustom?.().has(provider)) throw Error('UNAPPROVED_PROVIDER_TARGET')
-  if (provider && (!channel || channel.custom) && ep.route !== 'official') {
-    if (rows && !Object.hasOwn(rows, provider)) throw Error('PROVIDER_REMOVED')
-  }
-  if (ep.route === 'official' || !isLiveRouteId(ep.route) || !isAllowedChannel(channel) || !provider || provider === LIVE_PROVIDER || !ep.enabled) {
-    throw Error('SUBSCRIPTION_ONLY')
-  }
-  if (other && channel?.billing !== 'subscription') throw Error('MODEL_ABSENT')
-  if (isOfficialBalanceRoute(ep.route) && lockedOfficial === ACCOUNT_PROVIDER) {
-    if (account && officialProvider(provider, rows, account.ready(), lockedOfficial) === ACCOUNT_PROVIDER) {
-      return { profile: undefined, target: { route: ep.route, ref: ACCOUNT_PROVIDER, model: ACCOUNT_MODEL, baseURL: ACCOUNT_URL } }
-    }
-    throw Error(account?.signedIn() ? 'LOGIN_CANNOT_PAY' : 'PROVIDER_NOT_CONFIGURED')
-  }
-  if (isOfficialBalanceRoute(ep.route) && account) {
-    const pick = officialProvider(provider, rows, account.ready(), lockedOfficial)
-    if (pick === ACCOUNT_PROVIDER) {
-      return { profile: undefined, target: { route: ep.route, ref: ACCOUNT_PROVIDER, model: ACCOUNT_MODEL, baseURL: ACCOUNT_URL } }
-    }
-  }
-  const defaultProvider = channel?.defaultProvider
-  if (!rows || !Object.hasOwn(rows, provider)) {
-    const canLoginPay = isOfficialBalanceRoute(ep.route) && account?.signedIn()
-      && Boolean(officialProvider(provider, undefined, true, lockedOfficial))
-    throw Error(canLoginPay ? 'LOGIN_CANNOT_PAY' : defaultProvider && provider !== defaultProvider ? 'PROVIDER_REMOVED' : 'PROVIDER_NOT_CONFIGURED')
-  }
-  const profile = rows[provider]!
-  if (readProfile(provider, profile, channel!).unsupported) throw Error(UNSUPPORTED_API_REASON)
-  const found = other?.(profile, provider)
-  if (other && !found) throw Error('MODEL_ABSENT')
-  const target = subscriptionProfile(ep.route, provider, profile, registry, found?.id)
-  let used: Profile = profile
-  if (effective !== undefined) {
-    const live = effective.profiles?.get(provider)
-    if (effective.strict
-      ? !effectiveProfileMatches(target, live, registry, true)
-      : live !== undefined && !effectiveProfileMatches(target, live, registry, false)) {
-      throw Error(live !== undefined && unsafeHeaders(live.headers) ? 'INVALID_PROVIDER_BINDING' : 'UNAPPROVED_PROVIDER_TARGET')
-    }
-    // 单独一行配置盖过了同名供应商：查余量也用真正发请求的那把密钥。没写密钥就当读不到，不拿旧的顶上。
-    if (live !== undefined && (live.apiKeyEnv !== profile.apiKeyEnv || unsafeHeaders(live.headers))) {
-      used = { ...profile, apiKeyEnv: typeof live.apiKeyEnv === 'string' ? live.apiKeyEnv : '', ...live.headers === undefined ? {} : { headers: live.headers as Record<string, string> } }
-    }
-  }
-  return { profile: used, target: found?.maxTokens !== undefined ? { ...target, maxTokens: found.maxTokens } : target }
-}
-
-export async function withTimeoutSignal<T>(ms: number, outer: AbortSignal | undefined, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const ac = new AbortController()
-  const onOuter = outer ? () => { ac.abort(outer.reason) } : undefined
-  if (outer) {
-    if (outer.aborted) ac.abort(outer.reason)
-    else outer.addEventListener('abort', onOuter!, { once: true })
-  }
-  const timer = setTimeout(() => { ac.abort(Object.assign(Error('Timeout'), { name: 'TimeoutError' })) }, ms)
-  timer.unref?.()
-  try { return await fn(ac.signal) } finally {
-    clearTimeout(timer)
-    if (outer && onOuter) outer.removeEventListener('abort', onOuter)
-  }
-}
-
-export async function waitAtMost(ms: number, stop: AbortSignal, work: (signal: AbortSignal) => Promise<unknown>): Promise<void> {
-  const ac = new AbortController()
-  await waitFor(Promise.resolve().then(() => work(ac.signal)).catch(() => {}), { ms, signal: stop })
-  ac.abort()
-}
-
-export interface OfficialLocks {
-  get(endpointId: string): string | undefined
-  lock(endpointId: string, provider: string): void
-  clear(): void
-  seedFromPlan(endpoints: readonly EndpointConfig[], registry: ChannelRegistry, rows: Record<string, Profile> | undefined): void
-}
-
-/** In-memory per-endpoint official-source lock (INV-04.4): remembers whether API Key or login wallet
- * was consented to during this run without writing extra files into the legacy state directory. */
-export function createOfficialLocks(): OfficialLocks {
-  const locks = new Map<string, string>()
-  return {
-    get: id => locks.get(id),
-    lock(id, provider) { locks.set(id, provider) },
-    clear() { locks.clear() },
-    seedFromPlan(endpoints, registry, rows) {
-      for (const ep of endpoints) {
-        if (!isOfficialBalanceRoute(ep.route) || !ep.enabled || ep.paidApproved !== true || locks.has(ep.id)) continue
-        const ref = actualRef(ep, registry)
-        if (ref && rows && Object.hasOwn(rows, ref)) locks.set(ep.id, ref)
-        else if (ref === ACCOUNT_PROVIDER || (rows && ref && OFFICIAL_PROVIDER_IDS.includes(ref))) locks.set(ep.id, ACCOUNT_PROVIDER)
-      }
+    hasSnapshot,
+    withSnapshot(fn) {
+      const previous = projecting
+      projecting = true
+      try { return fn() } finally { projecting = previous }
     },
+    providers: () => read()?.rows, defaultModel: () => read()?.defaultModel, savedLocale: () => read()?.locale, stored: () => read()?.stored,
+    warmProfiles: fresh => read(fresh || warmDoubted)?.warm, effectiveProfiles: strict => read(warmDoubted || (strict && doubted))?.effective, isProviderNs,
   }
 }
+
+const CATALOG_ROUTE = BUILTIN_PROFILE_DEFS.find(d => d.defaultProvider === GO_PROVIDER)?.id ?? ''
+const DISCOVER_ROUTE = BUILTIN_PROFILE_DEFS.find(d => d.defaultProvider === OLLAMA_PROVIDER)?.id ?? ''
+const OFFICIAL_PROVIDER_IDS: readonly string[] =
+  BUILTIN_PROFILE_DEFS.find(d => d.id === OFFICIAL_BALANCE_ROUTE)?.match.providerIds ?? [DEEPSEEK_PROVIDER]
 
 export interface HostProvidersDeps {
   ctx: Context; root: string; store: EndpointStore; registry: ChannelRegistry; providers: Providers
@@ -337,6 +187,8 @@ export interface HostProvidersDeps {
 
 export function createHostProviders(deps: HostProvidersDeps) {
   const { ctx, root, store, registry, providers, stored, account, officialLocks, endSignal, noteDiff, setBindings, effectiveProfiles } = deps
+  officialLocks.attach?.(join(root, 'official-locks.json'))
+  registry.attachPins?.(customPinStore(join(root, 'subscription-bindings.json')))
   const reader = createSubscriptionReader(ctx, registry, noteDiff)
   let linesRef: Lines | undefined
 
@@ -363,31 +215,35 @@ export function createHostProviders(deps: HostProvidersDeps) {
     }
     return all
   }
-  const profileOf = (ep: EndpointConfig, model = LIVE_MODEL, strict = false) => routeProfile(
-    providers, ep, registry, account,
-    model === LIVE_MODEL ? undefined : (profile, ref) => othersIn(profile, ref).get(model),
-    isOfficialBalanceRoute(ep.route) ? officialLocks.get(ep.id) : undefined,
-    effectiveProfiles ? { profiles: effectiveProfiles(strict), ...(strict ? { strict: true } : {}) } : undefined,
-  )
+  const profileOf = (ep: EndpointConfig, model = LIVE_MODEL, strict = false) => {
+    const locked = isOfficialBalanceRoute(ep.route) ? officialLocks.get(ep.id) : undefined
+    if (isOfficialBalanceRoute(ep.route) && ep.paidApproved && !locked && officialLocks.attach) throw Error('PROVIDER_NOT_CONFIGURED')
+    return routeProfile(
+      providers, ep, registry, account,
+      model === LIVE_MODEL ? undefined : (profile, ref) => othersIn(profile, ref).get(model), locked,
+      effectiveProfiles ? { profiles: effectiveProfiles(strict), ...(strict ? { strict: true } : {}) } : undefined,
+    )
+  }
   const accountsOn = () => (linesRef?.enabledEndpoints() ?? []).flatMap(ep => {
     const ref = actualRef(ep, registry), profile = ref === undefined ? undefined : providers()?.[ref]
     if (ref === undefined || !profile || linesRef?.billingOf(ep.route) !== 'subscription') return []
     const ch = registry.matchProvider(ref, profile)
     if (registry.get(ep.route)?.custom && ch?.id !== ep.route) return []
     const service = !ch?.custom && (profile.api ?? 'openai-completions') === 'openai-completions' ? ch?.id : undefined
-    const offer = service === CATALOG_ROUTE ? goOffer : service === DISCOVER_ROUTE && ollamaOffer || new Map<string, CatalogModel>()
-    return [{ ref, profile, group: ep.group, service, offer }]
+    return [{ ref, profile, ep, service }]
   })
   const askOllama = (): Promise<void> => {
     const one = ollamaOffer || asking || performance.now() < askAgainAt ? undefined : accountsOn().find(a => a.service === DISCOVER_ROUTE)
     if (!one) return asking ?? Promise.resolve()
+    const seq = providerSeq
     return asking = (async () => {
       try {
         await readGoModels()
         const { baseURL, api } = one.profile as { baseURL: string; api: string }
         const found = await withTimeoutSignal(8000, endSignal, s => ctx.llm.discoverModels(PROVIDERS_NS, { provider: one.ref, baseURL, api }, s))
+        if (seq !== providerSeq) return
         ollamaOffer = new Map(found.map(({ id, name }) => { const key = modelKey(id, name); return [key, { id, name: goOffer.get(key)?.name ?? name }] }))
-      } catch { askAgainAt = performance.now() + 60_000 } finally { asking = undefined }
+      } catch { if (seq === providerSeq) askAgainAt = performance.now() + 60_000 } finally { if (seq === providerSeq) asking = undefined }
     })()
   }
   if (ticked.size) void readGoModels()
@@ -399,20 +255,30 @@ export function createHostProviders(deps: HostProvidersDeps) {
       const was = rows.get(id) ?? row(id)
       rows.set(id, { ...was, name: was.name === id ? name ?? id : was.name, groups: [...new Set([...was.groups, group])] })
     }
-    for (const a of accounts) for (const [id, { name }] of othersIn(a.profile, a.ref)) has(id, name, a.group)
-    for (const a of accounts) for (const [id, { name }] of a.offer) if (rows.has(id)) has(id, name, a.group)
+    for (const a of accounts) for (const [id, { name }] of othersIn(a.profile, a.ref)) {
+      try { profileOf(a.ep, id) } catch { continue }
+      has(id, name ?? (a.service === DISCOVER_ROUTE ? ollamaOffer?.get(id)?.name : undefined), a.ep.group)
+    }
     for (const [id, name] of ticked) if (!rows.has(id)) rows.set(id, row(id, name))
     return [...rows.values()].filter(r => r.on || r.groups.length)
   }
 
   let windowSeq = 0
-  ctx.on('llm/adapters-updated', () => { windowSeq++ })
+  ctx.on('llm/adapters-updated', () => { windowSeq++; linesRef?.invalidateQuotaProofs() })
+  ctx.on('loader/volatile-update' as never, (() => linesRef?.invalidateQuotaProofs()) as never, { global: true })
   const cachedWindows = new Map<string, Windows>()
   let discoveryDirty = true
   let providerSeq = 0
   let cachedDiscovery: { rows: Record<string, StoredProviderProfile> | undefined; discovered: DiscoveredChannel[] } | undefined
   const currentWindowKey = () => `${providerSeq}:${windowSeq}:${linesRef?.pickVersion() ?? 0}`
-  const invalidateDiscovery = () => { discoveryDirty = true; providerSeq++; linesRef?.checkLinesChanged() }
+  const invalidateDiscovery = () => {
+    discoveryDirty = true
+    providerSeq++
+    ollamaOffer = asking = undefined
+    askAgainAt = 0
+    modelsIn = new WeakMap()
+    linesRef?.checkLinesChanged()
+  }
 
   const ensureWindows = async (signal?: AbortSignal, model = LIVE_MODEL): Promise<Windows> => {
     if (model !== LIVE_MODEL) await readGoModels()
@@ -472,8 +338,10 @@ export function createHostProviders(deps: HostProvidersDeps) {
     if (store.unreadable) { setBindings(store.read().endpoints); if (!store.unreadable) linesRef?.reload() }
     const currentEndpoints = linesRef ? linesRef.endpointPlan().endpoints : store.read().endpoints
     setBindings(currentEndpoints)
-    if (linesRef && !linesRef.isOfficialEnabled()) officialLocks.clear()
-    else officialLocks.seedFromPlan(currentEndpoints, registry, providers())
+    if (!store.unreadable) {
+      if (linesRef && !linesRef.isOfficialEnabled()) officialLocks.clear()
+      else officialLocks.seedFromPlan(currentEndpoints, registry, rows as Record<string, Profile> | undefined)
+    }
     const boundProviders = new Map<string, { route: string; enabled: boolean }>()
     for (const ep of currentEndpoints) {
       const ref = actualRef(ep, registry)
@@ -487,8 +355,22 @@ export function createHostProviders(deps: HostProvidersDeps) {
     return discovered
   }
 
+  const meterProfile = (ep: EndpointConfig) => {
+    try { return profileOf(ep) } catch (err) {
+      if (!(err instanceof Error) || err.message !== 'MODEL_NOT_CONFIGURED' || registry.get(ep.route)?.billing !== 'subscription') throw err
+      const rows = providers(), ref = actualRef(ep, registry), profile = ref && rows?.[ref]
+      if (!ref || !profile) throw err
+      const effective = effectiveProfiles ? { profiles: effectiveProfiles(false) } : undefined
+      let last: unknown = err
+      for (const candidate of othersIn(profile, ref).values()) {
+        try { return routeProfile(() => rows, ep, registry, account, () => candidate, undefined, effective) }
+        catch (error) { last = error }
+      }
+      throw last
+    }
+  }
   const check = async (ep: EndpointConfig, signal: AbortSignal): Promise<LiveBinding> => {
-    const { profile, target } = profileOf(ep), at = Date.now()
+    const { profile, target } = meterProfile(ep), at = Date.now()
     if (target.ref === ACCOUNT_PROVIDER) {
       const m = await withTimeoutSignal(8000, signal, s => account.balance(s))
       return {
@@ -498,14 +380,15 @@ export function createHostProviders(deps: HostProvidersDeps) {
       }
     }
     const st = await withTimeoutSignal(8000, signal, s => reader.read(target, profile!, s))
-    return {
-      route: target.route, provider: target.ref, model: target.model, baseURL: target.baseURL, account: st.account, checkedAt: at, eligible: st.eligible,
-      ...(st.reason ? { reason: st.reason === 'OFFICIAL_BALANCE_INSUFFICIENT' ? '官方余额不足' : st.reason } : {}),
-      ...(st.quotaUnknown ? { quotaUnknown: true } : {}), ...(st.transientError ? { transientError: true } : {}), ...(st.windows ? { windows: st.windows } : {}),
-      ...(st.includedUsd === undefined ? {} : { includedUsd: st.includedUsd }), ...(st.allowanceUsd === undefined ? {} : { allowanceUsd: st.allowanceUsd }),
-      ...(st.resetsAt ? { resetsAt: st.resetsAt } : {}),
-      ...(st.balanceCny === undefined ? {} : { balanceCny: st.balanceCny }), ...(st.balanceUsd === undefined ? {} : { balanceUsd: st.balanceUsd }),
-    }
+    return projectQuotaBinding(target, st, at)
+  }
+
+  const keyStamp = async (ep: EndpointConfig): Promise<string | undefined> => {
+    const { profile, target } = meterProfile(ep), ref = profile?.apiKeyEnv, kind = registry.get(ep.route)?.catalog?.credentialKind
+    if (!ref || !keyNamed(ref) || !kind) return undefined
+    const key = await waitFor(ctx.credentials.resolve(ref as Parameters<typeof ctx.credentials.resolve>[0]), { ms: 8000, signal: endSignal })
+    const value = typeof key === 'symbol' ? undefined : key?.value
+    return isValidCredentialForKind(kind, value) ? planKey(target, ref, value) : undefined
   }
 
   let askFill = new Set<string>(), profilesRead = false, completing = Promise.resolve()
@@ -526,8 +409,8 @@ export function createHostProviders(deps: HostProvidersDeps) {
   const completeQuietly = () => { void completeProfiles().catch(() => { ctx.logger.warn('smart-flash: could not complete older second accounts; they keep working as before') }) }
 
   return {
-    attachLines(lines: Lines) { linesRef = lines },
-    check, profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, invalidateDiscovery, completeProfiles, completeQuietly,
+    attachLines(lines: Lines) { linesRef = lines; attachWarmLines(ctx, lines) },
+    check, keyStamp, profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, invalidateDiscovery, completeProfiles, completeQuietly,
     resetModelsCache() { modelsIn = new WeakMap() },
     getProviderSeq: () => providerSeq,
     isDiscoveryDirty: () => discoveryDirty,
@@ -555,7 +438,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
       ctx.emit('llm/models-updated', LIVE_PROVIDER)
     },
     loginPays: () => Boolean(linesRef?.isOfficialEnabled() && linesRef.endpointPlan().endpoints.some(e =>
-      e.enabled && isOfficialBalanceRoute(e.route) && officialProvider(actualRef(e, registry), providers(), true, officialLocks.get(e.id)) === ACCOUNT_PROVIDER)),
+      e.enabled && isOfficialBalanceRoute(e.route) && officialLocks.get(e.id) === ACCOUNT_PROVIDER)),
     dispose() { cachedWindows.clear(); cachedDiscovery = undefined },
   }
 }

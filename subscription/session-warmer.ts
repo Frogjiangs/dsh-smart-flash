@@ -1,6 +1,6 @@
 /**
  * L5 全会话无污染缓存保温（默认开启、订阅专用、零写盘、零循环依赖）。
- * 内存登记主对话/子智能体/T3 订阅快照（LRU<=64），空闲满 4 分钟轻触 1 token，最长连续空闲 4 小时止停。
+ * 内存登记主对话/子智能体/T3 订阅快照（LRU<=64），空闲满一个间隔轻触 1 token（各家间隔见 profiles/cache-life.ts，没测过的 4 分钟），最长连续空闲 3 小时止停。
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
@@ -8,12 +8,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, LlmCallConfig, RequestMessage, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { customBaseURL, isOfficialBalanceRoute, type BillingKind, type ChannelRegistry } from './channels.ts'
 import { LIVE_MODEL, type KeepWarmSkip, type LiveAcquireHandover, type LiveKeepWarm, type LiveLease, type LiveMeter, type LiveRoute } from './contracts.ts'
+import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
 import { projectLiveHistory, type LiveOrigin } from './history.ts'
+import type { Lines } from './lines.ts'
 import { ACCOUNT_PROVIDER, DEEPSEEK_PROVIDER } from './profiles/builtin.ts'
+import { WARM_EVERY_MS } from './profiles/cache-life.ts'
 import { SESSION_HEADER, normalizeBaseURL, sessionToken } from './send-gate.ts'
 import { waitFor } from './wait-for.ts'
 
-export const DEFAULT_WARM_INTERVAL_MS = 240_000, DEFAULT_WARM_MAX_IDLE_MS = 14_400_000, DEFAULT_WARM_BG_MAX_IDLE_MS = 900_000
+// A ping costs 1/50 of rereading the chat. Stop before the pings cost more than one reread.
+export const DEFAULT_WARM_INTERVAL_MS = 240_000, DEFAULT_WARM_MAX_IDLE_MS = 10_800_000, DEFAULT_WARM_BG_MAX_IDLE_MS = 900_000
 export const DEFAULT_WARM_MIN_TOKENS = 4_000, DEFAULT_WARM_MAX_SESSIONS = 64, DEFAULT_WARM_TIMEOUT_MS = 60_000
 const MAX_OUTPUT_CHUNKS = 8, MAX_HARD_FAILURES = 3, MIN_REMAINING_PERCENT = 5
 
@@ -36,10 +40,16 @@ export interface SessionWarmerDeps {
   readonly ctx: Pick<Context, 'llm'> & Partial<Pick<Context, 'on'>>; readonly registry: ChannelRegistry; readonly acquire: SessionWarmerAcquire; readonly options?: SessionWarmerOptions
   readonly onChange?: () => void
   readonly accounts?: (fresh: boolean) => (WarmAccount & { enabled: boolean })[]
-  readonly quotaOf?: (sessionId: string, endpointId: string) => { spent?: boolean; meter?: LiveMeter }
+  readonly quotaOf?: (sessionId: string, endpointId: string, model?: string) => { spent?: boolean; meter?: LiveMeter }
+}
+
+// The host owns one Lines instance per plugin context. A session's menu may change after touch().
+const warmLines = new WeakMap<SessionWarmerDeps['ctx'], Pick<Lines, 'view'>>()
+export function attachWarmLines(ctx: SessionWarmerDeps['ctx'], lines: Pick<Lines, 'view'>): void {
+  warmLines.set(ctx, lines)
 }
 type Entry = WarmTarget & { touchedAt: number; nextAt: number; failures: number; accounts?: Accounts }
-type WireTicket = { lease: LiveLease; sessionId: string; signal: AbortSignal; calls: number; admitted: boolean; quota?: boolean }
+type WireTicket = { lease: LiveLease; logicalModel?: string; sessionId: string; signal: AbortSignal; calls: number; admitted: boolean; quota?: boolean }
 type ActiveRun = { readonly sessionId: string; readonly stop: AbortController; yielded: boolean; destination?: WarmAccount }
 function textChars(messages: readonly RequestMessage[], system?: string): number {
   let n = typeof system === 'string' ? system.length : 0
@@ -54,20 +64,20 @@ export class SessionWarmer {
   #configured: Accounts = new Map()
   #accounts: Accounts = new Map()
   readonly #requests = new WeakMap<LiveLease, Accounts>()
-  readonly #deps: SessionWarmerDeps; readonly #entries = new Map<string, Entry>(); readonly #paused = new Set<string>()
+  readonly #deps: SessionWarmerDeps; readonly #entries = new Map<string, Entry>(); readonly #paused = new Map<string, LiveLease | undefined>()
   readonly #skipped: Partial<Record<KeepWarmSkip, number>> = {}; readonly #wire = new AsyncLocalStorage<WireTicket>()
   readonly #usage = { samples: 0, cacheSamples: 0, input: 0, cacheRead: 0, output: 0 }
   readonly #offHeader?: () => unknown; readonly #now: () => number
-  readonly #cfg: { intervalMs: number; maxIdleMs: number; minTokens: number; minPayloadChars: number; maxSessions: number; warmTimeoutMs: number }
+  readonly #cfg: { intervalMs?: number; maxIdleMs: number; minTokens: number; minPayloadChars: number; maxSessions: number; warmTimeoutMs: number }
   #enabled: boolean; #running?: ActiveRun; #timer?: ReturnType<typeof setTimeout>; #disposed = false; #warms = 0; #lastWarmAt?: number; #lastHit?: number
 
   constructor(deps: SessionWarmerDeps) {
     // 通知界面的回调出错，只丢那一次通知；排期、让路、关掉照样算数。
     this.#deps = { ...deps, onChange: () => { try { deps.onChange?.() } catch { /* 只丢这次通知 */ } } }
-    const o = deps.options ?? {}, intervalMs = Math.max(1_000, o.intervalMs ?? DEFAULT_WARM_INTERVAL_MS)
+    const o = deps.options ?? {}, intervalMs = o.intervalMs === undefined ? undefined : Math.max(1_000, o.intervalMs)
     this.#enabled = o.enabled ?? true; this.#now = o.now ?? (() => Date.now())
     this.#cfg = {
-      intervalMs, maxIdleMs: Math.max(intervalMs, o.maxIdleMs ?? DEFAULT_WARM_MAX_IDLE_MS),
+      ...(intervalMs === undefined ? {} : { intervalMs }), maxIdleMs: Math.max(intervalMs ?? DEFAULT_WARM_INTERVAL_MS, o.maxIdleMs ?? DEFAULT_WARM_MAX_IDLE_MS),
       minTokens: Math.max(0, o.minTokens ?? DEFAULT_WARM_MIN_TOKENS), minPayloadChars: Math.max(0, o.minPayloadChars ?? 0),
       maxSessions: Math.max(1, o.maxSessions ?? DEFAULT_WARM_MAX_SESSIONS), warmTimeoutMs: Math.max(1_000, o.warmTimeoutMs ?? DEFAULT_WARM_TIMEOUT_MS),
     }
@@ -90,17 +100,23 @@ export class SessionWarmer {
     const p = provider.trim().toLowerCase()
     return billing === 'subscription' && !isOfficialBalanceRoute(route) && this.#deps.registry.get(route)?.billing === 'subscription' && p !== DEEPSEEK_PROVIDER && p !== ACCOUNT_PROVIDER
   }
-  #lowQuota(sessionId: string, endpointId: string): boolean {
-    const { spent, meter } = this.#deps.quotaOf?.(sessionId, endpointId) ?? {}
+  #lowQuota(sessionId: string, endpointId: string, model = LIVE_MODEL): boolean {
+    const { spent, meter } = this.#deps.quotaOf?.(sessionId, endpointId, model) ?? {}
     if (spent) return true
+    // A missing menu model can hide a persisted quota or floor. Check the warmed model before taking a seat.
+    const lines = warmLines.get(this.#deps.ctx)
+    if (lines && (!meter?.eligible || meter.quotaUnknown || meter.readFailed)) {
+      const status = lines.view(sessionId, model === LIVE_MODEL ? undefined : model).endpoints.find(e => e.id === endpointId)?.status?.kind
+      if (status === 'quota' || status === 'floor') return true
+    }
     if (!meter) return false
     const { windows, includedUsd, allowanceUsd } = meter, now = this.#now()
-    if (windows?.some(w => !(Date.parse(w.resetsAt) <= now) && (w.status === 'spent' || 100 - w.percent < MIN_REMAINING_PERCENT))) return true
+    if (windows?.some(w => !(Date.parse(w.resetsAt ?? '') <= now) && (w.status !== 'ok' || 100 - w.percent < MIN_REMAINING_PERCENT))) return true
     return includedUsd !== undefined && allowanceUsd !== undefined && allowanceUsd > 0 && includedUsd * 100 < allowanceUsd * MIN_REMAINING_PERCENT
   }
   #admit(ticket: WireTicket): boolean {
     // The selected account or its last reading may have changed during acquisition/preparation.
-    if (this.#lowQuota(ticket.sessionId, ticket.lease.endpointId)) { ticket.quota = true; return false }
+    if (this.#lowQuota(ticket.sessionId, ticket.lease.endpointId, ticket.logicalModel)) { ticket.quota = true; return false }
     return ticket.lease.admit()
   }
   #skip(why: KeepWarmSkip): void { this.#skipped[why] = (this.#skipped[why] ?? 0) + 1; this.#deps.onChange?.() }
@@ -135,17 +151,19 @@ export class SessionWarmer {
   begin(id: string, lease: LiveLease): void {
     this.pause(id)
     this.#refreshAccounts()
+    this.#paused.set(id, lease)
     this.#requests.set(lease, this.#configured)
   }
   touch(info: WarmTarget, lease?: LiveLease): void {
-    if (this.#disposed || !info.sessionId) return
+    if (this.#disposed || !info.sessionId || isEphemeralAuxSessionId(info.sessionId)) return
     const accounts = lease && this.#requests.get(lease)
+    if (lease && !accounts) return
     if (this.#deps.accounts && !this.#matches(accounts, info)) { this.forget(info.sessionId); return }
     this.#paused.delete(info.sessionId); if (this.#running?.sessionId === info.sessionId) this.#abortRun(true)
     const chars = textChars(info.messages, info.system), tokens = info.inputTokens > 0 ? info.inputTokens : Math.ceil(chars / 3)
     if (!this.#isSub(info.billing, info.route, info.provider) || !info.messages.length || tokens < this.#cfg.minTokens || chars < this.#cfg.minPayloadChars) { this.forget(info.sessionId); return }
     const now = this.#now()
-    this.#entries.delete(info.sessionId); this.#entries.set(info.sessionId, { ...info, accounts, touchedAt: now, nextAt: now + this.#cfg.intervalMs, failures: 0 })
+    this.#entries.delete(info.sessionId); this.#entries.set(info.sessionId, { ...info, accounts, touchedAt: now, nextAt: now + this.#every(info), failures: 0 })
     while (this.#entries.size > this.#cfg.maxSessions) { const old = this.#entries.keys().next().value; if (old === undefined) break; this.#entries.delete(old); if (this.#running?.sessionId === old) this.#abortRun(true) }
     this.#deps.onChange?.(); this.#arm()
   }
@@ -156,15 +174,23 @@ export class SessionWarmer {
   yieldSeat(): void { this.#abortRun(true) }
   pause(sessionId: string): void {
     if (this.#disposed || !sessionId || this.#paused.has(sessionId)) return
-    this.#paused.add(sessionId); if (this.#running?.sessionId === sessionId) this.#abortRun(true)
+    this.#paused.set(sessionId, undefined); if (this.#running?.sessionId === sessionId) this.#abortRun(true)
     if (this.#entries.has(sessionId)) this.#deps.onChange?.()
     this.#arm()
   }
   resume(sessionId: string): void {
     if (this.#disposed || !sessionId) return; if (this.#paused.delete(sessionId) && this.#entries.has(sessionId)) this.#deps.onChange?.()
-    const e = this.#entries.get(sessionId); if (e && e.nextAt <= this.#now()) e.nextAt = this.#now() + this.#cfg.intervalMs; this.#arm()
+    const e = this.#entries.get(sessionId); if (e && e.nextAt <= this.#now()) e.nextAt = this.#now() + this.#again(e); this.#arm()
   }
-  forget(sessionId: string): void { if (this.#entries.delete(sessionId)) this.#deps.onChange?.(); this.#paused.delete(sessionId); if (this.#running?.sessionId === sessionId) this.#abortRun(true); this.#arm() }
+  forget(sessionId: string): void {
+    // A reply already on its way when the chat was archived must not register it again.
+    const pending = this.#paused.get(sessionId)
+    if (pending) this.#requests.delete(pending)
+    this.#paused.delete(sessionId)
+    if (this.#entries.delete(sessionId)) this.#deps.onChange?.()
+    if (this.#running?.sessionId === sessionId) this.#abortRun(true)
+    this.#arm()
+  }
   setEnabled(on: boolean): LiveKeepWarm { this.#enabled = on; this.#deps.onChange?.(); if (!on) this.#abortRun(true); this.#arm(); return this.status() }
   status(sessionId?: string): LiveKeepWarm {
     return {
@@ -179,7 +205,10 @@ export class SessionWarmer {
     if (this.#disposed) return; this.#disposed = true; clearTimeout(this.#timer); this.#timer = undefined; this.#abortRun(true)
     this.#running = undefined; this.#entries.clear(); this.#paused.clear(); this.#deps.onChange?.(); try { this.#offHeader?.() } catch { /* ignore */ }
   }
-  #idleCap(e: Entry): number { return e.background ? Math.min(this.#cfg.maxIdleMs, Math.max(this.#cfg.intervalMs, DEFAULT_WARM_BG_MAX_IDLE_MS)) : this.#cfg.maxIdleMs }
+  #every(e: Pick<WarmTarget, 'route'>): number { return this.#cfg.intervalMs ?? WARM_EVERY_MS[e.route] ?? DEFAULT_WARM_INTERVAL_MS }
+  /** A ping that did not get through is tried again soon: a whole long interval more could outlast the cache. */
+  #again(e: Pick<WarmTarget, 'route'>): number { return Math.min(this.#every(e), DEFAULT_WARM_INTERVAL_MS) }
+  #idleCap(e: Entry): number { return e.background ? Math.min(this.#cfg.maxIdleMs, Math.max(this.#every(e), DEFAULT_WARM_BG_MAX_IDLE_MS)) : this.#cfg.maxIdleMs }
   #arm(): void {
     clearTimeout(this.#timer); this.#timer = undefined
     if (this.#disposed || !this.#enabled || this.#running !== undefined || !this.#entries.size) return
@@ -197,8 +226,8 @@ export class SessionWarmer {
       }
       if (due === undefined) break
       // 先排好下一次再动手：后面哪一步出错都轮到下一个会话，不会原地 0 毫秒重来。
-      due.nextAt = now + this.#cfg.intervalMs
-      try { if (this.#lowQuota(due.sessionId, due.endpointId)) { this.#skip('quota'); continue } } catch { this.#skip('failed'); continue }
+      due.nextAt = now + this.#again(due)
+      try { if (this.#lowQuota(due.sessionId, due.endpointId, due.logicalModel)) { this.#skip('quota'); continue } } catch { this.#skip('failed'); continue }
       await this.#warm(due)
     }
     this.#arm()
@@ -212,7 +241,7 @@ export class SessionWarmer {
     const fail = (): void => {
       this.#skip(ticket?.quota ? 'quota' : run.yielded ? 'yield' : 'failed')
       if (!ticket?.quota && !run.yielded && ++entry.failures >= MAX_HARD_FAILURES) this.#entries.delete(entry.sessionId)
-      else entry.nextAt = this.#now() + this.#cfg.intervalMs
+      else entry.nextAt = this.#now() + this.#again(entry)
     }
     try {
       try {
@@ -228,11 +257,11 @@ export class SessionWarmer {
         const got = await waitFor(asking, { signal: run.stop.signal })
         if (typeof got === 'symbol') { void asking.then(late => late.finish({ state: 'unsent' })).catch(() => {}); fail(); return }
         lease = got
-      } catch { this.#skip(run.yielded ? 'yield' : 'room'); entry.nextAt = this.#now() + this.#cfg.intervalMs; return }
+      } catch { this.#skip(run.yielded ? 'yield' : 'room'); entry.nextAt = this.#now() + this.#again(entry); return }
       // An independent provider can be replaced while the host is still acquiring a slot.
       this.#refreshAccounts(undefined, true)
       if (!alive()) { finish('unsent'); fail(); return }
-      // 自己那条线变了，这份缓存再等也续不上：不留着每 4 分钟白问一次。别的线不合适，只算这一次。
+      // 自己那条线变了，这份缓存再等也续不上：不留着一次次白问。别的线不合适，只算这一次。
       const same = lease.endpointId === entry.endpointId
       const unfit = (gone: boolean): void => { finish('unsent'); if (gone) this.#entries.delete(entry.sessionId); this.#skip('line') }
       if (entry.accounts && !this.#matches(entry.accounts, lease)) { unfit(same); return }
@@ -252,8 +281,9 @@ export class SessionWarmer {
       const cfg: LlmCallConfig = { provider: lease.provider, model: lease.model, maxTokens: 1, ...(entry.temperature !== undefined ? { temperature: entry.temperature } : {}), ...(effort !== undefined ? { reasoningEffort: effort } : {}) }
       const prep = await waitFor(this.#deps.ctx.llm.prepareCall(cfg, run.stop.signal, c => ({ ...c, maxTokens: 1, ...(effort !== undefined ? { reasoningEffort: effort } : {}) })), { signal: run.stop.signal })
       if (typeof prep === 'symbol' || !alive() || prep.config.provider !== lease.provider || prep.config.model !== lease.model || prep.config.maxTokens !== 1) { finish('unsent'); fail(); return }
-      ticket = { lease, sessionId: entry.sessionId, signal: run.stop.signal, calls: 0, admitted: false }
-      if (this.#offHeader === undefined) { if (!this.#admit(ticket)) { finish('unsent'); this.#skip(ticket.quota ? 'quota' : 'room'); entry.nextAt = this.#now() + this.#cfg.intervalMs; return } ticket.admitted = true }
+      if (lease.verifyPlanKey && await waitFor(lease.verifyPlanKey(), { signal: run.stop.signal }) !== true) { unfit(true); return }
+      ticket = { lease, logicalModel: entry.logicalModel, sessionId: entry.sessionId, signal: run.stop.signal, calls: 0, admitted: false }
+      if (this.#offHeader === undefined) { if (!this.#admit(ticket)) { finish('unsent'); this.#skip(ticket.quota ? 'quota' : 'room'); entry.nextAt = this.#now() + this.#again(entry); return } ticket.admitted = true }
       const rest: Partial<GenerateOptions> = entry.request ? { ...entry.request } : {}
       for (const k of ['provider', 'model', 'maxTokens', 'stop', 'signal', 'sessionId', 'messages', 'reasoningEffort', 'temperature', 'purpose'] as const) delete rest[k]
       // 标明不是对话本身：DSH 和别的插件按这个把它和用户的消息分开。
@@ -272,7 +302,7 @@ export class SessionWarmer {
       ok &&= ticket.admitted; finish(ok ? 'ok' : ticket.admitted ? (run.stop.signal.aborted ? 'cancelled' : 'refused') : 'unsent', usage)
       if (ok) {
         const now = this.#now()
-        entry.failures = 0; entry.nextAt = now + this.#cfg.intervalMs; this.#warms++; this.#lastWarmAt = now
+        entry.failures = 0; entry.nextAt = now + this.#every(entry); this.#warms++; this.#lastWarmAt = now
         this.#lastHit = undefined
         if (usage) {
           const { inputTokens, cacheReadTokens = 0, cacheWriteTokens = 0, outputTokens } = usage

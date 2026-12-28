@@ -1,25 +1,23 @@
-/** Flash 1214 · L3 调度核心：账号表、请求队列、席位全生命周期与账号级硬帽视图。
- * 选路决策在 choose.ts，健康与限流在 line-health.ts，共享状态在 lines-state.ts，设置在 owner-settings.ts，视图在 panel-view.ts。 */
+/** Flash 1214 · L3 调度核心：账号表、设置应用与 `Lines` 外观。
+ * 队列/取席/定时器/席位生命周期在 lines-queue.ts，选路在 choose.ts，健康在 line-health.ts，共享状态在 lines-state.ts，视图在 panel-view.ts。 */
 import { statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { LIMIT_GUARD, type EndpointConfig, type EndpointPlan, type LimitMode } from '../src/endpoints.ts'
-import { ACCOUNT_PROVIDER, DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute, type BillingKind } from './channels.ts'
-import { able, noneOf, subscriptionFree, tryStopped, type Limits } from './choose.ts'
-import { isLiveRefusalReason } from './contracts.ts'
-import type { LiveMeter, LivePick, LiveRoute, LiveRouteReason, LiveSharePolicy, LiveWaitDetail } from './contracts.ts'
-import { noLineError } from './failures.ts'
+import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute, type BillingKind } from './channels.ts'
+import { DEFAULT_WEIGHT } from './choose.ts'
+import type { LiveMeter, LivePick, LiveRoute, LiveSharePolicy, LiveWaitDetail } from './contracts.ts'
 import { readState } from './files.ts'
-import { hasSharedAccountCache } from './profiles/builtin.ts'
-import { invalidateProviders, learn, reach, read, refresh, seen, verify } from './line-health.ts'
-import { ACTIVE_HOME_MS, CLOSED, SLEPT_MS, WAIT, LinesState, finite, lostAt, offIn, owns, withinWorkRoutes, workFacts } from './lines-state.ts'
-import type { AccountBinding, AcquireOptions, Line, LinesDeps, LiveWait, Receipt, Result, Seat, Waiter, Want } from './lines-state.ts'
+import { invalidateProviders, meterSource, reach, read, recheckConsent, refresh, saidBack, seen, verify } from './line-health.ts'
+import { acquire, closedErr, leave, serve, tryGatewaySeat, type GatewaySeatRequest } from './lines-queue.ts'
+import { LinesState, WAIT, finite, offIn } from './lines-state.ts'
+import type { AccountBinding, AcquireOptions, Line, LinesDeps, LiveWait, Seat } from './lines-state.ts'
 import {
   disableOfficialInsufficient, parseModes, parseShareSnap, reload, savePlan, setLimitMode, setMonthlyResetDay, setSharePolicy, setTotalLimit, sharePolicy,
   stopOfficial, syncOfficialDefault, type SharePolicyInput,
 } from './owner-settings.ts'
-import { endFacts, noneWords, reportGone, reportWaits, view, waitDetail, waiting, type LinesView } from './panel-view.ts'
-import { canReplay, restoreReplay, syncReplay } from './replay-epoch.ts'
-import { WORK_SESSION_PREFIX, forgetSession, isBackgroundAuxiliary, parsePicks, requireSubscription, sessOf, setPick, sweepDisposed } from './sessions.ts'
+import { view, waitDetail, waiting, type LinesView } from './panel-view.ts'
+import { restoreReplay, syncReplay } from './replay-epoch.ts'
+import { detachDisposed, forgetSession, parsePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
 import { fileOf, flush, restoreSpent, save, type SavedLines } from './state-files.ts'
 
 /** Its old name here, for the check that upgrades an older version's settings. */
@@ -33,8 +31,8 @@ export { WORK_SESSION_PREFIX, isBackgroundAuxiliary, isBackgroundSession, isChil
 // ------------------------------------------------------------------ the account table
 
 function ref(state: LinesState, ep: EndpointConfig): string | undefined { return ep.providerRef ?? state.d.registry.get(ep.route)?.defaultProvider }
-const closedErr = () => Object.assign(Error(CLOSED), { code: 'SMART_FLASH_LIVE_CLOSED' })
-const abortErr = (signal: AbortSignal) => signal.reason instanceof Error ? signal.reason : Error('请求已取消')
+/** Shorter than two gateway refresh ticks, so timer jitter cannot postpone a reading by a whole tick. */
+const GATEWAY_READ_MS = 50_000
 const watch = <T>(set: Set<T>, fn: T): (() => void) => { set.add(fn); return () => { set.delete(fn) } }
 
 function fileMtimeMs(file: string | undefined): number {
@@ -44,6 +42,7 @@ function fileMtimeMs(file: string | undefined): number {
 
 function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote?: string, savedAt = 0): void {
   const old = new Map(state.lines), rebound = new Set<string>(), now = Date.now()
+  const prevEnabledGroups = new Set([...old.values()].filter(l => !state.paid(l) && state.on(l.ep)).map(l => l.ep.group))
   /** The owner changed a limit: written down, so that a restart does not bring back the one before. */
   let limitChanged = false
   state.lines.clear()
@@ -55,35 +54,52 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
       state.left.add(`${ep.id} ${ref(state, previous.ep)}`)
     }
     const keep = saved?.[ep.id]
-    const cap = state.cap(ep.route), gCap = state.groupCap(ep.group)
+    const cap = state.cap(ep.route), gCap = state.configuredGroupCap(ep.group)
     const epCap = Math.min(cap, gCap, Math.max(1, Math.round(ep.limit)))
     const keptScore = finite(keep?.score) ? keep.score : undefined
     const keptSpeedAt = keptScore !== undefined ? (finite(keep?.scoreAt) ? keep.scoreAt : savedAt) : 0
     // 开机那一刻可能还读不到供应商设置，认不出这条线路：先信存下的“已用完”，读到余量再说。
     const ch = state.d.registry.get(ep.route)
-    const keptSpent = !was && state.d.check && !isOfficialBalanceRoute(ep.route) && (!ch || ch.billing === 'subscription' && ch.quota !== 'none')
+    const keptSpent = !was && state.d.check && !isOfficialBalanceRoute(ep.route)
+      && (!ch || (ch.billing === 'subscription' || ch.catalog?.billingBoundary === 'requires-proof' || ch.catalog?.overageConsent !== undefined) && ch.quota !== 'none')
       ? restoreSpent(keep?.spent, now) : undefined
     const line: Line = was ?? {
-      ep, others: new Map(), slots: previous?.slots ?? { busy: 0, admitted: 0 }, open: previous?.open ?? new Set(),
+      ep, acct: { restUntil: 0, strikes: 0 }, others: new Map(), slots: previous?.slots ?? { busy: 0, admitted: 0 }, open: previous?.open ?? new Set(),
       // INV-03a: auto limit starts at or below configured epCap (never climbs above configured/group ceiling).
       limit: Math.min(epCap, Math.max(1, finite(keep?.limit) ? Math.round(keep.limit) : ep.limit)),
       restUntil: 0, strikes: 0, samples: 0, speedAt: keptSpeedAt, okRun: 0, full: false, decAt: 0, readAt: 0,
       ...keptScore !== undefined ? { score: keptScore } : {},
       ...keptSpent,
     }
-    if (was && was.ep.limit !== ep.limit) limitChanged = true
+    // Sync paid line reset initiated by owner-settings.ts when official balance is re-enabled after 402.
+    if (was && state.paid(line) && line.meter === undefined && line.readAt === 0 && (line.acct.restUntil > 0 || line.acct.paused !== undefined)) {
+      line.acct = { restUntil: 0, strikes: 0 }
+    }
+    if (was && was.ep.limit !== ep.limit) {
+      limitChanged = true
+      state.groupLearned.delete(ep.group)
+    }
     if (was && (was.ep.limit !== ep.limit || line.limit > epCap)) line.limit = epCap
+    if (was && was.ep.enabled !== ep.enabled && (ch?.catalog?.billingBoundary === 'requires-proof' || ch?.catalog?.overageConsent !== undefined)) {
+      line.meter = undefined
+      line.readAt = 0
+      line.lifted = ++state.lifts
+    }
     line.ep = ep
     // DeepSeek official balance is always fixed; a user-fixed group/key keeps the account-level cap.
     const isFixed = isOfficialBalanceRoute(ep.route) || state.modes.groups[ep.group] === 'fixed' || state.modes.endpoints[ep.id] === 'fixed'
     const fixed = isFixed ? Math.max(1, Math.min(LIMIT_GUARD, gCap, Math.round(ep.limit))) : undefined
     if (fixed === undefined) {
       // 改回「自动」：以前数的那些不算数了。
-      if (was?.fixed !== undefined) Object.assign(line, { okRun: 0, full: false, probedAt: undefined, nextProbeAt: undefined, probeHoldMs: undefined })
+      if (was?.fixed !== undefined) {
+        Object.assign(line, { okRun: 0, full: false, probedAt: undefined, nextProbeAt: undefined, probeHoldMs: undefined })
+        state.groupLearned.delete(ep.group)
+      }
       delete line.fixed
     } else {
       // 开机时也照用户固定的数来：盘上存的可能是固定以前的旧上限，改回「自动」时会跌回去。
       const target = Math.min(cap, fixed)
+      state.groupLearned.delete(ep.group)
       if (!was || was.fixed !== fixed) {
         if (was && line.limit !== target) limitChanged = true
         line.limit = target
@@ -92,8 +108,8 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
     }
     state.lines.set(ep.id, line)
   }
+  const activeGroups = [...new Set([...state.lines.values()].filter(l => !state.paid(l) && state.on(l.ep)).map(l => l.ep.group))]
   if (state.share.mode === 'balance') {
-    const activeGroups = [...new Set([...state.lines.values()].filter(l => !state.paid(l) && state.on(l.ep)).map(l => l.ep.group))]
     const existing = activeGroups.map(g => state.share.counts[g]).filter((n): n is number => n !== undefined && n > 0)
     const floor = existing.length ? Math.min(...existing) : 0
     if (floor >= 2) {
@@ -102,6 +118,22 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
         if (cur === undefined || cur === 0) state.share.counts[g] = floor
         else if (cur < floor - 1) state.share.counts[g] = floor - 1
       }
+    }
+  } else if (state.share.mode === 'ratio' && old.size > 0) {
+    // P2-07: initialize truly newly added/enabled positive-weight groups proportionally to existing min(count/weight), never on first boot.
+    const weightOf = (g: string) => state.share.weights[g] ?? DEFAULT_WEIGHT
+    const existingRatios = activeGroups
+      .filter(g => prevEnabledGroups.has(g) && weightOf(g) > 0 && (state.share.counts[g] ?? 0) > 0)
+      .map(g => state.share.counts[g]! / weightOf(g))
+    if (existingRatios.length) {
+      const minRatio = Math.min(...existingRatios)
+      let initialized = false
+      for (const g of activeGroups) {
+        if (prevEnabledGroups.has(g) || weightOf(g) <= 0 || (state.share.counts[g] ?? 0) > 0) continue
+        const init = Math.floor(minRatio * weightOf(g))
+        if (init > 0) { state.share.counts[g] = init; initialized = true }
+      }
+      if (initialized) save(state, 'share')
     }
   }
   if (rebound.size || limitChanged || [...old.entries()].some(([id, l]) => l.spent !== undefined && !state.lines.has(id))) {
@@ -121,8 +153,8 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
     if (ch) return ch.billing !== 'subscription' || (!state.d.store.unreadable && !eps.length)
     return !state.d.store.unreadable && (!eps.length || state.d.registry.dropUnknown?.(eps.map(e => e.providerRef)) === true)
   }
-  // The kept picks too: a conversation not opened since the start must not come back to the official balance later.
-  for (const s of [...state.sessions.values(), ...state.picks.values()]) {
+  // The kept picks (disk & evicted in-memory picks) too: a conversation not opened since start must not return to official.
+  for (const s of [...state.sessions.values(), ...state.picks.values(), ...state.memPicks.values()]) {
     if (!official && s.pick === OFFICIAL_BALANCE_ROUTE) Object.assign(s, { pick: 'auto', picked: { by: 'fallback', note } })
     else if (dropPick(s.pick)) Object.assign(s, { pick: 'auto', picked: { by: 'fallback' } })
     else if (official && s.picked?.by === 'fallback' && s.picked.note !== undefined) delete s.picked.note
@@ -130,6 +162,18 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
     moved = true
   }
   if (moved) save(state, 'picks')
+  // A different window may have confirmed an account since this one last read the file.
+  if (!state.d.store.unreadable && !state.d.store.incomplete) {
+    // A removed endpoint's id can be reused. Stamp its new binding before the first quota check, not when taking a seat.
+    if ([...state.lines].some(([id, line]) => old.get(id) !== line)) syncReplay(state)
+    let removed = false
+    for (const [id, line] of old) if (state.lines.get(id) !== line && DEFAULT_REGISTRY.get(line.ep.route)?.catalog?.overageConsent) {
+      state.consent.take(id)
+      removed = true
+    }
+    if (removed) save(state, 'consent')
+  }
+  recheckConsent(state)
   state.wake()
 }
 
@@ -140,350 +184,10 @@ function apply(state: LinesState, officialOffNote?: string, saved?: SavedLines['
   rebuild(state, saved, officialOffNote)
 }
 
-// ------------------------------------------------------------------ the queue
-
-function acquire(state: LinesState, sessionId: string, signal: AbortSignal, required?: string, purpose?: string,
-  options?: AcquireOptions): Promise<Seat> {
-  if (state.closed) return Promise.reject(closedErr())
-  if (signal.aborted) return Promise.reject(abortErr(signal))
-  const aux = purpose !== undefined
-  // INV-04.3: T3's work, a session the Bridge marked and a request naming no session never pay, whatever the caller passes.
-  const t3 = state.isSubscriptionOnly(sessionId) || sessionId.startsWith(WORK_SESSION_PREFIX), marked = !sessionId.trim() || t3
-  const background = options?.background === true || marked
-  const unattended = options?.unattended === true || background
-  const rank = isBackgroundAuxiliary(purpose) ? 3 : background ? 2 : unattended ? 1 : 0
-  const primary = !aux && !background && options?.primary === true
-  const now = Date.now(), was = options?.answered
-  if (was && !state.left.has(`${was.endpointId} ${was.provider}`)) {
-    sessOf(state, sessionId).account ??= { id: was.endpointId, provider: was.provider, model: was.model }
-  }
-  const want: Want = {
-    sessionId, rank, aux, quick: !aux && (rank === 0 || t3), cacheWarm: purpose === 'cache-warm',
-    workRoutes: options?.workRoutes,
-    reads: was !== undefined, image: options?.requireImage === true, primary, compare: primary && options?.afterCheckpoint === true,
-    pay: options?.subscriptionOnly === true || options?.model !== undefined || aux || rank === 3 || marked ? 'never' : 'auto',
-    ...options?.paidOnce ? { paidOnce: true } : {}, ...options?.model === undefined ? {} : { model: options.model },
-    exclude: new Set(options?.excludeEndpoints ?? []),
-    ...options?.refusedSubscriptions?.length ? { refusedSubscriptions: [...options.refusedSubscriptions] } : {},
-    avoid: new Set([...options?.avoidEndpoints ?? [], ...options?.avoidRoutes ?? []]),
-    ...options?.rest ? { rest: options.rest } : {},
-    ...required !== undefined ? { writer: required } : {},
-    ...options?.minContextTokens !== undefined ? { minContext: options.minContextTokens } : {},
-  }
-  const until = options?.until ?? now + (rank === 3 ? 0 : unattended ? WAIT.unattendedMs : WAIT.attendedMs)
-  const attended = primary && rank === 0
-  const sess = aux || options?.until === undefined ? undefined : sessOf(state, sessionId)
-  if (sess && sess.step?.until !== until) sess.step = { until, at: now }
-  const step = sess?.step, seat = step?.seat ?? until
-  if (seat > until) want.rest = undefined
-  const limit: Limits = {
-    seat,
-    quota: options?.noQuotaWait === true || step?.noQuota || seat <= now ? 0
-      : attended && options?.until !== undefined ? seat : Math.max(seat, now + WAIT.unattendedMs),
-    undated: !attended,
-  }
-  const who = state.who(want), facts = workFacts(want, state.facts(want.model))
-  const again = tryStopped({ ...who, since: now, asked: now, limit }, facts, state.rule, now)
-  if (again) return Promise.resolve(takeSeat(state, state.lines.get(again.line.id)!, want, again.why))
-  const reprobe = want.rank === 0 && want.primary ? state.sessions.get(sessionId)?.reprobe : undefined
-  if (reprobe && want.avoid.has(reprobe) && !want.exclude.has(reprobe) && !able(who, facts, now).length) want.reprobe = reprobe
-  if (!able(who, want.reprobe ? workFacts(want, facts) : facts, now).length) return Promise.reject(noLineError(noneWords(noneOf(who, facts), facts, want.model)))
-  return new Promise<Seat>((resolve, reject) => {
-    const waiter: Waiter = {
-      want, since: now, asked: step?.at ?? now, limit, wakeAt: now, step, resolve, reject,
-      cleanup: () => signal.removeEventListener('abort', onAbort),
-    }
-    const onAbort = () => { slept(state, waiter); leave(state, waiter, abortErr(signal)) }
-    signal.addEventListener('abort', onAbort, { once: true })
-    state.queue.push(waiter)
-    serve(state)
-    if (state.queue.includes(waiter) && rank === 3) leave(state, waiter, Error('线路都在忙，这个辅助请求（起标题等）已放弃'))
-  })
-}
-
-const wanted = (state: LinesState, l: Line): boolean =>
-  state.usable(l) && state.queue.some(w => !w.want.workRoutes || w.want.workRoutes.has(l.ep.route))
-
-function serve(state: LinesState): void {
-  if (state.closed) return
-  const now = Date.now()
-  if (state.queue.length) {
-    const work = state.queue.some(w => !w.want.aux)
-    for (const l of state.lines.values()) {
-      if (!wanted(state, l)) continue
-      if (l.spent && l.spent.look <= now) {
-        l.spent.look = now + WAIT.readEveryMs
-        void read(state, l)
-      } else if (work && l.paused === undefined && (l.recheck === 'due' && l.restUntil <= now
-        || now - lostAt(l) >= WAIT.restMs)) {
-        if (l.restUntil <= now && (l.recheck || l.silent)) l.recheck = 'reading'
-        void read(state, l)
-      }
-    }
-  }
-  state.queue.sort((a, b) => a.want.rank - b.want.rank || a.asked - b.asked)
-  const facts = state.factsBy()
-  for (const w of [...state.queue]) {
-    if (!state.queue.includes(w)) continue
-    const { want } = w, at = Date.now()
-    // Marked while it waited (INV-04.3): from here on subscriptions only.
-    if (state.isSubscriptionOnly(want.sessionId)) want.pay = 'never'
-    if (slept(state, w)) facts.again()
-    let d = state.choose(w, at, facts.of(want.model))
-    if (d.kind !== 'wait' && w.limit.seat <= at && at < w.wakeAt) {
-      extend(w, at + WAIT.attendedMs, 0)
-      d = state.choose(w, at, facts.of(want.model))
-    }
-    // Recheck without the warm. Even a seat reserved for a foreground user must
-    // keep a background job waiting instead of turning it into paid overflow.
-    if (!want.aux && (d.kind !== 'take' || d.line.paid)) {
-      const warm = [...state.seats].find(s => s.warmEndpoint)?.warmEndpoint
-      if (warm) {
-        const freed = facts.of(want.model).map(l => l.id === warm ? { ...l, busy: Math.max(0, l.busy - 1) } : l)
-        const next = state.choose(w, at, freed)
-        if (next.kind === 'take' ? !next.line.paid : d.kind === 'take' && d.line.paid) {
-          w.wakeAt = w.limit.seat
-          state.d.yieldWarm?.()
-          continue
-        }
-      }
-    }
-    if (d.kind === 'take') {
-      remove(state, w)
-      w.resolve(takeSeat(state, state.lines.get(d.line.id)!, want, d.why))
-      facts.again()
-      continue
-    }
-    w.wakeAt = d.wakeAt
-    if (d.kind === 'end') leave(state, w, noLineError(endFacts(state, w, d, at)))
-  }
-  reportWaits(state, facts)
-  arm(state, now)
-}
-
-/** Its end was slept through: a minute more. Also when a silence check ends this wait first: the step asks again. */
-function slept(state: LinesState, w: Waiter): boolean {
-  const at = Date.now()
-  if (at - w.wakeAt <= SLEPT_MS) return false
-  const by = (end: number) => end && Math.max(end, at + WAIT.wokeMs)
-  extend(w, by(w.limit.seat), by(w.limit.quota))
-  // Failures from before the sleep would rest a line for that whole minute after just one more.
-  for (const l of state.lines.values()) for (const own of owns(l)) own.strikes = 0
-  return true
-}
-
-/** It may wait until then, and so may the next tries of its step. */
-function extend(w: Waiter, seat: number, quota: number): void {
-  w.limit = { ...w.limit, seat, quota }
-  if (w.step) Object.assign(w.step, { seat, noQuota: !quota })
-}
-
-function remove(state: LinesState, w: Waiter): void {
-  const at = state.queue.indexOf(w)
-  if (at >= 0) state.queue.splice(at, 1)
-  w.cleanup()
-}
-
-function leave(state: LinesState, w: Waiter, error: Error): void {
-  if (!state.queue.includes(w)) return
-  remove(state, w)
-  w.reject(error)
-  sweepDisposed(state, w.want.sessionId)
-  reportGone(state)
-  if (!state.queue.length) arm(state)
-}
-
-function arm(state: LinesState, seen = Date.now()): void {
-  if (state.timer) clearTimeout(state.timer)
-  state.timer = undefined
-  if (state.closed) return
-  if (state.due <= seen) state.changed()
-  const now = Date.now()
-  let at = Infinity
-  for (const w of state.queue) at = Math.min(at, w.wakeAt, w.want.rest && w.want.rest.until > seen ? w.want.rest.until : Infinity)
-  for (const l of state.lines.values()) {
-    for (const { restUntil } of owns(l)) if (restUntil > seen) at = Math.min(at, restUntil)
-    if (l.spent && wanted(state, l)) at = Math.min(at, l.spent.look)
-  }
-  if (state.queue.some(w => w.want.rank >= 2)) {
-    for (const t of state.activeUserHomes.values()) {
-      const releaseAt = t + ACTIVE_HOME_MS + 1
-      if (releaseAt > seen) at = Math.min(at, releaseAt)
-    }
-  }
-  state.due = at
-  if (at === Infinity) return
-  const look = !state.queue.length ? Infinity : [...state.lines.values()].some(l => lostAt(l) < Infinity) ? WAIT.lostMs : WAIT.lookMs
-  state.timer = setTimeout(() => { state.timer = undefined; serve(state) }, Math.max(10, Math.min(at - now, look)))
-  state.timer.unref?.()
-}
-
-// ------------------------------------------------------------------ a seat, from taken to given back
-
-function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRouteReason | undefined): Seat {
-  syncReplay(state)
-  const replayEpoch = String(state.replay.last)
-  const target = state.d.target(line.ep, want.model), own = state.own(line, want.model)
-  let level: string | undefined
-  const now = Date.now()
-  const s = sessOf(state, want.sessionId)
-  if (!want.aux) Object.assign(s, { last: line.ep.id, model: want.model })
-  // The balance share needs what is left this month: read subscription meters lazily while working (never blocking, never probing disabled lines).
-  const lazyRead = (l: Line) => { l.readAt = now; queueMicrotask(() => { void read(state, l) }) }
-  if (now - line.readAt >= WAIT.workReadMs) lazyRead(line)
-  if (!state.paid(line)) {
-    for (const other of state.lines.values()) {
-      if ((!want.workRoutes || want.workRoutes.has(other.ep.route)) && other !== line && other.ep.enabled && !state.paid(other) && other.readAt === 0 && state.usable(other)) {
-        lazyRead(other)
-      }
-    }
-  }
-  line.slots.busy++
-  for (const openSeat of line.open) if (line.slots.busy > openSeat.peak) openSeat.peak = line.slots.busy
-  const seatPeak = { peak: line.slots.busy }
-  line.open.add(seatPeak)
-  if (line.slots.busy >= state.limit(line) || state.groupBusy(line.ep.group) >= state.groupCap(line.ep.group)) line.full = true
-  const paid = state.paid(line), stopped = state.as(line, want.model).paused
-  const row: Receipt = {
-    route: line.ep.route, endpointId: line.ep.id, label: line.ep.label,
-    provider: target.provider, state: 'pending', at: now, ...want.aux ? { auxiliary: true } : {},
-  }
-  // Keep the lease's own receipt for settlement and usage, but never evict a request for a cache warm.
-  if (!want.cacheWarm) {
-    const receipts = s.receipts ??= []
-    receipts.push(row)
-    if (receipts.length > 30) receipts.shift()
-  }
-  let admitted = false, released = false, heard = false, lastAlive = now, counted = false, myTurn = 0, prevTurn: number | undefined
-  // Bug backstop only: a send that keeps flowing says so (alive) and keeps its seat however long it runs.
-  const armBackstop = (ms: number): ReturnType<typeof setTimeout> => {
-    const timer = setTimeout(() => {
-      const quiet = Date.now() - lastAlive
-      if (quiet >= WAIT.seatMaxMs) release({ state: 'unknown' })
-      else backstop = armBackstop(WAIT.seatMaxMs - quiet)
-    }, ms)
-    timer.unref?.()
-    return timer
-  }
-  let backstop = armBackstop(WAIT.seatMaxMs)
-  const entry = { sessionId: want.sessionId, warmEndpoint: want.cacheWarm ? line.ep.id : undefined, release: (r: Result) => release(r) }
-  const release = (result: Result): void => {
-    if (released) return
-    released = true
-    clearTimeout(backstop)
-    state.seats.delete(entry)
-    line.open.delete(seatPeak)
-    const wasBusy = Math.max(line.slots.busy, seatPeak.peak)
-    line.slots.busy = Math.max(0, line.slots.busy - 1)
-    if (admitted) {
-      line.slots.admitted = Math.max(0, line.slots.admitted - 1)
-      state.admittedTotal = Math.max(0, state.admittedTotal - 1)
-    }
-    row.state = result.state
-    if (admitted && result.state === 'unsent') {
-      delete row.routeReason
-      if (!want.aux) s.sent = (s.sent ?? 1) - 1
-    }
-    if (counted && result.state !== 'ok') {
-      const g = line.ep.group, next = Math.max(0, (state.share.counts[g] ?? 1) - 1)
-      state.share.counts[g] = next
-      if (state.balanceTurn[g] === myTurn) { if (prevTurn === undefined || next === 0) delete state.balanceTurn[g]; else state.balanceTurn[g] = prevTurn }
-      if (state.share.mode === 'ratio') save(state, 'share', 1_000)
-    }
-    if (result.state === 'refused' && isLiveRefusalReason(result.reason)) {
-      row.refusal = result.reason
-      if (admitted && !paid && !want.aux && (result.reason === 'rate' || result.reason === 'quota' || result.reason === 'upstream')
-        && finite(result.retryMs) && result.retryMs > 0) row.retryAfterMs = result.retryMs
-    }
-    const usage = result.usage
-    if (usage) {
-      row.input = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-      row.output = usage.outputTokens
-      if (usage.cacheReadTokens !== undefined) row.cacheRead = usage.cacheReadTokens
-    }
-    sweepDisposed(state, want.sessionId)
-    if (state.current(line)) {
-      if (admitted && result.state === 'ok' && !want.aux && !paid) {
-        s.account = { id: line.ep.id, provider: target.provider, model: target.model }
-        if (want.primary) state.activeUserHomes.set(line.ep.id, Date.now())
-      }
-      const fullSilent = admitted && !heard && result.state === 'unknown' && Date.now() - lastAlive >= 15_000
-      const proved = result.state === 'ok' || (heard && result.state === 'unknown')
-        || (result.state === 'refused' && result.reason !== 'connect' && result.reason !== 'upstream' && result.reason !== undefined)
-      if (stopped && proved) for (const o of [line, own]) if (o.paused === stopped) o.paused = undefined
-      s.reprobe = stopped && result.state === 'refused' && (result.reason === 'upstream' || result.reason === 'connect') ? line.ep.id : undefined
-      learn(state, line, own, result, wasBusy, target.provider === ACCOUNT_PROVIDER, want.aux, fullSilent)
-    } else if (!state.closed && isOfficialBalanceRoute(line.ep.route) && result.state === 'refused' && result.reason === 'billing') {
-      disableOfficialInsufficient(state, Date.now())
-    }
-    state.wake()
-  }
-  state.seats.add(entry)
-  return {
-    endpointId: line.ep.id, provider: target.provider, model: target.model, route: target.route, baseURL: target.baseURL, replayEpoch,
-    ...target.maxTokens === undefined ? {} : { maxTokens: target.maxTokens },
-    billing: paid ? 'payg' : 'subscription', ...paid && line.ep.paidApproved === true ? { paidApproved: true } : {},
-    ...paid ? {} : { canReplaySame: origin => !released && state.current(line) && state.on(line.ep) && origin.route === target.route
-      && origin.model === target.model && origin.provider === target.provider && canReplay(state, line.ep.id, origin.endpointId, origin.replayEpoch) },
-    canReplayFrom: origin => {
-      if (released || !state.current(line) || !state.on(line.ep) || paid || !hasSharedAccountCache(target.route)
-        || origin.route !== target.route || origin.model !== target.model) return false
-      const self = state.safeTarget(line, want.model, true)
-      if (self?.route !== target.route || self.provider !== target.provider || self.model !== target.model || self.baseURL !== target.baseURL) return false
-      if (!canReplay(state, line.ep.id, origin.endpointId, origin.replayEpoch)) return false
-      // DSH 编号可自定。按原端点重新解析当前配置，排除已移除、停用或换绑的账号。
-      const source = state.lines.get(origin.endpointId)
-      if (!source || !state.on(source.ep) || source.ep.route !== target.route) return false
-      const bound = state.safeTarget(source, want.model, true)
-      return bound?.route === target.route && bound.provider === origin.provider && bound.model === target.model && bound.baseURL === target.baseURL
-        && state.d.registry.get(target.route)?.approvedBaseURLs.includes(target.baseURL) === true
-    },
-    admit: () => {
-      const at = Date.now(), pick = state.pickOf(want.sessionId, want.model)
-      if (admitted || released || !state.current(line) || !state.usable(line, want.model) || (paid && pick !== 'auto' && pick !== line.ep.route)) return false
-      if (paid && state.isSubscriptionOnly(want.sessionId)) return false
-      // 拿到席位以后这个账号换了密钥：请求里可能已经拼进旧思考，退回去重新来过。
-      if (!canReplay(state, line.ep.id, line.ep.id, replayEpoch)) return false
-      if (!withinWorkRoutes(want.workRoutes, line.ep.route, line.meter)) return false
-      // INV-01d atomic TOCTOU check: reject if paused/cooling/spent or caps (total/group/line) would be exceeded.
-      const cur = state.as(line, want.model)
-      if ((cur.paused !== undefined && cur.paused !== stopped) || cur.restUntil > at || cur.spent !== undefined) return false
-      if (state.modes.totalLimit !== undefined && state.admittedTotal + 1 > state.modes.totalLimit) return false
-      if (state.groupAdmitted(line.ep.group) + 1 > state.groupCap(line.ep.group)) return false
-      if (line.slots.admitted + 1 > state.limit(line)) return false
-      if (paid && pick === 'auto' && subscriptionFree(state.who(want), state.facts(want.model), state.rule, at)) return false
-      admitted = true
-      line.slots.admitted++
-      state.admittedTotal++
-      lastAlive = at
-      if (!want.aux) {
-        s.sent = (s.sent ?? 0) + 1
-        if (want.primary && !paid) state.activeUserHomes.set(line.ep.id, at)
-      }
-      if (why) row.routeReason = why
-      if (!want.aux && !paid) {
-        if (s.account?.id !== line.ep.id || s.account.provider !== target.provider || s.account.model !== target.model) {
-          counted = true
-          prevTurn = state.balanceTurn[line.ep.group]
-          state.share.counts[line.ep.group] = (state.share.counts[line.ep.group] ?? 0) + 1
-          state.balanceTurn[line.ep.group] = myTurn = ++state.balanceSeq
-          if (state.share.mode === 'ratio') save(state, 'share', 1_000)
-        }
-      }
-      return true
-    },
-    finish: release,
-    effort: (note, sent) => { row.effort = note; level = sent },
-    alive: () => { heard = true; lastAlive = Date.now() },
-    lifts: () => state.lifts,
-    receipt: () => Object.freeze({ ...row }),
-    level: () => level,
-  }
-}
-
 export class Lines {
   /** What every file here works on. */
   readonly #state: LinesState
+  readonly #planWatchers = new Set<() => void>()
 
   constructor(deps: LinesDeps) {
     // State files live together: limit-modes.json sits beside lines.json unless told otherwise.
@@ -493,14 +197,18 @@ export class Lines {
       const boot = state.bootLines
       if (!d.store.unreadable) state.bootLines = undefined
       apply(state, note, boot)
+      for (const receive of this.#planWatchers) receive()
     })
     this.#state = state
-    state.share = parseShareSnap(readState(deps.sharePolicyFile).ours) ?? state.share
+    const shareRead = readState(deps.sharePolicyFile), parsedShare = parseShareSnap(shareRead.ours)
+    if (parsedShare) state.share = parsedShare
+    else if (shareRead.unreadable || (shareRead.ours && !shareRead.newer)) state.unreadableSettings.add('share')
     const modes = readState(state.d.modesFile), parsedModes = parseModes(modes.ours)
     // Beside a newer version's limit-modes.json, the v1 file an older version reads is there from the start, as 0.2.27 kept
     // it: the modes in force. One there is kept.
     if (parsedModes) state.modes = parsedModes
     else if (modes.newer) state.unsaved.add('modes')
+    else if (modes.unreadable || modes.ours) state.unreadableSettings.add('modes')
     state.picks = new Map(parsePicks(readState(fileOf(state, 'picks')).ours))
     const { ours, newer } = readState(deps.file)
     const saved = ours as SavedLines | undefined
@@ -536,8 +244,68 @@ export class Lines {
   save(plan: EndpointPlan, official?: boolean, fixedGroups?: readonly string[]): EndpointPlan { return savePlan(this.#state, plan, official, fixedGroups) }
   reload(): void { reload(this.#state) }
   invalidateProviders(): void { invalidateProviders(this.#state) }
+  /** A standalone override can replace a credential without a settings document write. */
+  invalidateQuotaProofs(): void {
+    const state = this.#state
+    let changed = false
+    for (const line of state.lines.values()) {
+      const cat = state.d.registry.get(line.ep.route)?.catalog
+      if (cat?.billingBoundary !== 'requires-proof' && !cat?.overageConsent) continue
+      if (!line.meter && !line.reading) continue
+      line.meter = undefined
+      line.readAt = 0
+      line.lifted = ++state.lifts
+      changed = true
+    }
+    recheckConsent(state)
+    if (changed) state.wake()
+  }
+  /** The desktop adapter resolves credentials itself. Check again just before invoking it. */
+  async verifyPlanKey(id: string): Promise<boolean> {
+    const state = this.#state
+    if (await state.consent.check(id)) { save(state, 'consent'); state.wake() }
+    return !state.closed && state.consent.holds(id)
+  }
+  /** The gateway already has the exact credential for this send. */
+  matchesPlanKey(id: string, stamp: string): boolean {
+    if (this.#state.consent.matches(id, stamp)) return true
+    void this.verifyPlanKey(id)
+    return false
+  }
+  /** The user says whether this account bills nothing beyond its plan. A no counts at once, whatever the disk does. */
+  async setOverageConsent(id: string, allow: boolean): Promise<void> {
+    const state = this.#state, line = state.lines.get(id)
+    if (!line || !state.d.registry.get(line.ep.route)?.catalog?.overageConsent) throw Error('找不到这个账号，可能在别处删了。')
+    if (!allow) {
+      state.consent.take(id)
+      save(state, 'consent')
+      state.wake()
+      return
+    }
+    const said = await state.consent.give(id, () => { save(state, 'consent'); return !state.unsaved.has('consent') })
+    if (said === 'unread') throw Error('没读到这个套餐的密钥。请检查密钥，再勾一次。')
+    if (said === 'changed') throw Error('这个账号刚被另一个窗口改过。')
+    if (said === 'unsaved') throw Error('磁盘写不进去。请稍后再试一次。')
+    if (said !== 'given' || !state.current(line)) return
+    if (DEFAULT_REGISTRY.get(line.ep.route)?.catalog?.meterMode === 'http') {
+      // The reading shown before confirmation might have been made with a different key.
+      line.meter = undefined
+      line.readAt = 0
+      line.lifted = ++state.lifts
+      if (line.reading) await line.reading
+      if (state.current(line) && state.consent.holds(id)) await read(state, line)
+    } else if (state.needsProof(line)) void read(state, line)
+    state.wake()
+  }
+  /** False: a no is in force but not on the disk yet. It is tried again until it is. */
+  overageConsentSaved(): boolean { return !this.#state.unsaved.has('consent') }
   trackBindings(read: (endpoints: readonly EndpointConfig[]) => readonly AccountBinding[]): void { this.#state.readBindings = read; syncReplay(this.#state) }
-  accountsChanged(changedRef?: string): void { syncReplay(this.#state, changedRef) }
+  accountsChanged(changedRef?: string): void {
+    const state = this.#state, before = state.replay.last
+    syncReplay(state, changedRef)
+    for (const [id, row] of state.replay.seen) if (row.rekeyed > before) state.consent.cancelPending(id)
+    recheckConsent(state)
+  }
   setLimitMode(groupId: string, mode: LimitMode, fixedLimit?: number): void { setLimitMode(this.#state, groupId, mode, fixedLimit) }
   pick(id: string, value: LivePick, by?: 't3' | 'user'): void { setPick(this.#state, id, value, by) }
   followPick(id: string, parent: string): void {
@@ -549,27 +317,65 @@ export class Lines {
   }
   requireSubscription(id: string): () => void { return requireSubscription(this.#state, id) }
   isSubscriptionOnly(id: string): boolean { return this.#state.isSubscriptionOnly(id) }
-  forgetSession(id: string, defer?: boolean): boolean { return forgetSession(this.#state, id, defer) }
+  hasPending(id: string): boolean { return sessBusy(this.#state, id) }
+  forgetSession(id: string, defer?: boolean, onIdle?: () => void): boolean { return forgetSession(this.#state, id, defer, onIdle) }
+  sweepSession(id: string): void { sweepDisposed(this.#state, id) }
+  detachDisposed(id: string): void { detachDisposed(this.#state, id) }
   pickVersion(): number { return this.#state.version }
 
   acquire(sessionId: string, signal: AbortSignal, required?: string, purpose?: string, options?: AcquireOptions): Promise<Seat> {
     return acquire(this.#state, sessionId, signal, required, purpose, options)
   }
-  seen(subscriptions?: boolean, only?: ReadonlySet<string>): void { seen(this.#state, subscriptions, only) }
+  gatewayRows(model?: string) {
+    const state = this.#state
+    if (state.closed) return []
+    return [...state.lines.values()].filter(l => l.ep.enabled && !l.ep.paidApproved && !state.paid(l)).map(line => {
+      const own = state.as(line, model), { ep, meter, restUntil, spent, paused, recheck, silent, readAt } = own
+      return { ep: { ...ep }, limit: state.limit(line), groupCap: state.groupCap(ep.group),
+        meter: meter && structuredClone(meter), source: meter && meterSource(meter), restUntil, spent: !!spent, back: saidBack(own), guess: own.guess === true, paused, recheck, silent, readAt,
+        reading: !!line.reading || !line.readAt, due: !spent || spent.look <= Date.now(), look: spent?.look,
+        confirmed: !state.needsConsent(line), needsProof: state.needsProof(line), usable: state.usable(line, model),
+        rekeyed: state.replay.seen.get(ep.id)?.rekeyed ?? 0 }
+    })
+  }
+  tryGatewaySeat(request: GatewaySeatRequest): Seat | undefined { return tryGatewaySeat(this.#state, request) }
+  refreshGatewayMeter(id: string, model: string | undefined, signal: AbortSignal): Promise<void> {
+    const s = this.#state, line = s.lines.get(id)
+    if (!line || signal.aborted || s.paid(line) || !s.on(line.ep) || line.ep.paidApproved) return Promise.resolve()
+    if (line.reading || (line.readAt && Date.now() - line.readAt < GATEWAY_READ_MS)) return line.reading ?? Promise.resolve()
+    return read(s, line, model, signal)
+  }
+  seen(subscriptions?: boolean, only?: ReadonlySet<string>, model?: string): void { seen(this.#state, subscriptions, only, model) }
   reach(endpointId: string): Promise<boolean> { return reach(this.#state, endpointId) }
   verify(endpointId: string): Promise<LiveMeter> { return verify(this.#state, endpointId) }
   refresh(_signal?: AbortSignal): Promise<void> { return refresh(this.#state) }
 
   onLinesChanged(receive: () => void): () => void { return watch(this.#state.linesWatchers, receive) }
+  /** Unlike quota notifications, two successive saves must not coalesce a disable and a re-enable. */
+  onPlanChanged(receive: () => void): () => void { return watch(this.#planWatchers, receive) }
   hasLinesWatchers(): boolean { return this.#state.linesWatchers.size > 0 }
   checkLinesChanged(): void { this.#state.changed() }
 
   onWait(receive: (id: string, wait: LiveWait | undefined) => void): () => void { return watch(this.#state.waitWatchers, receive) }
   waiting(id: string): LiveWait | undefined { return waiting(this.#state, id) }
   waitDetail(id: string): LiveWaitDetail | undefined { return waitDetail(this.#state, id) }
+  /** Same account choice as the panel, without discovery, quota reads or session creation. */
+  accountMeter(route: LiveRoute, endpointId: string): LiveMeter | undefined {
+    const { lines } = this.#state
+    const ep = lines.get(endpointId)?.ep
+    if (!ep?.enabled || ep.route !== route) return
+    let newest: LiveMeter | undefined
+    for (const line of lines.values()) {
+      const m = line.meter
+      if (!line.ep.enabled || line.ep.group !== ep.group || line.ep.route !== route || !m || m.readFailed) continue
+      if (!newest || m.checkedAt > newest.checkedAt) newest = m
+    }
+    return newest
+  }
   view(sessionId: string, model?: string): LinesView { return view(this.#state, sessionId, model) }
 
   dispose(): void {
+    this.#planWatchers.clear()
     const s = this.#state
     if (s.closed) return
     s.closed = true
@@ -584,9 +390,11 @@ export class Lines {
     clearTimeout(s.retryTimer); s.retryTimer = undefined
     for (const w of [...s.queue]) leave(s, w, closedErr())
     for (const seat of [...s.seats]) seat.release({ state: 'cancelled' })
-    for (const c of [s.activeUserHomes, s.sessions, s.reported, s.linesWatchers, s.waitWatchers]) c.clear()
+    for (const c of [s.activeUserHomes, s.takenBack, s.sessions, s.memPicks, s.groupLearned, s.groupDecAt, s.reported, s.linesWatchers, s.waitWatchers]) c.clear()
   }
   /** For tests: seats out right now. */
   seatsOut(): number { return this.#state.seats.size }
   queued(): number { return this.#state.queue.length }
+  /** For tests: full session entries in memory (P2-19 cap verification). */
+  sessionCount(): number { return this.#state.sessions.size }
 }

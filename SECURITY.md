@@ -1,95 +1,65 @@
-# Security and Billing Safety — DSH Smart Flash
+# Security policy
 
-This policy covers **DSH Smart Flash `v0.6.13`** (`@personal/dsh-smart-flash`) on DeepSeek Harness (DSH) Desktop **0.3** (`0.3.0-rc.2+`) and **0.4** (`0.4.0-rc.1+`). See the [Installation Guide](./docs/INSTALL.md) for setup and removal, and [Architecture](./docs/ARCHITECTURE.md) for module-level design.
+**English** · [简体中文](#安全说明)
 
-## Bilingual UI Control Labels (EN / 中文)
+## Report a problem
 
-DSH Smart Flash supports live **`EN / 中文`** switching. The key billing and background controls appear under the following labels:
+Please do not open a public issue for leaked keys, unexpected charges or other security problems. Use **Security → Advisories → Report a vulnerability** in this repository instead.
 
-| Control / Indicator | English UI | 中文界面 | Where to find it & behavior |
-| --- | --- | --- | --- |
-| Metered fallback switch | **`Official Balance`** (`Off, no charges` when off) | **`官方余额`**（关闭时显示「没开，不扣费」） | Lightning panel bottom-left footer and `Manage routes & accounts` / `管理线路和账号`. **Off by default.** Yellow **`Official Balance` / `官方余额`** tag marks paid receipts under **`This chat` / `本会话`**. |
-| Pre-send composer badge | **`Official`** (or live balance when directly picked) | **`官方`**（直选官方线路时显示余额） | Input bar next to the ⚡ trigger whenever the next or in-flight request will use Official Balance; remains pinned even at `360 px` narrow widths. |
-| Idle cache keep-warm toggle | **`Auto cache keep-warm`** (`Auto cache keep-warm (all sessions)` / home shortcut `Cache keep-warm`) | **`全会话自动缓存保温`**（首页快捷开关「缓存保温」） | `Manage routes & accounts → Background options` / `管理线路和账号 → 后台选项` (and panel home bar). **Subscription-only**; never charges Official Balance. |
+Include your Smart Flash version, your system and the steps to reproduce it. The output of `smart-flash diag` helps and leaves out private details. Never include API keys, gateway tokens, credential files or raw logs.
 
----
+We aim to reply within 72 hours and to reproduce the problem within 7 days. Details are published after a fix is available.
 
-## 4 Hard Financial & Privacy Guarantees
+## Supported versions
 
-DSH Smart Flash enforces billing isolation and credential privacy in code below the UI layer rather than relying on a single toggle.
+Only the latest public release gets security fixes. Please update before you report.
 
-### 1. `AsyncLocalStorage` Dual Request Gates & Durable `paid-steps.jsonl` WAL
+## What the plugin promises
 
-- **Per-attempt `AsyncLocalStorage` isolation (`send-gate.ts`)**: Every physical upstream attempt executes inside its own `AsyncLocalStorage` (`LiveAttempt`) context and must pass a synchronous pre-dispatch gate right before network I/O:
-  - **API Key gate (`llm-pi-ai/request-headers`, `prepend: true`)**: Verifies single-send-per-attempt, open attempt lifecycle, strict `baseURL` allowlist match against the approved channel, matching `sessionId`, opaque SHA-256 `x-opencode-session` injection (raw local session IDs never leave the host), and final router `lease.admit()`.
-  - **DeepSeek Wallet gate (`MessagesGate`: `prepare` + `header`)**: Validates host (`api.deepseek.com`), `model`, `stream: true`, reasoning effort, and safe integer output bounds `1 <= max_tokens <= want.maxTokens` (accepting DSH 0.4 host-narrowed output budgets while refusing any increase, zero, or non-integer), then confirms `prepare` passed once and `lease.admit()` succeeds before `fetch()`.
-- **Durable fsync WAL (`paid-steps.jsonl`, `paid-steps.ts`)**: Before either gate releases a paid request, DSH Smart Flash appends the `(sessionId, stepKey)` record to `paid-steps.jsonl` and syncs it to disk (`fdatasyncSync` with `fsyncSync` fallback). If the write fails, nothing is sent. If DSH retries an interrupted step, the gate rejects a second paid dispatch for that step; a mark is removed only when the upstream confirms the send was not taken.
+A way around any of these counts as a security problem:
 
-### 2. Default-OFF Metered Billing & Bidirectional Wallet / API-Key Source Lock
+- **No surprise spending.** When subscription quota runs out, requests wait or are refused. They never move to pay-as-you-go on their own. DeepSeek Official Balance is off by default. External tools, Harness Bridge, tasks from T3, titles and cache warming can never use it.
+- **Unclear plans stay unused.** If a provider's API cannot show whether extra charges are off, the plan is not used for chats. MiniMax and Tencent Cloud are the exception: each account is used only after you confirm on its card that nothing extra is billed. A new key needs a new confirmation, and unticking it stops the account at once.
+- **Only this computer.** The local gateway is off by default and listens on `127.0.0.1` only. Requests from web pages and other machines are refused.
+- **The gateway does not store readable tokens.** It keeps a fingerprint and a short prefix. When you connect a tool on Windows, the token goes straight into a user environment variable and is not shown. A token you ask for yourself is shown once.
+- **Config files stay yours.** Tools are configured without writing secrets into their files. Existing files are backed up first, links are refused, and only our own section is changed or removed.
+- **No usage data.** The plugin collects no statistics and reports nothing to its author.
+- **Update checks ask only GitHub.** Once a day it looks at which release of this repository is the latest and sends nothing about you. You can switch this off in the panel. A new version is installed only if it matches its checksum.
+- **Quota checks go to fixed addresses.** They use HTTPS, follow no redirects and never include your chats.
 
-- **Off by default (`Official Balance` / `官方余额`)**: DeepSeek Official Balance starts disabled (`enabled: false`), excludes metered billing from routing even when every subscription is exhausted, and turns itself off automatically on HTTP `402` insufficient balance. Check the switch after an upgrade or reinstall because saved settings can survive removal.
-- **Bidirectional Wallet / API-Key source lock (`account-line.ts`, `host-providers.ts`)**: Once you enable **`Official Balance` / `官方余额`**, DSH Smart Flash locks the selected payment source in both directions:
-  - Choosing the **signed-in DeepSeek wallet** prevents adding a DeepSeek API key or signing out from silently redirecting charges to an API key.
-  - Choosing a **DeepSeek API key** prevents deleting that provider from silently falling back to the signed-in wallet.
-  - Cold-start protection (`rows === undefined`) avoids false source locking before host provider rows finish loading.
-  - To change billing sources, restore the chosen source or turn off **`Official Balance` / `官方余额`** and explicitly select another provider.
-- **Pre-send visibility**: The composer displays **`Official` / `官方`** whenever a paid request is next or in-flight. Turning the switch off stops future paid dispatches but cannot reverse a request already sent.
+## What it cannot control
 
-### 3. Structural Subscription-Only Isolation & Provider Cash-Only / SSRF Guards
+- Overage and auto top-up are switches on the provider's site. The plugin cannot see or change them.
+- A tool that is given a provider key may contact that provider directly, without passing through Smart Flash.
+- Other programs running under your user account can read your environment variables. On Windows, that includes the local gateway token of a connected tool. It works only on this computer and stops working when you disconnect the tool.
 
-- **Hard subscription-only isolation**: The router and adapters structurally forbid Official Balance on:
-  - **External T3 work sessions, bridge-marked requests, and their child tasks** — DSH Smart Flash also reports `officialBalanceServesT3: false` on its read-only projection port regardless of the user's `Official Balance` / `官方余额` toggle.
-  - **DSH Smart Flash auxiliary requests** — titles, summaries, and compaction requests run on subscriptions only.
-  - **`Auto cache keep-warm` / `全会话自动缓存保温`** — runs behind its own `AsyncLocalStorage` subscription-only `request-headers` gate (`session-warmer.ts`), skips accounts below 5% remaining quota, writes zero chat history to disk, and never touches Official Balance.
-  - **Extra subscription multi-model menu entries** — optional pooled models (`GLM 5.2`, `Kimi K3`, `Qwen4 Coder`) route to configured subscriptions only.
-  - *(Exception: ordinary DSH child tasks spawned by a normal user chat can inherit a paid route or use paid fallback when **`Official Balance` / `官方余额`** is explicitly enabled. Leave the switch off to prevent this.)*
-- **Command Code cash-only guard (`quota-adapters/readers.mjs`)**: If a Command Code account has no active monthly plan (nor free credits) and only purchased top-up credits, the quota reader flags `cashOnly` and treats the account as exhausted so cash top-ups are never spent as subscription quota.
-- **Unrecognized custom hosts & SSRF guard (`profiles/builtin.ts`, `channels.ts`)**: Only the 3 built-in subscription profiles (OpenCode Go, Ollama Cloud, Qwen Token Plan Global/CN) and recognized custom quota-aware hosts (Command Code, Synthetic) can join subscription pooling. Unrecognized custom OpenAI-compatible providers stay classified as metered (`payg`) and excluded from automatic routing, fallback, and keep-warm. Custom endpoints reject plaintext `http://`, loopback, private-network, and cloud-metadata addresses.
-- **Provider billing boundary**: DSH Smart Flash cannot control third-party provider billing rules. To stay strictly within subscription allowances, disable overage billing and automatic top-ups at each provider; actual charges always follow provider statements.
+## Check your download
 
-### 4. Zero Project Telemetry & Automatic Secret Redaction in Logs and Diagnostics
-
-- **No telemetry**: DSH Smart Flash sends no analytics or usage telemetry to the project. DSH sends model requests and context only to the chosen provider; key checks and quota refreshes contact only configured providers. Automatic routing can change which enabled provider receives context—enable only providers you trust.
-- **Automatic credential & pattern scrubbing (`hide-keys.ts`, `secret-shape.ts`)**: DSH Smart Flash collects active keys for managed providers (across both `llm-pi-ai` and standalone provider rows, refreshing dynamically on credential or settings updates) and strips both exact known keys and recognizable secret shapes—including `Bearer` tokens, `sk-`, `oc_sk_`, `syn_`, `cmd_`, `oc_`, `AIza`, JWT, Ollama hex keys, `Authorization` / `x-api-key` headers, URL credentials, and high-entropy tokens—from upstream errors, panel diagnostics, and run logs.
-- **Redacted, bounded local run log (`run-log.ts`)**: Records only timestamps, request purpose, sanitized account labels, route, closed failure codes, token counts, and an irreversible SHA-256 session hash. Prompts, answers, tool arguments, API keys, URLs, IP addresses, and local file paths are excluded or redacted. Logs rotate automatically at **14 days or 64 MiB total**, whichever limit is reached first.
+Install only from the address in the [install guide](./docs/INSTALL.md#install-inside-dsh) or from this repository's releases. The project is not on npm, so a package with this name there is not ours. Package files are not code-signed, so compare them with `SHA256SUMS`, as shown in the [install guide](./docs/INSTALL.md#verify-and-install-with-powershell). Decline install scripts. The plugin has none.
 
 ---
 
-## Request Billing Matrix
+## 安全说明
 
-| Request Type | Can DSH Smart Flash use `Official Balance` / `官方余额`? |
-| --- | --- |
-| Flash 1214 in an ordinary DSH conversation | Only when **`Official Balance` / `官方余额`** is explicitly enabled. Auto mode prefers available subscriptions; selecting **`Official` / `官方`** directly can incur charges immediately. |
-| Ordinary DSH child tasks | May inherit a paid route or use paid fallback when **`Official Balance` / `官方余额`** is explicitly enabled. Leave the switch off to prevent this. |
-| T3 work sessions, bridge-marked requests, and their child tasks | **Never.** Structurally locked to subscriptions (`officialBalanceServesT3: false`) even when `Official Balance` / `官方余额` is enabled. |
-| DSH Smart Flash auxiliary requests (titles, compaction) | **Never.** Restricted to subscriptions only. |
-| `Auto cache keep-warm` / `全会话自动缓存保温` | **Never.** Subscription-only (`AsyncLocalStorage` gate); resends context (`maxTokens: 1`) to a subscription provider and uses subscription quota. |
-| Extra subscription multi-model entries (`GLM 5.2`, `Kimi K3`, `Qwen4 Coder`) | **Never.** Subscription-only pooling; never uses Official Balance. |
-| Command Code accounts with purchased top-up credits only (`cashOnly`) | **Blocked from subscription pooling.** Treated as exhausted without an active monthly plan or free credits. |
-| Unrecognized custom providers | **Classified as metered (`payg`) and isolated.** Excluded from automatic routing, fallback, and keep-warm. |
+**发现问题。** 密钥泄露、多扣钱这类安全问题，请不要发公开 issue。在本仓库点 **Security → Advisories → Report a vulnerability** 私下报告，写明版本、系统和复现步骤。可以附上 `smart-flash diag` 的输出，不要附密钥、令牌、凭据文件或日志原文。我们尽量在 72 小时内回复，7 天内复现，修好以后再公开。
 
-> **DSH 0.4 users:** After disabling or removing DSH Smart Flash, check **`Settings → Models → Auxiliary model`** (**设置 → 模型 → 辅助模型**). DSH defaults may resume using your signed-in DeepSeek balance for titles, timelines, or translations. Any separately selected DSH model outside DSH Smart Flash follows its own billing settings.
+**支持的版本。** 只有最新的公开版本会得到安全修复，报告前请先升级。
 
----
+**插件保证的事：**
 
-## Data Flow, Storage & Retention
+- 订阅额度用完就等待或拒绝，不会自动转成按量付费。官方余额默认关闭，外部工具、Harness Bridge、T3 派来的任务、起标题和保温永远用不到它。
+- 查不清会不会另外扣费的套餐，不拿来跑对话。MiniMax 和腾讯云例外：每个账号都要你先在它的卡片里确认不会另外扣费才用，换密钥要重新确认，取消打勾马上停用。
+- 本机网关默认关闭，只接受这台电脑的连接，拒绝网页和其他机器。
+- 网关只存令牌的指纹和开头几位。在 Windows 上点「接好」时，令牌直接存进用户环境变量，不显示出来；你自己要的令牌只显示一次。
+- 给其他工具写配置时，不把密钥写进文件。改之前先备份，不碰链接文件，只动自己那一段。
+- 不收集使用统计，也不向作者上报任何信息。
+- 查新版只问 GitHub：每天看一次本仓库最新是哪一版，不带你的任何信息，在面板里能关。下载的新版和校验值对得上才装。
+- 查余量只访问固定的官方地址，不跟随跳转，不带你的对话。
 
-| Data | Storage and controls |
-| --- | --- |
-| API keys | Managed by DSH under **`Settings → Models`** (**设置 → 模型**). Removing a route or uninstalling DSH Smart Flash leaves DSH credentials in place. Revoke compromised keys directly with the provider. |
-| Provider errors & diagnostics | DSH Smart Flash masks known provider keys and recognizable secret patterns (headers, URL credentials, vendor prefixes, high-entropy strings) before displaying errors or writing logs. |
-| Local run log | Stored under `state/smart-flash-subscriptions/logs/` in the DSH data directory (`run-YYYY-MM-DD.jsonl`). Keeps timestamps, purpose, sanitized labels, route, closed codes, token counts, and a hashed session tag; excludes prompts, answers, tool arguments, keys, URLs, and local paths. Rotates at **14 days or 64 MiB total**, whichever comes first. |
-| Durable paid-step WAL | Stored as `paid-steps.jsonl` under `state/smart-flash-subscriptions/` in the DSH data directory. Stores only `(sessionId, stepKey)` operation marks and timestamps—no prompts or credentials. |
-| Local plugin settings | Stored under `state/smart-flash-subscriptions/` (and `state/smart-flash-v2/` for cache keep-warm preferences) in the DSH data directory. These two directories can survive uninstallation. |
+**它管不到的事：**
 
-The panel's recent-request list clears on DSH restart. The retention limits above apply to DSH Smart Flash run logs; DSH chat history and provider-side records follow their own retention policies. To erase plugin state, quit DSH completely and delete **only** the two plugin directories listed above (never delete the whole `.dsh` directory).
+- 服务商网站上的超额扣费和自动充值。
+- 工具自己拿着服务商密钥直接连云端。
+- 同一个系统用户下的其他程序能读到你的环境变量，在 Windows 上也包括已接好的工具的本机令牌。这个令牌只在这台电脑上有效，断开后立刻作废。
 
----
-
-## Report a Vulnerability or Unexpected Charge
-
-1. **Contain the issue.** Stop pending work, turn off **`Official Balance` / `官方余额`**, and inspect provider usage. Revoke any exposed credential. If needed, switch affected conversations back to another model and disable the plugin.
-2. **Report privately.** In this repository, open **Security → Advisories → Report a vulnerability** if available. If private reporting is unavailable, open a public issue requesting a private channel and omit sensitive details.
-3. **Include a minimal example.** Provide the DSH Smart Flash and DSH versions, operating system, request type, `Official Balance` / `官方余额` switch state, expected route, and observed result. Use invented account labels. For a billing issue, include the approximate time and time zone, and avoid repeating a charge to reproduce it.
-
-Never post credentials, raw logs, conversation text, local paths, billing identifiers, or unredacted screenshots. Review diagnostic text before sharing it, especially account labels and custom provider errors.
+**核对下载。** 只用[安装说明](./docs/INSTALL.zh-CN.md#在-dsh-里安装)里的网址，或者只从本仓库的发布页下载。本项目不在 npm 上，那里要是有同名的包，不是我们的。安装包没有代码签名，请[核对 SHA256SUMS](./docs/INSTALL.zh-CN.md#用-powershell-核对并安装)。

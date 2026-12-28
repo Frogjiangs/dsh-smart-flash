@@ -4,6 +4,7 @@
 import type {EndpointConfig,EndpointPlan} from '../src/endpoints.ts'
 import {DEFAULT_REGISTRY,isLiveRouteId,isOfficialBalanceRoute} from './channels.ts'
 import {ROUTE_DEFAULT_PROVIDERS,coreSubscriptionOf} from './profiles/builtin.ts'
+import {filterOfferedCompat,isChatCatalogModel,normalizeOfferedEfforts} from './dsh-compat.mjs'
 import {hideSecrets} from './secret-shape.ts'
 import {
   SUBSCRIPTIONS,chooseProtocol,keyProblem,keyRefOf,listSources,modalities,planAccount,record,settingsOps,str,
@@ -13,61 +14,6 @@ import {
 
 export {SUBSCRIPTIONS,chooseProtocol,keyProblem,keyRefOf,listSources,planAccount,settingsOps,subscriptionOf,suggestName}
 export type {AccountPlan,AccountSource,CatalogModel,DirectoryRow,Unavailable}
-
-/** Wire-compat switches that dsh-llm-pi-ai offers on declared routes, by protocol (excludes withheld vendor-only fields). */
-const COMPLETIONS_COMPAT=new Set([
-  'supportsStore','supportsDeveloperRole','supportsReasoningEffort','supportsUsageInStreaming','supportsFinishReason',
-  'maxTokensField','requiresToolResultName','requiresAssistantAfterToolResult','requiresNonNullAssistantContent',
-  'requiresToolsWithToolHistory','requiresThinkingAsText','requiresReasoningContentOnAssistantMessages','thinkingFormat',
-  'chatTemplateKwargs','chatTemplateArgs','supportsThinkingTokenBudget','thinkingTokenBudgetField','vllmPriority',
-  'supportsStrictMode','cacheControlFormat','promptCacheKeyMode','supportsLongCacheRetention',
-])
-const RESPONSES_COMPAT=new Set(['supportsDeveloperRole','supportsMaxOutputTokens','supportsStrictMode','promptCacheKeyMode','supportsLongCacheRetention'])
-const ANTHROPIC_COMPAT=new Set([
-  'supportsEagerToolInputStreaming','supportsLongCacheRetention','supportsCacheControlOnTools','supportsTemperature',
-  'forceAdaptiveThinking','allowEmptySignature','supportsStrictTools','supportsMessageThreads',
-  'supportsMidConvoSystemMessages','supportsMidConvoToolChanges',
-])
-const STRICT_ONLY_COMPAT=new Set(['supportsStrictMode'])
-const OFFERED_COMPAT:Readonly<Record<string,ReadonlySet<string>>>={
-  'openai-completions':COMPLETIONS_COMPAT,
-  'openai-responses':RESPONSES_COMPAT,
-  'azure-openai-responses':RESPONSES_COMPAT,
-  'openai-codex-responses':RESPONSES_COMPAT,
-  'anthropic-messages':ANTHROPIC_COMPAT,
-  'bedrock-converse-stream':STRICT_ONLY_COMPAT,
-  'mistral-conversations':STRICT_ONLY_COMPAT,
-  'google-generative-ai':STRICT_ONLY_COMPAT,
-  'google-vertex':STRICT_ONLY_COMPAT,
-}
-
-/** Convert pi-ai's thinkingLevelMap (where null means unsupported) to DSH reasoningEfforts (omitting unsupported levels). */
-function effortsOf(m:Record<string,unknown>):Record<string,string>|undefined {
-  if(m.reasoning!==true||!record(m.thinkingLevelMap))return undefined
-  const out:Record<string,string>={}
-  let hasNonOff=false
-  for(const [level,wire] of Object.entries(m.thinkingLevelMap)){
-    if(typeof wire==='string'&&wire.length>0){
-      out[level]=wire
-      if(level!=='off')hasNonOff=true
-    }
-  }
-  return hasNonOff?out:undefined
-}
-
-/** Keep only the compat fields dsh-llm-pi-ai allows on a declared route for `api`. */
-function compatOf(api:string|undefined,raw:unknown):Record<string,unknown>|undefined {
-  if(!api||!record(raw))return undefined
-  const allowed=OFFERED_COMPAT[api]
-  if(!allowed)return undefined
-  const out:Record<string,unknown>={}
-  for(const [k,v] of Object.entries(raw)){
-    if(!allowed.has(k)||v==null)continue
-    if(record(v)&&Object.keys(v).length===0)continue
-    out[k]=v
-  }
-  return Object.keys(out).length?out:undefined
-}
 
 // ---- Smart Flash binding (Host side) ----
 
@@ -122,7 +68,7 @@ export type AccountHost={
  */
 // Keep DSH-dependent imports on the host. The settings form uses account-plan.ts.
 const hostModule=<T,>(id:string):Promise<T>=>import(id) as Promise<T>
-async function piAiTable():Promise<Record<string,unknown>> {
+async function piAiRows(provider:string):Promise<unknown[]|undefined> {
   const [{createRequire},{dirname,join},{existsSync,realpathSync},{pathToFileURL}]=await Promise.all([
     hostModule<typeof import('node:module')>('node:module'),hostModule<typeof import('node:path')>('node:path'),
     hostModule<typeof import('node:fs')>('node:fs'),hostModule<typeof import('node:url')>('node:url')])
@@ -131,38 +77,54 @@ async function piAiTable():Promise<Record<string,unknown>> {
     let dir:string
     try{dir=dirname(realpathSync(req.resolve(anchor)))}catch{continue}
     for(;;){
-      const file=join(dir,'node_modules','@earendil-works','pi-ai','dist','models.generated.js')
-      if(existsSync(file)){
-        const mod=await import(pathToFileURL(file).href) as {MODELS?:unknown}
-        if(record(mod.MODELS))return mod.MODELS
+      const dist=join(dir,'node_modules','@earendil-works','pi-ai','dist')
+      const table=join(dist,'models.generated.js')
+      if(existsSync(table)){
+        try{
+          const {MODELS}=await hostModule<{MODELS?:unknown}>(pathToFileURL(table).href)
+          if(record(MODELS)){
+            const rows=Object.hasOwn(MODELS,provider)?MODELS[provider]:undefined
+            return record(rows)?Object.values(rows):undefined
+          }
+        }catch{ /* Try the same installed adapter's provider catalog below. */ }
+      }
+      const providers=join(dist,'providers','all.js')
+      if(existsSync(providers)){
+        const catalog=await hostModule<{getBuiltinModels?(provider:string):unknown}>(pathToFileURL(providers).href)
+        const rows=catalog.getBuiltinModels?.(provider)
+        return Array.isArray(rows)&&rows.length?rows:undefined
       }
       const up=dirname(dir)
       if(up===dir)break
       dir=up
     }
   }
-  throw Error('PI_AI_UNAVAILABLE')
+  return undefined
 }
 
-/** The installed chat models of one pi-ai provider, with the protocol and address of each. */
+/** Copy only chat models and wire fields accepted by the host's declared-route schema. */
+export function copyChatCatalog(rows:readonly unknown[]):CatalogModel[] {
+  return rows.filter(isChatCatalogModel).map(m=>{
+    const api=typeof m.api==='string'?m.api:undefined
+    const reasoningEfforts=normalizeOfferedEfforts(m)
+    const compat=filterOfferedCompat(api,m.compat)
+    const input=modalities(m.input)
+    return {id:m.id,
+      ...typeof m.name==='string'?{name:m.name}:{},...api?{api}:{},
+      ...typeof m.baseUrl==='string'?{baseURL:m.baseUrl}:{},
+      ...typeof m.contextWindow==='number'?{contextWindow:m.contextWindow}:{},
+      ...typeof m.maxTokens==='number'?{maxTokens:m.maxTokens}:{},
+      ...reasoningEfforts?{reasoningEfforts}:{},
+      ...compat?{compat}:{},
+      ...input?{input}:{}}
+  })
+}
+
+/** Missing or incompatible local catalogs never trigger a network discovery or a settings write. */
 export async function catalogOf(provider:string):Promise<CatalogModel[]|undefined> {
   try{
-    const table=await piAiTable()
-    const rows=table[provider]
-    if(!record(rows))return undefined
-    return Object.values(rows).filter(record).filter(m=>typeof m.id==='string'&&m.type!=='classifier').map(m=>{
-      const api=typeof m.api==='string'?m.api:undefined
-      const reasoningEfforts=effortsOf(m)
-      const compat=compatOf(api,m.compat)
-      return {id:String(m.id),
-        ...typeof m.name==='string'?{name:m.name}:{},...api?{api}:{},
-        ...typeof m.baseUrl==='string'?{baseURL:m.baseUrl}:{},
-        ...typeof m.contextWindow==='number'?{contextWindow:m.contextWindow}:{},
-        ...typeof m.maxTokens==='number'?{maxTokens:m.maxTokens}:{},
-        ...reasoningEfforts?{reasoningEfforts}:{},
-        ...compat?{compat}:{},
-        ...modalities(m.input)?{input:modalities(m.input)!}:{}}
-    })
+    const rows=await piAiRows(provider)
+    return rows?copyChatCatalog(rows):undefined
   }catch{return undefined}
 }
 

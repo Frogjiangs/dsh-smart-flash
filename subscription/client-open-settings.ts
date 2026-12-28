@@ -1,10 +1,12 @@
-/** 替用户打开 DSH 自己的「设置 → 模型」，或者它的登录。DSH 没给插件留这个入口，所以照着菜单上的名字一步步点。 */
+/** DSH 0.4 native settings navigation, with the 0.3 menu and sign-in path as fallback. */
 
 const SETTINGS_BASE=/^(?:设置|Settings|Preferences)$/i
 const SHORTCUT_TAIL=/\s*(?:[（(]\s*)?(?:(?:Ctrl|Control|Cmd|Command|Meta|Alt|Option|Shift|Super|⌘|⌃|⌥|⇧)\s*(?:\+\s*)?)+(?:,|Comma|\.|F\d{1,2}|[A-Za-z0-9])(?:\s*[)）])?$/i
 /** 没登录时左下角的菜单里有「登录」；登录着就没有它，设置里才有「账号与余额」。 */
 const SIGN_IN_ITEM=/^(?:登录|Sign in|Log in)$/i
-const PAGE_NAV={models:/^(?:模型|Models?)$/i,account:/^(?:账号与余额|Account(?:\s*(?:&|and)\s*Balance)?)$/i}
+const PAGE_NAV={models:/^(?:模型|Models?)$/i,account:/^(?:账号与余额|Account(?:\s*(?:&|and)\s*Balance)?)$/i,
+  // Our own page. The key is the id it is registered with.
+  'smart-flash-live':/^Flash 1214 · (?:订阅线路|Subscription Routes)$/i}
 export type SettingsPage=keyof typeof PAGE_NAV
 const MENU_LAUNCHER_ARIA=/^(?:账号菜单|账户菜单|用户菜单|设置菜单|打开设置|Account menu|User menu|Settings menu|Open settings|Settings|Preferences|设置)$/i
 
@@ -16,11 +18,29 @@ function isSettingsLabel(raw:string):boolean {
   return stripped!==text&&SETTINGS_BASE.test(stripped)
 }
 
-export type OpenSettingsOptions={page?:SettingsPage|undefined;pollMs?:number;maxTries?:number;signal?:AbortSignal}
+export type OpenSettingsOptions={
+  page?:SettingsPage;pollMs?:number;maxTries?:number;signal?:AbortSignal
+  signedIn?:boolean;beforeDom?:()=>boolean
+}
+type Opener=(options:{
+  section:SettingsPage;signal?:AbortSignal;signedIn?:boolean;fallback:()=>Promise<boolean>
+})=>Promise<boolean>
+const navigation=new WeakMap<Document,Opener>()
+export function bindSettingsNavigation(doc:Document,open:Opener):()=>void {
+  navigation.set(doc,open)
+  return ()=>{if(navigation.get(doc)===open)navigation.delete(doc)}
+}
+
+export async function openDshModelSettings(doc:Document,options:OpenSettingsOptions={}):Promise<boolean> {
+  if(options.signal?.aborted)return false
+  const fallback=async()=>!options.signal?.aborted&&(options.beforeDom?.()||openSettingsByMenu(doc,options))
+  const open=navigation.get(doc)
+  return open?open({section:options.page??'models',signal:options.signal,signedIn:options.signedIn,fallback}):fallback()
+}
 
 /** Open DSH's own settings on `page` (模型 unless said) directly from the client window, or for 'account' its sign-in while
  * nobody is signed in; resolves true ONLY once that page or 「登录」 is there and clicked, so callers never dismiss the panel on a failed or misfired click. */
-export async function openDshModelSettings(doc:Document,options?:OpenSettingsOptions):Promise<boolean> {
+async function openSettingsByMenu(doc:Document,options:OpenSettingsOptions):Promise<boolean> {
   const pollMs=options?.pollMs??60
   const maxTries=options?.maxTries??25
   const signal=options?.signal

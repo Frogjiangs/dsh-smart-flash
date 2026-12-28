@@ -23,7 +23,7 @@ export function Switch({checked,label,disabled,busy,onChange}:{
   checked:boolean;label:string;disabled?:boolean;busy?:boolean;onChange:(next:boolean)=>void
 }):JSX.Element {
   useLocale()
-  return <button type="button" role="switch" className="sfl-switch" data-sfl="switch" aria-checked={checked} aria-label={tr(label)}
+  return <button type="button" role="switch" className="sfl-switch" data-sfl="switch" aria-checked={checked} aria-label={label}
     aria-disabled={busy||undefined} disabled={disabled} onClick={()=>{if(busy)return;onChange(!checked)}}><span/></button>
 }
 

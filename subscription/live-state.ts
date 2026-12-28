@@ -10,6 +10,7 @@ import type { LiveLease, LiveRoute } from './contracts.ts'
 import type { NoteDifference } from './differences.ts'
 import type { UpstreamPublicCode } from './failures.ts'
 import type { LiveImageHooks } from './flash-model.ts'
+import type { HostLocale } from './host-locale.ts'
 import { paidSteps, type PaidSteps } from './paid-steps.ts'
 
 export interface LiveAdapterHooks extends LiveImageHooks {
@@ -37,6 +38,8 @@ export interface LiveAdapterHooks extends LiveImageHooks {
   readonly messagesGate?: MessagesGateLike
   /** The steps sent to the official line (paid-steps.ts). Absent: this adapter keeps its own, which an unload forgets. */
   readonly paidSteps?: PaidSteps
+  /** Active host UI locale (`zh | en`) used for adapter catalog metadata and user-facing stream failures. */
+  readonly locale?: () => HostLocale
   readonly onRequestStart?: (sessionId: string, lease: LiveLease) => void
   readonly onRequestSuccess?: (info: {
     readonly sessionId: string; readonly endpointId: string; readonly route: LiveRoute; readonly provider: string
@@ -111,4 +114,28 @@ export function createLive(ctx: Context, registry: ChannelRegistry, hooks: LiveA
     isPaid: lease => billingOf(lease, registry) !== 'subscription',
     ledger: hooks?.paidSteps ?? paidSteps(), brokenSteps: new Map(),
   }
+}
+
+/** Install after configuredSettings (which invalidates the shared profile snapshot first). */
+export function bindDshLifecycle(ctx: Context, { end, hp, lines, sessionWarmer }: {
+  end: AbortController
+  hp: { invalidateDiscovery(): void }
+  lines: { accountsChanged(): void; invalidateProviders(): void }
+  sessionWarmer: { accountsChanged(): void; dispose(): void }
+}): void {
+  // Cordis 4.2 only has the normal effect disposers. 4.3 signals shutdown before those run.
+  const signal = (ctx.fiber as { signal?: AbortSignal } | undefined)?.signal
+  const stop = () => {
+    end.abort(signal?.reason)
+    sessionWarmer.dispose()
+  }
+  if (signal?.aborted) { stop(); return }
+  signal?.addEventListener('abort', stop, { once: true, signal: end.signal })
+  ctx.on('loader/volatile-update' as never, (() => {
+    if (end.signal.aborted) return
+    hp.invalidateDiscovery()
+    lines.accountsChanged()
+    sessionWarmer.accountsChanged()
+    lines.invalidateProviders()
+  }) as never, { global: true })
 }

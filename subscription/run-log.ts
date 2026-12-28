@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { LINE_REASONS } from './failures.ts'
 import { OFFICIAL_BALANCE_ROUTE, RUN_LOG_KNOWN_WORDS } from './profiles/builtin.ts'
 import { hideSecrets, holdsKey } from './secret-shape.ts'
-import { waitFor } from './wait-for.ts'
+import { TIMEOUT, waitFor } from './wait-for.ts'
 
 export const LOG_MAX_TOTAL_BYTES = 64 * 1024 * 1024
 export const LOG_KEEP_DAYS = 14
@@ -18,7 +18,7 @@ export const LOG_FLUSH_MS = 2_000
 export const LOG_MAX_PENDING_BYTES = 256 * 1024
 export const LOG_MAX_HELD = 64
 export const LOG_LINE_CHECK_MS = 10_000
-export const LOG_CLOSE_WAIT_MS = 2_000
+export const LOG_CLOSE_WAIT_MS = 250
 export const LOG_DIR = 'logs'
 const FILE = /^run-\d{4}-\d{2}-\d{2}\.jsonl$/
 export const SESSION_HASH_PREFIX = 'smart-flash/run-log/v1:'
@@ -206,9 +206,14 @@ const swallow = <T>(fn: () => T): T | undefined => { try { return fn() } catch {
 const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | null)?.code
 const mergeKey = (parts: readonly unknown[]): string => parts.map(String).join('|')
 
-export function createRunLog(opts: { dir: string; version?: string; now?: () => number; fs?: RunLogFs; probe?: LineProbe }): RunLog {
+export function createRunLog(opts: {
+  dir: string; version?: string; now?: () => number; fs?: RunLogFs; probe?: LineProbe; closeWaitMs?: number
+}): RunLog {
   const { dir, fs = nodeFs } = opts, now = opts.now ?? (() => Date.now())
-  let closed = false, pending: string[] = [], pendingBytes = 0, pendingSince: number | undefined, dropped = 0
+  const closeWaitMs = opts.closeWaitMs !== undefined && Number.isFinite(opts.closeWaitMs)
+    ? Math.max(0, opts.closeWaitMs) : LOG_CLOSE_WAIT_MS
+  let closed = false, detached = false, closing: Promise<void> | undefined
+  let pending: string[] = [], pendingBytes = 0, pendingSince: number | undefined, dropped = 0
   let writing: Promise<void> | undefined, timer: ReturnType<typeof setTimeout> | undefined, timerDue = Infinity
   let probeWanted = false, lastProbe = -Infinity, dirReady = false, prunedDay: string | undefined, healedFile: string | undefined
   type Held = { key: string; row: Row; first: number; last: number; n: number }
@@ -304,34 +309,41 @@ export function createRunLog(opts: { dir: string; version?: string; now?: () => 
     catch (e) { if (errCode(e) === 'ENOENT') have.delete(name) }
   }
   const append = async (data: string): Promise<boolean> => {
+    if (detached) return false
     const bytes = bytesOf(data), at = now(), day = localDay(at), file = logFileOf(day)
     if (!dirReady) { await fs.mkdir(dir); dirReady = true }
+    if (detached) return false
     if (healedFile !== file && fs.heal) {
       try { await fs.heal(join(dir, file)) }
       catch (e) { if (errCode(e) === 'EISDIR' && prunedDay !== day) await scanAndPrune(at, day); throw e }
       healedFile = file
     }
+    if (detached) return false
     const have = await scanAndPrune(at, day)
-    if (!have) return false
+    if (!have || detached) return false
     const others = [...have.keys()].filter(n => n !== file).sort()
     const room = LOG_KEEP_DAYS - 1
-    for (const gone of others.slice(0, Math.max(0, others.length - room))) await remove(have, gone)
+    for (const gone of others.slice(0, Math.max(0, others.length - room))) {
+      if (detached) return false
+      await remove(have, gone)
+    }
     let total = 0
     for (const n of have.values()) total += n
     for (const name of others) {
+      if (detached) return false
       if (total + bytes <= LOG_MAX_TOTAL_BYTES) break
       const size = have.get(name)
       if (size === undefined) continue
       await remove(have, name)
       if (!have.has(name)) total -= size
     }
-    if (total + bytes > LOG_MAX_TOTAL_BYTES) return false
+    if (detached || total + bytes > LOG_MAX_TOTAL_BYTES) return false
     await fs.append(join(dir, file), data)
     return true
   }
   const write = (): Promise<void> => {
     if (writing) return writing
-    if (!pending.length) return Promise.resolve()
+    if (detached || !pending.length) return Promise.resolve()
     const lines = pending, lost = dropped, lineCount = lines.length
     pending = []; pendingBytes = 0; pendingSince = undefined; dropped = 0
     if (lost) lines.unshift(`${fitLine({ t: localStamp(now()), k: 'drop', n: lost })}\n`)
@@ -349,9 +361,12 @@ export function createRunLog(opts: { dir: string; version?: string; now?: () => 
     return run
   }
   const drain = async (): Promise<void> => {
-    while (writing) await writing
-    await write()
-    while (writing) await writing
+    try {
+      while (writing && !detached) await writing
+      if (detached) return
+      await write()
+      while (writing && !detached) await writing
+    } catch { /* never */ }
   }
 
   // ---- entries
@@ -438,17 +453,27 @@ export function createRunLog(opts: { dir: string; version?: string; now?: () => 
       if (name === 'official') probeWanted = true
       push(row)
     }),
-    flush: async () => { try { await drain() } catch { /* never */ } },
-    dispose: async () => {
-      if (closed) return
+    flush: async () => { if (closed || detached) return; try { await drain() } catch { /* never */ } },
+    dispose: () => {
+      if (closing) return closing
       swallow(() => { for (const h of held.values()) release(h); push({ t: localStamp(now()), k: 'stop' }) })
       closed = true
       if (timer) clearTimeout(timer)
       timer = undefined
-      try { await waitFor(drain(), { ms: LOG_CLOSE_WAIT_MS }) } catch { /* never */ } finally {
-        held.clear(); lineStates.clear(); lastBySession.clear()
-        pending = []; pendingBytes = 0
-      }
+      timerDue = Infinity
+      const run = (async () => {
+        try {
+          if (closeWaitMs === 0) detached = true
+          else if (await waitFor(drain(), { ms: closeWaitMs }) === TIMEOUT) detached = true
+        } catch {
+          detached = true
+        } finally {
+          held.clear(); lineStates.clear(); lastBySession.clear()
+          pending = []; pendingBytes = 0; pendingSince = undefined
+        }
+      })()
+      closing = run
+      return run
     },
   }
 }

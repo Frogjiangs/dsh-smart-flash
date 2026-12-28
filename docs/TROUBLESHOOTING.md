@@ -1,0 +1,132 @@
+# Troubleshooting
+
+**English** · [简体中文](./TROUBLESHOOTING.zh-CN.md) · [Back to the home page](../README.md)
+
+Find what you see below. Messages in the panel usually name the cause already, so read those first.
+
+## Install and start
+
+| You see | What to do |
+| --- | --- |
+| "The plugin could not be installed" | Check that the whole address was pasted. It ends in `.tgz`. If it did, DSH probably cannot reach GitHub. Download the package in your browser and [install from the file](./INSTALL.md#install-from-the-package-file) |
+| DSH refuses to install it | Your DSH is too old. You need 0.3 from `0.3.0-rc.2` or 0.4 from `0.4.0-rc.1` |
+| A request to allow install scripts | Decline. You probably have the wrong plugin. Compare the address with the one in the [install guide](./INSTALL.md#install-inside-dsh) |
+| Installed, but no ⚡ | Choose **App → Quit** and open DSH again. Closing the window is not enough |
+| "The package does not match SHA256SUMS" | Both files must be from the same version and in the same folder. If they are, download them again |
+| DSH no longer opens | [Remove only this plugin](./INSTALL.md#remove-it-when-dsh-does-not-open). Your chats and settings stay |
+| ⚡ and Flash 1214 are gone after an update | [Install it again](#the-plugin-is-gone-after-an-update). Your accounts and settings are kept |
+| ⚡ is gone after you updated DSH, and the chat asks you to select a model | Your DSH is probably newer than the plugin supports, so it was turned off. Open **Plugins** and choose `dsh-smart-flash`. If it says it is not compatible with this DSH version, paste the address of the latest version once more as in the [install guide](./INSTALL.md#install-inside-dsh). Your accounts and settings are kept |
+
+### The plugin is gone after an update
+
+The switch starts once the new version is downloaded. If DSH is closed in those few seconds, the plugin may not come back. Your accounts, settings and chats are not affected.
+
+1. Choose **App → Quit** and open DSH again. If ⚡ is back, you are done.
+2. Install it again as in the [install guide](./INSTALL.md#install-inside-dsh).
+3. Start a new chat and look for ⚡. Your accounts appear by themselves, with no keys to enter again.
+
+### Other messages during an update
+
+| You see | Meaning |
+| --- | --- |
+| ⚡ is gone for a few seconds | The new version is taking over. It comes back by itself |
+| Waiting for idle | A chat or an external tool is still running, or another DSH window is busy. It starts when they stop |
+| Your message was not sent, try again in a few seconds | The new version was being installed at that moment. Nothing was sent and no quota was used |
+| Restart DSH to finish | It is installed. Choose **App → Quit** and open DSH again |
+| Update failed. Try again later. | GitHub was probably out of reach. Your version keeps working. Try again later, or download the package in your browser and [install from the file](./INSTALL.md#install-from-the-package-file) |
+| Update failed. Previous version restored. | The new version could not start on your computer, so the old one was put back. You can keep working. The same version is not installed again by itself |
+| That version was withdrawn or replaced. Nothing was installed. | It changed after you were offered it. Keep using the version you have |
+| No update notices at all | Look at ⚡ → **Manage routes and accounts** and check that **Check daily** is on. Nothing is shown when GitHub is out of reach. Version 0.8.0 and earlier [has to move to the new one first](./INSTALL.md#move-from-080-or-earlier) |
+
+## Accounts
+
+**Invalid key**<br />
+Click **Model settings** next to it and enter a new key. It usually recovers by itself. If not, click refresh at the top right of the panel.
+
+**Access denied, paused**<br />
+For new OpenCode Go accounts, the region is usually missing. Select `Global` under `Settings › Privacy › Regions` in its console, then click **Refresh usage**. The subscription may also be inactive or expired.
+
+**Unknown quota**<br />
+Some plans have no way to read quota, or the last reading failed. In DSH under **Settings → Models**, click **Test Quota Read** on that provider's card to see why.
+
+**It says used up, but the plan has quota left**<br />
+Most plans have several limits: 5 hours, weekly and monthly. Reaching any of them means waiting. The panel shows roughly when it comes back.
+
+**An account cannot be added, or is never used**<br />
+Its API does not show whether extra charges are off, so it stays unused. See [supported subscriptions](./PROVIDERS.md).
+
+**An account says "Not confirmed"**<br />
+MiniMax and Tencent Cloud are used only after you confirm them. Open ⚡ → **Manage routes and accounts** and tick the box on the account's card. A new key needs a new confirmation. [What you confirm](./INSTALL.md#minimax-and-tencent-cloud-need-one-more-step)
+
+**Cannot read route settings**<br />
+The settings file is damaged or was written by a newer version. Open ⚡ → **Manage routes and accounts** and click **Restore defaults** at the top. Your old settings are saved to a separate file, and keys are not affected.
+
+**Sharing settings could not be read, so defaults are used**<br />
+Only the small file with your ratios or limits is damaged, and chats keep working. The damaged file stays where it was, with `.unreadable-` and the time added to its name. Choose how to split work once more and you are done.
+
+## Chats
+
+**Stuck in the queue**<br />
+Requests wait while every account is full or rate limited, for up to 6 hours. You can stop at any time. Adding an account or stopping background tasks speeds things up.
+
+**The answer stopped halfway**<br />
+Check what its tools already did before you try again. ▶ at the bottom right of the composer continues the answer. A started answer never moves to another account, so nothing is done twice.
+
+**It moved to another account**<br />
+The original one was probably full, used up or slow for a while. **This chat** shows who answered each step and how much came from cache.
+
+**Cache suddenly at 0%**<br />
+Usually the chat moved to another provider or sat idle for a long time. The cache also starts over when the context itself changes, for example after compaction or a change to system settings or tools.
+
+**The composer shows "Official"**<br />
+The next message will use DeepSeek balance. To avoid that, turn off **Official Balance** at the bottom left of the panel, or choose a specific subscription.
+
+## Another coding tool cannot connect
+
+Click **Test connection** in the panel first. It tells you which step is not ready. On Windows, run the start command in a new PowerShell window.
+
+| You see | Cause and fix |
+| --- | --- |
+| Connection refused, or it worked yesterday but not today | The local gateway is not running. Check that DSH is open. If it is, look at the switch under **Connect other coding tools**. If you turned it off by hand, it stays off. If it says the port is taken or another DSH window is using it, close that one first. Connected tools do not need to be connected again |
+| `401` | The token is wrong or was revoked. Try a new terminal. If that does not help, disconnect the tool and connect it again |
+| `400 INVALID_HOST` | The address says `localhost` or a network address. Use `127.0.0.1` |
+| `403` with “Smart Flash only serves …” | The tool switched to a model that is not connected. Switch back with `/model` in the tool, or restart it |
+| `400 INVALID_MAX_TOKENS` | The requested output is too long. Set it to 65536 or less, or to the limit shown in the panel |
+| The chat is too long, such as `prompt is too long` or `context_length_exceeded` | The chat no longer fits the window of this model. Most tools compact it and go on by themselves. In Codex type `/compact`. Gemini CLI has no setting for the window, so start a new chat |
+| `400 INVALID_REASONING` | The thinking switch and the thinking level contradict each other. Keep only one |
+| `400 UNSUPPORTED_REASONING` | This route does not support that thinking level. Xiaomi MiMo can only turn thinking on or off |
+| `429` | Read the sentence after it. If every account has reached its limit, it says when they are back. Otherwise no seat came free within about 2 minutes, or you set a limit for this tool. “A retry goes to another account” needs nothing from you. If OpenCode still counts down after you have fixed or added an account, press Esc to stop. Your message returns to the input box, and Enter sends it again |
+| `503` | No account can be used. The sentence after it says why and where to click. An OpenCode Go or Ollama Cloud account that is new or was turned on again needs a click on **Overage is off, allow it** first. MiniMax and Tencent Cloud are confirmed on their own account cards |
+| A running request broke off for a moment | A chat in DSH needed a seat and none was free, so the external tool gave one up. Most tools retry by themselves. If one stops, tell it to continue |
+| "You edited this configuration. Disconnect and reconnect to use the new format." | Settings you edited are not changed by a plugin update. If the old format still works, leave it. Otherwise disconnect and connect again |
+| `502`, or requests end up at a company proxy | Your computer uses a proxy. See below |
+
+### Your computer uses a proxy
+
+Some tools send even local requests to the proxy. They fail, and your token may leave the computer. Set an exception before you start the tool:
+
+```powershell
+$env:NO_PROXY = '127.0.0.1,localhost'
+```
+
+```sh
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+```
+
+### One tool takes too much
+
+Limit it with `smart-flash caps`, see the [command-line reference](./CLI-REFERENCE.md#caps). Chats in DSH are not affected.
+
+### Why some tools cannot be connected in one click
+
+ForgeCode, PicoClaw, Letta Code, Cherry Studio and the Cline editor extension save keys to disk as plain text. ForgeCode even copies other providers' keys from your environment. We do not want to create that risk for you, so you get steps instead. When you follow them, use only the token of the local gateway, never a provider key.
+
+For PicoClaw, include `"version": 3` in its config. Without it, PicoClaw copies the token into two more files.
+
+## Still stuck
+
+[Open an issue on GitHub](https://github.com/Frogjiangs/dsh-smart-flash/issues/new/choose) with what you did, what you saw and your version numbers.
+
+- You can attach the output of `smart-flash diag`, which leaves out private details. See the [command-line reference](./CLI-REFERENCE.md#where-the-command-is) for how to run it.
+- Do not paste raw logs, keys, tokens or screenshots with chats in them.
+- For leaked keys, unexpected charges and other security problems, report privately as described in the [security policy](../SECURITY.md).

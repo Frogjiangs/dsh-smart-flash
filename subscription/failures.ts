@@ -1,9 +1,12 @@
 /** Error words that may leave Smart Flash: closed public codes, and the one sentence the user reads (`sentence`), keys
  * removed. None of it decides routing. */
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
-import { SIGN_IN, type LiveRefusalReason } from './contracts.ts'
+import { SIGN_IN, type LiveNoLineTimedOut, type LiveRefusalReason } from './contracts.ts'
 import { ALLOW_GLOBAL } from './profiles/builtin.ts'
-import { SECRET_SHAPES, hideSecrets, tokenLike } from './secret-shape.ts'
+import { LOCAL_PATH, REDACT_MAX_CHARS, UNSEEN, redactSecrets } from './failure-redact.ts'
+import { localizeHostText, type HostLocale } from './host-locale.ts'
+import { tokenLike } from './secret-shape.ts'
+export { redactSecrets } from './failure-redact.ts'
 
 /** Codes on a terminal `finish` the adapter writes itself. */
 export const LIVE_CODES = {
@@ -54,7 +57,7 @@ export const CONNECT_FAILURE = words([
 /** No answer came at all; 「Connection error」 is the SDK's word for every send that failed so (a proxy, TLS). */
 export const NO_REPLY = /\b(?:ECONNRESET|EPIPE|ETIMEDOUT|UND_ERR_SOCKET|UND_ERR_BODY_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|STREAM_CLOSED)\b|connection error|fetch failed|terminated|socket/i
 const QUOTA_429 = words([
-  'quota', 'insufficient[_\\s-]?quota', 'allowance', 'credit', 'balance', 'budget\\s+exceeded',
+  'quota', 'insufficient[_\\s-]?quota', 'allowance', 'credits?', 'balance', 'budget\\s+exceeded',
   '(?:usage|spending|plan|billing|5[\\s-]?hour|daily|weekly|monthly|rolling)\\s+limit',
 ], 'i')
 const UPSTREAM_429 = words([
@@ -64,84 +67,10 @@ const UPSTREAM_429 = words([
 ], 'i')
 /** A 429 is about quota, an upstream outage, or the rate (how many at once / per minute). */
 export function classify429({ code, message = '' }: { code?: string; message?: string }): 'quota' | 'upstream' | 'rate' {
-  if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA' || QUOTA_429.test(message) || /余额不足|额度不足/.test(message)) return 'quota'
+  if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return 'quota'
+  if (/\b(?:(?:requests|tokens) per (?:minute|second)|[rt]pm) quota\b/i.test(message)) return 'rate'
+  if (QUOTA_429.test(message) || /余额不足|额度不足/.test(message)) return 'quota'
   return UPSTREAM_429.test(message) ? 'upstream' : 'rate'
-}
-
-/** ASCII-only lower case, the same length as the text whatever else it holds (`'İ'.toLowerCase()` is two characters). */
-const fold = (s: string): string => s.replace(/[A-Z]+/g, c => c.toLowerCase())
-
-/** Errors are cut to this length before redaction, so one huge upstream body cannot hold the main thread. */
-const REDACT_MAX_CHARS = 8_000
-/** A piece of a known key this long or longer gives it away (truncated echoes). */
-const KEY_PIECE = 10
-/** Runs that may hold a percent-encoded key; linear to match. */
-const URL_RUN = /[A-Za-z0-9._~%+-]{6,}/g
-
-/** Secrets told by where they stand, whatever they look like (letters only, short), beside secret-shape.ts:
- * an `Authorization` value with another scheme or none; a quoted value after a quoted header name, as a list or a dump of
- * headers holds it (`["x-api-key","…"]`, `{"x-api-key":["…"]}`); an address parameter whose name says so (`?key=`, `&sig=`),
- * unless its value is a short word (`?key=public`). */
-const PLACED_SECRETS = new RegExp([
-  String.raw`(?<=authorization[\\"']*\s*[:=]\s*[\\"']*(?:token|api[-_]?key|key|bearer)\s+)[A-Za-z0-9._~+/=-]{8,}`,
-  String.raw`(?<=\bauthorization\s{0,4}[:=]\s{0,4})[A-Za-z0-9._~+/=-]{16,}`,
-  String.raw`(?<=(?:authorization|api-key|x-auth-token)\\?["']\s{0,4}[:,]\s{0,4}\[?\s{0,4}\\?["'])(?!authorization|[a-z-]*api-key|x-auth-token)[^"'\\]{8,}`,
-  String.raw`(?<=[?&](?:amp;)?[\w.-]{0,40}(?:key|token|secret|signature|sig|password|passwd|pwd|auth|credential)=)(?![a-z]{1,7}(?![^&#\s"'<>\\]))[^&#\s"'<>\\]+`,
-].join('|'), 'gi')
-
-/** Replace each known key (raw, any-case URL-encoded, Base64, with Bearer, any 10+ character piece) and anything
- * secret-shaped with ***. Words in `keep` (error codes, line and provider names) are never cut by a piece or a shape.
- * A matched piece is extended before scanning the rest of the message. */
-export function redactSecrets(text: string, secrets: readonly string[] = [], keep: readonly string[] = []): string {
-  const input = text.length > REDACT_MAX_CHARS ? `${text.slice(0, REDACT_MAX_CHARS)}…` : text
-  const keys = secrets.map(k => (typeof k === 'string' ? k.trim() : '')).filter(k => k.length >= 6)
-  const decoded = input.includes('%')
-    ? input.replace(URL_RUN, run => {
-      if (!/%[0-9a-fA-F]{2}/.test(run)) return run
-      let plain: string
-      try { plain = decodeURIComponent(run) } catch { return run }
-      return plainRedact(plain, keys, []) !== plain ? '***' : run
-    })
-    : input
-  return plainRedact(decoded, keys, keep)
-}
-
-function plainRedact(text: string, keys: readonly string[], keep: readonly string[]): string {
-  const lower = fold(text)
-  const hide = new Uint8Array(text.length)
-  const kept = new Uint8Array(text.length)
-  for (const word of keep) {
-    const w = typeof word === 'string' ? fold(word) : ''
-    // A word that is itself secret-shaped or holds part of a key shields nothing.
-    if (w.length < 3 || plainRedact(word, keys, []) !== word) continue
-    for (let at = lower.indexOf(w); at >= 0; at = lower.indexOf(w, at + 1)) kept.fill(1, at, at + w.length)
-  }
-  const cover = (from: number, to: number, force: boolean): void => {
-    for (let i = from; i < to; i++) if (force || kept[i] === 0) hide[i] = 1
-  }
-  for (const key of keys) {
-    // Whole key in any encoding: always hidden, even where it overlaps a kept word.
-    const buf = Buffer.from(key)
-    for (const v of [key, encodeURIComponent(key), buf.toString('base64'), buf.toString('base64url'), Buffer.from(`Bearer ${key}`).toString('base64')]) {
-      const w = fold(v)
-      for (let at = lower.indexOf(w); at >= 0; at = lower.indexOf(w, at + w.length)) cover(at, at + w.length, true)
-    }
-    // Pieces: one pass over the text, each hit as long as the key goes on.
-    const k = fold(key)
-    for (let j = 0, end = KEY_PIECE; end <= lower.length; end = j + KEY_PIECE) {
-      if (!k.includes(lower.slice(j, end))) { j++; continue }
-      while (end < lower.length && k.includes(lower.slice(j, end + 1))) end++
-      cover(j, end, false)
-      j = end
-    }
-  }
-  for (const re of [SECRET_SHAPES, PLACED_SECRETS]) for (const m of text.matchAll(re)) cover(m.index, m.index + m[0].length, false)
-  let out = ''
-  for (let i = 0; i < text.length; i++) {
-    if (hide[i] === 0) out += text[i]
-    else if (hide[i - 1] !== 1) out += '***'
-  }
-  return keep.length === 0 ? hideSecrets(out) : out
 }
 
 type Words = readonly [what: string, next: string]
@@ -220,12 +149,12 @@ export const ourError = (code: 'SMART_FLASH_LIVE_BUSY' | 'SUBSCRIPTION_ONLY'): E
 /** Troubles only a person can fix: waiting is no advice. */
 const TO_FIX: ReadonlySet<string> = new Set<Kind>(['auth', 'login', 'billing', 'permission', 'region', 'model', 'upgrade', 'waf'])
 /** What the router's list calls a trouble that has words of its own here. */
-const LISTED_AS: Readonly<Partial<Record<Kind, LineTrouble>>> = { upgrade: 'model', waf: 'permission' }
+const LISTED_AS: Readonly<Partial<Record<Kind, LineTrouble>>> = { upgrade: 'model', waf: 'permission', nokey: 'auth' }
 /** The official line itself just failed, and stays on. */
 const PAYS_AGAIN = '再发一次可能扣费；不想扣费，'
 
 /** Why the router had no line for a request (panel-view.ts endFacts): facts, worded here only. `say`: no line could ever take it. */
-export type NoLine = {
+export type NoLine = LiveNoLineTimedOut & {
   /** The user picked the line, and another subscription could take the message now. */
   readonly swap?: true } & ({ readonly say: Words } | {
   /** The lines this request may use, and how many of them are only full. */
@@ -287,7 +216,7 @@ export function noLineError(no: NoLine): Error {
 
 const PUBLIC_KIND: Readonly<Partial<Record<UpstreamPublicCode, Kind>>> = {
   HTTP_402: 'billing', HTTP_403: 'permission', HTTP_404: 'model', QUOTA_EXCEEDED: 'quota', RATE_LIMITED: 'rate',
-  CONTEXT_WINDOW_EXCEEDED: 'long', HTTP_500: 'fault', HTTP_502: 'fault', HTTP_503: 'fault', STREAM_CLOSED: 'empty',
+  CONTEXT_TOO_LONG: 'long', CONTEXT_WINDOW_EXCEEDED: 'long', HTTP_500: 'fault', HTTP_502: 'fault', HTTP_503: 'fault', STREAM_CLOSED: 'empty',
 }
 const RAW_CODE_KIND: Readonly<Record<string, Kind>> = {
   TRANSPORT: 'connect', EMPTY_RESPONSE: 'empty', INVALID_TOOL_ARGUMENTS: 'tool',
@@ -351,6 +280,8 @@ function quoted(text: string): string {
 function sentence(failure: LlmFailure): string {
   const told = toldOf(failure), from = told.from ?? failure
   const kind = kindOf(from), own = told.own ?? toldOf(from).own, ours = own === undefined && kind === undefined ? OURS[from.code] : undefined
+  const noLine = told.noLine ?? toldOf(told.then ?? {}).noLine
+  const timedOut = kind === 'request' && !told.official ? noLine?.timedOutOthers?.length : undefined
   let what: string, next = '', back = '', tail = ''
   if (told.noLine !== undefined) {
     ({ what, next, back } = lineWords(told.noLine))
@@ -365,12 +296,15 @@ function sentence(failure: LlmFailure): string {
     else if (!UNSAID.has(kind) && !NOTHING_SAID.test(words)) tail = `服务商原文：${words}`
     // The step loop's own words do not leave a place for the line. An empty balance names itself.
     if (own !== undefined && !own[0].includes(LINE) && (told.official ? kind !== 'billing' && !told.paid : told.paid)) what = `${told.official ? '官方余额' : '订阅线路'}：${what}`
-    const noLine = toldOf(told.then ?? {}).noLine, also = OURS[told.then?.code ?? '']
-    if (noLine !== undefined) ({ what, next, back } = joined({ what, back, next }, noLine, own === undefined ? kind : undefined, kind, told.official))
+    const also = OURS[told.then?.code ?? '']
+    if (timedOut) {
+      what = `这家服务商没接受这个请求，另有 ${timedOut} 条线路等待回答超时`
+      next = '请稍后再发，或改一改内容再发'
+    } else if (noLine !== undefined) ({ what, next, back } = joined({ what, back, next }, noLine, own === undefined ? kind : undefined, kind, told.official))
     else if (also !== undefined) what += `；${also[0]}`
   }
   what = what.replace(LINE, told.official ? '官方余额这条线路' : told.paid ? '订阅线路' : '这条线路')
-  if ((told.noLine ?? toldOf(told.then ?? {}).noLine)?.swap) next += SWAP
+  if (noLine?.swap && !timedOut) next += SWAP
   if (told.paid) {
     what = `这一步已经用过官方余额，不会自动再用；${what}`
     next = `${GO_ON}可能再扣费；不想扣费，就先关掉官方余额`
@@ -386,7 +320,7 @@ function joined(line: Said, no: NoLine, trouble: Kind | undefined, kind: Kind | 
   if ('say' in no) return line
   const { out, full, lines } = no
   // A connection that failed or an answer that never came rests its line as 「线路故障」, for a moment of our own choosing.
-  const quiet = kind !== undefined && UNSAID.has(kind)
+  const quiet = kind === 'connect' || kind === 'silent' || kind === 'empty'
   // A 429 that names no quota, while the line's own reading says it is used up: the reading is right.
   // The list never holds the official line: a step that went there asks for subscriptions only.
   const name = trouble && (LISTED_AS[trouble] ?? trouble)
@@ -428,7 +362,7 @@ export const UPSTREAM_PUBLIC_CODES = Object.freeze([
   'HTTP_401', 'HTTP_402', 'HTTP_403', 'HTTP_404', 'HTTP_429',
   'HTTP_500', 'HTTP_502', 'HTTP_503', 'HTTP_504',
   'RATE_LIMITED', 'QUOTA_EXCEEDED', 'UPSTREAM_TIMEOUT', 'UPSTREAM_UNAVAILABLE',
-  'CONTEXT_WINDOW_EXCEEDED', 'STREAM_CLOSED', 'SUBSCRIPTION_ONLY',
+  'CONTEXT_WINDOW_EXCEEDED', 'CONTEXT_TOO_LONG', 'STREAM_CLOSED', 'SUBSCRIPTION_ONLY',
 ] as const)
 export type UpstreamPublicCode = typeof UPSTREAM_PUBLIC_CODES[number]
 export type PublicLlmFailure = LlmFailure & { readonly publicCode?: UpstreamPublicCode }
@@ -440,14 +374,15 @@ const PUBLIC_429 = { quota: 'QUOTA_EXCEEDED', upstream: 'UPSTREAM_UNAVAILABLE', 
 export function publicFailureCode(
   failure: Pick<LlmFailure, 'code' | 'status' | 'message'>,
 ): UpstreamPublicCode | undefined {
-  const status = failure.status
-  const rawCode = typeof failure.code === 'string' ? failure.code.trim().toUpperCase().replaceAll('-', '_') : ''
+  const { from, then, noLine } = toldOf(failure)
+  const { code, status } = from && then ? from : failure
+  const rawCode = typeof code === 'string' ? code.trim().toUpperCase().replaceAll('-', '_') : ''
   // What stops the other lines (「余额不足」) is said to the user, but is not this failure's code: a line that failed speaks
   // for itself, and a request that only found lines full has none.
-  const { from, noLine } = toldOf(failure)
   const text = from ? from.message : noLine && 'lines' in noLine && noLine.full ? '' : failure.message
   const message = typeof text === 'string' ? text : ''
   if (rawCode === 'CONTEXT_WINDOW_EXCEEDED' || rawCode === 'SUBSCRIPTION_ONLY') return rawCode
+  if (status === 413 || rawCode === 'CONTEXT_TOO_LONG' || (rawCode === 'INVALID_REQUEST' && /\bpayload too large\b/i.test(message))) return 'CONTEXT_TOO_LONG'
   if (mustPay({ code: rawCode, status, message })) return 'HTTP_402'
   const line = line400({ status, message })
   if (line !== undefined) return PUBLIC_400[line]
@@ -466,19 +401,18 @@ export function publicFailureCode(
   return undefined
 }
 
-/** A path on this computer (it names the user), whole when quoted. */
-const LOCAL = String.raw`(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?<![\w/.])/(?:Users|home)/)`
-const LOCAL_PATH = new RegExp(`(['"])${LOCAL}[^'"\\n]*\\1|${LOCAL}[^\\s'"]*`, 'g')
 /** Ours is far shorter: only the provider's own words are ever cut, after redaction, so no piece of a key is left. */
 const SAID_MAX_CHARS = 600
-/** Marks nobody sees: control (tab and line ends stay), direction, no width (the joiners in emoji stay). They go before
- * keys are looked for: a key cut by one is whole again. */
-const UNSEEN = /[\0-\x08\v\f\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g
 
 /** The failure as it may leave the adapter: worded for the user (DSH shows the code beside it), keys removed; closed
  * publicCode attached. Only whitelisted LlmFailure fields may pass; unknown extension fields (e.g. headers, rawBody)
  * are never forwarded. */
-export function safeFailure(failure: LlmFailure, secrets: readonly string[] = [], keep: readonly string[] = []): PublicLlmFailure {
+export function safeFailure(
+  failure: LlmFailure,
+  secrets: readonly string[] = [],
+  keep: readonly string[] = [],
+  locale: HostLocale = 'zh',
+): PublicLlmFailure {
   const rawCode = typeof failure.code === 'string' ? failure.code : 'UNKNOWN'
   const rawMessage = typeof failure.message === 'string' ? failure.message : ''
   const strip = (s: string) => s.replace(UNSEEN, '')
@@ -486,8 +420,10 @@ export function safeFailure(failure: LlmFailure, secrets: readonly string[] = []
   // whole in the message: a code holding part of a key must not shield the same part there.
   const code = redactSecrets(strip(rawCode), secrets)
   const said = rawCode === 'ABORTED' ? rawMessage : sentence(failure)
-  const clean = redactSecrets(strip(said.slice(0, REDACT_MAX_CHARS)).replace(LOCAL_PATH, '（本机路径）'), secrets, code === rawCode ? [...keep, code] : keep)
-  const message = clean.length > SAID_MAX_CHARS ? `${clean.slice(0, SAID_MAX_CHARS)}…` : clean
+  const pathPlaceholder = locale === 'en' ? '(local path)' : '（本机路径）'
+  const clean = redactSecrets(strip(said.slice(0, REDACT_MAX_CHARS)).replace(LOCAL_PATH, pathPlaceholder), secrets, code === rawCode ? [...keep, code] : keep)
+  const localized = locale === 'en' ? localizeHostText(clean, 'en') : clean
+  const message = localized.length > SAID_MAX_CHARS ? `${localized.slice(0, SAID_MAX_CHARS)}…` : localized
   const requestId = typeof failure.requestId === 'string' && failure.requestId
     ? redactSecrets(strip(failure.requestId), secrets).slice(0, 128) as typeof failure.requestId : undefined
   const publicCode = publicFailureCode(failure)

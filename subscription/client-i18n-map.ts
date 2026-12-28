@@ -1,5 +1,5 @@
 /** Pure Chinese-to-English mapper for server-emitted status, failure, receipt, and route strings.
- * Imports only static dictionaries (`client-i18n-phrases.ts`, zero imports) to preserve the subscription/ DAG. */
+ * Imports only static dictionaries (`client-i18n-phrases.ts` & `client-i18n-terms.ts`, zero imports) to preserve the DAG. */
 import { EXACT } from './client-i18n-phrases.ts'
 import { TERMS } from './client-i18n-terms.ts'
 
@@ -13,6 +13,10 @@ const EFFORT: Readonly<Record<string, string>> = {
 }
 const SORTED_TERMS: ReadonlyArray<readonly [string, string]> = [...TERMS].sort((a, b) => b[0].length - a[0].length)
 
+const TIME_PART = String.raw`\d{1,2}:\d{2}(?::\d{2})?`
+const DUR_PART = String.raw`\d+(?:\.\d+)?\s*(?:天|小时|分钟|秒)(?:\s*\d+(?:\.\d+)?\s*(?:小时|分钟|秒))?`
+const CLOCK_EXPR = `(?:(?:今天|明天|后天|周[日一二三四五六])\\s*${TIME_PART}|\\d{1,2}\\s*月\\s*\\d{1,2}\\s*日(?:\\s*${TIME_PART})?|${TIME_PART}|${DUR_PART}\\s*后)`
+
 const plural = (n: string, one: string, many: string): string => (n === '1' ? `1 ${one}` : `${n} ${many}`)
 
 const lcFirst = (s: string): string =>
@@ -20,20 +24,6 @@ const lcFirst = (s: string): string =>
     ? s : s.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase())
 
 const ucFirst = (s: string): string => s.replace(/^[a-z]/, c => c.toUpperCase())
-
-function translateClock(raw: string): string {
-  const s = raw.trim()
-  let m: RegExpExecArray | null
-  if ((m = /^今天\s*(\d{1,2}:\d{2})$/.exec(s))) return `today ${m[1]}`
-  if ((m = /^明天\s*(\d{1,2}:\d{2})$/.exec(s))) return `tomorrow ${m[1]}`
-  if ((m = /^后天\s*(\d{1,2}:\d{2})$/.exec(s))) return `in 2 days ${m[1]}`
-  if ((m = /^周([日一二三四五六])\s*(\d{1,2}:\d{2})$/.exec(s))) return `${WEEKDAYS[m[1]!] ?? m[1]} ${m[2]}`
-  if ((m = /^(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}:\d{2}))?$/.exec(s))) {
-    const mon = MONTHS[Number(m[1])] ?? m[1]
-    return m[3] ? `${mon} ${m[2]} ${m[3]}` : `${mon} ${m[2]}`
-  }
-  return s
-}
 
 function translateDuration(raw: string): string {
   return raw.trim()
@@ -44,6 +34,47 @@ function translateDuration(raw: string): string {
     .replace(/(\d+(?:\.\d+)?)\s*分钟/g, '$1 min')
     .replace(/(\d+(?:\.\d+)?)\s*小时/g, '$1 h')
     .replace(/(\d+(?:\.\d+)?)\s*天/g, '$1 d')
+}
+
+function translateDayWord(day: string): string {
+  if (day === '今天') return 'today'
+  if (day === '明天') return 'tomorrow'
+  if (day === '后天') return 'in 2 days'
+  const m = /^周([日一二三四五六])$/.exec(day)
+  return m ? (WEEKDAYS[m[1]!] ?? day) : day
+}
+
+function translatePaceWhen(raw: string): string {
+  const s = raw.trim()
+  let m: RegExpExecArray | null
+  if ((m = /^(今天|明天|后天|周[日一二三四五六])\s*(\d{1,2})\s*点$/.exec(s))) {
+    return `${translateDayWord(m[1]!)} ${m[2]!.padStart(2, '0')}:00`
+  }
+  if ((m = /^(\d{1,2})月(\d{1,2})日$/.exec(s))) return `${MONTHS[Number(m[1])] ?? ''} ${m[2]}`
+  return translateCore(s)
+}
+
+function translateClock(raw: string): string {
+  const s = raw.trim()
+  let m: RegExpExecArray | null
+  if ((m = new RegExp(`^今天\\s*(${TIME_PART})$`).exec(s))) return `today ${m[1]}`
+  if ((m = new RegExp(`^明天\\s*(${TIME_PART})$`).exec(s))) return `tomorrow ${m[1]}`
+  if ((m = new RegExp(`^后天\\s*(${TIME_PART})$`).exec(s))) return `in 2 days ${m[1]}`
+  if ((m = new RegExp(`^周([日一二三四五六])\\s*(${TIME_PART})$`).exec(s))) return `${WEEKDAYS[m[1]!] ?? m[1]} ${m[2]}`
+  if ((m = new RegExp(`^(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日(?:\\s*(${TIME_PART}))?$`).exec(s))) {
+    const mon = MONTHS[Number(m[1])] ?? m[1]
+    return m[3] ? `${mon} ${m[2]} ${m[3]}` : `${mon} ${m[2]}`
+  }
+  if ((m = new RegExp(`^(${DUR_PART})\\s*后$`).exec(s))) return `in ${translateDuration(m[1]!)}`
+  return s
+}
+
+function formatClockAction(verb: 'Back' | 'Retry' | 'Resets', raw: string): string {
+  const s = raw.trim()
+  const at = translateClock(s)
+  if (/^(?:today|tomorrow|in )/.test(at)) return `${verb} ${at}`
+  if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(at)) return `${verb} at ${at}`
+  return `${verb} on ${at}`
 }
 
 function translateLineSubject(raw: string): { text: string; plural: boolean } {
@@ -57,7 +88,13 @@ function translateLineSubject(raw: string): { text: string; plural: boolean } {
   return { text: translateCore(s), plural: false }
 }
 
+function translateParenthetical(inner: string, depth = 0): string {
+  return inner.split(/[，,]/).map(p => lcFirst(translateCore(p.trim(), depth + 1))).filter(Boolean).join(', ')
+}
+
 function translateTroubles(list: string): string {
+  const m = /^([^（）]+)（([^（）]+)）$/.exec(list.trim())
+  if (m) return `${translateTroubles(m[1]!)} (${translateParenthetical(m[2]!)})`
   return list.split(/[、,，]/).map(p => lcFirst(translateCore(p.trim()))).filter(Boolean).join(', ')
 }
 
@@ -68,11 +105,25 @@ function translateEffort(raw: string): string {
 type PatternRule = readonly [RegExp, (...args: string[]) => string]
 
 const PATTERNS: ReadonlyArray<PatternRule> = [
-  // failures.ts — waited prefix, swap/edit suffixes, pays-again prefix
-  [/^等了\s*([^，]+)，(.+)$/, (_, dur, rest) => `Waited ${translateDuration(dur!)}, ${lcFirst(translateCore(rest!))}`],
+  // Multi-sentence / multi-clause structural templates (evaluated before sentence splitting)
+  [/^照这(周|个月)到现在的平均用法推，约\s*(.+?)\s*用完，晚上用得多会更早。先到(每周|每月)上限，(.+)$/, (_, period, when, limit, back) =>
+    `Based on this ${period === '周' ? 'week' : 'month'}'s average usage, you'll reach the ${limit === '每周' ? 'weekly' : 'monthly'} limit first, around ${translatePaceWhen(when!)}. Heavier evening use could bring that forward. ${ucFirst(translateCore(back!))}`],
+  [/^模型对不上：(.+?)\s*是加速、批量这类版本，不是标准的 Flash 1214。请到「设置 → 模型」核对模型名。?$/, (_, model) =>
+    `${model} is a specialized variant. Select standard Flash 1214 under Settings → Models.`],
+  [/^模型对不上：配置的是\s*(.+?)\s*那一版，不是 1214。请到「设置 → 模型」核对模型名。?$/, (_, ver) =>
+    `Version ${ver} is configured. Select 1214 under Settings → Models.`],
+  [/^官方余额已关闭。其他改动没存上：(.+)$/, (_, err) => `Official Balance is off. Other changes could not be saved: ${translateCore(err!)}`],
+  [/^没记下原因。这个账号现在是「([^」]+)」，(.+?)。?$/, (_, st, act) =>
+    `No reason recorded. This account is currently "${translateCore(st!)}"; ${lcFirst(translateCore(act!))}.`],
+  [/^再发一次可能扣费；不想扣费，(.+)$/, (_, rest) => `Sending again may incur charges; to avoid charges, ${lcFirst(translateCore(rest!))}`],
+
+  // failures.ts — waited prefix, swap/edit/timeout suffixes, also prefix
+  [/^等了\s*([^，。；]+)，(.+)$/, (_, dur, rest) => `Waited ${translateDuration(dur!)}, ${lcFirst(translateCore(rest!))}`],
+  [/^([^。；]+?)，另有\s*(\d+)\s*条线路等待回答超时$/, (_, head, n) =>
+    `${translateCore(head!)}, and ${plural(n!, 'other route', 'other routes')} timed out`],
+  [/^另有\s*(\d+)\s*条线路等待回答超时$/, (_, n) => `${plural(n!, 'other route', 'other routes')} timed out`],
   [/^(.+?)，或点输入栏的闪电换一条线路$/, (_, head) => `${translateCore(head!)}, or click the lightning icon in the input bar to switch routes`],
   [/^(.+?)，或改一改内容再发$/, (_, head) => `${translateCore(head!)}, or edit your prompt and try again`],
-  [/^再发一次可能扣费；不想扣费，(.+)$/, (_, rest) => `Sending again may incur charges; to avoid charges, ${lcFirst(translateCore(rest!))}`],
   [/^另外\s*(.+)$/, (_, rest) => `also ${lcFirst(translateCore(rest!))}`],
 
   // failures.ts — single-line SAY[kind][0] with {line} filled in
@@ -90,7 +141,7 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
   [/^(官方余额这条线路|订阅线路|这条线路|\{line\})的密钥没填或格式不对$/, (_, l) => `${translateLineSubject(l!).text} has a missing or invalid API key`],
 
   // failures.ts — lineWords() dynamic combinations (quota, full, unavailable, recovery time)
-  [/^(.+?)，(约|最早)\s*([^，。；]+)\s*恢复$/, (_, head, kind, at) =>
+  [new RegExp(`^(.+?)，(约|最早)\\s*(${CLOCK_EXPR})\\s*恢复$`), (_, head, kind, at) =>
     `${translateCore(head!)}, ${kind === '约' ? 'back around' : 'earliest recovery'} ${translateClock(at!)}`],
   [/^(\d+\s*条线路|官方余额这条线路|订阅线路|这条线路|\{line\})的额度都?用完了(?:，不知几点恢复)?$/, (full, l) => {
     const subj = translateLineSubject(l!)
@@ -107,12 +158,15 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
     const subj = translateLineSubject(l!)
     return `${subj.text} ${subj.plural ? 'are' : 'is'} temporarily unavailable (${translateTroubles(why!)})`
   }],
+  [/^(.+?)，没能换过去$/, (_, head) => `${translateCore(head!)}, could not switch routes`],
+  [/^(.+?)，这条消息没发出去$/, (_, head) => `${translateCore(head!)}, this message was not sent`],
 
-  // send.ts — retry & timeout messages
+  // send.ts — retry & timeout messages (subject optional so colon-prefixed `订阅线路：连接后…` matches)
   [/^(.+?)，自动重来\s*(\d+)\s*次还是断开$/, (_, what, n) =>
     `${translateCore(what!)}, still disconnected after ${plural(n!, 'auto-retry', 'auto-retries')}`],
-  [/^(官方余额这条线路|订阅线路|这条线路|\{line\})连接后\s*(\d+)\s*秒没有开始回答，已经断开$/, (_, l, sec) =>
-    `${translateLineSubject(l!).text} did not start responding within ${sec} s after connecting and disconnected`],
+  [/^(?:(官方余额这条线路|订阅线路|这条线路|\{line\}))?连接后\s*(\d+)\s*秒没有开始回答，已经断开$/, (_, l, sec) =>
+    l ? `${translateLineSubject(l).text} did not start responding within ${sec} s after connecting and disconnected`
+      : `did not start responding within ${sec} s after connecting and disconnected`],
   [/^回答到一半断开了（(\d+)\s*秒没有新内容）$/, (_, sec) =>
     `Response disconnected partway through (no new output for ${sec} s)`],
 
@@ -124,10 +178,6 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
   [/^排第\s*(\d+)，(.+)$/, (_, nth, why) => `#${nth} in order, ${lcFirst(translateCore(why!))}`],
 
   // channels.ts — dynamic model mismatches
-  [/^模型对不上：(.+?)\s*是加速、批量这类版本，不是标准的 Flash 1214。请到「设置 → 模型」核对模型名。?$/, (_, model) =>
-    `${model} is a specialized variant. Select standard Flash 1214 under Settings → Models.`],
-  [/^模型对不上：配置的是\s*(.+?)\s*那一版，不是 1214。请到「设置 → 模型」核对模型名。?$/, (_, ver) =>
-    `Version ${ver} is configured. Select 1214 under Settings → Models.`],
   [/^模型名与该线路要求不一致（需要\s*(.+?)）$/, (_, core) => `This route requires model ${core}`],
 
   // flash-model.ts — effort notes
@@ -136,9 +186,6 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
   [/^思考：(.+?)（这条线路没有“(.+?)”）$/, (_, above, asked) =>
     `Reasoning: ${translateEffort(above!)} (this route does not offer "${translateEffort(asked!)}")`],
   [/^思考：(.+)$/, (_, level) => `Reasoning: ${translateEffort(level!)}`],
-
-  // owner-settings.ts — partial save failure
-  [/^官方余额已关闭。其他改动没存上：(.+)$/, (_, err) => `Official Balance is off. Other changes could not be saved: ${translateCore(err!)}`],
 
   // plan-change.ts — endpoint default names
   [/^密钥\s*(\d+)$/, (_, n) => `Key ${n}`],
@@ -154,35 +201,48 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
     `${pays ? 'May charge: ' : ''}if no slot opens by ${translateClock(at!)}, will use Official Balance`],
   [/^(可能扣费：)?到\s*([^\s]+)\s*还没空位，就换有空位的订阅(?:，都没有就用官方余额)?$/, (full, pays, at) =>
     `${pays ? 'May charge: ' : ''}if no slot opens by ${translateClock(at!)}, will switch to an available subscription${full.includes('官方余额') ? ', or Official Balance if none' : ''}`],
-  [/^正在查\s*(.+?)\s*的额度$/, (_, target) => `Checking quota for ${translateCore(target!)}`],
+  [/^正在查\s*([^。；·]+?)\s*的额度$/, (_, target) => `Checking quota for ${translateCore(target!)}`],
   [/^正在查订阅额度$/, () => 'Checking subscription quota'],
-  [/^(.+?)\s*已满$/, (_, target) => `${translateCore(target!)} is full`],
-  [/^(.+?)暂时用不了：(.+)$/, (_, who, causes) => `${translateCore(who!)} temporarily unavailable: ${translateTroubles(causes!)}`],
-  [/^(订阅|Subscriptions(?:\s+and\s+official\s+balance)?|Official balance|Original account .+?|.+?)\s*(额度用完|Quota exhausted)[，,]\s*(.+)$/, (_, who, _q, back) =>
+  [/^([^。；·]+?)\s*已满$/, (_, target) => `${translateCore(target!)} is full`],
+  [/^([^。；]+?)暂时用不了：([^。；]+)$/, (_, who, causes) => `${translateCore(who!)} temporarily unavailable: ${translateTroubles(causes!)}`],
+  [/^(订阅|Subscriptions(?:\s+and\s+official\s+balance)?|Official balance|Original account [^，。；]+?|[^，。；]+?)\s*(额度用完|Quota exhausted)[，,]\s*([^。；]+)$/, (_, who, _q, back) =>
     `${translateCore(who!)} quota exhausted, ${lcFirst(translateCore(back!))}`],
   [/^(订阅和官方余额|订阅|Subscriptions(?:\s+and\s+official\s+balance)?)都?(限流中|线路故障|额度用完|Rate limited|Route error|Quota exhausted)$/, (_, who, cause) =>
     `${translateCore(who!)} ${lcFirst(translateCore(cause!))}`],
-  [/^(.+?)\s*更快（(\d+(?:\.\d+)?)\s*秒开始回答）$/, (_, name, sec) => `${translateCore(name!)} is faster (first token in ${sec} s)`],
-  [/^服务商建议等(约\s*)?(.+)$/, (_, approx, dur) => `Provider suggests waiting ${approx ? 'about ' : ''}${translateDuration(dur!)}`],
-  [/^服务商要求等到\s*(.+)$/, (_, at) => `Provider requires waiting until ${translateClock(at!)}`],
-  [/^约\s*(.+?)\s*恢复$/, (_, at) => `Back around ${translateClock(at!)}`],
-  [/^(.+?)\s*恢复$/, (_, at) => `Back on ${translateClock(at!)}`],
-  [/^(.+?)\s*再试$/, (_, at) => `Retry at ${translateClock(at!)}`],
-  [/^(.+?)\s*重置$/, (_, at) => `Resets ${translateClock(at!)}`],
-  [/^每月\s*(\d{1,2})\s*日重置$/, (_, day) => `Resets on day ${day} each month`],
+  [/^([^。；·]+?)\s*更快（(\d+(?:\.\d+)?)\s*秒开始回答）$/, (_, name, sec) => `${translateCore(name!)} is faster (first token in ${sec} s)`],
+  [new RegExp(`^服务商建议等\\s*(约\\s*)?(${DUR_PART})$`), (_, approx, dur) =>
+    `Provider suggests waiting ${approx ? 'about ' : ''}${translateDuration(dur!)}`],
+  [new RegExp(`^服务商要求等到\\s*(${CLOCK_EXPR})$`), (_, at) => `Provider requires waiting until ${translateClock(at!)}`],
 
-  // client-live-sections.tsx, client-quota.ts, client-metrics.ts, client-pace.ts, client-home.tsx
-  [/^套餐剩余\s*([^，]+)，套餐总额未知$/, (_, amt) => `Plan remaining ${amt}, total allowance unknown`],
-  [/^套餐剩余\s*([^，]+)，(.+)$/, (_, amt, share) => `Plan remaining ${amt}, ${translateCore(share!)}`],
-  [/^(.+?)剩余未知$/, (_, win) => `${translateCore(win!)} remaining unknown`],
-  [/^(.+?)剩余\s*(.+)$/, (_, win, val) => `${translateCore(win!)} ${translateCore(val!)} left`],
-  [/^剩余\s*(.+)$/, (_, val) => `${translateCore(val!)} left`],
-  [/^余\s*(.+)$/, (_, val) => `${translateCore(val!)} left`],
-  [/^剩\s*(.+)$/, (_, val) => `${translateCore(val!)} left`],
+  // Strict single-clause reset/recovery/retry rules (monthly reset FIRST, strict CLOCK_EXPR only)
+  [/^每月\s*(\d{1,2})\s*日重置$/, (_, day) => `Resets on day ${day} each month`],
+  [new RegExp(`^约\\s*(${CLOCK_EXPR})\\s*恢复$`), (_, at) => `Back around ${translateClock(at!)}`],
+  [new RegExp(`^(${CLOCK_EXPR})\\s*恢复$`), (_, at) => formatClockAction('Back', at!)],
+  [new RegExp(`^(${CLOCK_EXPR})\\s*再试$`), (_, at) => formatClockAction('Retry', at!)],
+  [new RegExp(`^(${CLOCK_EXPR})\\s*重置$`), (_, at) => formatClockAction('Resets', at!)],
+
+  // Single-clause quota rules: never swallow sentence (`。`), semicolon (`；`), or middle-dot (`·`) separators
+  [/^套餐剩余\s*([^，。；·]+)，套餐总额未知(?:（([^（）]+)）)?$/, (_, amt, note) =>
+    `Plan remaining ${amt}, total allowance unknown${note ? ` (${translateParenthetical(note)})` : ''}`],
+  [/^套餐剩余\s*([^，。；·]+)，([^（）。；·]+?)(?:（([^（）]+)）)?$/, (_, amt, share, note) =>
+    `Plan remaining ${amt}, ${translateCore(share!)}${note ? ` (${translateParenthetical(note)})` : ''}`],
+  [/^([^（）。；·]+?)剩余未知(?:（([^（）]+)）)?$/, (_, win, note) =>
+    `${translateCore(win!)} remaining unknown${note ? ` (${translateParenthetical(note)})` : ''}`],
+  [/^([^（）。；·]+?)剩余\s*([^（）。；·]+?)(?:（([^（）]+)）)?$/, (_, win, val, note) =>
+    `${translateCore(win!)} ${translateCore(val!)} left${note ? ` (${translateParenthetical(note)})` : ''}`],
+  [/^剩余\s*([^。；·]+)$/, (_, val) => `${translateCore(val!)} left`],
+  [/^余\s*([^。；·]+)$/, (_, val) => `${translateCore(val!)} left`],
+  [/^剩\s*([^。；·]+)$/, (_, val) => `${translateCore(val!)} left`],
   [/^在跑\s*(\d+)\s*条请求$/, (_, n) => `${plural(n!, 'request', 'requests')} running`],
   [/^已发出的\s*(\d+)\s*条仍在扣费$/, (_, n) => `${n} active ${n === '1' ? 'request is' : 'requests are'} still billable`],
   [/^(\d+)\s*个账号合计$/, (_, n) => `${plural(n!, 'account', 'accounts')} in total`],
   [/^(\d+)\s*个账号，只算了\s*(\d+)\s*个$/, (_, total, counted) => `${counted} of ${total} accounts included`],
+  [/^(\d+)\s*个里\s*(\d+)\s*个可用$/, (_, total, ok) => `${ok} of ${total} available`],
+  [/^(\d+)\s*个账号都可用$/, (_, n) => `All ${n} accounts available`],
+  [/^(\d+)\s*个官方账号可用$/, (_, n) => `${plural(n!, 'official account', 'official accounts')} available`],
+  [/^(\d+)\s*条线路都可用$/, (_, n) => `All ${n} routes available`],
+  [/^(\d+)\s*条线路可用$/, (_, n) => `${plural(n!, 'route', 'routes')} available`],
+  [/^另有\s*(\d+)\s*条线路可用$/, (_, n) => `${plural(n!, 'other route', 'other routes')} available`],
   [/^缓存(至少|偏低)?\s*(\d+(?:\.\d+)?)%$/, (_, mod, pct) =>
     mod === '至少' ? `Cache hit rate ≥ ${pct}%` : mod === '偏低' ? `Low cache hit rate ${pct}%` : `Cache hit rate ${pct}%`],
   [/^单路速度约每秒\s*(\d+(?:\.\d+)?)\s*tok$/, (_, r) => `Per-stream speed ~${r} tok/s`],
@@ -190,16 +250,12 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
   [/^首字\s*(\d+(?:\.\d+)?)s$/, (_, s) => `First token ${s}s`],
   [/^单路\s*(\d+(?:\.\d+)?)\s*tok\/s$/, (_, r) => `Per stream ${r} tok/s`],
   [/^照这速度，到重置时剩约\s*(.+)$/, (_, v) => `At this rate, about ${v} will be left at reset`],
-  [/^照这(周|个月)到现在的平均用法推，约\s*(.+?)\s*用完，晚上用得多会更早。先到(每周|每月)上限，(.+)$/, (_, period, when, limit, back) =>
-    `Based on this ${period === '周' ? 'week' : 'month'}'s average usage, you'll reach the ${limit === '每周' ? 'weekly' : 'monthly'} limit first, around ${translateCore(when!)}. Heavier evening use could bring that forward. ${ucFirst(translateCore(back!))}`],
-  [/^(今天|明天|后天|周[日一二三四五六])\s*(\d{1,2})\s*点\s*用完$/, (_, day, h) => `${translateCore(day!)} ${h}:00`],
-  [/^(\d{1,2})\s*日用完$/, (_, d) => `Day ${d}`],
+  [/^(今天|明天|后天|周[日一二三四五六])\s*(\d{1,2})\s*点\s*用完$/, (_, day, h) => `${ucFirst(translateDayWord(day!))} ${h}:00`],
+  [/^(\d{1,2}月\d{1,2}日)\s*用完$/, (_, day) => `Out ${translatePaceWhen(day!)}`],
   [/^新对话先用\s*([^：]+)：(.+)$/, (_, acct, reason) => `New chats start with ${translateCore(acct!)}: ${translateCore(reason!)}`],
   [/^合计上限已设为\s*(\d+)\s*条。?$/, (_, n) => `Combined limit set to ${n}.`],
   [/^与「([^」]+)」重名，请换个名称。?$/, (_, name) => `"${translateCore(name!)}" is already in use. Choose another name.`],
   [/^名称最多\s*(\d+)\s*个字。?$/, (_, n) => `Use up to ${n} characters.`],
-  [/^没记下原因。这个账号现在是「([^」]+)」，(.+?)。?$/, (_, st, act) =>
-    `No reason recorded. This account is currently "${translateCore(st!)}"; ${lcFirst(translateCore(act!))}.`],
   [/^(\d+)\s*个(可用|在跑|已满|待更新|读取中|限流中|线路故障|额度用完|密钥无效|登录已过期|没权限|找不到模型|已删除|余额不足|未接入|已停用|没有这个模型|快用完|要处理|账号|任务|会话|模型)$/, (_, n, w) =>
     `${n} ${lcFirst(translateCore(w!))}`],
   [/^(在跑|已满)\s*(\d+(?:\/\d+)?)$/, (_, st, n) => `${st === '在跑' ? 'Running' : 'Full'} ${n}`],
@@ -207,11 +263,11 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
 
 function applyInlinePatterns(s: string): string {
   return s
-    .replace(/今天\s*(\d{1,2}:\d{2})/g, 'today $1')
-    .replace(/明天\s*(\d{1,2}:\d{2})/g, 'tomorrow $1')
-    .replace(/后天\s*(\d{1,2}:\d{2})/g, 'in 2 days $1')
-    .replace(/周([日一二三四五六])\s*(\d{1,2}:\d{2})/g, (_, d: string, hm: string) => `${WEEKDAYS[d] ?? d} ${hm}`)
-    .replace(/(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}:\d{2}))?/g, (_, mo: string, d: string, hm?: string) =>
+    .replace(new RegExp(`今天\\s*(${TIME_PART})`, 'g'), 'today $1')
+    .replace(new RegExp(`明天\\s*(${TIME_PART})`, 'g'), 'tomorrow $1')
+    .replace(new RegExp(`后天\\s*(${TIME_PART})`, 'g'), 'in 2 days $1')
+    .replace(new RegExp(`周([日一二三四五六])\\s*(${TIME_PART})`, 'g'), (_, d: string, hm: string) => `${WEEKDAYS[d] ?? d} ${hm}`)
+    .replace(new RegExp(`(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日(?:\\s*(${TIME_PART}))?`, 'g'), (_, mo: string, d: string, hm?: string) =>
       `${MONTHS[Number(mo)] ?? mo} ${d}${hm ? ` ${hm}` : ''}`)
     .replace(/每月\s*(\d{1,2})\s*日重置/g, 'Resets on day $1 each month')
     .replace(/(\d+(?:\.\d+)?)\s*天\s*(\d+(?:\.\d+)?)\s*小时/g, '$1d $2h')
@@ -223,6 +279,7 @@ function applyInlinePatterns(s: string): string {
     .replace(/(\d+(?:\.\d+)?)\s*天/g, '$1 d')
     .replace(/共\s*(\d+)\s*条在跑/g, '$1 running')
     .replace(/排队\s*(\d+)\s*条/g, '$1 queued')
+    .replace(/(\d+)\s*条排队/g, '$1 queued')
     .replace(/上限\s*(\d+)\s*条/g, 'limit $1')
     .replace(/最多同时\s*(\d+)\s*条/g, 'Up to $1 concurrent')
     .replace(/还剩\s*(\d+(?:\.\d+)?%)/g, '$1 left')
@@ -274,7 +331,7 @@ function applyTermsAndPunctuation(input: string): string {
     .trim()
 }
 
-const PREFIX_COLON = /^(官方余额|订阅线路|原因|刷新失败|未能切换|可能扣费|会扣费|不能再加|其他改动没存上)：([\s\S]+)$/
+const PREFIX_COLON = /^(官方余额|订阅线路|原因|刷新失败|未能切换|可能扣费|会扣费|不能再加|其他改动没存上|设置没存上)：([\s\S]+)$/
 
 function translateCore(raw: string, depth = 0): string {
   const s = raw.trim()
@@ -287,14 +344,19 @@ function translateCore(raw: string, depth = 0): string {
   const tailMatch = /^([\s\S]*?)(技术细节|服务商原文)：([\s\S]+)$/.exec(s)
   if (tailMatch) {
     const head = tailMatch[1]!.trim()
-    const label = tailMatch[2] === '技术细节' ? 'Technical details' : 'Provider message'
-    const detailRaw = tailMatch[3]!.replace(/（本机路径）/g, '(local path)').trim()
-    const detail = CJK.test(detailRaw) ? translateCore(detailRaw, depth + 1) : detailRaw
+    const isTech = tailMatch[2] === '技术细节'
+    const label = isTech ? 'Technical details' : 'Provider message'
+    // Provider quotes are already redacted. Only technical details belong to our dictionary.
+    let detail = tailMatch[3]!
+    if (isTech) {
+      detail = detail.replace(/（本机路径）/g, '(local path)').trim()
+      detail = EXACT[detail] ?? detail
+    }
     const prefix = head ? translateCore(head, depth + 1) : ''
     return prefix ? `${prefix} ${label}: ${detail}` : `${label}: ${detail}`
   }
 
-  // Exact template patterns
+  // Exact template patterns (single-clause reset/recovery regexes strictly match CLOCK_EXPR only)
   for (const [re, fn] of PATTERNS) {
     const m = re.exec(s)
     if (m) return fn(...m)
@@ -330,8 +392,7 @@ function translateCore(raw: string, depth = 0): string {
   const paren = /^([^（）]+)（([^（）]+)）$/.exec(s)
   if (paren) {
     const base = translateCore(paren[1]!, depth + 1)
-    const inner = paren[2]!.split('，').map(p => translateCore(p.trim(), depth + 1)).join(', ')
-    return `${base} (${inner})`
+    return `${base} (${translateParenthetical(paren[2]!, depth)})`
   }
 
   // Known colon-prefixed clauses
@@ -341,6 +402,7 @@ function translateCore(raw: string, depth = 0): string {
       '官方余额': 'Official Balance', '订阅线路': 'Subscription route', '原因': 'Reason',
       '刷新失败': 'Refresh failed', '未能切换': 'Could not switch', '可能扣费': 'May charge',
       '会扣费': 'Will charge', '不能再加': 'Cannot add more', '其他改动没存上': 'Other changes could not be saved',
+      '设置没存上': 'Could not save settings',
     }
     return `${labels[col[1]!] ?? translateCore(col[1]!, depth + 1)}: ${translateCore(col[2]!, depth + 1)}`
   }

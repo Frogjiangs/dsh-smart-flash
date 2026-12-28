@@ -15,7 +15,9 @@ export type LiveMeter={
   stale?:boolean;lastAttemptAt?:number
   /** True when the channel has no quota API: availability is judged from real upstream responses. */
   quotaUnknown?:boolean
-  windows?:{key:string;percent:number;resetsAt:string;status:string}[]
+  /** Omit resetsAt when the provider gives no reset time for the window. */
+  windows?:{key:string;percent:number;resetsAt?:string;status:string;unit?:string;used?:number;limit?:number;remaining?:number}[]
+  proof?:{state:'active';spendPolicy:'subscription-only';validUntil:number}
   includedUsd?:number;allowanceUsd?:number
   /** 0.6.7: when a balance with no windows starts again (Ollama's `included.period.until`, ISO, UTC). Shown and used to
    * share the month between accounts; it never delays reading the balance again. Also in the Bridge's meters. */
@@ -65,8 +67,13 @@ export type LiveLease={
   finish:(result:{
     state:'ok'|'refused'|'unknown'|'cancelled'|'unsent';usage?:TokenUsage;retryMs?:number;reason?:LiveRefusalReason
     metrics?:LiveRequestMetrics
+    /** The refusal is about the model that was asked. The account may still serve others. */
+    ofModel?:true
   })=>void
+  verifyPlanKey?:()=>Promise<boolean>
   admit:()=>boolean
+  /** A per-call identity shared by retries, only for counting steps recovered on another account. */
+  bindStep?:(step:object)=>void
   /** Shows, on this request's row of the panel, how thinking was set for it; `level`: the one it is sent with, if any. */
   effort?:(note:string,level?:string)=>void
   /** The send is still flowing (called per chunk): a seat that keeps moving is never taken back by the router's backstop. */
@@ -103,9 +110,14 @@ export type LiveAcquireHandover={
   readonly refusedSubscriptions?:readonly Readonly<Pick<LiveLease,'endpointId'|'route'|'provider'>&{lifts?:number}>[]
   readonly avoidRoutes?:readonly LiveRoute[]
   readonly subscriptionOnly?:boolean
+  readonly allowOfficialFallback?:boolean
   /** …because this step already went to the official balance once: the wait says so. */
   readonly paidOnce?:boolean
   readonly minContextTokens?:number
+  /** Estimated input tokens (without reserved output) used for 150k cache preservation & 8k hot-aux affinity. */
+  readonly estimatedInputTokens?:number
+  /** Prior subscriptions in this step that timed out silently before a later refusal (P2-24). */
+  readonly timedOutOthers?:readonly string[]
   /** The request carries images: only endpoints whose upstream model declares image input may take it. */
   readonly requireImage?:boolean
   /** The round was started by DSH itself (a goal round, a resumed session, a schedule): nobody is watching. */
@@ -154,6 +166,8 @@ export type LiveStatus={
   source?:'provider'|'router'
   /** For `stale`: never read yet, and the first reading is on its way right now. */
   reading?:true
+  /** For `off`: switched on, and not used until the user confirms that its plan bills nothing extra. */
+  confirm?:true
 }
 export type LiveEndpointStatus=EndpointStatus&{
   status?:LiveStatus
@@ -191,6 +205,10 @@ export type LiveChannelInfo={
   shortName:string
   billing:BillingKind
   quota:QuotaKind
+  overageWarning?:DiscoveredChannel['overageWarning']
+  /** This plan can also bill. `confirmed`: the endpoints the user said it does not do that for; the others are not used. */
+  overageConsent?:{kind:'minimax-credit-pack'|'tencent-personal-plan';confirmed:readonly string[]}
+  enrollment?:DiscoveredChannel['enrollment']
   /** Only during peak hours for this model. End is exclusive, in epoch milliseconds. */
   peakMultiplier?:number
   peakEndsAt?:number
@@ -311,6 +329,8 @@ export type LiveFollowers={readonly total:number;readonly waiting:number;readonl
 /** A model these accounts have in DSH or can be given there. `on`: listed in the model menu, and then written into each of them;
  * `groups`: the account groups that have it or can. */
 export type LiveModelRow={id:string;name:string;on:boolean;groups:string[]}
+export type SavingsRow={provider:string;read:number;saved:number;warm:number;rescued:number}
+export type LiveSavings={month:SavingsRow[];week:SavingsRow[]}
 export type LiveView={
   /** Monotonic within this running service, independent of endpointPlan.revision. */
   revision?:number
@@ -348,6 +368,8 @@ export type LiveView={
   discovered?:DiscoveredChannel[]
   /** The stored endpoint plan could not be read and is kept as is; only rebuildEndpoints replaces it. */
   endpointsLocked?:boolean
+  /** Small settings files (share-policy / limit-modes) that were unreadable at startup and fell back to defaults. */
+  settingsNotice?:string
   /** 0.2.18: who changed the session's pick last and when. */
   picked?:{by?:'t3'|'user';at:number}
   /** 0.2.20: per-account remaining quota and concurrency (same credential merged). */
@@ -367,10 +389,15 @@ export type LiveView={
   differences?:DifferenceItem[]
   /** 0.2.27: 常用会话缓存保温, counts and times only. */
   keepWarm?:LiveKeepWarm
+  savings?:LiveSavings
   /** 0.2.27: the compaction preset and the window it declares. */
   compaction?:LiveCompaction
 }
+export type { QuotaProbeResult } from './quota-probe.mjs'
+export type TestQuotaRead = {kind:'testQuotaRead';providerRef:string;revision:number;requestId:string}
+export type CancelQuotaRead = {kind:'cancelQuotaRead';requestId:string}
 export type LiveCommand=
+  |TestQuotaRead|CancelQuotaRead
   |{kind:'read'|'refresh'|'rebuildEndpoints'}
   |{kind:'pick';value:LivePick}
   /** The whole plan at once, against the revision it was read at. The panel sends changePlan; the bridge's scripts still send this. */
@@ -394,6 +421,9 @@ export type LiveCommand=
   |{kind:'setKeepWarm';on:boolean}
   |{kind:'setCompactionPreset';preset:CompactionPreset}
   |{kind:'setModel';id:string;on:boolean}
+  |{kind:'setOverageConsent';endpoint:string;allow:boolean}
+/** Optional timeout context attached to router NoLine facts when prior subscriptions timed out silently (P2-24). */
+export type LiveNoLineTimedOut=Pick<LiveAcquireHandover,'timedOutOthers'>
 export const LIVE_PROVIDER='smart-flash-live'
 /** Signed in to DSH, but this DSH version cannot pay with that account. The switch refuses with it, the account page explains with it. */
 export const LOGIN_CANNOT_PAY='这个版本的 DSH 还不能用登录账号付费，请到「设置 → 模型」添加 DeepSeek API 密钥'

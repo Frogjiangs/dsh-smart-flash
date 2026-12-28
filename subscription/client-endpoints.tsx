@@ -10,8 +10,10 @@ import {t,tr,trOpt,useLocale} from './client-i18n.ts'
 import type {EndpointConfig,EndpointPlan,EndpointStatus,PoolGroup} from '../src/endpoints.ts'
 import {LOGIN_CANNOT_PAY,OFFICIAL_UNSET,type LiveEndpointStatus,type LiveGroupStatus} from './contracts.ts'
 import {AskRemove,CellHead,NotSaved,TextCell,describedBy,endpointLabel,type Saves} from './client-cells.tsx'
+import {AccountConsent,RouteBillingNotices} from './client-consent.tsx'
+import {SavedQuotaProbe} from './client-accounts.tsx'
 import {GroupLimitDetails,limitName} from './client-channels.tsx'
-import {displayGroupLabel,finite,isLiveRoute,isOfficialBalanceRoute} from './client-live.tsx'
+import {displayGroupLabel,finite,isLiveRoute,isOfficialBalanceRoute,isUnnamed} from './client-live.tsx'
 import {badKeys,healthCounts,healthOf,statusHealth,switching,withFlight,type Health} from './client-health.ts'
 import {CORE,choicesOf,defaultRefOf,freeProviders,inDsh,labelProblem,needsFill,parentLabel,refOf,wholeOf,type Providers,type RouteMeta} from './client-providers.ts'
 import {ChevronIcon,CloseIcon,Switch,Tag,type Tone} from './client-ui.tsx'
@@ -43,13 +45,16 @@ export interface EndpointEditorProps {
   onAddAccount?:(route:string)=>void
   /** 「补齐」一个账号缺的模型资料。 */
   onFill?:((providerId:string)=>void)|undefined
+  toolsNote?:((own:readonly EndpointConfig[])=>JSX.Element|false)|undefined // 外部工具还没用上这个账号时说一句（client-gateway-entry.tsx）。
   /** 存着的设置读不了（更新的版本写的，或坏了），原样留着；只有「用默认重建」会换掉它。 */
   locked?:boolean
+  /** 管理页已把重建提示置顶时，不再在这里重复画一遍。 */
+  hideLockedCallout?:boolean
   busy?:boolean
   onRebuild?:(()=>void)|undefined
 }
 
-type Ctx=Pick<EndpointEditorProps,'plan'|'statuses'|'liveGroups'|'saves'|'providers'|'remain'|'onSetOfficial'|'officialPending'|'onAddAccount'|'onFill'>&{
+type Ctx=Pick<EndpointEditorProps,'plan'|'statuses'|'liveGroups'|'saves'|'providers'|'remain'|'onSetOfficial'|'officialPending'|'onAddAccount'|'onFill'|'toolsNote'>&{
   meta:RouteMeta|undefined
   isOpen:(group:string)=>boolean
   toggle:(group:string)=>void
@@ -63,9 +68,11 @@ const removeEndpoint=(saves:Saves,row:EndpointConfig)=>
   saves.save(removeCell(row.id),{kind:'changePlan',change:{remove:[row.id],seen:[row.providerRef??'']}},'')
 /** 换提供商的那一格；开官方余额前要看它存好没有（client.tsx）。 */
 export const refCell=(id:string)=>'e:'+id+':ref'
-const groupName=(g:PoolGroup)=>displayGroupLabel(g.label)
+/** 原始账号名：仅把历史默认「默认额度组」归为「默认账号」，绝不对用户起名做翻译。 */
+const groupName=(g:PoolGroup)=>isUnnamed(g.label,g)?'默认账号':g.label
 /** 说到这一行时叫它什么：名字能写出来就用名字，不能就用编号。 */
 const nameOf=(label:string,id:string)=>labelProblem(label)===null?label.trim():id
+const shownGroup=(g:PoolGroup)=>displayGroupLabel(nameOf(g.label,g.id),g)
 const fold=(s:string)=>s.trim().toLowerCase()
 /** 服务算它开着：官方余额还要同意过付费。 */
 const isOn=(e:EndpointConfig)=>e.enabled&&(!isOfficialBalanceRoute(e.route)||e.paidApproved===true)
@@ -76,17 +83,22 @@ const liveGroupOf=(group:string,ctx:Pick<Ctx,'liveGroups'>)=>ctx.liveGroups?.fin
 export const goneEndpointsOf=(plan:EndpointPlan,statuses:readonly EndpointStatus[]):EndpointConfig[]=>
   plan.endpoints.filter(e=>liveOf(e.id,{statuses})?.status?.kind==='gone')
 
+export function EndpointsLockedCallout({busy,onRebuild}:{busy?:boolean;onRebuild?:(()=>void)|undefined}):JSX.Element {
+  useLocale()
+  return <div className="sfl-callout" data-tone="warn" role="alert" data-sfl="endpoints-kept">
+    <span className="sfl-callout-text">
+      <b>{t('线路设置读不了：来自更新的版本，或已损坏','Cannot read route settings. They are damaged or from a newer version.')}</b>
+      <span>{t('现在发不出消息。点「用默认重建」恢复默认线路，原来的设置会另存一份。','You cannot send messages right now. Restore defaults to reset routes and back up the existing settings.')}</span>
+    </span>
+    {onRebuild&&<button type="button" className="sfl-btn sfl-btn-primary" data-sfl="rebuild" disabled={busy}
+      onClick={onRebuild}>{t('用默认重建','Restore defaults')}</button>}
+  </div>
+}
+
 export function EndpointEditor(props:EndpointEditorProps):JSX.Element {
   useLocale()
   return props.locked?<div className="sfl-editor" data-sfl="endpoint-editor">
-    <div className="sfl-callout" data-tone="warn" role="alert" data-sfl="endpoints-kept">
-      <span className="sfl-callout-text">
-        <b>{t('线路设置读不了：来自更新的版本，或已损坏','Cannot read route settings. They are damaged or from a newer version.')}</b>
-        <span>{t('现在发不出消息。点「用默认重建」恢复默认线路，原来的设置会另存一份。','You cannot send messages right now. Restore defaults to reset routes and back up the existing settings.')}</span>
-      </span>
-      {props.onRebuild&&<button type="button" className="sfl-btn sfl-btn-primary" data-sfl="rebuild" disabled={props.busy}
-        onClick={props.onRebuild}>{t('用默认重建','Restore defaults')}</button>}
-    </div>
+    {!props.hideLockedCallout&&<EndpointsLockedCallout busy={props.busy} onRebuild={props.onRebuild}/>}
   </div>:<Accounts {...props}/>
 }
 
@@ -134,7 +146,10 @@ function Accounts({plan,saves,routeMeta:meta,...rest}:EndpointEditorProps):JSX.E
   const searchable=groups.filter(g=>routes.includes(g.route)&&!isOfficialBalanceRoute(g.route)).length>=FILTER_FROM
   const q=fold(query)
   const match=(g:PoolGroup,own=keysOf(g,ctx))=>{
-    return !q||mustOpen(g,own,ctx)||opened.has(g.id)||fold(tr(groupName(g))).includes(q)||own.some(e=>fold(endpointLabel(e.label)).includes(q)||fold(refOf(e,meta)).includes(q))
+    const raw=groupName(g)
+    return !q||mustOpen(g,own,ctx)||opened.has(g.id)
+      ||fold(raw).includes(q)||fold(g.label).includes(q)||fold(shownGroup(g)).includes(q)
+      ||own.some(e=>fold(e.label).includes(q)||fold(endpointLabel(e.label,e)).includes(q)||fold(refOf(e,meta)).includes(q))
   }
   useEffect(()=>{
     const el=filterRef.current
@@ -224,7 +239,7 @@ const mustOpen=(g:PoolGroup,own:readonly EndpointConfig[],ctx:Ctx):boolean=>
 // ── 画出来 ───────────────────────────────────────────────────────────────────────────────────────
 
 function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[];match:(g:PoolGroup,own:EndpointConfig[])=>boolean;ctx:Ctx}):JSX.Element {
-  const headingId=useId(),label=tr(parentLabel(route,ctx.meta)),official=isOfficialBalanceRoute(route)
+  const headingId=useId(),label=parentLabel(route,ctx.meta),official=isOfficialBalanceRoute(route)
   const keys=ctx.plan.endpoints.filter(e=>e.route===route),live=ctx.statuses.filter(s=>s.route===route)
   const inFlight=live.reduce((n,s)=>n+(finite(s.inFlight)?s.inFlight:0),0)
   const cards=groups.map(group=>{
@@ -253,6 +268,7 @@ function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[]
   const at=(g:PoolGroup)=>order.current!.get(g.id)??1e6+groups.indexOf(g)
   // DSH 里没有空着的提供商了，加账号是唯一的办法，才让它显眼。
   const free=official?undefined:freeProviders(ctx.plan,route,ctx.providers,ctx.meta)[0]?.id
+  const notice=ctx.meta?.[route]?.overageWarning
   return <section className="sfl-parent" aria-labelledby={headingId} data-sfl-parent={route}>
     <header data-sfl-base="">
       <b id={headingId} role="heading" aria-level={3}>{label}</b>
@@ -261,8 +277,9 @@ function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[]
       </span>
       {!official&&ctx.onAddAccount&&(CORE.includes(route)||ctx.meta?.[route]?.subscription===true)&&
         <button type="button" data-sfl="add-account" aria-label={t('＋ 加账号（'+label+'）',`Add account (${label})`)}
-          className={free?'sfl-btn sfl-add':'sfl-btn sfl-add sfl-btn-primary'} onClick={()=>ctx.onAddAccount?.(route)}>{t('＋ 加账号','＋ Add account')}</button>}
+          className={free?'sfl-btn sfl-add':'sfl-btn sfl-add sfl-btn-primary'} onClick={()=>ctx.onAddAccount?.(route)}>{t('＋ 加账号','+ Add account')}</button>}
     </header>
+    <RouteBillingNotices route={route} notice={notice} consent={ctx.meta?.[route]?.overageConsent}/>
     <div className="sfl-acct-list" role="list" aria-label={t(label+' 的账号',`${label} accounts`)}>
       {cards.sort((a,b)=>at(a.group)-at(b.group)).filter(c=>match(c.group,c.own)).map(card=>
         <Account key={card.group.id} {...card} free={free} last={(CORE.includes(route)||official)&&keys.length<=1} ctx={ctx}/>)}
@@ -271,8 +288,8 @@ function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[]
 }
 
 function KeySwitch({row,name,ctx}:{row:EndpointConfig;name:string;ctx:Ctx}):JSX.Element {
-  const cell=enabledCell(row.id),official=isOfficialBalanceRoute(row.route)
-  return <Switch checked={official?ctx.officialPending??isOn(row):isOn(row)} label={t('启用 '+name,`Enable ${name}`)} busy={ctx.saves.of(cell)?.state==='saving'}
+  const cell=enabledCell(row.id),official=isOfficialBalanceRoute(row.route),who=limitName(parentLabel(row.route,ctx.meta),name)
+  return <Switch checked={official?ctx.officialPending??isOn(row):isOn(row)} label={t('启用 '+who,`Enable ${who}`)} busy={ctx.saves.of(cell)?.state==='saving'}
     onChange={on=>official?ctx.onSetOfficial?.(on,row.id)
       :void ctx.saves.save(cell,{kind:'changePlan',change:{key:row.id,set:{enabled:on}}},String(on))}/>
 }
@@ -283,7 +300,7 @@ function Account({group,own,h,free,last,ctx}:{
 }):JSX.Element {
   const id=useId()
   const {route}=group,single=own.length===1?own[0]:undefined,facts=single&&rowFacts(single,ctx)
-  const name=endpointLabel(nameOf(groupName(group),group.id)),official=isOfficialBalanceRoute(route),subscription=!official&&ctx.meta?.[route]?.subscription!==false
+  const name=shownGroup(group),official=isOfficialBalanceRoute(route),subscription=!official&&ctx.meta?.[route]?.subscription!==false
   const forced=mustOpen(group,own,ctx),open=forced||ctx.isOpen(group.id)
   const on=own.filter(e=>e.enabled).length
   // 整个账号都用不了，才不写剩余；还有别的密钥能用就照写。
@@ -304,7 +321,7 @@ function Account({group,own,h,free,last,ctx}:{
   const adding=ctx.saves.of('g:'+group.id+':add')
   const add=free&&<button type="button" className="sfl-btn sfl-add" data-sfl="add-endpoint" aria-disabled={adding?.state==='saving'||undefined}
     onClick={()=>{if(adding?.state!=='saving')ctx.add(group,free.toLowerCase()===defaultRefOf(route,ctx.meta).toLowerCase()?'':free)}}>
-    {adding?.state==='saving'?t('正在加…','Adding…'):t('＋ 给这个账号再加一把密钥','＋ Add another key to this account')}</button>
+    {adding?.state==='saving'?t('正在加…','Adding…'):t('＋ 给这个账号再加一把密钥','+ Add another key to this account')}</button>
   const line=<div className="sfl-acct-line" data-sfl="account-line" data-sfl-base="">
     {single?<KeySwitch row={single} name={name} ctx={ctx}/>:<span className="sfl-acct-keys">{own.length}{t(' 把',' keys')}</span>}
     <button type="button" className="sfl-acct-open" data-sfl="account-open" aria-expanded={open} aria-controls={id+'-edit'}
@@ -325,7 +342,7 @@ function Account({group,own,h,free,last,ctx}:{
     {single?<>
       <div className="sfl-acct-form">
         {label}
-        <ProviderCell row={single} name={name} last={last} describe={guide?id+'-guide':undefined} onRemove={ask} ctx={ctx}/>
+        <ProviderCell open={open} row={single} name={name} last={last} describe={guide?id+'-guide':undefined} onRemove={ask} ctx={ctx}/>
         {reset}
       </div>
       {resetNote}
@@ -341,7 +358,7 @@ function Account({group,own,h,free,last,ctx}:{
         ?t(on+' 把密钥共用这个账号的额度。同时处理的条数也按账号算，不会按密钥翻倍。',`${on} keys share this account’s quota and concurrency limit. Adding keys does not increase the limit.`)
         :t('这个账号的密钥都已停用，不会用它发消息。','All keys are disabled. This account will not send messages.')}</p>}
       {reset}{resetNote}
-      <div className="sfl-rows" role="list" aria-label={t(name+' 的密钥',`Keys for ${name}`)}>{own.map(e=><Key key={e.id} row={e} last={last} ctx={ctx}/>)}</div>
+      <div className="sfl-rows" role="list" aria-label={t(name+' 的密钥',`Keys for ${name}`)}>{own.map(e=><Key open={open} key={e.id} row={e} last={last} ctx={ctx}/>)}</div>
       {add}
     </>}
     <NotSaved save={adding}/>
@@ -349,8 +366,8 @@ function Account({group,own,h,free,last,ctx}:{
   const limit=own.length>0&&<AccountLimit group={group} own={own} open={open} ctx={ctx}/>
   return <div className="sfl-group" role="listitem" aria-label={t('账号 '+name,`Account ${name}`)} data-sfl-group-edit={group.id}>
     {single?<div className="sfl-acct" data-sfl-endpoint={single.id} data-sfl-key={'e:'+single.id}>{line}
-      <NotSaved save={ctx.saves.of(enabledCell(single.id))} now={String(isOn(single))}/>{guide}{limit}{edit}</div>
-      :<div className="sfl-acct">{line}{guide}{limit}{edit}</div>}
+      <NotSaved save={ctx.saves.of(enabledCell(single.id))} now={String(isOn(single))}/>{guide}<AccountConsent row={single} name={name} consent={ctx.meta?.[route]?.overageConsent} saves={ctx.saves}/>{ctx.toolsNote?.(own)}{limit}{edit}</div>
+      :<div className="sfl-acct">{line}{guide}{ctx.toolsNote?.(own)}{limit}{edit}</div>}
   </div>
 }
 
@@ -361,7 +378,7 @@ function AccountLimit({group,own,open,ctx}:{group:PoolGroup;own:readonly Endpoin
   // 刚加上、服务还没报齐的账号，先按方案里的数当固定的。
   const told=official?undefined:live?.limitMode??keys.find(s=>s.limitMode!==undefined)?.limitMode,cell='g:'+group.id+':limit'
   const limit=[live?.limit,...keys.map(s=>s.groupLimit),...own.length===1?keys.map(s=>s.limit):[]].find(n=>finite(n)&&n>0)??group.limit
-  return <GroupLimitDetails id={group.id} card open={open} name={limitName(parentLabel(group.route,ctx.meta),group.label)}
+  return <GroupLimitDetails id={group.id} card open={open} name={limitName(parentLabel(group.route,ctx.meta),group.label,group)}
     limit={limit} mode={told??'fixed'} canAuto={told!==undefined} official={official} stopped={own.every(e=>!e.enabled)}
     source={live?.limitSource} speed={live?.speed} busy={false} save={ctx.saves.of(cell)}
     onSet={(mode,n)=>void ctx.saves.save(cell,told!==undefined
@@ -373,12 +390,12 @@ const flightText=(f:ReturnType<typeof flightOf>)=>f&&(f.limit!==undefined||f.inF
 /** 同一条线上别的密钥已经叫这个名字。 */
 function taken(text:string,row:EndpointConfig,ctx:Ctx):string|null {
   const other=ctx.plan.endpoints.find(e=>e.route===row.route&&e.id!==row.id&&fold(e.label)===fold(text))
-  return other?t('与「'+nameOf(other.label,other.id)+'」重名，请换个名称。',`“${endpointLabel(nameOf(other.label,other.id))}” is already in use. Choose another name.`):null
+  return other?t('与「'+nameOf(other.label,other.id)+'」重名，请换个名称。',`“${endpointLabel(nameOf(other.label,other.id),other)}” is already in use. Choose another name.`):null
 }
 
 /** 两把以上时的一把密钥，一行。 */
-function Key({row,last,ctx}:{row:EndpointConfig;last:boolean;ctx:Ctx}):JSX.Element {
-  const id=useId(),name=endpointLabel(nameOf(row.label,row.id)),h=rowHealth(row,ctx),{unset,login}=rowFacts(row,ctx)
+function Key({row,last,ctx,open}:{row:EndpointConfig;last:boolean;ctx:Ctx;open:boolean}):JSX.Element {
+  const id=useId(),name=endpointLabel(nameOf(row.label,row.id),row),h=rowHealth(row,ctx),{unset,login}=rowFacts(row,ctx)
   const guide=isOfficialBalanceRoute(row.route)&&unset&&!login
   const [ask,question,removal]=useRemoval(row,last,ctx)
   return <div className="sfl-row" role="listitem" data-sfl-endpoint={row.id} data-sfl-key={'e:'+row.id}>
@@ -387,12 +404,12 @@ function Key({row,last,ctx}:{row:EndpointConfig;last:boolean;ctx:Ctx}):JSX.Eleme
       <TextCell cell={'e:'+row.id+':label'} label={t('密钥名称','Key name')} name={t(name+' 的名称',`Name of ${name}`)} className="sfl-cell-name" inputClass="sfl-cell-alias"
         value={row.label} maxLength={64} saves={ctx.saves} check={t=>labelProblem(t)??taken(t,row,ctx)}
         send={t=>({kind:'changePlan',change:{key:row.id,set:{label:t}}})}/>
-      <ProviderCell row={row} name={name} last={last} describe={guide?id+'-guide':undefined} onRemove={ask} ctx={ctx}/>
+      <ProviderCell open={open} row={row} name={name} last={last} describe={guide?id+'-guide':undefined} onRemove={ask} ctx={ctx}/>
       <span className="sfl-cell-status" data-sfl="endpoint-status">{h.text&&<Tag tone={h.tone}>{tr(h.text)}</Tag>}</span>
     </>}
     {removal}
     {guide&&!question&&<p id={id+'-guide'} className="sfl-note sfl-row-note">{officialGuide()}</p>}
-    <NotSaved save={ctx.saves.of(enabledCell(row.id))} now={String(isOn(row))}/>
+    <NotSaved save={ctx.saves.of(enabledCell(row.id))} now={String(isOn(row))}/><AccountConsent row={row} name={name} consent={ctx.meta?.[row.route]?.overageConsent} saves={ctx.saves}/>
   </div>
 }
 
@@ -428,7 +445,7 @@ function useRemoval(row:EndpointConfig|undefined,last:boolean,ctx:RemovalContext
   const onKey=(e:ReactKey)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();keep()}}
   const binding='binding' in ctx
   const alone=binding||row!==undefined&&ctx.plan.endpoints.filter(e=>e.group===row.group).length===1
-  const named=(e:EndpointConfig)=>binding?trOpt(e.providerRef):endpointLabel(nameOf(alone?groupName(ctx.plan.groups.find(g=>g.id===e.group)!):e.label,e.id))
+  const named=(e:EndpointConfig)=>binding?e.providerRef:alone?shownGroup(ctx.plan.groups.find(g=>g.id===e.group)!):endpointLabel(nameOf(e.label,e.id),e)
   const target=seen&&named(seen)
   const question=binding?t('移除「'+target+'」的绑定？',`Unlink “${target}”?`):t('删掉「'+target+'」？',`Delete “${target}”?`)
   const action=binding?t('移除绑定','Unlink'):alone?t('删除这个账号','Delete account'):<CloseIcon/>
@@ -450,8 +467,8 @@ function useRemoval(row:EndpointConfig|undefined,last:boolean,ctx:RemovalContext
 }
 
 /** DSH 提供商，选了就存。下面跟着这把密钥要说的：没接入、已在 DSH 里删除、缺模型资料。 */
-function ProviderCell({row,name,last,describe,onRemove,ctx}:{
-  row:EndpointConfig;name:string;last:boolean;describe:string|undefined;onRemove:()=>void;ctx:Ctx
+function ProviderCell({row,name,last,describe,onRemove,ctx,open}:{
+  open:boolean;row:EndpointConfig;name:string;last:boolean;describe:string|undefined;onRemove:()=>void;ctx:Ctx
 }):JSX.Element {
   const id=useId(),select=useRef<HTMLSelectElement>(null),cell=refCell(row.id),save=ctx.saves.of(cell)
   const {login,unset,gone}=rowFacts(row,ctx),stored=row.providerRef??''
@@ -464,9 +481,11 @@ function ProviderCell({row,name,last,describe,onRemove,ctx}:{
       // 收着时按上下键会一个一个地换过去，每个都真的存一遍；先把列表打开，选定了才算。
       onKeyDown={e=>{if((e.key==='ArrowDown'||e.key==='ArrowUp')&&!e.altKey&&e.currentTarget.showPicker){e.preventDefault();e.currentTarget.showPicker()}}}
       onChange={e=>void ctx.saves.save(cell,{kind:'changePlan',change:{key:row.id,set:{providerRef:e.target.value}}},e.target.value)}>
-      {choices.map(c=><option key={c.value} value={c.value}>{tr(c.text)}</option>)}
+      {choices.map(c=><option key={c.value} value={c.value}>{c.text}</option>)}
     </select>
     <NotSaved save={save} now={stored} says={choices.find(c=>c.value===save?.want)?.text}/>
+    {open&&!gone&&!unset&&!login&&save?.state!=='saving'&&inDsh(ctx.providers,row,ctx.meta)&&
+      <SavedQuotaProbe providerRef={refOf(row,ctx.meta)} accountName={name} route={row.route} warningShown={!!ctx.meta?.[row.route]?.overageWarning}/>}
     {hint&&<span id={id+'-hint'} className="sfl-mute">{t('请先到 DSH「设置 → 模型」添加这个账号。','Add this account in DSH under Settings → Models first.')}</span>}
     {needsFill(ctx.providers,refOf(row,ctx.meta))&&<span className="sfl-note" data-sfl="fill-account">{t('这个账号缺少模型资料，选的思考强度还用不上。','Add the missing model details to use the selected reasoning effort on this account.')}
       {ctx.onFill&&<button type="button" className="sfl-btn" data-sfl="fill-account-btn" onClick={()=>ctx.onFill?.(refOf(row,ctx.meta))}>{t('补齐','Add details')}</button>}</span>}

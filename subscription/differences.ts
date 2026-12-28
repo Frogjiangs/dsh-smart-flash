@@ -219,7 +219,8 @@ export function createDifferences(opts: { file: string; pluginVersion: string; d
 }
 
 const REQUIRED_APIS: readonly (readonly [string, string?])[] = [
-  ['llm', 'registerAdapter'], ['llm', 'prepareCall'], ['llm', 'resolveModelInfo'], ['settings', 'describe'], ['credentials', 'resolve'],
+  ['llm', 'registerAdapter'], ['llm', 'prepareCall'], ['llm', 'resolveModelInfo'], ['llm', 'listConfigurableProviders'],
+  ['settings', 'describe'], ['credentials', 'resolve'],
   ['sessions', 'get'], ['on'],
 ]
 export function checkHostApis(ctx: unknown, note: NoteDifference): void {

@@ -25,7 +25,7 @@ export function revealDetails(det:HTMLDetailsElement):void {
   det.ownerDocument.defaultView?.requestAnimationFrame?.(()=>{if(body.scrollTop===placed)scroll()})
 }
 
-const epTip=(ep:EndpointCapRow):string|undefined=>trOpt([ep.id,ep.providerRef].filter(Boolean).join(' · ')||undefined)
+const epTip=(ep:EndpointCapRow):string|undefined=>[ep.id,ep.providerRef].filter(Boolean).join(' · ')||undefined
 const healthLabel=(h:Health):string=>[tr(h.text),trOpt(h.note)].filter(Boolean).join(' · ')
 const PAUSE_GUIDANCE=new Map([
   ['密钥无效：请到 DSH「设置 → 模型」核对密钥，改好后自动恢复','Invalid key. Check the key in DSH under Settings → Models. Routing resumes after you fix it.'],
@@ -35,8 +35,9 @@ const PAUSE_GUIDANCE=new Map([
   ['找不到模型：请到 DSH「设置 → 模型」核对模型名，改好后自动恢复','Model not found. Check the name in DSH under Settings → Models. Routing resumes after you fix it.'],
 ])
 function fixRow(fix:string|undefined):JSX.Element|null {
-  const text=trOpt(fix)
-  return text?<span className="sfl-topo-ep-reason sfl-bad-text">{isEn()?PAUSE_GUIDANCE.get(text)??text:text}</span>:null
+  if(!fix)return null
+  const text=isEn()?PAUSE_GUIDANCE.get(fix)??tr(fix):fix
+  return <span className="sfl-topo-ep-reason sfl-bad-text">{text}</span>
 }
 
 /** 单个账号的实测摘要，和主页共用读数，展开后显示样本口径和降速原因。 */
@@ -58,15 +59,15 @@ function GroupMetrics({view,id}:{view:LiveViewExt;id:string}):JSX.Element|null {
 }
 
 function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;now:number}):JSX.Element {
-  const official=isOfficialBalanceRoute(parent.route)
+  const official=isOfficialBalanceRoute(parent.route),status=view.routeStatus[parent.route]
   return <div className="sfl-topo-parent" data-sfl-parent={parent.route}>
     <div className="sfl-topo-head">
-      <b>{official?'DeepSeek':tr(routeName(parent.route,view))}</b>
+      <b>{official?'DeepSeek':routeName(parent.route,view)}</b>
       {official&&<> <Tag tone="warn">{t('官方余额','Official Balance')}</Tag></>}
       <span className="sfl-topo-cap" data-sfl-parent-cap={parent.route}>
         {t('在跑','Running')} {parent.inFlight}/{parent.effectiveLimit}
       </span>
-      {parent.enabledCount===0&&<Tag tone="mute">{tr(WORDS[view.routeStatus[parent.route]?.kind==='absent'?'absent':'off'].word)}</Tag>}
+      {parent.enabledCount===0&&<Tag tone="mute">{tr(WORDS[status?.confirm?'confirm':status?.kind==='absent'?'absent':'off'].word)}</Tag>}
     </div>
     <div className="sfl-topo-groups">
       {parent.groups.map(g=>{
@@ -76,7 +77,7 @@ function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;
         const draining=!g.enabledCount&&g.inFlight>0
         return <div key={g.id} className="sfl-topo-group" data-sfl-group={g.id} data-sfl-endpoint={single?.id}>
           <div className="sfl-topo-group-head">
-            <span className="sfl-topo-group-name" title={trOpt(tip)}>{endpointLabel(g.label||single?.label||'')}</span>
+            <span className="sfl-topo-group-name" title={tip}>{g.label}</span>
             <span className="sfl-mute">
               {draining?t(`收尾 ${g.inFlight} 条`,`Finishing ${g.inFlight}`):t('在跑 ','Running ')+`${g.inFlight}/${g.effectiveLimit}`}
               {g.limitMode?' · '+(g.limitMode==='auto'?t('自动','Auto'):t('固定','Fixed')):''}
@@ -91,7 +92,7 @@ function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;
               const h=withFlight(statusHealth(ep.status,now),ep.inFlight,ep.limit)
               const text=healthLabel(h),idle=h.code==='ok'&&!h.note
               return <li key={ep.id} className="sfl-topo-ep" data-sfl-endpoint={ep.id}>
-                <span className="sfl-topo-ep-main" title={epTip(ep)}>{endpointLabel(ep.label)}</span>
+                <span className="sfl-topo-ep-main" title={epTip(ep)}>{endpointLabel(ep.label,ep)}</span>
                 <span className="sfl-topo-ep-right">
                   {idle&&<span className="sfl-mute">{t('在跑','Running')} {ep.inFlight}/{ep.limit}</span>}
                   {text&&<Tag tone={h.tone}>{text}</Tag>}

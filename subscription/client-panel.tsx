@@ -1,10 +1,12 @@
 /** 面板外壳。头部两行常驻，主页和管理页共用一个滚动区；主页下面还有一条固定底栏。 */
 import {Component,createRef,useEffect,useId,useLayoutEffect,useRef,useState,type JSX,type MouseEvent,type ReactNode} from 'react'
 import {
-  activePickIssue,capacityOf,connectionIssue,diagnoseRouteMeter,routesOf,statusLine,toldRoute,
+  activePickIssue,capacityOf,connectionIssue,diagnoseRouteMeter,noneAdded,routesOf,statusLine,toldRoute,
 } from './client-live.tsx'
 import type {Diags,HomePosition,ManageTarget,OpenManage,Page,PanelProps} from './client-panel-types.ts'
 export type {Note,Page,PanelProps} from './client-panel-types.ts'
+import {ToolsEntry} from './client-gateway-entry.tsx'
+import {UpdatePanel} from './client-updates.tsx'
 import {AccountDialogHost} from './client-accounts.tsx'
 import {switching} from './client-health.ts'
 import {Main,TWO_LINES,waitLine} from './client-home.tsx'
@@ -12,7 +14,7 @@ import {Manage,backgroundSwitches} from './client-manage.tsx'
 import {officialRow} from './client-quota.ts'
 import {receiptSets,type IssueJump} from './client-receipts.tsx'
 import {ChevronIcon,CloseIcon,RefreshIcon,Switch} from './client-ui.tsx'
-import {t,toggleLocale,tr,trOpt,useLocale} from './client-i18n.ts'
+import {isEn,t,toggleLocale,tr,useLocale} from './client-i18n.ts'
 
 /** 只在切页时定位。落点是标题或展开按钮，连续按 Enter 不会误改开关。 */
 function revealTarget(body:HTMLElement|null,target:ManageTarget):boolean {
@@ -157,7 +159,7 @@ export function PanelContent(props:PanelProps):JSX.Element {
   const issue=view&&diags&&cap?activePickIssue(view,diags,cap,now):undefined
   const told=toldRoute(issue)
   const status=statusLine({view,diags,error,viewAt:props.viewAt,refreshing,failure:props.failure,switching:model.switching,now,told})
-  const statusText=tr(status.text)
+  const statusText=status.text
   const refreshBlocked=!view||refreshing
   const refreshLabel=refreshing?t('刷新中…','Refreshing…'):props.failure?.kind==='refresh'?t('重试','Retry'):t('刷新用量','Refresh usage')
   const receipts=view?receiptSets(view):{all:[],mainRows:[],issueRows:[]}
@@ -173,12 +175,12 @@ export function PanelContent(props:PanelProps):JSX.Element {
   },[showJump])
   const wait=view&&!editing?waitLine(view,now,props.waitingSuppressed):undefined
   const savingNote=editing&&!!(props.note||props.officialError)
-  return <div className="sfl-panel-inner">
+  return <div className="sfl-panel-inner" data-sfl-locale={locale}>
     <header className="sfl-head" data-sfl="header">
       <div className="sfl-head-main sfl-head-row">
         {editing&&<button type="button" className="sfl-icon-btn" data-sfl="back" style={headerButton} aria-label={t('返回线路','Back to routes')} title={t('返回线路（Esc）','Back to routes (Esc)')}
           onClick={()=>setPage('main')}><ChevronIcon back/></button>}
-        <div className="sfl-title"><b id={headingId}>{editing?t('管理线路和账号','Manage routes and accounts'):tr(view?.model?.name??'Flash 1214')}</b></div>
+        <div className="sfl-title"><b id={headingId}>{editing?(locale==='en'?<>Manage routes<span className="sfl-manage-more"> and accounts</span></>:'管理线路和账号'):tr(view?.model?.name??'Flash 1214')}</b></div>
         <button type="button" className="sfl-icon-btn sfl-locale-btn" data-sfl="locale-toggle" aria-label={t('切换到英文界面','Switch to Chinese UI')} title={t('Switch to English','切换到中文')} onClick={()=>toggleLocale()}>{locale==='en'?'中文':'EN'}</button>
         <div className="sfl-head-actions" style={{gap:6}}>
           <button ref={refreshRef} type="button" className="sfl-icon-btn sfl-refresh" data-sfl="refresh" style={headerButton}
@@ -211,12 +213,13 @@ export function PanelContent(props:PanelProps):JSX.Element {
       <button type="button" className="sfl-btn" disabled={!props.onSetKeepWarm||props.busy!==null}
         onClick={()=>props.onSetKeepWarm?.(false)}>{t('重试保存','Retry save')}</button>
     </div>}
-    <span className="sfl-sr" role="status" data-sfl="waiting-live">{trOpt(wait?.spoken)}</span>
+    <span className="sfl-sr" role="status" data-sfl="waiting-live">{wait?.spoken}</span>
     <div ref={bodyRef} className="sfl-body" aria-labelledby={headingId} role="region" data-sfl="body"
       aria-busy={refreshing||undefined}
       onWheelCapture={forgetJumpClick} onKeyDownCapture={forgetJumpClick}
       onMouseDownCapture={guardJumpClick} onClickCapture={guardJumpClick}>
       <Flow view={view} page={page}>
+        {view?.updates&&props.update&&<UpdatePanel state={view.updates} send={props.update} manage={editing} refresh={props.onRetry}/>}
         {!view||!diags||!cap?<Loading error={error} onRetry={props.onRetry}/>
           :editing?<Manage {...props} view={view} diags={diags} now={now} footer={editorFooter}
             background={background} onBackground={e=>openManage('background',e)}/>
@@ -225,7 +228,7 @@ export function PanelContent(props:PanelProps):JSX.Element {
         <AccountDialogHost subscriptions onChanged={props.onRetry}/>
       </Flow>
     </div>
-    {!editing&&<PanelFoot props={props} openManage={openManage}/>}
+    {!editing&&<PanelFoot props={props} openManage={openManage} tools={!!view&&!!diags&&!noneAdded(diags,view)}/>}
   </div>
 }
 
@@ -233,13 +236,14 @@ const FOOT_LINE={flex:'1 0 100%'} as const
 /** 主页的固定底栏：左边官方余额，右边管理入口，不跟着账号表滚动。它的提示和报错也写在这里，账号表不会被顶下去。
  * 会扣费的开关放在管理入口前面：在顶栏第一个按钮上按 Shift+Tab 绕回来，先落在管理入口，碰不到它。
  * 开关在最左，字变长它也不动。官方关闭可排队，不因别的设置在保存而锁住。 */
-function PanelFoot({props,openManage}:{props:PanelProps;openManage:OpenManage}):JSX.Element {
+function PanelFoot({props,openManage,tools}:{props:PanelProps;openManage:OpenManage;tools:boolean}):JSX.Element {
   const {view,officialPending:pending,officialError:error,onSetOfficial,onClearOfficialError}=props
   const row=view&&officialRow(view),still=pending===undefined
   return <footer data-sfl="panel-foot" style={{minHeight:41,padding:'5px 10px 5px 14px'}}>
     {error&&<p className="sfl-field-error" role="alert" data-sfl="official-error" style={FOOT_LINE}>{tr(error)}
       {onClearOfficialError&&<button type="button" className="sfl-btn" onClick={onClearOfficialError}>{t('关闭提示','Dismiss')}</button>}</p>}
-    {row&&<div data-sfl="official-row" style={{display:'flex',flex:'1 1 0',alignItems:'center',gap:8}}>
+    {tools&&props.gateway&&<ToolsEntry call={props.gateway} onOpened={props.onSettingsOpened??props.onClose}/>}
+    {row&&<div data-sfl="official-row" style={{display:'flex',flex:isEn()?'1 1 192px':'1 1 0',alignItems:'center',gap:8}}>
       <Switch checked={pending??row.on} busy={!onSetOfficial} label={t('DeepSeek 官方余额，订阅不够用时才用，会扣费','DeepSeek Official Balance, used only when subscriptions cannot cover requests (billed)')} onChange={on=>onSetOfficial?.(on)}/>
       <span style={TWO_LINES}><b>{t('官方余额','Official Balance')}</b>
         <span className="sfl-note"><span data-sfl="official-text" data-tone={still?row.tone:'mute'}>{still?tr(row.text):tr(switching(pending).text)}</span>

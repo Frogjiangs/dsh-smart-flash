@@ -1,0 +1,35 @@
+name: Withdraw a Smart Flash release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to withdraw, without v. The release before it becomes the latest again
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: smart-flash-release
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      # The whole history, because main gets the content of the older tag back.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the older release, then make it the latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: node scripts/release-github.mjs rollback

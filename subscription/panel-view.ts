@@ -52,8 +52,10 @@ function explainIdle(accounts: LiveAccountMeter[], groups: LiveGroupStatus[], ch
   const regular = usable.some(a => !peak.has(a.route))
   const first = policy.order.find(id => usable.some(a => a.group === id)) ?? usable[0]?.group
   for (const a of subs) {
-    if (a.inFlight !== 0) continue
+    if (a.inFlight !== 0 || a.status?.confirm) continue
     const kind = a.status?.kind
+    // Not used only until its quota is read again, which its own word says.
+    if (!a.usable && (kind === 'stale' || kind === 'unread')) continue
     if (kind === 'quota' || kind === 'floor') a.idleReason = 'quota'
     else if (kind === 'rate') a.idleReason = 'rate'
     else if (!a.usable || kind === 'fault' || kind === 'key' || kind === 'permission' || kind === 'signin') a.idleReason = 'fault'
@@ -81,7 +83,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     return total
   }
   const effGroup = (gid: string): number => sumCap(lines.filter(l => l.ep.group === gid && l.ep.enabled))
-  const source = (l: Line): LimitSource => l.fixed !== undefined ? 'user' : l.limit !== l.ep.limit ? 'learned'
+  const source = (l: Line): LimitSource => l.fixed !== undefined ? 'user' : l.limit !== l.ep.limit || state.groupLearned.has(l.ep.group) ? 'learned'
     : l.ep.limitSource ?? (state.d.registry.get(l.ep.route)?.limitSource === 'official' ? 'official' : 'default')
   const resetDays = new Map(state.plan.groups.flatMap(g => g.monthlyResetDay === undefined ? [] : [[g.id, { monthlyResetDay: g.monthlyResetDay }]]))
   const resetDayOf = (group: string): { monthlyResetDay?: number } => resetDays.get(group) ?? {}
@@ -91,7 +93,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     if (problem === 'PROVIDER_REMOVED' && !DEFAULT_REGISTRY.get(l.ep.route)) return [l, { kind: 'gone' } as LiveStatus] as const
     return [l, statusOf({
       ...l, busy: l.slots.busy, limit: state.limit(l), on: state.on(l.ep), problem,
-      insufficient: state.paid(l) && state.insufficient !== undefined,
+      insufficient: state.paid(l) && state.insufficient !== undefined, confirm: state.needsConsent(l),
       metered: !state.paid(l) && state.d.registry.get(l.ep.route)?.quota !== 'none', ...resetDayOf(l.ep.group),
     }, now)] as const
   }))
@@ -99,10 +101,15 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
   const shown = (m: LiveMeter): LiveMeter => isOld(m, now) ? { ...m, stale: true } : { ...m }
   const endpoints: LiveEndpointStatus[] = lines.map(l => {
     const usable = state.usable(l, model)
+    // On and confirmed, but nothing is sent before its quota is read again. That is a rest, not 「已停用」. A plan with nothing
+    // to read or to confirm (Ark) can never be proven and stays off.
+    const provable = DEFAULT_REGISTRY.get(l.ep.route)?.catalog?.overageConsent !== undefined || state.d.registry.get(l.ep.route)?.quota !== 'none'
+    const held = !usable && provable && state.on(l.ep) && !state.needsConsent(l) && state.needsProof(l) && state.safeTarget(l, model) !== undefined
+    const inUse = usable || held
     // Not in DSH yet (「未接入」, the panel's 「去「设置 → 模型」加账号」) and paused lines are a fault to fix, not 「已停用」.
     const notSetUp = !usable && state.notSetUp(l)
-    const paused = usable ? l.paused : undefined
-    const resting = usable && paused === undefined && (l.restUntil > now || l.spent !== undefined)
+    const paused = inUse ? l.paused : undefined
+    const resting = inUse && paused === undefined && (l.restUntil > now || l.spent !== undefined)
     const retryAt = backOf(l, now)
     const offInsuff = state.paid(l) && state.insufficient !== undefined
     const reason = offInsuff ? OFFICIAL_EMPTY : notSetUp ? statuses.get(l)!.kind === 'model' ? undefined : NOT_IN_DSH
@@ -111,10 +118,10 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     return {
       ...l.ep, limit: state.limit(l), limitMode: state.paid(l) || l.fixed !== undefined ? 'fixed' : 'auto', limitSource: source(l),
       inFlight: l.slots.busy, groupInFlight, groupLimit: gl,
-      state: notSetUp || paused || resting ? 'cooldown' : !usable ? 'disabled' : l.slots.busy >= state.limit(l) || (gl > 0 && groupInFlight >= gl) ? 'full' : 'ready',
+      state: notSetUp || paused || resting || held ? 'cooldown' : !usable ? 'disabled' : l.slots.busy >= state.limit(l) || (gl > 0 && groupInFlight >= gl) ? 'full' : 'ready',
       ...resting && retryAt !== undefined && retryAt > now ? { retryAtMs: retryAt } : {},
       status: statuses.get(l)!,
-      checkState: notSetUp || paused ? 'fail' : !usable ? 'off' : resting ? 'cooldown' : 'ok',
+      checkState: notSetUp || paused ? 'fail' : !inUse ? 'off' : resting || held ? 'cooldown' : 'ok',
       ...reason ? { reason } : {},
     }
   })
@@ -159,7 +166,9 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     const on = own.filter(l => state.usable(l, model))
     const enabled = own.some(l => state.on(l.ep))
     return [{
-      id: route, name: ch.name, shortName: ch.shortName, billing: ch.billing, quota: ch.quota,
+      id: route, name: ch.name, shortName: ch.shortName, billing: state.billing(route), quota: ch.quota,
+      ...(ch.enrollment ? { enrollment: ch.enrollment } : {}), ...(ch.overageWarning ? { overageWarning: ch.overageWarning } : {}),
+      ...(ch.catalog?.overageConsent ? { overageConsent: { kind: ch.catalog.overageConsent, confirmed: own.filter(l => state.consent.has(l.ep.id)).map(l => l.ep.id) } } : {}),
       ...peakInfo(route, ch.quota, now, model),
       enabled, ...route === OFFICIAL_BALANCE_ROUTE && enabled ? { paidApproved: true } : {},
       limit: sumCap(on) || sumCap(own) || ch.defaultLimit,
@@ -201,6 +210,11 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
   const picked = s.picked?.by === 'fallback' ? undefined : s.picked
   const followers = followersOf(state, sessionId, model)
   const message = s.picked?.by === 'fallback' ? s.picked.note : undefined
+  const shareBad = state.unreadableSettings.has('share'), modesBad = state.unreadableSettings.has('modes')
+  const settingsNotice = shareBad && modesBad ? '分流和并发设置读不了，已用默认'
+    : shareBad ? '分流设置读不了，已用默认'
+    : modesBad ? '并发设置读不了，已用默认'
+    : undefined
   return {
     revision: state.version,
     endpointPlan: structuredClone(state.plan), endpoints, groups, pick, ...picked ? { picked: { ...picked } } : {},
@@ -216,6 +230,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
       ...userTotal === undefined ? {} : { userTotalLimit: userTotal },
     },
     ...state.d.store.unreadable ? { endpointsLocked: true } : {},
+    ...settingsNotice ? { settingsNotice } : {},
     ...message ? { message } : {},
     sharePolicy: policy,
     ...next ? { nextAuto: {
@@ -237,6 +252,7 @@ export function statusOf(l: LineFacts, now: number): LiveStatus {
   if (!l.on) return { kind: missing === 'login' || l.problem === 'PROVIDER_NOT_CONFIGURED' ? missing! : 'off' }
   if (missing) return { kind: missing }
   if (l.paused !== undefined) return { kind: PAUSE_KIND[l.paused] }
+  if (l.confirm) return { kind: 'off', confirm: true }
   const m = l.meter, reset = l.spent && saidBack(l)
   // Past its reset, a reading from before it says nothing any more: the next request reads again and goes out.
   if (reset && reset <= now && !m!.quotaUnknown && (m!.lastAttemptAt ?? m!.checkedAt) < reset) l = { ...l, spent: undefined }
@@ -365,15 +381,32 @@ const NONE_WORDS = {
   absent: ['现在开着的账号都没有这个模型', '请在「设置 → 模型」给账号加上它，或者在模型菜单换一个'],
   unset: ['还没加订阅账号', '请点输入栏的闪电，加一个 OpenCode Go 或 Ollama Cloud 账号'],
   signin: ['官方余额还没登录', OFFICIAL_UNSET + '，再发一次'],
+  confirm: ['订阅账号还没确认', '请点输入栏的闪电，到「管理线路和账号」勾上它的确认'],
   off: ['没有开着的订阅账号', '请点输入栏的闪电，到「管理线路和账号」打开一个'],
   unfit: ['没有线路能接这条消息', '请点输入栏的闪电，到「管理线路和账号」再打开一条订阅线路'],
 } as const
 const NONE: ReadonlySet<string> = new Set()
 
+/** P2-24: when no able line remains after prior subscriptions timed out silently, surface timedOutOthers on NoLine. */
+export function noLineFacts(
+  state: LinesState, who: ReturnType<LinesState['who']>, facts: readonly LineNow[], want: Want, now: number,
+): NoLine {
+  const none = noneOf(who, facts)
+  if (none.why === 'unfit' && want.timedOutOthers?.length) {
+    return {
+      lines: want.timedOutOthers.length, full: 0, out: ['fault'],
+      timedOutOthers: [...want.timedOutOthers],
+      ...elsewhere(state, want, now) ? { swap: true as const } : {},
+    }
+  }
+  if (none.why === 'off' && [...state.lines.values()].some(l => state.on(l.ep) && state.needsConsent(l))) return { say: NONE_WORDS.confirm }
+  return noneWords(none, facts, want.model)
+}
+
 /** Why a request leaves without a seat (failures.ts words it). */
 export function endFacts(state: LinesState, w: Waiter, { places }: Decision, now: number): NoLine {
   const who = state.who(w.want), facts = state.facts(w.want.model)
-  if (!places.length) return noneWords(noneOf(who, facts), facts, w.want.model)
+  if (!places.length) return noLineFacts(state, who, facts, w.want, now)
   // A timed-out subscription can no longer take this step, but still counts when explaining a failed handover.
   const skipped = who.exclude.size ? placesOf({ ...who, exclude: NONE }, facts, state.rule, now)
     .filter(p => !p.line.paid && p.out === 'fault' && !who.exclude.has(p.line.route) && refused(who, p.line)) : []
@@ -382,7 +415,9 @@ export function endFacts(state: LinesState, w: Waiter, { places }: Decision, now
   const back = out.length < lines.length ? Infinity : firstBack(out, now)
   return {
     lines: lines.length, full: lines.length - out.length, out: [...new Set(out.map(p => p.out!))],
-    waitedS: Math.round((now - w.asked) / 1000), ...back < Infinity ? { back: quotaClock(back) } : {}, ...elsewhere(state, w.want, now) ? { swap: true } : {},
+    waitedS: Math.round((now - w.asked) / 1000), ...back < Infinity ? { back: quotaClock(back) } : {},
+    ...elsewhere(state, w.want, now) ? { swap: true } : {},
+    ...w.want.timedOutOthers?.length ? { timedOutOthers: [...w.want.timedOutOthers] } : {},
   }
 }
 

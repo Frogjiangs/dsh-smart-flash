@@ -1,0 +1,342 @@
+import { RELEASES, archive, type UpdateView } from './update-contract.ts'
+import { readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { asObject, readState, writeState } from './files.ts'
+
+const name = 'dsh-smart-flash'
+/** A small file in every release: its version, the checksum of its archive, and the newest version that asks before it is installed. */
+const LATEST = RELEASES + '/latest/download/release.json'
+const day = 86_400_000, minute = 60_000
+const stable = (s: unknown): s is string => typeof s === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(s)
+const newer = (a: string, b: string) => {
+  const parts = b.split('.').map(Number)
+  return a.split('.').map((n, i) => Number(n) - parts[i]!).find(n => n !== 0) ?? 0
+}
+
+export interface UpdateManager {
+  listBundles(options: { names: string[] }): Promise<{ name: string; version?: string; source?: string }[]>
+  installBundle(spec: string, options: { expected: { name: string; version: string } }): Promise<{ application: string; stage?: string }>
+}
+interface Options {
+  root: string; version: string; manager(): UpdateManager | undefined; signal: AbortSignal
+  busy(): boolean; changed(): void; now?: () => number; fetch?: typeof fetch
+  /** The update has ended and this copy was unloaded. */
+  ended?(): void
+}
+
+/** The installed copy. Profiles share the state folder but not this. */
+const here = import.meta.url
+const running = (pid: unknown) => {
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false
+  try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
+/** What a message hears instead of being sent, by language. */
+export const UPDATING = {
+  zh: 'Smart Flash 正在更新，这条没有发出去。请过几秒再发一次。',
+  en: 'Smart Flash is updating. Your message was not sent. Try again in a few seconds.',
+}
+const MISSING = {
+  zh: 'Smart Flash 更新后没有装回来，这条没有发出去。请重启 DSH。还是没有，就到「插件 → 添加插件」里重新装一次，安装网址在 ' + RELEASES + '/latest 。账号和设置都还在。',
+  en: 'Smart Flash did not come back after the update, so your message was not sent. Restart DSH. If it is still missing, install it again under Plugins → Add plugin with the address on ' + RELEASES + '/latest . Your accounts and settings are kept.',
+}
+type Place = (() => void) & { replace(providers: string[]): void }
+const slot = Symbol.for('dsh-smart-flash.stand-in')
+const shared = globalThis as { [slot]?: () => void }
+
+/** DSH unloads the old copy before it downloads the new one. Until then this keeps the model listed and answers for it.
+ * The next copy, whatever its version, must call `clear` before it registers the model itself. */
+export function standIn(lang: 'zh' | 'en', register: (stream: () => AsyncIterable<unknown>) => Place) {
+  const since = Date.now()
+  let place: Place | undefined, timer: ReturnType<typeof setTimeout> | undefined, tries = 0, ended = false
+  async function* stream() {
+    const message = (ended || Date.now() - since > 180_000 ? MISSING : UPDATING)[lang]
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SMART_FLASH_UPDATING', message } } }
+  }
+  // The leaving copy may hold the model for a moment longer.
+  const take = () => { try { place = register(stream) } catch { if (++tries < 100) wait() } }
+  const wait = () => { timer = setTimeout(take, 50); timer.unref() }
+  standIn.clear()
+  shared[slot] = () => {
+    delete shared[slot]
+    clearTimeout(timer)
+    tries = 100
+    place?.replace([])
+    place?.()
+  }
+  wait()
+  return { ended() { ended = true } }
+}
+standIn.clear = () => shared[slot]?.()
+
+// The owner is the host. Closing a panel or opening a second one never asks GitHub again.
+export function createUpdates(d: Options) {
+  const file = join(d.root, 'updates.json'), now = d.now ?? Date.now
+  const saved = readState(file).ours ?? {}
+  const pending = asObject(saved.pending)
+  const state: UpdateView = { mode: saved.mode === 'off' || saved.mode === 'auto' ? saved.mode : 'notify' }
+  let checked = typeof saved.checked === 'number' ? saved.checked : 0
+  let failed = stable(saved.failed) ? saved.failed : undefined
+  /** How the running copy was installed. */
+  let source: string | undefined
+  /** The checksum of the version on offer, and the version whose archive has matched it. */
+  let sum: unknown, fetched: string | undefined
+  // When GitHub last answered, in this process.
+  let asked = -Infinity
+  let known = false, requested: string | undefined, checking: AbortController | undefined, active: Promise<void> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // Told once, by whichever copy runs that version. After a restart-required install that is the next process.
+  let updated = stable(saved.updated) ? saved.updated : undefined
+  if (saved.installed === d.version && stable(saved.available) && newer(saved.available, d.version) > 0) {
+    state.available = saved.available
+    state.manual = saved.manual !== false
+    if (failed === state.available) state.notice = 'failed'
+  }
+  if (pending && !peer()) {
+    if (pending.to === d.version) updated = d.version
+    else if (pending.from === d.version && stable(pending.to)) {
+      failed = pending.to
+      state.notice = 'restored'
+    }
+  }
+  /** Another DSH that is updating now. Its record is neither our failure nor ours to clear. */
+  function peer() {
+    const other = asObject(readState(file).ours?.pending)
+    return other && running(other.pid) && typeof other.at === 'number' && Math.abs(now() - other.at) < 15 * minute ? other : undefined
+  }
+  // A second DSH may have switched updates off while this one waited for idle or for GitHub.
+  function syncMode() {
+    const mode = readState(file).ours?.mode
+    if (mode === state.mode || (mode !== 'off' && mode !== 'notify' && mode !== 'auto')) return
+    state.mode = mode
+    requested = undefined
+    if (state.notice === 'waiting' || state.notice === 'changed') delete state.notice
+  }
+  function save(install?: string, changingMode = false) {
+    if (!changingMode) syncMode()
+    return writeState(file, { version: 1, mode: state.mode, checked, failed, updated, installed: d.version,
+      available: state.available, manual: state.manual,
+      pending: install ? { from: d.version, to: install, pid: process.pid, at: now(), here } : peer() })
+  }
+  if (pending && !peer()) save()
+
+  // A second DSH may run on the same install, and updating it here unloads it there too. Each marks itself while it answers.
+  const mark = join(d.root, 'busy-' + process.pid)
+  let beat: ReturnType<typeof setInterval> | undefined
+  function share(on: boolean) {
+    if (on === !!beat) return
+    clearInterval(beat)
+    beat = undefined
+    try {
+      if (!on) return unlinkSync(mark)
+      writeFileSync(mark, here)
+    } catch { /* Without a mark this process only goes unnoticed. */ }
+    if (!on) return
+    beat = setInterval(() => {
+      if (!d.busy()) return share(false)
+      try { utimesSync(mark, new Date(), new Date()) } catch {}
+    }, 5000)
+    beat.unref()
+  }
+  function othersBusy() {
+    let found = false
+    for (const entry of readdirSync(d.root)) if (/^busy-\d+$/.test(entry) && entry !== 'busy-' + process.pid) try {
+      const path = join(d.root, entry)
+      if (Date.now() - statSync(path).mtimeMs > minute) unlinkSync(path) // Left by a crash.
+      else if (readFileSync(path, 'utf8') === here) found = true
+    } catch { /* It has just gone idle. */ }
+    return found
+  }
+  /** Asked before a request is sent. The mark comes first, so of an update and a request that start together one gives way. */
+  function installing() {
+    if (!d.signal.aborted) share(true)
+    return state.notice === 'installing' || peer()?.here === here
+  }
+
+  function schedule(ms: number) {
+    clearTimeout(timer)
+    if (d.signal.aborted) return
+    timer = setTimeout(() => void tick(), ms)
+    timer.unref()
+  }
+  d.signal.addEventListener('abort', () => { clearTimeout(timer); checking?.abort(); share(false) }, { once: true })
+
+  function command(cmd: Record<string, unknown>) {
+    if (cmd.kind === 'updateSeen') {
+      if (updated === d.version) { updated = undefined; save() }
+      return { ok: true }
+    }
+    if (d.signal.aborted || !known || state.notice === 'installing' || state.notice === 'restart') throw Error('UPDATE_UNAVAILABLE')
+    if (cmd.kind === 'updateMode' && (cmd.mode === 'off' || cmd.mode === 'notify' || cmd.mode === 'auto')) {
+      const before = state.mode
+      state.mode = cmd.mode
+      requested = undefined
+      if (state.mode === 'off') checking?.abort()
+      if (state.notice === 'waiting' || state.notice === 'changed') delete state.notice
+      if (!save(undefined, true)) {
+        state.mode = before
+        throw Error('UPDATE_SAVE_FAILED')
+      }
+    } else if (cmd.kind === 'installUpdate' && state.mode !== 'off' && state.available && cmd.version === state.available) {
+      requested = state.available
+    } else throw Error('INVALID_UPDATE_COMMAND')
+    d.changed()
+    schedule(0)
+    return { ok: true }
+  }
+
+  const get = (url: string, ms: number, cancel = d.signal) => (d.fetch ?? fetch)(url, { signal: AbortSignal.any([d.signal, cancel, AbortSignal.timeout(ms)]) })
+  /** Read which release GitHub calls the latest into the view. False: no answer, nothing changed. */
+  async function look() {
+    const query = checking = new AbortController()
+    const answer = await get(LATEST, 20_000, query.signal)
+    const next = answer.ok ? asObject(await answer.json()) : undefined
+    if (d.signal.aborted || query.signal.aborted || !stable(next?.version)) return false
+    asked = now()
+    delete state.available
+    delete state.manual
+    if (newer(next.version, d.version) <= 0) return true
+    state.available = next.version
+    sum = next.sha256
+    // Also for someone who skips the release that asks.
+    state.manual = next.version.split('.')[0] !== d.version.split('.')[0] || (stable(next.manual) && newer(next.manual, d.version) > 0)
+    if (failed !== state.available) { failed = undefined; delete state.notice }
+    return true
+  }
+
+  /** The archive arrives whole. DSH's own try takes minutes to give up on a bad line, and nothing is answered while it runs. */
+  async function arrives(version: string) {
+    if (fetched === version) return true
+    const answer = await get(archive(version), 5 * minute)
+    if (!answer.ok || createHash('sha256').update(new Uint8Array(await answer.arrayBuffer())).digest('hex') !== sum) return false
+    fetched = version
+    return true
+  }
+  /** Whether DSH now has exactly this version from this address. */
+  async function install(manager: UpdateManager, spec: string, version: string) {
+    const { application, stage } = await manager.installBundle(spec, { expected: { name, version } })
+    return { done: application === 'applied' || application === 'restart-required', stage }
+  }
+  /** DSH keeps a new copy that cannot start. This puts the one from before back. This copy still runs, although DSH has unloaded it. */
+  async function putBack(manager: UpdateManager) {
+    // An address without a version would fetch the new copy again, and a name could belong to anyone.
+    const own = source && /^(?:file|link):|^https:.+\.tgz$/.test(source) ? [source] : []
+    for (const spec of new Set([...own, archive(d.version)])) {
+      if ((await install(manager, spec, d.version).catch(() => undefined))?.done) return true
+    }
+    return false
+  }
+
+  async function run() {
+    share(d.busy())
+    const manager = d.manager()
+    if (!manager?.installBundle || !stable(d.version)) return
+    if (!known || now() - checked >= day) {
+      const ours = (await manager.listBundles({ names: [name] })).find(b => b.name === name)
+      if (!ours || d.signal.aborted) return
+      known = true
+      source = ours.source
+      if (ours.version !== d.version) { state.notice = 'restart'; return }
+    }
+    syncMode()
+    if (state.mode === 'off' || state.notice === 'restart') return
+    if (!checked || now() - checked >= day) {
+      checked = now()
+      if (state.notice === 'waiting' || state.notice === 'changed') delete state.notice
+      delete state.available
+      delete state.manual
+      if (!save() || !await look()) return
+      save()
+    }
+    const wanted = () => state.available && (requested === state.available ||
+      (state.mode === 'auto' && !state.manual && failed !== state.available)) ? state.available : undefined
+    let target = wanted()
+    if (!target) return
+    const blocked = () => d.busy() || othersBusy() || !!peer()
+    if (blocked()) { state.notice = 'waiting'; return }
+    // The offer can be a day old, and a bad release is withdrawn by making an older one the latest.
+    if (now() - asked > 5 * minute) {
+      const found = await look().catch(() => false), before = target
+      if (d.signal.aborted) return
+      if (!found) {
+        if (requested) state.notice = 'failed'
+        else if (state.notice === 'waiting') delete state.notice
+        requested = undefined
+        return
+      }
+      if (state.available !== before) { requested = undefined; state.notice = 'changed' }
+      save()
+      target = wanted()
+      if (!target) return
+    }
+    if (fetched !== target) {
+      state.notice = 'downloading'
+      d.changed()
+      const whole = await arrives(target).catch(() => false)
+      if (d.signal.aborted) return
+      delete state.notice
+      syncMode()
+      if (target !== wanted()) return
+      // Not `failed`: another day the line may be better.
+      if (!whole) { requested = undefined; state.notice = 'failed'; return }
+    }
+    if (!save(target)) { state.notice = 'failed'; failed = target; return }
+    // Look once more now that the others can see the record. A change of mode cancels this request too.
+    const wait = blocked()
+    syncMode()
+    if (target !== wanted()) { save(); return }
+    if (wait) { state.notice = 'waiting'; save(); return }
+    requested = undefined
+    state.notice = 'installing'
+    d.changed()
+    // With HMR this copy is unloaded inside the call, and its replacement consumes `pending` above.
+    // Only a copy that still runs may write after it.
+    let back = false
+    try {
+      const { done, stage } = await install(manager, archive(target), target)
+      if (!done && stage === 'enable') {
+        failed = target
+        save(target) // The new copy may have cleared the record before it failed.
+        back = await putBack(manager)
+      }
+      if (d.signal.aborted) return d.ended?.()
+      if (done) {
+        state.notice = 'restart'
+        updated = target
+        save()
+        return
+      }
+    } catch {
+      if (d.signal.aborted) return d.ended?.()
+    }
+    state.notice = back ? 'restored' : 'failed'
+    failed = target
+    save()
+  }
+  function tick(): Promise<void> {
+    if (active) return active
+    clearTimeout(timer)
+    if (d.signal.aborted) return Promise.resolve()
+    const before = JSON.stringify(view())
+    active = run().catch(() => {}).finally(() => {
+      checking = undefined
+      active = undefined
+      if (d.signal.aborted) return
+      if (before !== JSON.stringify(view())) d.changed()
+      if (state.notice === 'waiting') schedule(5000)
+      else if (state.notice !== 'restart' && state.mode !== 'off') {
+        schedule(!known ? 60000 : !checked ? day : Math.min(day, Math.max(60000, checked + day - now())))
+      }
+    })
+    return active
+  }
+  function view(): UpdateView | undefined {
+    if (!known) return
+    const told = updated === d.version ? { updated } : {}
+    if (state.mode === 'off') return { mode: state.mode, ...told }
+    return { ...state, ...told }
+  }
+  schedule(0)
+  return { tick, view, command, installing }
+}

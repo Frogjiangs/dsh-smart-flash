@@ -1,5 +1,5 @@
 /** 状态的唯一词表：服务报一种状态（panel-view.ts statusOf），这里查出一个代号、一个词和一种颜色，每个地方都用它，不再看原因文字。
- * 判断只看代号，词只拿来显示，改词不会改行为。绿能用，蓝在干活，橙等等会好，红要你处理，灰是你关的或没接。原因和恢复时刻写进 note，不靠悬停。 */
+ * 判断只看代号，词只拿来显示，改词不会改行为。绿能用，蓝在干活，橙等等会好（「待确认」等你勾一下），红要你处理，灰是你关的或没接。原因和恢复时刻写进 note，不靠悬停。 */
 import type {LiveStatus,LiveStatusKind} from './contracts.ts'
 import type {Tone} from './client-ui.tsx'
 import {isEn,t,tr} from './client-i18n.ts'
@@ -14,7 +14,7 @@ export const WORDS={
   rate:entry('限流中','Rate limited','warn',1),fault:entry('线路故障','Route error','warn',1),quota:entry('额度用完','Quota exhausted','warn',1),
   key:entry('密钥无效','Invalid key','bad',0),signin:entry('登录已过期','Sign-in expired','bad',0),permission:entry('没权限','Access denied','bad',0),model:entry('找不到模型','Model not found','bad',0),
   gone:entry('已删除','Removed','bad',0),balance:entry('余额不足','Insufficient balance','bad',0),
-  unset:entry('未接入','Not connected','mute',2),off:entry('已停用','Disabled','mute',4),absent:entry('没有这个模型','Model unavailable','mute',2),
+  unset:entry('未接入','Not connected','mute',2),off:entry('已停用','Disabled','mute',4),absent:entry('没有这个模型','Model unavailable','mute',2),confirm:entry('待确认','Not confirmed','warn',1),
   // 不是服务报的状态：开关正在存；主面板和小条上的提示。none 不画标签。
   saving:entry('保存中…','Saving…','mute',3),low:entry('快用完','Low quota','warn',2),next:entry('下一条用它','Up next','busy',3),
   none:{word:'',tone:'mute',rank:3},
@@ -49,6 +49,7 @@ export const dayText=(day:number|undefined)=>{
 }
 /** 服务报的状态。now 给了就在小字里写恢复时刻，用完了又没人说过几点恢复就直说；不认识的状态不画标签。 */
 export function statusHealth(status:LiveStatus|undefined,now?:number):Health {
+  if(status?.confirm)return healthOf('confirm',undefined,'disabled')
   const k=status&&Object.hasOwn(KIND,status.kind)?KIND[status.kind]:undefined
   if(!k)return healthOf('none')
   const back=now===undefined?undefined
@@ -67,7 +68,7 @@ export const brokenKeys=(code:HealthCode,keys:readonly (LiveStatus|undefined)[])
   healthCounts(badKeys(code,keys)).map(c=>isEn()?`${c.word} × ${c.count}`:c.count+' 个'+c.word).join(' · ')||undefined
 
 /** 组标题的计数顺序；可用、在跑、已满不算问题。 */
-export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','gone','balance','quota','fault','rate','off','unset','unread','reading']
+export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','gone','balance','confirm','quota','fault','rate','off','unset','unread','reading']
 export const healthCounts=(list:readonly Health[],order=SUMMARY_ORDER):{word:string;count:number;tone:Tone}[]=>
   order.map(code=>({word:WORDS[code].word,count:list.filter(h=>h.code===code).length,tone:WORDS[code].tone})).filter(x=>x.count>0)
 

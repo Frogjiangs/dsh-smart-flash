@@ -1,0 +1,41 @@
+name: Release Smart Flash
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-flash-release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build and verify the release archive
+        run: |
+          npx --yes pnpm@11.21.0 install --ignore-scripts --no-frozen-lockfile
+          npm run release:pack
+          sha256sum -c SHA256SUMS
+      - name: Check that the built files in the repository come from this source
+        run: git diff --exit-code --stat -- lib
+      - name: Draft the release, install it from its page, then make it public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-github.mjs publish

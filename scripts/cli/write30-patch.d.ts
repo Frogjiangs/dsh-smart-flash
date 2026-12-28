@@ -1,0 +1,34 @@
+import type { Write30Id, Write30Intent, Write30RecipeOptions, Write30Wire } from '../../subscription/harness/templates/write30-recipes.js'
+
+export const MAX_BYTES: number
+
+export class Write30Error extends Error {
+  readonly code: string
+  constructor(code: string, message?: string)
+}
+
+export interface Write30PatchResult {
+  status: 'created' | 'updated' | 'unchanged'
+  bytes: Buffer
+  intent: Write30Intent
+}
+
+export interface Write30ExtractedSizes {
+  contextWindow?: number
+  maxOutputTokens?: number
+}
+
+export function parseJson(source: string, id?: string): { root: Record<string, unknown>; offsets: WeakMap<object, number> }
+export function parseToml(source: string): { root: Record<string, unknown> }
+export function parseYamlSeq(source: string): { root: Record<string, unknown>[] }
+export function planWrite30Patch(
+  original: Buffer | Uint8Array | undefined,
+  id: Write30Id,
+  opts?: Write30RecipeOptions,
+): Write30PatchResult
+export function extractWrite30Sizes(
+  id: Write30Id,
+  wire: Write30Wire,
+  bytes: Buffer | Uint8Array,
+  model?: string,
+): Write30ExtractedSizes

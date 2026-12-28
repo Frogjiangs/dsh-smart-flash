@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 838 384" width="838" height="384" role="img" aria-label="两段一样长的对话，8:12 同时放下，9:18 各问一句。开着保温的续过两次，34,775 token 里 34,560 来自缓存；关掉的 34,914 token 全部重读。下面是走开多久缓存丢了几次：20 分钟以内 0/177，30 分钟 1/80，45 分钟 2/42，60 分钟 6/52，75 分钟 2/9，90 分钟 2/18，120 分钟 7/8，3 小时以上 30/30">
+<rect x=".5" y=".5" width="837" height="383" rx="14" fill="#121b2e" stroke="#25324d"/>
+<g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="13.5" fill="#e8edf7">
+<path d="M106 38V178" fill="none" stroke="#34415c" stroke-width="1"/>
+<path d="M438.4 38V178" fill="none" stroke="#34415c" stroke-width="1"/>
+<text x="106" y="30" text-anchor="start" font-size="12" fill="#9aa7bf">8:12 放下</text>
+<text x="438.4" y="30" text-anchor="middle" font-size="12" fill="#9aa7bf">9:18 再问一句</text>
+<text x="22" y="77" font-weight="700">开着保温</text>
+<path d="M106 72H438.4" fill="none" stroke="#6ea3ff" stroke-width="4"/>
+<circle cx="106" cy="72" r="6" fill="#6ea3ff"/>
+<circle cx="256.6" cy="72" r="6" fill="#121b2e" stroke="#6ea3ff" stroke-width="2.5"/>
+<text x="256.6" y="57" text-anchor="middle" font-size="12">8:42 续一次</text>
+<circle cx="407.2" cy="72" r="6" fill="#121b2e" stroke="#6ea3ff" stroke-width="2.5"/>
+<text x="401.2" y="57" text-anchor="end" font-size="12">9:12 续一次</text>
+<circle cx="438.4" cy="72" r="8" fill="#6ea3ff"/>
+<rect x="456.4" y="64" width="352.2" height="16" fill="#ff8a4c" rx="3"/>
+<rect x="456.4" y="64" width="350" height="16" fill="#6ea3ff" rx="3"/>
+<text x="456.4" y="98" font-weight="700" font-size="13" fill="#6ea3ff">34,775 token，34,560 来自缓存</text>
+<text x="22" y="157" font-weight="700">关掉保温</text>
+<path d="M106 152H438.4" fill="none" stroke="#9aa7bf" stroke-width="2" stroke-dasharray="2 7"/>
+<circle cx="106" cy="152" r="6" fill="#9aa7bf"/>
+<text x="272.2" y="140" text-anchor="middle" font-size="12" fill="#9aa7bf">中间没人管</text>
+<circle cx="438.4" cy="152" r="8" fill="#ff8a4c"/>
+<rect x="456.4" y="144" width="353.6" height="16" fill="#ff8a4c" rx="3"/>
+<text x="456.4" y="178" font-weight="700" font-size="13" fill="#ff8a4c">34,914 token，全部重读</text>
+<path d="M22 204H816" fill="none" stroke="#34415c" stroke-width="1"/>
+<text x="22" y="234" font-weight="700">走开这么久，缓存丢了几次</text>
+<rect x="656" y="224" width="11" height="11" fill="#2a4274" rx="2"/>
+<text x="673" y="234" font-size="12" fill="#9aa7bf">还在</text>
+<rect x="750" y="224" width="11" height="11" fill="#ff8a4c" rx="2"/>
+<text x="767" y="234" font-size="12" fill="#9aa7bf">丢了</text>
+<text x="22" y="275" font-size="12" fill="#9aa7bf">丢了 / 试了</text>
+<rect x="192.3" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<text x="206.3" y="275" text-anchor="middle" font-weight="700" font-size="12.5">0/177</text>
+<text x="218.3" y="366" text-anchor="end" font-size="12" fill="#9aa7bf">20 分钟以内</text>
+<rect x="242.5" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<rect x="242.5" y="284" width="28" height="2" fill="#ff8a4c" rx="3"/>
+<text x="256.5" y="275" text-anchor="middle" font-weight="700" font-size="12.5">1/80</text>
+<text x="256.5" y="366" text-anchor="middle" font-size="12" fill="#9aa7bf">30 分</text>
+<rect x="317.8" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<rect x="317.8" y="284" width="28" height="3" fill="#ff8a4c" rx="3"/>
+<text x="331.8" y="275" text-anchor="middle" font-weight="700" font-size="12.5">2/42</text>
+<text x="331.8" y="366" text-anchor="middle" font-size="12" fill="#9aa7bf">45 分</text>
+<rect x="393" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<rect x="393" y="284" width="28" height="7.2" fill="#ff8a4c" rx="3"/>
+<text x="407" y="275" text-anchor="middle" font-weight="700" font-size="12.5">6/52</text>
+<text x="407" y="366" text-anchor="middle" font-size="12" fill="#9aa7bf">1 小时</text>
+<rect x="468.3" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<rect x="468.3" y="284" width="28" height="13.8" fill="#ff8a4c" rx="3"/>
+<text x="482.3" y="275" text-anchor="middle" font-weight="700" font-size="12.5">2/9</text>
+<text x="482.3" y="366" text-anchor="middle" font-size="12" fill="#9aa7bf">75 分</text>
+<rect x="543.5" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<rect x="543.5" y="284" width="28" height="6.9" fill="#ff8a4c" rx="3"/>
+<text x="557.5" y="275" text-anchor="middle" font-weight="700" font-size="12.5">2/18</text>
+<text x="557.5" y="366" text-anchor="middle" font-size="12" fill="#9aa7bf">90 分</text>
+<rect x="694" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<rect x="694" y="284" width="28" height="54.3" fill="#ff8a4c" rx="3"/>
+<text x="708" y="275" text-anchor="middle" font-weight="700" font-size="12.5">7/8</text>
+<text x="708" y="366" text-anchor="middle" font-size="12" fill="#9aa7bf">2 小时</text>
+<rect x="768" y="284" width="28" height="62" fill="#2a4274" rx="3"/>
+<rect x="768" y="284" width="28" height="62" fill="#ff8a4c" rx="3"/>
+<text x="782" y="275" text-anchor="middle" font-weight="700" font-size="12.5">30/30</text>
+<text x="782" y="366" text-anchor="middle" font-size="12" fill="#9aa7bf">3 小时以上</text>
+<path d="M106 346.5H743.1" fill="none" stroke="#34415c" stroke-width="1"/>
+<path d="M743.1 346.5H816" fill="none" stroke="#34415c" stroke-width="1" stroke-dasharray="2 4"/>
+</g>
+</svg>

@@ -184,11 +184,17 @@ export function installSendGate(live: Live): SendGate {
   ctx.on('llm-pi-ai/request-headers', (request, headers, next) => {
     const attempt = context.getStore()
     const key = gateKey(request.provider, request.model, request.sessionId === undefined ? '' : String(request.sessionId))
-    if (attempt === undefined || attempt.key !== key) return next()
+    if (attempt === undefined) return next()
     if (!attempts.has(attempt)) {
+      if (attempt.key !== key) return next()
       // Work an attempt started can outlive it; a send from it to the same route and session repeats its request.
       ctx.logger.warn(`smart-flash-live: ${attempt.lease.provider} refused a send made after its subscription attempt ended`)
       throw new Error(`${attempt.lease.provider}: a send after its subscription attempt ended was refused`)
+    }
+    if (attempt.key !== key) {
+      const message = `${attempt.lease.provider}: the send names another provider, model or session`
+      attempt.gate ??= { code: LIVE_CODES.UNLICENSED, message }
+      throw new Error(message)
     }
     return gate(attempt, request, next)
   }, { prepend: true })

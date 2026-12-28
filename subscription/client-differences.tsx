@@ -1,8 +1,8 @@
 /** 主页的差异卡：DSH 或服务商的返回和以前不一样，请用户拿去排查。草稿会离开面板，所以只放认得的字。 */
-import {useState,type JSX} from 'react'
+import {useRef,useState,type JSX} from 'react'
 import {t,tr,useLocale} from './client-i18n.ts'
 import type {DifferenceItem} from './contracts.ts'
-import {routeName,type LiveViewExt} from './client-live.tsx'
+import {routeName,type LiveState,type LiveViewExt} from './client-live.tsx'
 import type {PanelProps} from './client-panel-types.ts'
 import {ACCOUNT_PROVIDER} from './profiles/builtin.ts'
 import {holdsSecret} from './secret-shape.ts'
@@ -19,7 +19,7 @@ const diffCount=(v:number)=>Number.isSafeInteger(v)&&v>0?v:t('未知','unknown')
 function investigationDraft(item:DifferenceItem,impact:string):string {
   return [
     t('Smart Flash 问题反馈','Smart Flash issue report'),
-    tr(impact),
+    impact,
     t('版本　','Versions: ')+`Smart Flash ${diffVersion(item.pluginVersion)} / DSH ${diffVersion(item.dshVersion)}`,
     t(`线路　${safeDiffLine(item.line)}（${safeDiffText(item.kind)}）`,`Route: ${safeDiffLine(item.line)} (${safeDiffText(item.kind)})`),
     t(`出现次数　${diffCount(item.count)} 次`,`Occurrences: ${diffCount(item.count)}`),
@@ -36,6 +36,25 @@ export const LOGIN_NOTICE_SUMMARY='官方余额暂未确认 · 只用订阅不�
 
 export function isLoginNotice(d:DifferenceItem):boolean {
   return d.kind==='host_api_changed'&&safeDiffLine(d.line)===ACCOUNT_PROVIDER
+}
+
+/** A draft may close the panel before the write returns. Keep the batch with the session dock. */
+export function useDifferenceAck(run:LiveState['run'],view:LiveViewExt|undefined){
+  const pending=useRef(new Set<string>()),active=useRef<string[]>([])
+  const [error,setError]=useState<string>()
+  const acknowledge=async(fingerprints=view?.differences?.map(d=>d.fingerprint)??[])=>{
+    for(const id of fingerprints)if(!active.current.includes(id))pending.current.add(id)
+    if(active.current.length)return
+    setError(undefined)
+    while(pending.current.size){
+      active.current=[...pending.current]
+      pending.current.clear()
+      const result=await run({kind:'markDifferencesSeen',fingerprints:active.current})
+      if(!result.ok)setError(result.error)
+      active.current=[]
+    }
+  }
+  return {acknowledge,error}
 }
 
 interface CardProps {
@@ -70,8 +89,8 @@ function Difference({item:d,view,otherReady,draftHost,onAck,onClose,secondary}:C
   const describe=(name:string)=>isLoginNotice(d)
     ?t('还不确定 DSH 登录账号里的官方余额能不能用。只用订阅就不用管。','Smart Flash could not confirm whether your DSH account can use the official balance. Ignore this if you only use subscriptions.')
     :d.kind==='host_api_changed'?t('DSH 有变化，部分功能可能用不了，请更新插件。','DSH has changed. Update the plugin to avoid losing access to some features.')
-    :d.kind==='schema_changed'?t(`${name} 发来的数据格式变了（已 ${diffCount(d.count)} 次）。${impact}`,`${tr(name)} returned a different data format (occurrences: ${diffCount(d.count)}). ${impact}`)
-    :t(`${name} 出现没见过的错误（已 ${diffCount(d.count)} 次）。${impact}`,`${tr(name)} returned an unfamiliar error (occurrences: ${diffCount(d.count)}). ${impact}`)
+    :d.kind==='schema_changed'?t(`${name} 发来的数据格式变了（已 ${diffCount(d.count)} 次）。${impact}`,`${name} returned a different data format (occurrences: ${diffCount(d.count)}). ${impact}`)
+    :t(`${name} 出现没见过的错误（已 ${diffCount(d.count)} 次）。${impact}`,`${name} returned an unfamiliar error (occurrences: ${diffCount(d.count)}). ${impact}`)
   const what=describe(line==='dsh'?'DSH':routeName(line,view))
   const onPrimary=async()=>{
     // 对外草稿只按安全标识取内置线路名，不带本地别名。

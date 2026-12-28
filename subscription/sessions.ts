@@ -3,6 +3,7 @@
 import { isOfficialBalanceRoute, isLivePickValue } from './channels.ts'
 import { homeOf, works } from './choose.ts'
 import type { LiveFollowers, LivePick } from './contracts.ts'
+import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
 import { asObject } from './files.ts'
 import { finite, type Choice, type LinesState, type Sess } from './lines-state.ts'
 import { sessionTag } from './run-log.ts'
@@ -14,11 +15,7 @@ const HARD_SESSIONS = 2048
 const MAX_PICKS = 200
 /** Session ids the Bridge gives the work sessions it opens: T3's work. */
 export const WORK_SESSION_PREFIX = 't3-'
-const BLOCKING_AUX: ReadonlySet<string> = new Set(['compaction', 'auto-review'])
-/** Titles, timeline reports: droppable, never wait, never paid. */
-export function isBackgroundAuxiliary(purpose: string | undefined): boolean {
-  return purpose !== undefined && !BLOCKING_AUX.has(purpose)
-}
+export { isBackgroundAuxiliary } from './session-routing.ts'
 type SessionLinks = { readonly parentSession?: unknown; readonly origin?: unknown }
 /** A session DSH started under another one (subagent, workflow child); side conversations and rewinds are the owner's. */
 export function isChildSession(header?: SessionLinks): header is SessionLinks & { readonly parentSession: string } {
@@ -42,11 +39,17 @@ export function parsePicks(raw: Record<string, unknown> | undefined): [string, C
 }
 
 export function peekSess(state: LinesState, id: string): Sess {
-  return state.sessions.get(id) ?? { pick: 'auto', t3: 0, ...state.picks.get(sessionTag(id)) }
+  if (isEphemeralAuxSessionId(id)) return { pick: 'auto', t3: 0 }
+  return state.sessions.get(id) ?? { pick: 'auto', t3: 0, ...(state.memPicks.get(id) ?? state.picks.get(sessionTag(id))) }
 }
 
 export function sessOf(state: LinesState, id: string): Sess {
-  const had = state.sessions.get(id), s: Sess = had ?? { pick: 'auto', t3: 0, ...state.picks.get(sessionTag(id)) }
+  // A lease can own a receipt without registering a conversation or disturbing the LRU.
+  if (isEphemeralAuxSessionId(id)) return { pick: 'auto', t3: 0 }
+  const had = state.sessions.get(id)
+  const mem = had ? undefined : state.memPicks.get(id)
+  const s: Sess = had ?? { pick: 'auto', t3: 0, ...(mem ?? state.picks.get(sessionTag(id))) }
+  if (mem !== undefined) state.memPicks.delete(id)
   // Refresh LRU position without extra allocation.
   state.sessions.delete(id)
   state.sessions.set(id, s)
@@ -54,8 +57,8 @@ export function sessOf(state: LinesState, id: string): Sess {
   return s
 }
 
-/** Oldest first. Never one in use, a Bridge mark (it keeps T3's work off the official balance) or the owner's own
- * pick; a pick T3 made, reset-to-auto, fallback, or a session a child follows, only past HARD_SESSIONS. */
+/** Oldest first. Never one in use, a Bridge mark (it keeps T3's work off the official balance), or a followed parent;
+ * past HARD_SESSIONS (2048), demote idle hand-picked sessions to lightweight Choice records in `memPicks` when not in `picks` (P2-19). */
 const pinnedUser = (s: Sess) => s.picked !== undefined && s.picked.by !== 't3' && s.picked.by !== 'fallback'
   && (s.pick !== 'auto' || s.follow !== undefined)
 function evict(state: LinesState, keep: string): void {
@@ -65,33 +68,80 @@ function evict(state: LinesState, keep: string): void {
       if (state.sessions.size <= cap) break
       if (key === keep || s.t3 > 0 || sessBusy(state, key)) continue
       if (cap === MAX_SESSIONS && (s.picked !== undefined || followed.has(key))) continue
-      if (cap === HARD_SESSIONS && pinnedUser(s)) continue
+      if (cap === HARD_SESSIONS && (pinnedUser(s) || followed.has(key))) continue
+      state.sessions.delete(key)
+    }
+  }
+  if (state.sessions.size > HARD_SESSIONS) {
+    for (const [key, s] of state.sessions) {
+      if (state.sessions.size <= HARD_SESSIONS) break
+      if (key === keep || s.t3 > 0 || sessBusy(state, key) || followed.has(key)) continue
+      if (pinnedUser(s)) {
+        const persisted = state.picks.get(sessionTag(key))
+        const matchesPersisted = persisted !== undefined && persisted.pick === s.pick
+          && persisted.picked?.by === s.picked?.by && s.follow === undefined
+        if (!matchesPersisted) {
+          state.memPicks.set(key, { pick: s.pick, ...s.picked ? { picked: s.picked } : {}, ...s.follow ? { follow: s.follow } : {} })
+        }
+      }
       state.sessions.delete(key)
     }
   }
 }
 
-function sessBusy(state: LinesState, id: string): boolean {
+export function sessBusy(state: LinesState, id: string): boolean {
   return state.queue.some(w => w.want.sessionId === id) || [...state.seats].some(s => s.sessionId === id)
 }
 
 export function sweepDisposed(state: LinesState, id: string): void {
   const s = state.sessions.get(id)
-  if (s?.disposed && s.t3 <= 0 && !sessBusy(state, id)) state.sessions.delete(id)
+  if (!s?.disposed || sessBusy(state, id)) return
+  // CORE-09: run deferred T3 stop callbacks once the disposed session finishes its last seat/waiter (zero permanent s.t3 > 0 leak).
+  const callbacks = s.onDisposedIdle
+  if (callbacks?.length) {
+    s.onDisposedIdle = undefined
+    for (const fn of callbacks) fn()
+  }
+  if (state.sessions.get(id) === s && s.t3 <= 0 && !sessBusy(state, id)) {
+    state.sessions.delete(id)
+    state.reported.delete(id)
+  }
 }
 
-export function forgetSession(state: LinesState, id: string, defer = false): boolean {
+export function forgetSession(state: LinesState, id: string, defer = false, onIdle?: () => void): boolean {
+  state.memPicks.delete(id)
   const s = state.sessions.get(id)
   if (sessBusy(state, id) || (s?.t3 ?? 0) > 0) {
     // Its Bridge mark stays until the step still running ends: a retry within it must not reach the official balance.
-    if (defer && s) s.disposed = true
+    if (defer && s) {
+      s.disposed = true
+      if (onIdle) (s.onDisposedIdle ??= []).push(onIdle)
+    }
     return false
   }
   state.reported.delete(id)
   return state.sessions.delete(id)
 }
 
+/** CORE-09 Sub-bug C: when a fresh Session object reuses `id` while a prior disposed generation is still finishing,
+ * detach the disposed Sess and its in-flight seats/waiters onto a tombstone key so the recreated session starts clean. */
+export function detachDisposed(state: LinesState, id: string): void {
+  const s = state.sessions.get(id)
+  if (!s?.disposed) return
+  if (!sessBusy(state, id)) {
+    sweepDisposed(state, id)
+    return
+  }
+  const tombstone = `${id}\0disposed#${++state.disposeSeq}`
+  state.sessions.delete(id)
+  state.sessions.set(tombstone, s)
+  for (const w of state.queue) if (w.want.sessionId === id) w.want.sessionId = tombstone
+  for (const seat of state.seats) if (seat.sessionId === id) seat.sessionId = tombstone
+  state.reported.delete(id)
+}
+
 export function setPick(state: LinesState, id: string, value: LivePick, by?: 't3' | 'user'): void {
+  if (isEphemeralAuxSessionId(id)) return
   // T3's work never pays: it may choose 「自动」 or a subscription line, never the official balance.
   if (value !== 'auto' && by === 't3' && (isOfficialBalanceRoute(value) || state.billing(value) !== 'subscription')) {
     throw Error('T3 只能选「自动」或已打开的订阅线路，不能指定官方余额。')
@@ -100,6 +150,7 @@ export function setPick(state: LinesState, id: string, value: LivePick, by?: 't3
     throw Error('官方余额没打开。要用请打开闪电面板左下角或「管理线路和账号」里的开关，用到会扣费。')
   }
   const s = sessOf(state, id)
+  state.memPicks.delete(id)
   s.pick = value
   s.picked = { ...by ? { by } : {}, at: Date.now() }
   // Written at once: DSH may quit right after. 「自动」 is what no pick means, except where it overrides a followed one.

@@ -1,198 +1,215 @@
 <div align="center">
-  <img src="./docs/assets/logo.svg" width="80" height="80" alt="DSH Smart Flash" />
+  <img src="./docs/assets/logo.svg" width="84" height="84" alt="DSH Smart Flash 图标" />
   <h1>DSH Smart Flash</h1>
-  <p><strong>在 DeepSeek Harness 里智能调度多个编程订阅，续聊复用缓存省额度，新对话优先选快账号。</strong></p>
-
+  <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
+  <h3>几份编程套餐，在 DSH 里合成一份用</h3>
   <p>
-    <a href="https://github.com/Frogjiangs/dsh-smart-flash/releases/tag/v0.6.13"><img src="https://img.shields.io/badge/版本-v0.6.13-2563eb?style=flat-square" alt="版本 v0.6.13" /></a>
-    <a href="./docs/INSTALL.md"><img src="https://img.shields.io/badge/DSH-0.3_%26_0.4-0ea5e9?style=flat-square" alt="DSH 0.3 &amp; 0.4" /></a>
-    <img src="https://img.shields.io/badge/UI-中英双语-10b981?style=flat-square" alt="中英双语 UI" />
-    <a href="./docs/BENCHMARKS.md"><img src="https://img.shields.io/badge/测试-4%2C862_项通过-16a34a?style=flat-square" alt="4,862 项测试通过" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" /></a>
+    <a href="https://github.com/Frogjiangs/dsh-smart-flash/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.9.0-2563eb?style=flat-square" alt="最新版" /></a>
+    <a href="./docs/INSTALL.zh-CN.md"><img src="https://img.shields.io/badge/DSH-0.3_%7C_0.4-0ea5e9?style=flat-square" alt="支持 DSH 0.3 和 0.4" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-%E9%9D%9E%E5%95%86%E7%94%A8-64748b?style=flat-square" alt="个人非商用许可" /></a>
   </p>
-
-  <p align="center">
-    <a href="./README.md">English</a> ·
-    <strong>简体中文</strong> ·
-    <a href="https://frogjiangs.github.io/dsh-smart-flash/">在线双语官网</a> ·
-    <a href="https://github.com/Frogjiangs/dsh-smart-flash/releases/tag/v0.6.13">下载 v0.6.13</a> ·
-    <a href="./docs/INSTALL.md">安装指南</a>
-  </p>
+  <p><a href="#安装">安装</a> · <a href="#哪些套餐能用">哪些套餐能用</a> · <a href="#哪些编程工具能接">哪些编程工具能接</a> · <a href="#会不会多花钱">会不会多花钱</a> · <a href="#现在还不行的">现在还不行的</a></p>
 </div>
 
-<p align="center">
-  <a href="./docs/assets/zh/hero-cockpit-dark.png#gh-dark-mode-only"><img src="./docs/assets/zh/hero-cockpit-dark.png#gh-dark-mode-only" alt="Smart Flash 中文闪电面板与账号管理页，显示各订阅的剩余额度、并发占用和选路策略" width="100%" /></a>
-  <a href="./docs/assets/zh/hero-cockpit-light.png#gh-light-mode-only"><img src="./docs/assets/zh/hero-cockpit-light.png#gh-light-mode-only" alt="Smart Flash 中文闪电面板与账号管理页，显示各订阅的剩余额度、并发占用和选路策略" width="100%" /></a>
-  <br />
-  <sub><em>实时快捷浮窗与路线驾驶舱 — 自动适配 GitHub 浅色 / 深色主题</em></sub>
-</p>
+DeepSeek Harness（简称 DSH）是一个桌面编程工具，这是它的插件，免费，源码公开。你把手里的包月套餐都加进来，聊天时它挑一份用，用完了接着用下一份。你走开一阵再回来，服务商那边存着的前文还在，不用从头读。Claude Code、Codex 这些工具也能用上同一批套餐。
 
-## ⚡ 核心特色：它怎么真正帮你省额度、稳速度？
+要 Windows 版 DSH 0.3 或 0.4，加至少一份套餐。在 DSH 里点「插件 → 添加插件」，贴上这行：
 
-模型刚读完 20 万 Token 的代码。你只追问一句「这个函数在哪儿调用？」，轮询代理却换到了缓存不互通的账号。这 20 万 Token 就可能要再算一遍。
-
-选用 **`Flash 1214 · 智能订阅`** 后，Smart Flash 会根据账号间的缓存共享方式，决定这轮该等原账号，还是换一个账号接着答。
-
-### 🔥 热缓存亲和路由与全会话自动缓存保温
-
-**续聊优先回原账号。** OpenCode Go 的多个账号共享 KV 前缀缓存。原账号满载，交给同池空闲账号仍有机会命中。对于缓存独立的账号，即使同线路还有空位，也可以先等原账号，最长 15 秒。
-
-**空闲时自动保温。** 长对话约每 4 分钟发一次[保温请求](./subscription/session-warmer.ts)，输出上限为 1 个 Token。前台最长 4 小时，后台和子任务最长 15 分钟。只用订阅额度，不扣官方余额，不写进聊天记录，你一发消息就让路。
-
-**自动压缩前文。** 支持 `256k / 512k / 1M` 三档的线路，推荐选 512k「省额」。DSH 0.3 约在 38 万 Token 时压缩。DSH 0.4 从 1M 调到 512k 后，[压缩点](./subscription/compaction.ts)从约 90 万提前到 46 万，未命中缓存时可少重读约一半前文。
-
-### 📈 自适应并发与四档优先级队列
-
-**无需另发探针测并发。** 调度器从真实请求中学习。比如 3 路并发遇到新一轮 `429` 限流或连续 3 次严重变慢，可降到 2 路。恢复等待从 5 分钟起，这时要跑满 2 路并顺利完成至少 4 次请求，才有机会加回 1 路。
-
-**同档先进先出（FIFO）。** 前台对话与阻塞压缩 → 自动续步 → 后台子任务与外部 T3 任务 → 自动起标题等辅助请求。优先级依次降低，最后一档没空位就跳过。
-
-**给前台留位。** 容量允许时，调度器为前台保留最后 1 个订阅空位。任何任务归还空位，队列就会立即检查谁能接上。
-
-### ⚖️ 兼顾 5 小时、周、月额度，避开双倍计量时段
-
-**三种分流策略。** 「按本月余额平分」把剩余比例除以距重置的天数，优先用余量多、快重置的账号，同时看 5 小时和本周额度。也可以拖动滑块自定比例，或按顺序用满一个再用下一个。
-
-**新对话优先选快账号。** 自动均衡会用指数加权移动平均（EWMA）跟踪首字耗时和生成速度。有普通时段的空闲订阅可选时，新后台任务会优先避开 `2×` 计量高峰。
-
-**重启后记得哪些账号用尽了。** DSH 重新打开时会恢复未过期的额度耗尽记录、已知的重置时间、近期速度评分和手动设置的并发上限。
-
-### 🔁 首个有效输出前，按失败原因换线重试
-
-**同样是 `429`，也要区分额度耗尽、上游故障和限流。** [错误分类](./subscription/failures.ts)覆盖十余种上游异常。遇到部分 `5xx` 或订阅接口兼容性导致的 `400 / 413 / 422`，可在首个有效输出前静默换一家订阅重试。
-
-**按原因处理。** Command Code 返回 `403` 内容拒绝时，按单条请求拒绝处理（有其他订阅可换线重试），不暂停健康账号。OpenCode Go 缺少 `Global` 地区权限时，面板会提示去哪里开通。后台反复超时无响应时，按 1、2、4 分钟逐步延长重试间隔。
-
-**文本、推理或工具调用一旦提交，当前流内就不再静默换线。** 部分中途断流会标为 `BROKEN`，由 DSH 决定是否重做，最多 2 次。
-
-### 🔐 发出请求前用双门禁校验，锁定官方扣费来源
-
-**DeepSeek 官方余额默认关闭。** 手动开启后，预计要付费时输入框会亮出「官方」，窄屏也保留。登录钱包和 API Key 二选一锁定，选定来源失效时不会改扣另一边。
-
-**先记账，再放行。** `AsyncLocalStorage` 绑定每次发送尝试，API Key 与登录钱包分别校验。付费步骤预写到 `paid-steps.jsonl` 并同步落盘（`fdatasync / fsync`），中断重做时可据此拦下重复付费请求。
-
-**这些请求只走订阅。** 起标题、压缩、保温、扩展模型、外部 T3 任务及其子任务都不能动用官方余额（`officialBalanceServesT3: false`）。Command Code 只剩充值余额时，按订阅用尽处理。
-
-### 🧩 多模型共用调度器，每笔请求都有回执
-
-在「后台选项」勾选账号已有的兼容模型，如 `GLM 5.2`、`Kimi K3`、`Qwen4 Coder`，就能和 `Flash 1214` 共用选路、排队和故障切换逻辑。只派给有该模型的账号，不改动 DSH 原有设置。
-
-「本会话」逐笔列出实际账号、输入与输出 Token、供应商报告的缓存读取量和失败原因。想查一整天的运行情况，可用[离线诊断脚本](./scripts/log-summary.mjs)汇总本地日志。
-
-支持 **DSH 0.3 和 0.4**，可原地升级。点 `EN / 中文` 即时切换面板语言，无需重启。两版桌面端各测 4 次，退出用时 **263–466 ms**。
-
-## 🧠 底层如何运转：普通轮询代理 vs. Smart Flash
-
-```mermaid
-flowchart LR
-    F["前台对话"] --> Q["四档优先级队列"]
-    B["后台任务"] --> Q
-    Q --> R["按缓存、额度和速度选路"]
-    R --> S["可用订阅账号"]
-    R -->|"仅限已授权的请求"| P["官方余额门禁与预写账本"]
-    S --> U["提交输出并记录回执"]
-    P --> U
-    S -.->|"输出前遇到可重试错误"| Q
+```text
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
 ```
 
-| 真实痛点 | 普通多号轮询代理 | DSH Smart Flash |
-| --- | --- | --- |
-| 长对话前缀缓存 | 轮到独立账号时，可能重读整段前文 | 续聊优先原账号，原账号满载可同池分流，空闲时保温 |
-| 高并发撞 `429` | 固定并发下，重试可能再次撞限流 | 区分限流、额度耗尽和上游故障，逐级调整并发 |
-| 后台任务抢前台 | 先到的批量任务可能占满空位 | 四档排队，容量允许时为前台留 1 位 |
-| 官方按量防误扣 | 轮询顺序本身无法约束付费来源 | 默认关闭，授权后锁定来源，发送前记账 |
-| 重启与异常处理 | 重启从头轮询，可能再选到已用尽的账号 | 恢复耗尽记录和上限，按错误原因等待、换线或提示处理 |
+## 装上以后有什么不一样
 
-## 📸 核心界面一览
+### 走开一个小时再回来，不用从头读
 
-### 这轮用了哪个账号，多少前文命中了缓存？
-
-打开 ⚡ →「本会话」，对照相邻两笔回执，看续聊有没有换账号、多少输入 Token 来自缓存。遇到限流，还能看出这次请求是在等、正在重试，还是已经失败。
+你每问一句，整段对话都要重新发给服务商。刚读过的前文它会存一阵子，这叫缓存，从缓存里读只算重新读的 1/50。放久了就清掉了。
 
 <p align="center">
-  <a href="./docs/assets/zh/home-popover-dark.png#gh-dark-mode-only"><img src="./docs/assets/zh/home-popover-dark.png#gh-dark-mode-only" alt="中文快捷浮窗中的会话请求明细、账号用量和订阅模型菜单" width="100%" /></a>
-  <a href="./docs/assets/zh/home-popover.png#gh-light-mode-only"><img src="./docs/assets/zh/home-popover.png#gh-light-mode-only" alt="中文快捷浮窗中的会话请求明细、账号用量和订阅模型菜单" width="100%" /></a>
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./docs/assets/zh/idle-phone-dark.svg" />
+    <source media="(max-width: 600px)" srcset="./docs/assets/zh/idle-phone-light.svg" />
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/zh/idle-mid-dark.svg" />
+    <img src="./docs/assets/zh/idle-mid-light.svg" width="100%" alt="两段一样长的对话，8:12 同时放下，9:18 各问一句。开着保温的续过两次，34,775 token 里 34,560 来自缓存；关掉的 34,914 token 全部重读。下面是走开多久缓存丢了几次：20 分钟以内 0/177，30 分钟 1/80，45 分钟 2/42，60 分钟 6/52，75 分钟 2/9，90 分钟 2/18，120 分钟 7/8，3 小时以上 30/30" />
+  </picture>
+  <br />
+  <sub>12 月 28 日，真实的 OpenCode Go 账号。同样的对照做了三组，开着的三次都还在，关着的三次丢了一次，图上画的是丢的那组。<br />token 是模型计字数的单位。</sub>
 </p>
 
-### 发消息前看清计费来源，按对话长度选压缩档位
+所以 OpenCode Go 的对话闲着时，插件每 30 分钟续一次，最多 3 小时。续一次只要模型回 1 个 token，花的额度约是重读一遍的 1/50。聊天记录里看不到它，面板上能关。别家的缓存能放多久还没量过，先每 4 分钟续一次。
 
-看到「官方」就知道下一条预计要付费。去「管理线路和账号 → 后台选项」查看当前线路的实际压缩点。一次要读很多文件可保留默认的「长文」，常换线可选「省额」或「超省额」。
+### 老对话不乱换账号
+
+缓存存在哪个账号，老对话就一直用哪个账号，满了才换。我们记过 1,162 步真实开发，97.9% 的输入来自缓存，第一个字通常等 0.8 到 1.7 秒。
+
+其中两次换到了没存过这段对话的账号：一次重读 19.6 万 token，第一个字等了 18.9 秒；一次重读 43.8 万，等了 86.6 秒。这两个时间含排队和重试。
+
+### 还剩多少、省了多少，面板上都有
+
+点输入框右下角的 ⚡ 打开它。
 
 <p align="center">
-  <a href="./docs/assets/zh/composer-official-badge-dark.png#gh-dark-mode-only"><img src="./docs/assets/zh/composer-official-badge-dark.png#gh-dark-mode-only" alt="中文输入框旁的官方计费标识、缓存保温开关和上下文压缩选项" width="100%" /></a>
-  <a href="./docs/assets/zh/composer-official-badge.png#gh-light-mode-only"><img src="./docs/assets/zh/composer-official-badge.png#gh-light-mode-only" alt="中文输入框旁的官方计费标识、缓存保温开关和上下文压缩选项" width="100%" /></a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/zh/panel-dark.webp" />
+    <img src="./docs/assets/zh/panel-light.webp" width="400" alt="插件的面板：每份套餐的 5 小时、本周、本月余量，缓存命中和首字时间，本月省了多少，官方余额开关" />
+  </picture>
+  <br />
+  <sub>账号和数字是示例。</sub>
 </p>
 
-## 🚀 3 分钟快速上手
+- 一份套餐用完，下一句自动换到别的套餐，不用你切，也不用重发。
+- 后台任务再多，你正在聊的这条排最前面。
+- 「省约」是把从缓存读的部分按 DeepSeek 官方非高峰价折算的，保温花掉的已经减了。
 
-准备一个订阅账号和 Windows 桌面版 DSH 0.3（`0.3.0-rc.2` 起）或 0.4（`0.4.0-rc.1` 起）。
+## 哪些套餐能用
 
-1. **下载安装包。** 从 [v0.6.13 发布页](https://github.com/Frogjiangs/dsh-smart-flash/releases/tag/v0.6.13) 下载 `personal-dsh-smart-flash-0.6.13.tgz` 和 `SHA256SUMS`，放在同一目录。按[安装指南](./docs/INSTALL.md)核对 SHA-256，无需解压。
+「聊天」是在 DSH 里聊，「别的工具」是 Claude Code、Codex 这些。
 
-2. **安装并启用。** 打开 DSH 的「插件 → 添加插件 → 安装第三方插件」，粘贴 `.tgz` 的完整路径，安装后点「立即启用」。
+| 套餐 | 聊天 | 别的工具 | 先要做什么 |
+| --- | :---: | :---: | --- |
+| **OpenCode Go** | 能 | 能 | 新账号在控制台 `Settings › Privacy › Regions` 选 `Global`。给别的工具用之前关掉 `Use balance` |
+| **Ollama Cloud** | 能 | 能 | 给别的工具用之前，确认没开超额扣费，自带额度至少剩 1 美元 |
+| **NanoGPT 订阅** * | 能 | 能 | 别开超额扣费，每次用之前它会自己查 |
+| **小米 MiMo** 中国区个人版 * | 能 | 能 | 在模型菜单里选 MiMo 的模型，这份套餐没有 Flash 1214 |
+| **阶跃星辰 Step Plan** 中国区 * | 能 | 能 | 用个人账号的密钥。Flash 每月最多用套餐的 10% |
+| **Chutes 订阅** * | 能 | 能 | 月费满 10 美元，预充余额是 0，没开后付费 |
+| **MiniMax M** 中国区、国际区 * | 能 | 能 | 先关掉积分包自动扣除，再到账号卡片里打勾 |
+| **腾讯云 Token Plan** 个人版 * | 能 | 能 | 在账号卡片里确认是个人版 |
+| **Command Code** | 能 | 不能 | |
+| **Synthetic** * | 能 | 不能 | |
+| Kimi Code | 只看余量 | 不能 | 接口没写清楚超出套餐会不会另外扣钱 |
+| 通义千问 Token Plan、百炼、火山方舟 | 不能 | 不能 | 查不到用完以后会不会接着扣钱 |
+| 百度千帆 Token Plan 个人版 | 不能 | 不能 | 没有 Flash 1214，也查不到余量 |
+| 智谱 GLM Coding Plan | 不能 | 不能 | 只许在它指定的工具里用，DSH 不在名单里 |
 
-   也可以从「应用 → 退出」关闭 DSH，在下载目录打开 PowerShell，替换安装目录后运行以下命令。
+\* 照官方文档接的，还没用真账号验过。地址、密钥格式和计费规则见[每家的说明](./docs/PROVIDERS.zh-CN.md)。
 
-   ```powershell
-   $Dsh = '<DSH 安装目录>\resources\runtime\cli\bin\dsh.cmd'
-   $Tgz = '.\personal-dsh-smart-flash-0.6.13.tgz'
-   & $Dsh plugin --profile desktop add $Tgz --offline --ignore-scripts
+**同一家想开两个账号，先看它的条款。** OpenCode、NanoGPT、Command Code、Ollama 和 Chutes 都不许靠多个账号绕开用量限制，违反了账号可能被停。这个插件是给不同家的套餐合着用的。[各家条款怎么写](./docs/PROVIDERS.zh-CN.md#同一家开多个账号)
+
+## 哪些编程工具能接
+
+在 DSH「设置 → Flash 1214 · 订阅线路」里打开「给其他编程工具用」，选工具，点「接好」，确认要改的文件，再到新终端里运行它给的命令。点「断开」会把写进去的一起删掉。
+
+**点一下就能接，35 个。** 加粗的四个用真账号跑过。
+
+<table>
+<tr><td><b>Claude Code</b></td><td><b>Codex CLI</b></td><td><b>OpenCode</b></td></tr>
+<tr><td><b>Pi</b></td><td>Gemini CLI</td><td>Copilot CLI</td></tr>
+<tr><td>VS Code 里的 Copilot</td><td>Cline CLI</td><td>Hermes Agent</td></tr>
+<tr><td>OpenClaw</td><td>OpenHands</td><td>Qwen Code</td></tr>
+<tr><td>Kimi Code CLI</td><td>CodeBuddy CLI</td><td>MiMo Code</td></tr>
+<tr><td>Goose</td><td>Aider</td><td>Continue</td></tr>
+<tr><td>Crush</td><td>Zed</td><td>Kilo Code</td></tr>
+<tr><td>Factory Droid</td><td>Junie CLI</td><td>Mistral Vibe</td></tr>
+<tr><td>Grok Build</td><td>Command Code CLI</td><td>Open Interpreter</td></tr>
+<tr><td>Deep Agents Code</td><td>Oh My Pi</td><td>Codewhale</td></tr>
+<tr><td>Nanocoder</td><td>nanobot</td><td>ZeroClaw</td></tr>
+<tr><td>jcode</td><td>三家的 SDK（OpenAI、Anthropic、Gemini）</td></tr>
+</table>
+
+**照着步骤自己填，11 个。**
+
+<table>
+<tr><td>JetBrains AI</td><td>Trae</td><td>Warp</td></tr>
+<tr><td>Cherry Studio</td><td>ForgeCode</td><td>Letta Code</td></tr>
+<tr><td>Avante</td><td>CodeCompanion</td><td>gptel</td></tr>
+<tr><td>PicoClaw</td><td>NanoClaw</td></tr>
+</table>
+
+**要另外装 [Harness Bridge](https://github.com/Frogjiangs/harness-bridge)，11 个。**
+
+<table>
+<tr><td>Cursor</td><td>Windsurf</td><td>Claude Desktop</td></tr>
+<tr><td>Kiro</td><td>Antigravity</td><td>Amp</td></tr>
+<tr><td>Augment</td><td>Amazon Q</td><td>Rovo Dev</td></tr>
+<tr><td>T3 Code</td><td>Qoder</td></tr>
+</table>
+
+没列出来的，只要能改接口地址，多半也能接。每个工具测过哪个版本、有什么要注意，看[完整名单](./docs/CLIENTS.zh-CN.md)。
+
+四个工具用一个真实的 OpenCode Go 账号，各做了三段编程活：
+
+| 工具 | 来回 | 来自缓存（第二句起） | 来自缓存（歇 6 分钟后） |
+| --- | ---: | ---: | ---: |
+| Claude Code | 28 | 97.6% | 98.7% |
+| Codex | 47 | 98.0% | 98.5% |
+| OpenCode | 25 | 96.4% | 97.5% |
+| Pi | 23 | 93.9% | 97.0% |
+
+做到一半把 DSH 这头关了 10 秒再打开，四个都自己接着做完了。
+
+## 安装
+
+1. 在 DSH 左边点「插件」，再点右上角「添加插件」。贴上这行网址，点「安装」：
+
+   ```text
+   https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
    ```
 
-3. **接入订阅。** 新建会话，点输入框旁的 ⚡ →「加账号」，添加 OpenCode Go 或 Ollama Cloud，点「选用」切到 `Flash 1214 · 智能订阅`。发条消息，回到「本会话」查看实际用的账号。
+   <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/zh/step-add-dark.webp" />
+   <img src="./docs/assets/zh/step-add-light.webp" width="560" alt="DSH 的「添加插件」窗口，网址已经贴好" />
+   </picture>
 
-[完整安装指南 · 其他订阅接入、升级与卸载 →](./docs/INSTALL.md)
+2. 看到「已安装」，点「立即启用」。
+3. 点「新会话」，不用重启。点输入框右下角的 ⚡，再点「加账号」，选套餐，贴密钥。密钥在服务商网站上建，OpenCode Go 的在 `opencode.ai/console`。
+4. 点「选用」，发一句话。再点 ⚡ 往下翻，「本会话」里写着这句是哪个账号答的。
 
-## 🔌 支持的供应商与计费边界
+- **更新**：有新版时，⚡ 面板顶上会提示，点「更新」就换好，一般不用重启，面板会写「已更新到」哪一版。把新版的网址照第 1 步再贴一次也行。0.8.0 和更早的版本用的是另一个名字，要先卸载旧的，保留数据，再装。
+- **卸载**：先把用过它的对话换回原来的模型，再到「插件」里卸载。顺序反了，那些对话会报错。[怎么清干净](./docs/INSTALL.zh-CN.md#停用和卸载)
 
-| 供应商 | 接入方式 | 额度与计费 |
+## 会不会多花钱
+
+套餐都用完了，消息就排着，等额度回来再答，输入框上方会写明几点恢复。最多等 6 小时，随时能停。它不会自己去扣 DeepSeek 余额。那个开关平时是关着的，你打开以后，哪一句要扣余额，输入框会先写出来：
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/zh/composer-dark.webp" />
+    <img src="./docs/assets/zh/composer-light.webp" width="420" alt="上面的输入框列着几份套餐，下面的输入框写着「官方」和余额 86.20 元" />
+  </picture>
+</p>
+
+服务商网站上的超额扣费和自动充值，插件看不到，也关不掉。只想花月费，请到那边关掉。
+
+## 密钥和对话
+
+- 密钥存在 DSH 的「设置 → 模型」里，插件不另外存。
+- 对话只发给这一句选中的那家服务商。
+- 本机日志记时间、用量和账号名，不记对话和密钥，最多留 14 天。
+- 别的工具连的入口只认这台电脑。每个工具一个令牌，随时能收回，它们拿不到你的密钥。
+
+## 现在还不行的
+
+- Mac 上没试过。
+- NanoGPT、小米 MiMo、Synthetic、阶跃星辰、Chutes、MiniMax、腾讯云没用真账号验过。
+- 缓存能放多久，只量过 OpenCode Go。
+- Codex 接上以后，联网搜索、子代理、目标和中途提问用不了，套餐的接口不支持。
+- Hermes 里要是另外指定过别家的服务，起标题这类小任务和失败后的重试仍会走那家。[怎么改](./docs/CLIENTS.zh-CN.md#点一下就写好配置的-30-个)
+- Zed 只核对过配置，还没在里面聊过。
+
+## 更新记录
+
+| 版本 | 日期 | 主要变化 |
 | --- | --- | --- |
-| **OpenCode Go** | 内置订阅 | 显示窗口用量，新账号需在控制台启用 `Global` 地区 |
-| **Ollama Cloud** | 内置订阅 | 显示当前会话和本周剩余额度 |
-| **Qwen Token Plan** | 内置订阅 | 按密钥选择国际版或中国版，暂无实时额度读数 |
-| **Command Code** | 自定义主机 | 可读取订阅额度，只剩充值余额时视为订阅用尽 |
-| **Synthetic** | 自定义主机 | 可读取订阅额度，单轮输出上限为 65,536 Token |
-| **DeepSeek 官方余额** | 按量计费，默认关闭 | 手动开启后，普通 DSH 对话及其子任务都可能付费 |
+| **0.9.0** | 12-28 | 点一下接好其他编程工具，重开 DSH 不用再接；新加阶跃星辰、Chutes、MiniMax、腾讯云 |
+| **0.8.0** | 12-28 | 外部工具的请求重试时，先用刚空出来的正常账号 |
+| **0.6.19** | 12-28 | 25 个工具能用一条命令接入 |
+| **0.6.17** | 12-27 | 其他编程工具也能用同一批套餐 |
+| **0.6.13** | 12-27 | 首次公开发布，面板能切中英文 |
+| **0.6.11** | 12-26 | 支持 DSH 0.4，新对话先用答得快的账号 |
+| **0.6.0** | 12-23 | 新面板，每一步都有记录 |
+| **0.4.0** | 12-21 | 缓存保温，自动压缩前文 |
+| **0.3.0** | 12-17 | 你正在聊的对话排最前面 |
+| **0.2.0** | 12-16 | 把 OpenCode Go 和 Ollama Cloud 合成一个模型 |
 
-> **只想用包月额度？** 保持「官方余额」关闭，在各订阅平台关闭超额付费和自动充值。[查看计费与隐私说明](./SECURITY.md)
+[完整更新日志](./CHANGELOG.md) · [接下来做什么](./docs/ROADMAP.zh-CN.md)
 
-## 📊 实测验证与工程底座
+## 更多说明
 
-| DSH 0.3 / 0.4 单元测试 | 1,800 局一日模拟 | 5,000 步内存测试 | 桌面端退出耗时 |
-| :---: | :---: | :---: | :---: |
-| **4,862 通过**<br /><sub>9 跳过，0 失败</sub> | **0 次规则违规**<br /><sub>含慢线、重启和换版</sub> | **0.204 MB / 千步**<br /><sub>后半程堆增长，0 个槽位泄漏</sub> | **263–466 ms**<br /><sub>两版各测 4 次</sub> |
+[安装和卸载](./docs/INSTALL.zh-CN.md) · [它是怎么工作的](./docs/HOW-IT-WORKS.zh-CN.md) · [套餐和计费](./docs/PROVIDERS.zh-CN.md) · [接编程工具](./docs/CLIENTS.zh-CN.md) · [命令行](./docs/CLI-REFERENCE.zh-CN.md) · [出错了怎么办](./docs/TROUBLESHOOTING.zh-CN.md) · [这些数是怎么测的](./docs/TESTING.zh-CN.md)
 
-单测覆盖 **473 个规格文件**，跨宿主版本去重，含 5 项 Windows 补测。桌面验证使用真实 DSH 窗口和模拟上游。
+碰到问题，或者想要新的套餐和工具，请[提 issue](https://github.com/Frogjiangs/dsh-smart-flash/issues)。改代码前看[贡献指南](./CONTRIBUTING.md)，安全问题按[安全说明](./SECURITY.md)私下报告。
 
-在 1,800 局模拟中，900 局采用常规负载。用相同随机种子对比，v0.6.13 比 v0.6.12 **少调用了 102 次官方余额**。
+[个人非商用许可](./LICENSE)：可以自己用、改、转给别人，不能拿去卖或做收费服务，也不许 AI 爬虫（包括 Claude 的）抓取或拿去训练。用 Claude Code 这些工具连它不受影响。0.6.13 和更早的版本是 MIT 许可。
 
-**五层架构，零循环依赖。** 从供应商配置、账号与存储，到调度与线路健康、流式发送与计费校验，再到宿主与面板，模块依赖构成有向无环图（DAG）。`src/` 与 `subscription/` 共 **80 个源码文件**（含类型声明，不计样式），最长 **592 行**。
-
-- **710/710 项 UI 检查通过**，覆盖 122 个场景，含深浅主题、360 px 窄屏和 200% 缩放。
-- **17/17 项原地升级检查通过**，从 DSH 0.3 升到 0.4 后，旧会话能接着聊，账号和并发上限保留。
-- **22/22 套 Harness Bridge v0.4.102 真窗联测通过**，共 **260/260 项**，涵盖双插件换包，T3 任务使用官方余额 0 次。
-
-[架构设计](./docs/ARCHITECTURE.md) · [实测数据与复现方法](./docs/BENCHMARKS.md) · [安全与隐私](./SECURITY.md)
-
-## 🗓️ 版本演进与配套生态
-
-| 版本 | 主要变化 |
-| --- | --- |
-| **v0.6.13** | 首个独立开源版，锁定官方扣费来源，同档请求先进先出，支持中英实时切换 |
-| **v0.6.12** | 部分订阅请求被拒后可跨供应商重试，新增 OpenCode Go 地区提示 |
-| **v0.6.11** | 支持 DSH 0.4 和从 0.3 原地升级，新对话优先选快账号 |
-| **v0.6.5** | 重启保留耗尽记录和并发上限，满载恢复后逐级增加并发 |
-| **v0.6.0** | 闪电面板改版，新增三种账号分配策略、多模型菜单和逐笔回执 |
-| **v0.4.x** | 支持同一供应商多账号、自动缓存保温与三档前文压缩 |
-| **v0.3.x** | 引入四档队列、前台留位和官方付费步骤预写账本 |
-| **v0.2.x** | 将 OpenCode Go 和 Ollama Cloud 合成一条智能订阅线路 |
-
-[查看完整更新日志 →](./CHANGELOG.md)
-
-想从 T3 派发任务给 DSH？单独安装 [Frogjiangs/harness-bridge](https://github.com/Frogjiangs/harness-bridge)（[在线官网](https://frogjiangs.github.io/harness-bridge/)），通过本机 MCP 配对后即可派发任务、查看进度。
-
-## 📄 开源许可
-
-DSH Smart Flash 采用 [MIT License](./LICENSE)，基于 [@liyuk/dsh-quota-router 2.0.1](https://github.com/Liyuk/dsh-quota-router/tree/387ebe64c140e273e731c68c4b965a82b53c62ef) 开发。感谢上游作者的工作！
-
-欢迎按[贡献指南](./CONTRIBUTING.md)提交问题、改进文档或贡献代码。
+从 [@liyuk/dsh-quota-router 2.0.1](https://github.com/Liyuk/dsh-quota-router/tree/387ebe64c140e273e731c68c4b965a82b53c62ef) 改起，感谢原作者。

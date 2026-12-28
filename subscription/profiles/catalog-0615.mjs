@@ -1,0 +1,369 @@
+import { BAILIAN_PROFILES_0618 } from './bailian-profiles.mjs'
+import { CHUTES_PROFILES } from './chutes-profiles.mjs'
+import { KIMI_PROFILES_0619, isValidKimiCodeKey } from './glm-kimi-profiles.mjs'
+import { MINIMAX_PROFILES_0618, isValidMiniMaxSubscriptionKey } from './minimax-profiles.mjs'
+import { STEPFUN_PROFILES } from './stepfun-profiles.mjs'
+import { TENCENT_QIANFAN_PROFILES, isValidTencentTokenPlanKey } from './tencent-profiles.mjs'
+
+export function isValidCredentialForKind(kind, secret) {
+  if (typeof secret !== 'string' || !/^[!-~]+$/.test(secret)) return false
+  if (kind === 'bearer-tp') return secret.startsWith('tp-') && secret.length > 3
+  if (kind === 'bearer-sk-sp') return secret.startsWith('sk-sp-') && secret.length > 6
+  if (kind === 'bearer-sk-tp') return isValidTencentTokenPlanKey(secret)
+  if (kind === 'bearer-sk-kimi') return isValidKimiCodeKey(secret)
+  if (kind === 'bearer-sk-cp') return isValidMiniMaxSubscriptionKey(secret)
+  return kind === 'bearer-ark' || kind === 'bearer'
+}
+
+export const DEFAULT_SESSION_HEADER = 'x-opencode-session'
+const FLASH_1214 = 'deepseek-v4.1-flash-1214'
+const NANOGPT_FLASH_MODELS = Object.freeze([
+  'deepseek/deepseek-v4.1-flash-1214',
+  'deepseek/deepseek-v4-flash-latest',
+  'deepseek/deepseek-v4-flash-latest:thinking',
+  'deepseek/deepseek-v4-flash-latest-thinking',
+  'deepseek-v4-flash-latest',
+  'deepseek-v4-flash-latest:thinking',
+  'deepseek-v4-flash-latest-thinking',
+])
+const SYNTHETIC_MODEL_ALIASES = Object.freeze(Object.assign(Object.create(null), {
+  'deepseek-v4.1-flash-1214': 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
+  'deepseek/deepseek-v4.1-flash-1214': 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
+  'deepseek-ai/DeepSeek-V4.1-Flash-1214': 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
+}))
+const MIMO_MODELS = Object.freeze(['mimo-v2.6-flash', 'mimo-v2.6-pro', 'mimo-v2.6-pro-ultraspeed'])
+const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
+const PEAK_OLLAMA = Object.freeze([Object.freeze([12, 18])])
+const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]))
+
+const TOKEN_PLAN = {
+  credentialKind: 'bearer-sk-sp', enrollment: 'opt-in', billingBoundary: 'requires-proof',
+  overageWarning: 'paid-addon-packs-auto-deducted', scope: 'seat', peakRules: PEAK_STD,
+  supportsDeveloperRole: false,
+}
+
+function def(spec) {
+  const quota = spec.quota ?? 'none'
+  const meterMode = spec.meterMode ?? (quota === 'none' ? 'none' : 'http')
+  return Object.freeze({
+    api: 'openai-completions', credentialKind: 'bearer', enrollment: 'opt-in', allowBuiltinBare: false,
+    meterMode, quota, scope: 'account', defaultLimit: 2, sharedAccountCache: false,
+    quotaDisplay: meterMode === 'none' ? 'none' : 'windows',
+    ...spec,
+    defaultProvider: spec.defaultProvider ?? spec.id,
+    aliases: Object.freeze([...(spec.aliases ?? EMPTY)]),
+    exactBases: Object.freeze([...spec.exactBases]),
+    providerIds: Object.freeze([...(spec.providerIds ?? [spec.id])]),
+    supportedModelIds: Object.freeze([...spec.supportedModelIds]),
+    flash1214Ids: Object.freeze([...(spec.flash1214Ids ?? spec.supportedModelIds)]),
+    peakRules: spec.peakRules ? Object.freeze(spec.peakRules.map(w => Object.freeze([...w]))) : EMPTY,
+  })
+}
+
+export const CATALOG_PROFILES_0615 = Object.freeze([
+  // Existing built-in & legacy custom-metered profiles
+  def({
+    id: 'opencode-go', aliases: ['go'], variant: 'default', tier: 'legacy', name: 'OpenCode Go', shortName: 'Go',
+    exactBases: ['https://opencode.ai/inference/go/openai/v1'], enrollment: 'auto-builtin', allowBuiltinBare: true,
+    supportedModelIds: ['deepseek-v4.1-flash'], quota: 'go', billingBoundary: 'mixed',
+    keyPage: 'opencode.ai/console', peakRules: PEAK_STD, sessionHeader: DEFAULT_SESSION_HEADER,
+    snapshotCheck: 'opencode-go', core: true, sharedAccountCache: true, maxOutputCap: 384_000,
+    intro: {
+      zhName: 'OpenCode Go', enName: 'OpenCode Go',
+      keywords: ['go teams', 'go plus'],
+      planNote: {
+        zh: '团队版（Go Teams）默认开着 Use balance（超额扣费），先去关掉。',
+        en: 'Go Teams turns on “Use balance” by default. Turn it off first.',
+      },
+      overageSwitch: { // opencode.ai/docs/go, 2026-12-28
+        zh: 'OpenCode Go：到控制台的 Go 订阅页，关掉 Use balance。团队版（Go Teams）默认开着。',
+        en: 'OpenCode Go: open the Go subscription page in the console and turn off Use balance. Go Teams starts with it on.',
+      },
+      tos: {
+        zh: 'OpenCode 条款：禁止用多账号绕过用量限制。',
+        en: 'OpenCode’s terms prohibit using multiple accounts to circumvent usage limits.',
+      },
+    },
+  }),
+  def({
+    id: 'ollama-cloud', aliases: ['ollama'], variant: 'default', tier: 'legacy', name: 'Ollama Cloud', shortName: 'Ollama',
+    exactBases: ['https://ollama.com/v1'], enrollment: 'auto-builtin',
+    supportedModelIds: ['deepseek-v4.1-flash:1214'], quota: 'ollama', billingBoundary: 'mixed',
+    keyPage: 'ollama.com/settings/keys', peakRules: PEAK_OLLAMA, defaultLimit: 3, core: true,
+    minUsdWarn: 1, quotaDisplay: 'money',
+    intro: {
+      zhName: 'Ollama Cloud', enName: 'Ollama Cloud',
+      keywords: [],
+      planNote: {
+        zh: '团队版（Team）可以开 Auto-reload（自动充值），不想多花钱就先关掉。',
+        en: 'Team plans can turn on Auto-reload, which tops up automatically. Turn it off to avoid extra charges.',
+      },
+      overageSwitch: { // ollama.com/pricing and docs.ollama.com/teams/usage, 2026-12-28
+        zh: 'Ollama Cloud：官网没写个人版有单独的开关，套餐额度用完会接着用你另外买的余额。团队版到 ollama.com/dashboard 看 Auto-reload（自动充值）。',
+        en: 'Ollama Cloud: its site names no separate switch for personal plans. After the included credits it uses credits you bought. On Team plans, check Auto-reload at ollama.com/dashboard.',
+      },
+      tos: {
+        zh: 'Ollama 条款：禁止用多账号绕过限制。',
+        en: 'Ollama’s terms prohibit creating multiple accounts to circumvent restrictions.',
+      },
+    },
+  }),
+  def({
+    id: 'qwen-token-plan', variant: 'intl-team', tier: 'B', name: 'Qwen Token Plan', shortName: 'Qwen',
+    exactBases: ['https://token-plan.maas.qwencloudapi.com/compatible-mode/v1'],
+    ...TOKEN_PLAN, allowBuiltinBare: true, maxOutputCap: 384_000,
+    supportedModelIds: [FLASH_1214, 'deepseek-v4.1-flash:1214'],
+  }),
+  def({
+    id: 'qwen-token-plan-cn', variant: 'cn-team', tier: 'B', name: 'Qwen Token Plan CN', shortName: 'Qwen CN',
+    exactBases: ['https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'],
+    ...TOKEN_PLAN, allowBuiltinBare: true, maxOutputCap: 384_000,
+    supportedModelIds: [FLASH_1214, 'deepseek-v4.1-flash:1214'],
+  }),
+  def({
+    id: 'command-code', variant: 'default', tier: 'legacy', name: 'Command Code', shortName: 'CmdCode',
+    exactBases: ['https://api.commandcode.ai/provider/v1'],
+    supportedModelIds: ['deepseek/deepseek-v4.1-flash-1214', FLASH_1214], quota: 'command-code',
+    billingBoundary: 'mixed', keyPage: 'commandcode.ai', peakRules: PEAK_STD, sessionHeader: 'CommandCode-Session-Id',
+    intro: {
+      zhName: 'Command Code', enName: 'Command Code',
+      keywords: ['commandcode', 'cmdcode'],
+      tos: {
+        zh: 'Command Code 条款：每人只能有一个账号，多开可能永久封禁。',
+        en: 'Command Code’s terms allow one account per person. More than one can lead to a permanent ban.',
+      },
+    },
+  }),
+  def({
+    id: 'synthetic', variant: 'default', tier: 'legacy', name: 'Synthetic', shortName: 'Synthetic',
+    exactBases: ['https://api.synthetic.new/v1', 'https://api.synthetic.new/openai/v1'],
+    supportedModelIds: ['hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 'syn:large:text', 'infinite:small:vision'],
+    flash1214Ids: ['hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 'syn:large:text'],
+    modelAliases: SYNTHETIC_MODEL_ALIASES,
+    quota: 'synthetic', billingBoundary: 'mixed', keyPage: 'synthetic.new', maxOutputCap: 65_536,
+    intro: {
+      zhName: 'Synthetic', enName: 'Synthetic',
+      keywords: ['synthetic.new'],
+      planNote: {
+        zh: '模型名要带 hf: 或 syn: 前缀。这家也卖按量付费，先核对账单设置。',
+        en: 'Model IDs need an hf: or syn: prefix. Synthetic also sells usage-based tokens, so check your billing settings first.',
+      },
+    },
+  }),
+  def({
+    id: 'deepseek-official', aliases: ['deepseek-api', 'deepseek'], variant: 'default', tier: 'C',
+    name: 'DeepSeek 官方余额', shortName: '官方',
+    exactBases: ['https://api.deepseek.com', 'https://api.deepseek.com/v1'],
+    defaultProvider: 'deepseek', providerIds: ['deepseek', 'deepseek-official'],
+    enrollment: 'official-only', allowBuiltinBare: true,
+    supportedModelIds: ['deepseek-flash', FLASH_1214], quota: 'deepseek',
+    billingBoundary: 'official-only', defaultLimit: 4, quotaDisplay: 'money',
+  }),
+  // New 0.6.15 Tier A (opt-in, metered HTTP)
+  def({
+    id: 'nanogpt-subscription', aliases: ['nanogpt', 'nanogpt-sub'], variant: 'subscription-only', tier: 'A',
+    name: 'NanoGPT Subscription', shortName: 'NanoGPT',
+    exactBases: ['https://api.nano-gpt.com/api/v1'],
+    supportedModelIds: NANOGPT_FLASH_MODELS, quota: 'nanogpt',
+    billingBoundary: 'requires-proof', keyPage: 'nano-gpt.com/api',
+    intro: {
+      zhName: 'NanoGPT 订阅', enName: 'NanoGPT Subscription',
+      keywords: ['nano-gpt', 'nano gpt'],
+      planNote: {
+        zh: '不要在密钥上设 min_quantization，设了会改成按量付费。',
+        en: 'Do not set min_quantization on the key. It forces pay-as-you-go billing.',
+      },
+      tos: {
+        zh: 'NanoGPT 条款：一人一号，禁止用多账号绕过订阅限制。',
+        en: 'NanoGPT’s terms: one account per person. Using multiple accounts to bypass subscription limits is prohibited.',
+      },
+    },
+  }),
+  def({
+    id: 'mimo-cn-personal', aliases: ['xiaomi-token-plan-cn', 'mimo'], variant: 'cn-personal', tier: 'A',
+    name: 'Xiaomi MiMo Token Plan CN', shortName: 'MiMo CN',
+    exactBases: ['https://token-plan-cn.xiaomimimo.com/v1'],
+    defaultProvider: 'xiaomi-token-plan-cn', providerIds: ['xiaomi-token-plan-cn', 'mimo-cn-personal'],
+    credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY,
+    quota: 'mimo', billingBoundary: 'hard-stop',
+    keyPage: 'mimo.mi.com/docs/zh-CN/price/token-plan',
+    intro: {
+      zhName: '小米 MiMo Token Plan（中国区个人版）', enName: 'Xiaomi MiMo Token Plan CN',
+      keywords: ['小米', 'xiaomi', '小米mimo', 'token plan'],
+      planNote: {
+        zh: '要用 tp- 开头的个人版密钥。套餐只有 MiMo V2.6 模型，没有 Flash 1214。',
+        en: 'Needs a personal tp- key. The plan has MiMo V2.6 models only, not Flash 1214.',
+      },
+      tos: {
+        zh: '小米说明：套餐额度只能在编程工具里用，禁止用于自动化脚本和应用后端。',
+        en: 'Xiaomi says plan quota is for coding tools only, not for automation scripts or app backends.',
+      },
+    },
+  }),
+  // StepFun Step Plan (CN metered hard-stop; Global unmetered catalog-only).
+  ...STEPFUN_PROFILES,
+  // Chutes AI Subscription (dual-endpoint balance <= 0 & no-invoice proof).
+  ...CHUTES_PROFILES,
+  // MiniMax M Plan (opt-in after user confirms paid credit packs are off; sk-cp- & live meter required).
+  ...MINIMAX_PROFILES_0618,
+  // Kimi Code. The meter works, but it cannot show whether Extra Usage is off.
+  ...KIMI_PROFILES_0619,
+  // Tencent TokenHub Personal (unmetered opt-in after personal-plan confirmation) & Baidu Qianfan Personal (catalog-only).
+  ...TENCENT_QIANFAN_PROFILES,
+  // New 0.6.15 Tier B (opt-in, unmetered)
+  def({
+    id: 'volcengine-ark-coding', aliases: ['ark-coding', 'doubao-coding'], variant: 'cn-beijing', tier: 'B',
+    name: 'Volcengine Ark Coding Plan', shortName: 'Ark', credentialKind: 'bearer-ark',
+    exactBases: ['https://ark.cn-beijing.volces.com/api/coding/v3'],
+    // The same endpoint and key can switch to postpaid billing after quota exhaustion.
+    supportedModelIds: [FLASH_1214], billingBoundary: 'requires-proof',
+    overageWarning: 'verify-overage-postpaid', keyPage: 'console.volcengine.com/ark',
+    intro: {
+      zhName: '火山方舟 Coding Plan（只作参考）', enName: 'Volcengine Ark Coding Plan (reference only)',
+      keywords: ['火山方舟', '火山', '方舟', '豆包', 'huoshan', 'fangzhou', 'huoshanfangzhou', 'doubao', 'volces'],
+      planNote: {
+        zh: '只作参考。查不到余量，也查不到超额后付费有没有开，所以不会用它跑对话。',
+        en: 'Reference only. Smart Flash cannot read its quota or tell whether postpaid overage is on, so chats never use it.',
+      },
+      tos: {
+        zh: '火山方舟条款：禁止用拆分多账号、共享凭证、请求聚合、流量转发来扩大用量。',
+        en: 'Volcengine Ark’s terms prohibit splitting accounts, sharing credentials, aggregating requests or forwarding traffic to extend usage.',
+      },
+    },
+  }),
+  def({
+    id: 'qwen-bailian-token-global', variant: 'ap-southeast-1', tier: 'B',
+    name: 'Bailian Token Plan Global', shortName: 'Bailian TP',
+    exactBases: ['https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1'],
+    ...TOKEN_PLAN, supportedModelIds: [FLASH_1214],
+  }),
+  def({
+    id: 'qwen-bailian-token-cn', variant: 'cn-beijing', tier: 'B',
+    name: 'Bailian Token Plan CN', shortName: 'Bailian TP CN',
+    exactBases: ['https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'],
+    ...TOKEN_PLAN, supportedModelIds: [FLASH_1214],
+  }),
+  // Coding Plan, then the personal Token Plans. They share addresses with the team plans above, which must stay first.
+  ...BAILIAN_PROFILES_0618,
+  def({
+    id: 'mimo-sgp', aliases: ['xiaomi-token-plan-sgp'], variant: 'sgp', tier: 'B',
+    name: 'Xiaomi MiMo Token Plan SGP', shortName: 'MiMo SGP',
+    exactBases: ['https://token-plan-sgp.xiaomimimo.com/v1'],
+    defaultProvider: 'xiaomi-token-plan-sgp', providerIds: ['xiaomi-token-plan-sgp', 'mimo-sgp'],
+    credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY, billingBoundary: 'hard-stop',
+  }),
+  def({
+    id: 'mimo-ams', aliases: ['xiaomi-token-plan-ams'], variant: 'ams', tier: 'B',
+    name: 'Xiaomi MiMo Token Plan AMS', shortName: 'MiMo AMS',
+    exactBases: ['https://token-plan-ams.xiaomimimo.com/v1'],
+    defaultProvider: 'xiaomi-token-plan-ams', providerIds: ['xiaomi-token-plan-ams', 'mimo-ams'],
+    credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY, billingBoundary: 'hard-stop',
+  }),
+])
+
+const BY_ID = Object.create(null)
+const BY_BASE = Object.create(null)
+const BY_DEFAULT_PROVIDER = Object.create(null)
+const RESERVED_PROVIDER_OWNER = Object.create(null)
+for (const p of CATALOG_PROFILES_0615) {
+  BY_ID[p.id] = p
+  Object.freeze(p.intro)
+  for (const alias of p.aliases) BY_ID[alias] = p
+  for (const base of p.exactBases) (BY_BASE[base] ??= []).push(p)
+  BY_DEFAULT_PROVIDER[p.defaultProvider.toLowerCase()] = p
+  for (const key of [p.id, ...p.aliases, ...p.providerIds]) RESERVED_PROVIDER_OWNER[key.toLowerCase()] = p.id
+}
+for (const owners of Object.values(BY_BASE)) Object.freeze(owners)
+Object.freeze(BY_ID); Object.freeze(BY_BASE); Object.freeze(BY_DEFAULT_PROVIDER); Object.freeze(RESERVED_PROVIDER_OWNER)
+
+// Known non-subscription DSH provider IDs that must never collapse into a catalog profile.
+const EXCLUDED_PROVIDER_IDS = new Set([
+  'opencode', 'xiaomi', 'openrouter', 'moonshotai', 'moonshotai-cn',
+  'zai', 'zai-coding-cn', 'minimax', 'minimax-cn', 'kimi-coding',
+])
+
+export function getCatalogProfile(idOrAlias) {
+  return typeof idOrAlias === 'string' && Object.hasOwn(BY_ID, idOrAlias) ? BY_ID[idOrAlias] : undefined
+}
+
+/** Strict HTTPS exact-base normalizer. Rejects http, ports, userinfo, query, fragment, traversal and `//`. */
+export function normalizeExactBase(raw) {
+  if (typeof raw !== 'string' || /[\x00-\x1f\x7f%]|(?:^|\/)\.(?:\/|$)/.test(raw)) return undefined
+  if (!/^https:\/\/[^/\s\\?#]+(?:\/[^?\s\\#]*)?$/i.test(raw)) return undefined
+  if (/^https:\/\/[^/]*[@:]/i.test(raw) || /(?:\.\.|%2e|%2f|\/\/)/i.test(raw.slice(8))) return undefined
+  let url
+  try { url = new URL(raw) } catch { return undefined }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hostname.endsWith('.')) return undefined
+  const path = url.pathname.endsWith('/') ? url.pathname.slice(0, -1) : url.pathname
+  return url.origin + path
+}
+
+/** The default owner of an address. A reserved provider ID can still select another one in resolveProfileBinding. */
+export function getCatalogProfileByBase(baseURL) {
+  const norm = normalizeExactBase(baseURL)
+  return norm && Object.hasOwn(BY_BASE, norm) ? BY_BASE[norm][0] : undefined
+}
+
+function extractModels(input) {
+  if (typeof input.model === 'string' && input.model.length > 0) return [input.model]
+  if (!Array.isArray(input.models)) return []
+  return input.models.map(m => (typeof m === 'string' ? m : typeof m?.id === 'string' ? m.id : '')).filter(Boolean)
+}
+
+const CLASSIFICATION = Object.freeze({
+  'official-only': 'official-balance', 'hard-stop': 'subscription', 'requires-proof': 'unverified', mixed: 'mixed',
+})
+const reject = (classification, reason, profile) =>
+  Object.freeze({ ok: false, classification, reason, ...(profile ? { profile } : {}) })
+
+/** Pure exact-URL + protocol + exact-model matcher. Same-host PAYG paths and `ep-*` aliases are rejected. */
+export function resolveProfileBinding(input = {}) {
+  const rawPid = typeof input.providerId === 'string' ? input.providerId.trim().toLowerCase() : ''
+  if (rawPid && (EXCLUDED_PROVIDER_IDS.has(rawPid) || rawPid === 'deepseek-account')) return reject('payg-or-unknown', 'PROVIDER_MISMATCH')
+  const hasBase = input.baseURL !== undefined
+  let profile, baseURL, bare = false
+  if (hasBase) {
+    baseURL = normalizeExactBase(input.baseURL)
+    if (!baseURL) return reject('rejected', 'INVALID_BASE_URL')
+    const owners = Object.hasOwn(BY_BASE, baseURL) ? BY_BASE[baseURL] : undefined
+    if (!owners) return reject('payg-or-unknown', 'UNKNOWN_ENDPOINT')
+    // Personal and team plans share an address, so a reserved ID decides. A custom ID gets the first owner.
+    const reserved = rawPid && Object.hasOwn(RESERVED_PROVIDER_OWNER, rawPid) ? RESERVED_PROVIDER_OWNER[rawPid] : undefined
+    profile = reserved ? owners.find(p => p.id === reserved) : owners[0]
+    if (!profile) return reject('rejected', 'PROVIDER_MISMATCH', owners[0])
+    if (profile.billingBoundary === 'official-only' && rawPid && RESERVED_PROVIDER_OWNER[rawPid] !== profile.id) {
+      return reject('rejected', 'PROVIDER_MISMATCH', profile)
+    }
+  } else {
+    profile = rawPid && Object.hasOwn(BY_DEFAULT_PROVIDER, rawPid) ? BY_DEFAULT_PROVIDER[rawPid] : undefined
+    if (!profile) {
+      const known = rawPid && Object.hasOwn(RESERVED_PROVIDER_OWNER, rawPid) ? BY_ID[RESERVED_PROVIDER_OWNER[rawPid]] : undefined
+      return known ? reject('rejected', 'BARE_NOT_ALLOWED', known) : reject('payg-or-unknown', 'UNKNOWN_ENDPOINT')
+    }
+    if (!profile.allowBuiltinBare) return reject('rejected', 'BARE_NOT_ALLOWED', profile)
+    baseURL = profile.exactBases[0]
+    bare = true
+  }
+  if (input.api !== profile.api && !(bare && input.api === undefined)) {
+    return reject('rejected', 'UNSUPPORTED_API', profile)
+  }
+  // Discovery can omit the credential. A supplied token is checked and never copied into the result.
+  if (Object.hasOwn(input, 'token') && !isValidCredentialForKind(profile.credentialKind, input.token))
+    return reject('rejected', 'AUTH_INVALID', profile)
+  const candidates = extractModels(input)
+  const defaultModel = bare && !input.models?.length && input.model === undefined
+  const rawEffective = candidates.length ? candidates : (defaultModel ? [profile.supportedModelIds[0]] : [])
+  const effective = profile.modelAliases
+    ? rawEffective.map(m => Object.hasOwn(profile.modelAliases, m) ? profile.modelAliases[m] : m)
+    : rawEffective
+  if (!effective.length) return reject('rejected', 'MODEL_MISSING', profile)
+  if (input.requireFlash1214 && !profile.flash1214Ids.length) return reject('rejected', 'FLASH_1214_NOT_SUPPORTED', profile)
+  const flashHit = effective.find(m => profile.flash1214Ids.includes(m))
+  const model = input.requireFlash1214 ? flashHit : (flashHit ?? effective.find(m => profile.supportedModelIds.includes(m)))
+  if (!model) return reject('rejected', 'MODEL_NOT_ALLOWED', profile)
+  return Object.freeze({
+    ok: true, profile, baseURL, model, bare,
+    isFlash1214: profile.flash1214Ids.includes(model),
+    classification: CLASSIFICATION[profile.billingBoundary],
+  })
+}

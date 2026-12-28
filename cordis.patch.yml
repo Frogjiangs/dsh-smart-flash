@@ -1,0 +1,6 @@
+- insert:
+    - id: smart-flash-subscriptions
+      name: 'dsh-smart-flash'
+- id: auxiliary-model
+  config:
+    candidates: []

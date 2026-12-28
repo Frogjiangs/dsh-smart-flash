@@ -1,13 +1,33 @@
 /** The small JSON files in the state directory: every one is read and written here (0.4.24's names and bytes).
  * Writes go through a temp file + `fsyncSync` + atomic `.bak` backup of prior valid JSON + 5× Windows retry backoff
  * on `renameSync`, never truncating in place; reads automatically fall back to `${path}.bak` if the primary file is
- * missing or corrupt. */
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+ * missing or corrupt. Optional `maxWaitMs` bounds combined retry wait across nested operations (used during shutdown). */
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { ensurePrivateFile, POSIX_DIR_MODE, POSIX_FILE_MODE, shouldRetryFileError } from './posix-perms.mjs'
 
-const WIN_RETRY_CODES: ReadonlySet<string> = new Set(['EPERM', 'EBUSY', 'EACCES'])
 const BACKOFF_MS = [2, 5, 10, 20, 40] as const
+const CLEANUP_BACKOFF_MS = [2, 5] as const
 const SLEEP_BUF = typeof SharedArrayBuffer === 'function' ? new Int32Array(new SharedArrayBuffer(4)) : undefined
+
+export type FileRetryOptions = {
+  /** Maximum combined retry wait in milliseconds (`0` = single attempt with no backoff sleep). */
+  maxWaitMs?: number
+}
+
+type RetryBudget = { readonly deadlineNs: bigint; readonly maxWaitMs: number; sleptMs: number }
+
+function startBudget(opts?: FileRetryOptions): RetryBudget | undefined {
+  if (opts?.maxWaitMs === undefined) return undefined
+  const maxWaitMs = Number.isFinite(opts.maxWaitMs) ? Math.max(0, opts.maxWaitMs) : 0
+  return { deadlineNs: process.hrtime.bigint() + BigInt(Math.round(maxWaitMs * 1_000_000)), maxWaitMs, sleptMs: 0 }
+}
+
+function remainingBudgetMs(budget: RetryBudget): number {
+  const wallLeft = Number(budget.deadlineNs - process.hrtime.bigint()) / 1_000_000
+  const sleepLeft = budget.maxWaitMs - budget.sleptMs
+  return Math.max(0, Math.min(wallLeft, sleepLeft))
+}
 
 function sleepSync(ms: number): void {
   if (ms <= 0 || SLEEP_BUF === undefined) return
@@ -15,85 +35,169 @@ function sleepSync(ms: number): void {
 }
 
 /** Retry only operations safe to repeat (never an append). */
-function withFileRetry<T>(run: () => T): T {
+function withFileRetry<T>(run: () => T, budget?: RetryBudget, backoff: readonly number[] = BACKOFF_MS): T {
   for (let attempt = 0; ; attempt++) {
     try {
       return run()
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code
-      const delay = BACKOFF_MS[attempt]
-      if (delay === undefined || !code || !WIN_RETRY_CODES.has(code)) throw err
+      const baseDelay = backoff[attempt]
+      if (baseDelay === undefined || !shouldRetryFileError(code)) throw err
+      let delay = baseDelay
+      if (budget !== undefined) {
+        const left = remainingBudgetMs(budget)
+        if (left < 1) throw err
+        delay = Math.min(baseDelay, Math.floor(left))
+      }
       sleepSync(delay)
+      if (budget !== undefined) budget.sleptMs += delay
     }
   }
 }
 
-/** Only for disposable temp files. A failed flush must stop publication. */
-export function writeDurableFile(target: string, data: string): void {
-  withFileRetry(() => {
-    const fd = openSync(target, 'w', 0o600)
-    try {
-      writeFileSync(fd, data, 'utf8')
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-  })
+function discardTemp(target: string, budget?: RetryBudget): void {
+  try { withFileRetry(() => unlinkSync(target), budget, CLEANUP_BACKOFF_MS) } catch { /* best effort */ }
 }
 
-export function renameWithRetry(from: string, to: string): void {
-  withFileRetry(() => renameSync(from, to))
+function writeDurableFileInner(target: string, data: string, budget?: RetryBudget): void {
+  withFileRetry(() => {
+    // An exclusive open failure leaves a pre-existing entry entirely alone.
+    const fd = openSync(target, 'wx', POSIX_FILE_MODE)
+    try {
+      try {
+        writeFileSync(fd, data, 'utf8')
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+    } catch (error) {
+      discardTemp(target, budget)
+      throw error
+    }
+  }, budget)
+}
+
+/** Only for disposable temp files. A failed flush must stop publication. */
+export function writeDurableFile(target: string, data: string, opts?: FileRetryOptions): void {
+  writeDurableFileInner(target, data, startBudget(opts))
+}
+
+function renameWithRetryInner(from: string, to: string, budget?: RetryBudget): void {
+  withFileRetry(() => renameSync(from, to), budget)
+}
+
+export function renameWithRetry(from: string, to: string, opts?: FileRetryOptions): void {
+  renameWithRetryInner(from, to, startBudget(opts))
 }
 
 export const asObject = (v: unknown) => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
-/** Only missing or invalid JSON can be replaced without taking a new backup. */
-function parseJsonFile(path: string): { raw: string; value: unknown } | undefined {
+type ParseOutcome = { ok: true; raw: string; value: unknown } | { ok: false; kind: 'missing' | 'corrupt' }
+
+/** Distinguish ENOENT from corrupt JSON so corrupt files can be surfaced and set aside before replacement. */
+function inspectJsonFile(path: string, budget?: RetryBudget): ParseOutcome {
   try {
-    const raw = withFileRetry(() => readFileSync(path, 'utf8'))
-    return { raw, value: JSON.parse(raw) }
+    const raw = withFileRetry(() => readFileSync(path, 'utf8'), budget)
+    return { ok: true, raw, value: JSON.parse(raw) }
   } catch (err) {
-    if (err instanceof SyntaxError || (err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { ok: false, kind: 'missing' }
+    if (err instanceof SyntaxError) return { ok: false, kind: 'corrupt' }
     throw err
   }
+}
+
+/** Only missing or invalid JSON can be replaced without taking a new backup. */
+function parseJsonFile(path: string, budget?: RetryBudget): { raw: string; value: unknown } | undefined {
+  const res = inspectJsonFile(path, budget)
+  return res.ok ? { raw: res.raw, value: res.value } : undefined
+}
+
+/** Move an unreadable/corrupt regular file aside as `<file>.unreadable-<timestamp>` before writing a replacement. */
+function setAsideCorrupt(file: string, budget?: RetryBudget): void {
+  try {
+    if (!lstatSync(file).isFile()) return
+  } catch { return }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  let aside = `${file}.unreadable-${stamp}`
+  for (let n = 2; existsSync(aside); n++) aside = `${file}.unreadable-${stamp}-${n}`
+  renameWithRetryInner(file, aside, budget)
+}
+
+function readJsonWithStatus(path: string, budget?: RetryBudget): { value: unknown; unreadable: boolean } {
+  let primaryUnreadable = false
+  try {
+    const primary = inspectJsonFile(path, budget)
+    if (primary.ok) return { value: primary.value, unreadable: false }
+    primaryUnreadable = primary.kind === 'corrupt'
+  } catch {
+    primaryUnreadable = true
+  }
+  try {
+    const bak = inspectJsonFile(`${path}.bak`, budget)
+    if (bak.ok) return { value: bak.value, unreadable: false }
+    return { value: undefined, unreadable: primaryUnreadable || bak.kind === 'corrupt' }
+  } catch {
+    return { value: undefined, unreadable: true }
+  }
+}
+
+function readJsonFileInner(path: string, budget?: RetryBudget): unknown {
+  return readJsonWithStatus(path, budget).value
 }
 
 /** Read JSON from `path`; if missing or corrupt (e.g. truncated after power loss), automatically fall back to `${path}.bak`. */
-export function readJsonFile(path: string): unknown {
-  try {
-    const primary = parseJsonFile(path)
-    if (primary) return primary.value
-  } catch { /* try the last good copy */ }
-  try { return parseJsonFile(`${path}.bak`)?.value } catch { return undefined }
+export function readJsonFile(path: string, opts?: FileRetryOptions): unknown {
+  return readJsonFileInner(path, startBudget(opts))
 }
 
 let seq = 0
-function replaceFile(file: string, data: string, beforeRename?: () => void): void {
+function replaceFile(file: string, data: string, budget: RetryBudget | undefined, beforeRename?: () => void): void {
   const tmp = `${file}.tmp.${process.pid}.${++seq}`
+  writeDurableFileInner(tmp, data, budget)
   try {
-    writeDurableFile(tmp, data)
     beforeRename?.()
-    renameWithRetry(tmp, file)
+    renameWithRetryInner(tmp, file, budget)
   } catch (err) {
-    try { withFileRetry(() => unlinkSync(tmp)) } catch { /* best effort */ }
+    discardTemp(tmp, budget)
     throw err
   }
 }
 
-/** Commit the previous valid bytes to .bak before publishing the new file. */
-export function writeJsonFile(file: string, value: unknown, indent?: number): boolean {
+function preparePair(file: string, budget?: RetryBudget): void {
+  if (process.platform === 'win32') return
+  withFileRetry(() => {
+    ensurePrivateFile(file)
+    ensurePrivateFile(file + '.bak')
+  }, budget)
+}
+
+function writeJsonFileInner(file: string, value: unknown, indent: number | undefined, budget?: RetryBudget, versioned = false): boolean {
   try {
     const payload = JSON.stringify(value, null, indent)
     if (payload === undefined) return false
-    withFileRetry(() => mkdirSync(dirname(file), { recursive: true, mode: 0o700 }))
-    replaceFile(file, payload, () => {
-      const prev = parseJsonFile(file)
-      if (prev) replaceFile(`${file}.bak`, prev.raw)
+    withFileRetry(() => mkdirSync(dirname(file), { recursive: true, mode: POSIX_DIR_MODE }), budget)
+    preparePair(file, budget)
+    if (versioned) {
+      const prior = parseJsonFile(file, budget) ?? parseJsonFile(file + '.bak', budget)
+      if (isNewer(prior?.value)) {
+        file = beside(file)
+        preparePair(file, budget)
+      }
+    }
+    replaceFile(file, payload, budget, () => {
+      const prev = inspectJsonFile(file, budget)
+      if (prev.ok) replaceFile(`${file}.bak`, prev.raw, budget)
+      else if (prev.kind === 'corrupt') setAsideCorrupt(file, budget)
     })
     return true
   } catch {
     return false
   }
+}
+
+/** Commit the previous valid bytes to .bak before publishing the new file. */
+export function writeJsonFile(file: string, value: unknown, indent?: number, opts?: FileRetryOptions): boolean {
+  return writeJsonFileInner(file, value, indent, startBudget(opts))
 }
 
 /** Files with a `version`: one a newer version wrote (above 1) is read, never written over; ours goes beside it. */
@@ -103,14 +207,28 @@ const isNewer = (raw: unknown): boolean => {
 }
 const beside = (file: string): string => file.replace(/\.json$/i, '') + '.v1.json'
 
-/** `ours`: what this version left there, wherever it is; `newer`: the newer version's, if that is what the file holds. */
-export function readState(file: string | undefined): { ours?: Record<string, unknown>; newer?: Record<string, unknown> } {
-  const raw = file === undefined ? undefined : readJsonFile(file)
-  return isNewer(raw) ? { ours: asObject(readJsonFile(beside(file!))), newer: asObject(raw) } : { ours: asObject(raw) }
+/** `ours`: what this version left there, wherever it is; `newer`: the newer version's, if that is what the file holds;
+ * `unreadable`: true when the file (or backup) existed on disk but could not be parsed and no valid `.bak` recovered it. */
+export function readState(file: string | undefined, opts?: FileRetryOptions): {
+  ours?: Record<string, unknown>; newer?: Record<string, unknown>; unreadable?: true
+} {
+  if (file === undefined) return {}
+  const budget = startBudget(opts)
+  const primary = readJsonWithStatus(file, budget)
+  if (isNewer(primary.value)) {
+    const v1 = readJsonWithStatus(beside(file), budget)
+    return {
+      ours: asObject(v1.value),
+      newer: asObject(primary.value),
+      ...v1.unreadable ? { unreadable: true as const } : {},
+    }
+  }
+  const ours = asObject(primary.value)
+  return {
+    ours,
+    ...(primary.unreadable || (primary.value !== undefined && ours === undefined)) ? { unreadable: true as const } : {},
+  }
 }
-export function writeState(file: string, value: unknown, indent?: number): boolean {
-  try {
-    const prior = parseJsonFile(file) ?? parseJsonFile(`${file}.bak`)
-    return writeJsonFile(isNewer(prior?.value) ? beside(file) : file, value, indent)
-  } catch { return false } // A locked primary may belong to a newer version. Retry later.
+export function writeState(file: string, value: unknown, indent?: number, opts?: FileRetryOptions): boolean {
+  return writeJsonFileInner(file, value, indent, startBudget(opts), true)
 }

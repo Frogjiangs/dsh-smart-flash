@@ -6,13 +6,16 @@
  * 这里只用已有的 `.sfl-*` 样式，不引 `node:*`。 */
 import {useEffect,useId,useLayoutEffect,useRef,useState,type FocusEvent,type JSX,type KeyboardEvent} from 'react'
 import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
-import {QUOTA_UNKNOWN_TEXT,capacityOf,displayGroupLabel,isLiveRoute,isUnnamed,limitSourceText,limitSummaryText,routeName,type DiscoveredChannel,type LimitMode,type LiveChannelInfo,type LiveGroupStatus,type LiveViewExt} from './client-live.tsx'
+import {QUOTA_UNKNOWN_TEXT,capacityOf,isLiveRoute,isUnnamed,limitSourceText,limitSummaryText,routeName,type DiscoveredChannel,type LimitMode,type LiveChannelInfo,type LiveGroupStatus,type LiveViewExt} from './client-live.tsx'
 import {accountSpeed} from './client-metrics.ts'
 import {LIMIT_GUARD} from '../src/endpoints.ts'
 import {Tag} from './client-ui.tsx'
 import type {Note} from './client-panel-types.ts'
 import {isCoreBuiltinRoute} from './profiles/builtin.ts'
-import {wholeOf} from './client-providers.ts'
+import {getCatalogProfile} from './profiles/catalog-0615.mjs'
+import {providerLabel,wholeOf} from './client-providers.ts'
+import {PROBE_I18N,planNoticeKey} from './probe-format-i18n.mjs'
+import {SavedQuotaProbe} from './client-accounts.tsx'
 import {CellHead,NotSaved,describedBy,type Save,type Saves} from './client-cells.tsx'
 
 /** 设置页用的一整块：合计加每个账号各一行。 */
@@ -35,9 +38,9 @@ export function ConcurrencyControl({view,groups,channels,busy,note,onSetLimitMod
     </header>
     {onSetTotalLimit&&<TotalLimitControl view={view} busy={busy} onSetTotalLimit={onSetTotalLimit}/>}
     {liveGroups.map(g=>{
-      const billing=channels?.find(c=>c.id===g.route)?.billing,official=billing!==undefined&&billing!=='subscription'
+      const billing=channels?.find(c=>c.id===g.route)?.billing,official=billing==='payg'
       const members=view.endpointPlan.endpoints.filter(e=>e?.route===g.route&&e.group===g.id)
-      return <GroupLimitDetails key={g.id} id={g.id} name={limitName(routeName(g.route,view),g.label)}
+      return <GroupLimitDetails key={g.id} id={g.id} name={limitName(routeName(g.route,view),g.label,g)}
         limit={g.limit} mode={official?'fixed':g.limitMode} canAuto={!official} official={official}
         stopped={members.length>0&&members.every(e=>e.enabled===false)} source={g.limitSource} speed={g.speed} busy={busy}
         onSet={onSetLimitMode&&((mode,limit)=>onSetLimitMode(g.id,mode,limit))}/>
@@ -48,9 +51,8 @@ export function ConcurrencyControl({view,groups,channels,busy,note,onSetLimitMod
 }
 
 /** 「OpenCode Go（工作号）」：没起过名字的账号只叫线路名。 */
-export function limitName(line:string,label:string):string {
-  const own=displayGroupLabel(label)
-  return own&&own!==line&&!isUnnamed(own)?t(`${line}（${own}）`,`${tr(line)} (${tr(own)})`):tr(line)
+export function limitName(line:string,label:string,group?:{id:string;route:string}):string {
+  return label&&label!==line&&!isUnnamed(label,group)?t(`${line}（${label}）`,`${line} (${label})`):line
 }
 
 /** 「自动 / 几条」共用的一格。`shown`：没打字时框里写什么。`blank`：留空算不算自动。
@@ -213,7 +215,7 @@ export function GroupLimitDetails({id,name,card=false,open,limit,mode,canAuto,of
     {measured&&<p className="sfl-note" data-sfl="limit-speed">{t('实测：','Measured: ')}{tr(measured.text)}</p>}{card&&officialNote}</>
   return <details ref={root} className="sfl-topo-details" data-sfl="limit-control" data-sfl-group-limit={id}>
     <summary data-sfl="limit-summary" data-sfl-base={card?'':undefined}>
-      <span><span className={card?'sfl-sr':undefined}>{tr(name)}{t('：',': ')}</span>{stopped?t(`已停用 · ${state}`,`Disabled · ${state}`):tr(limitSummaryText(limit,mode))}</span>
+      <span><span className={card?'sfl-sr':undefined}>{name}{t('：',': ')}</span>{stopped?t(`已停用 · ${state}`,`Disabled · ${state}`):tr(limitSummaryText(limit,mode))}</span>
       {card&&slow&&<span className="sfl-warn-text"> · {mode==='auto'?t('有点慢，已自动收紧','Slow · Limit reduced automatically'):t('有点慢','Slow')}</span>}
     </summary>
     <div className="sfl-group" data-sfl="limit-detail" {...box.group}>
@@ -222,7 +224,7 @@ export function GroupLimitDetails({id,name,card=false,open,limit,mode,canAuto,of
         <div className="sfl-group-head">
           {canAuto&&<button type="button" className={pressed(!fixed)} data-sfl="mode-auto" aria-pressed={!fixed} aria-disabled={wait||undefined} onClick={auto}>{t('自动','Auto')}</button>}
           <input ref={box.input} id={uid} className="sfl-input" style={{flex:'none',width:card?64:84}} type="text" inputMode="numeric" maxLength={8}
-            data-sfl="fixed-limit-input" data-sfl-field={card?'g:'+id+':limit':undefined} aria-label={t(name+' 最多同时几条',`Concurrency limit for ${tr(name)}`)}
+            data-sfl="fixed-limit-input" data-sfl-field={card?'g:'+id+':limit':undefined} aria-label={t(name+' 最多同时几条',`Concurrency limit for ${name}`)}
             spellCheck={false} autoComplete="off" value={box.value} placeholder={canAuto?t('自动','Auto'):undefined} readOnly={wait}
             aria-invalid={box.wrong||undefined} aria-describedby={describedBy(box.wrong&&uid+'-error',canAuto&&uid+'-hint')}
             onChange={e=>box.type(e.target.value)}/>
@@ -256,6 +258,7 @@ const DISCOVERY_REASONS=new Map([
   ['请到「设置 → 模型」检查供应商地址','Check the provider URL under Settings → Models.'],
   ['请检查自定义请求头，不能覆盖身份验证、主机或 Cookie','Custom headers cannot override authentication, Host or Cookie.'],
   ['暂不支持第三方按量计费，无法加入选路。','Third-party pay-as-you-go providers cannot join routing yet.'],
+  ['此套餐不提供 Flash 1214，无法加入选路。','This plan does not include Flash 1214 and cannot join routing.'],
   ['供应商地址已变更，旧绑定已失效。','The provider URL changed. The previous link is no longer valid.'],
   ['还没添加模型，请到「设置 → 模型」添加 Flash','Add Flash under Settings → Models.'],
   ['请检查供应商地址','Check the provider URL.'],
@@ -270,14 +273,22 @@ const DISCOVERY_REASONS=new Map([
   ['模型别名未写明 1214，请在自定义供应商中确认其指向 Flash 1214。','Check that the custom provider’s alias points to Flash 1214.'],
   ['模型别名仅在自定义供应商手动加入后生效。','Add the custom provider manually to enable this model alias.'],
   ['模型对不上：未配置 DeepSeek V4.1 Flash 1214','DeepSeek V4.1 Flash 1214 is not configured.'],
+  ['Synthetic 的模型名必须带 hf: 或 syn: 前缀，请到「设置 → 模型」改为 hf:deepseek-ai/DeepSeek-V4.1-Flash-1214 或 syn:large:text。','Synthetic requires an hf: or syn: model prefix. Change it to hf:deepseek-ai/DeepSeek-V4.1-Flash-1214 or syn:large:text under Settings → Models.'],
+  ['这是腾讯云按量付费地址（/v1），不是套餐地址；请改用 https://tokenhub.tencentmaas.com/plan/v3。','This is the Tencent Cloud pay-as-you-go endpoint (/v1), not the plan endpoint; switch to https://tokenhub.tencentmaas.com/plan/v3.'],
+  ['暂不支持腾讯云新加坡站，仅支持中国区通用 Token Plan 个人版（https://tokenhub.tencentmaas.com/plan/v3）。','Tencent Cloud Singapore endpoint is not supported; only China General Token Plan Personal (https://tokenhub.tencentmaas.com/plan/v3) is supported.'],
+  ['暂不支持腾讯云 Coding Plan（当前仅列 Auto 模型且不含独立 Flash 1214）。','Tencent Cloud Coding Plan is not supported (lists only Auto and no standalone Flash 1214).'],
 ])
 function discoveryReason(reason?:string):string|undefined {
-  const text=trOpt(reason)
-  if(!text||!isEn())return text
-  return DISCOVERY_REASONS.get(text)??text
-    .replace(/^模型对不上：(.+) 是加速、批量这类版本，不是标准的 Flash 1214。请到「设置 → 模型」核对模型名。$/,'$1 is a specialized variant. Select standard Flash 1214 under Settings → Models.')
-    .replace(/^模型对不上：配置的是 (.+) 那一版，不是 1214。请到「设置 → 模型」核对模型名。$/,'Version $1 is configured. Select 1214 under Settings → Models.')
-    .replace(/^模型名与该线路要求不一致（需要 (.+)）$/,'This route requires model $1.')
+  if(!reason||!isEn())return reason
+  const direct=DISCOVERY_REASONS.get(reason)
+  if(direct)return direct
+  const variant=/^模型对不上：(.+) 是加速、批量这类版本，不是标准的 Flash 1214。请到「设置 → 模型」核对模型名。$/.exec(reason)
+  if(variant)return `${variant[1]} is a specialized variant. Select standard Flash 1214 under Settings → Models.`
+  const dated=/^模型对不上：配置的是 (.+) 那一版，不是 1214。请到「设置 → 模型」核对模型名。$/.exec(reason)
+  if(dated)return `Version ${dated[1]} is configured. Select 1214 under Settings → Models.`
+  const core=/^模型名与该线路要求不一致（需要 (.+)）$/.exec(reason)
+  if(core)return `This route requires model ${core[1]}.`
+  return tr(reason)
 }
 
 export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
@@ -288,7 +299,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
   saves:Saves
   locked:boolean
 }):JSX.Element|null {
-  useLocale()
+  const lang=useLocale()
   const headingId=useId(),root=useRef<HTMLElement>(null)
   const landing=unbound&&(locked||!removals.has(unbound.id))?unbound.id:undefined
   // 移除按钮没了（移除成功，或拒删重读后绑定已被改走），键盘落到同一张卡上；卡也不在了就落到区里可见按钮；人已经去忙别的就不抢。
@@ -297,7 +308,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
     if(!landing||at&&at!==document.body&&!at.matches('.sfl-panel'))return
     const target=[...root.current?.querySelectorAll<HTMLElement>('[data-sfl-discovered]')??[]].find(el=>el.dataset.sflDiscovered===landing)
       ??root.current?.querySelector<HTMLElement>('[data-sfl="save-again"]')
-      ??root.current?.querySelector<HTMLElement>('[data-sfl="remove-endpoint"]:not(:disabled),[data-sfl="join-provider"]:not(:disabled)')
+      ??root.current?.querySelector<HTMLElement>('[data-sfl="remove-endpoint"]:not(:disabled),[data-sfl="join-provider"]:not(:disabled),[data-sfl="add-provider"]:not(:disabled)')
     target?.focus()
   },[unbound,landing])
   // 旧版保存过的按量账号不在订阅编辑器里，也要让人看到停用原因。
@@ -311,23 +322,40 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
     </header>
     <div className="sfl-rows" role="list" aria-labelledby={headingId}>
       {extra.map(item=>{
+        const plan=getCatalogProfile(item.route??item.providerId)
+        const name=providerLabel(item.providerId,item.name),notice=planNoticeKey(item.overageWarning??plan?.overageWarning)
+        const noFlash=plan?.flash1214Ids.length===0,needsProof=plan?.billingBoundary==='requires-proof',needsConsent=Boolean(plan?.overageConsent)
+        const available=item.status!=='excluded'&&!!item.route
+        const canRoute=available&&!noFlash&&!needsProof&&!needsConsent&&notice!=='paidPack'
+        // A metered or consent-gated account can still be added for quota checks, confirmation or other supported models,
+        // except plans with neither Flash 1214 nor verified subscription-only billing (e.g. Kimi Code),
+        // which cannot pass save validation and only support direct quota preview.
+        const canAdd=canRoute||(available&&(needsConsent||plan?.meterMode==='http'&&!(noFlash&&needsProof)))
+        const detail=noFlash?canAdd?tr('可查套餐积分，此模型不提供 Flash 1214。')
+          :plan?.meterMode==='http'?t('只能看额度，不能用来跑对话。','Quota view only; cannot be used for chats.')
+          :tr('此套餐不提供 Flash 1214，无法加入选路。')
+          :notice==='paidPack'||needsConsent?undefined
+          :needsProof?tr('未确认仅扣订阅时，自动和手动选路都不会使用此套餐。')
+          :item.quota==='none'&&t(QUOTA_UNKNOWN_TEXT,'Quota unknown until a request is sent')
         const cell='join:'+item.providerId,save=saves.of(cell),busy=save?.state==='saving',off=item.bound?t('已停用','Disabled'):t('不可用','Unavailable')
         return <div key={item.providerId} className="sfl-group" role="listitem"
           // 只接键盘，不是控件：停在上面时才算进 Tab 的顺序（同「后台选项」标题）。
-          {...landing===item.providerId&&{tabIndex:-1,'aria-label':`${tr(item.name)} ${tr(item.providerId)} ${off}`,
+          {...landing===item.providerId&&{tabIndex:-1,'aria-label':`${name} ${item.providerId} ${off}`,
             onFocus:(e:FocusEvent<HTMLElement>)=>{if(e.target===e.currentTarget)e.currentTarget.tabIndex=0},onBlur:(e:FocusEvent<HTMLElement>)=>{e.currentTarget.tabIndex=-1}}}
           data-sfl-discovered={item.providerId} data-sfl-status={item.status} data-sfl-billing={item.billing}>
           <div className="sfl-group-head">
-            <b>{tr(item.name)}</b>
-            <span className="sfl-mono sfl-mute">{tr(item.providerId)}</span>
-            {item.status==='excluded'?<Tag tone="mute">{off}</Tag>
-              :<button type="button" className="sfl-btn sfl-btn-primary" data-sfl="join-provider" disabled={locked||busy}
+            <b>{name}</b>
+            <span className="sfl-mono sfl-mute">{item.providerId}</span>
+            {!canAdd?<Tag tone="mute">{off}</Tag>
+              :<button type="button" className="sfl-btn sfl-btn-primary" data-sfl={canRoute?'join-provider':'add-provider'} disabled={locked||busy}
                 onClick={()=>void saves.save(cell,{kind:'changePlan',change:{addProvider:item.providerId}},item.providerId)}>
-                {busy?t('正在加入…','Adding…'):t('加入选路','Add to routing')}</button>}
+                {busy?t('正在加入…','Adding…'):canRoute?t('加入选路','Add to routing'):t('添加账号','Add account')}</button>}
           </div>
           <p className="sfl-note" data-sfl="discovered-reason">
-            {item.status==='excluded'?discoveryReason(item.reason):[trOpt(item.model),item.quota==='none'&&t(QUOTA_UNKNOWN_TEXT,'Quota unknown until a request is sent')].filter(Boolean).join(' · ')}
+            {item.status==='excluded'?discoveryReason(item.reason):[trOpt(item.model),!noFlash&&item.enrollment==='opt-in'&&discoveryReason(item.reason),detail].filter(Boolean).join(' · ')}
           </p>
+          {notice&&<div className="sfl-warn-text" data-sfl={notice==='paidPack'?'paid-pack-warning':'plan-warning'}>{PROBE_I18N[lang][notice]}</div>}
+          <SavedQuotaProbe providerRef={item.providerId} accountName={name} route={item.route} warningShown={!!notice}/>
           {!locked&&removals.get(item.providerId)}
           <NotSaved save={save}/>
         </div>

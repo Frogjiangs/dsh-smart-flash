@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 358 604" width="358" height="604" role="img" aria-label="Two chats of the same length, both left at 8:12 and both asked one more question at 9:18. With keep-warm on it was refreshed twice and 34,560 of 34,775 tokens came from cache. With it off all 34,914 tokens were read again. Below, how often the cache was gone after this long: up to 20 min 0/177, 30 min 1/80, 45 min 2/42, 60 min 6/52, 75 min 2/9, 90 min 2/18, 120 min 7/8, 3 hours or more 30/30">
+<rect x=".5" y=".5" width="357" height="603" rx="14" fill="#121b2e" stroke="#25324d"/>
+<g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="14" fill="#e8edf7">
+<text x="16" y="34" font-weight="700" font-size="15">Keep-warm on</text>
+<path d="M22 78H334" fill="none" stroke="#6ea3ff" stroke-width="4"/>
+<circle cx="22" cy="78" r="5" fill="#6ea3ff"/>
+<text x="16" y="100" font-size="12" fill="#9aa7bf">8:12 left</text>
+<text x="342" y="100" text-anchor="end" font-size="12" fill="#9aa7bf">9:18 one more question</text>
+<circle cx="163.4" cy="78" r="5" fill="#121b2e" stroke="#6ea3ff" stroke-width="2.5"/>
+<text x="163.4" y="65" text-anchor="middle" font-size="12">8:42 refresh</text>
+<circle cx="304.7" cy="78" r="5" fill="#121b2e" stroke="#6ea3ff" stroke-width="2.5"/>
+<text x="304.7" y="65" text-anchor="end" font-size="12">9:12 refresh</text>
+<circle cx="334" cy="78" r="7" fill="#6ea3ff"/>
+<rect x="16" y="116" width="324.7" height="14" fill="#ff8a4c" rx="3"/>
+<rect x="16" y="116" width="322.7" height="14" fill="#6ea3ff" rx="3"/>
+<text x="16" y="148" font-weight="700" font-size="14" fill="#6ea3ff">34,775 tokens, 34,560 from cache</text>
+<text x="16" y="190" font-weight="700" font-size="15">Keep-warm off</text>
+<path d="M22 234H334" fill="none" stroke="#9aa7bf" stroke-width="2" stroke-dasharray="2 7"/>
+<circle cx="22" cy="234" r="5" fill="#9aa7bf"/>
+<text x="16" y="256" font-size="12" fill="#9aa7bf">8:12 left</text>
+<text x="342" y="256" text-anchor="end" font-size="12" fill="#9aa7bf">9:18 one more question</text>
+<text x="179" y="223" text-anchor="middle" font-size="12" fill="#9aa7bf">nobody touches it</text>
+<circle cx="334" cy="234" r="7" fill="#ff8a4c"/>
+<rect x="16" y="272" width="326" height="14" fill="#ff8a4c" rx="3"/>
+<text x="16" y="304" font-weight="700" font-size="14" fill="#ff8a4c">34,914 tokens, all read again</text>
+<path d="M16 328H342" fill="none" stroke="#34415c" stroke-width="1"/>
+<text x="16" y="358" font-weight="700" font-size="14">How often the cache was gone after this long</text>
+<rect x="16" y="371" width="10" height="10" fill="#2a4274" rx="2"/>
+<text x="31" y="380" font-size="12" fill="#9aa7bf">still there</text>
+<rect x="108" y="371" width="10" height="10" fill="#ff8a4c" rx="2"/>
+<text x="123" y="380" font-size="12" fill="#9aa7bf">gone</text>
+<text x="342" y="380" text-anchor="end" font-size="12" fill="#9aa7bf">gone / tried</text>
+<text x="16" y="407" font-size="12.5">up to 20 min</text>
+<rect x="104" y="396" width="184" height="14" fill="#2a4274" rx="3"/>
+<text x="342" y="408" text-anchor="end" font-weight="700" font-size="12.5">0/177</text>
+<text x="16" y="432" font-size="12.5">30 min</text>
+<rect x="104" y="421" width="184" height="14" fill="#2a4274" rx="3"/>
+<rect x="104" y="421" width="2.3" height="14" fill="#ff8a4c" rx="3"/>
+<text x="342" y="433" text-anchor="end" font-weight="700" font-size="12.5">1/80</text>
+<text x="16" y="457" font-size="12.5">45 min</text>
+<rect x="104" y="446" width="184" height="14" fill="#2a4274" rx="3"/>
+<rect x="104" y="446" width="8.8" height="14" fill="#ff8a4c" rx="3"/>
+<text x="342" y="458" text-anchor="end" font-weight="700" font-size="12.5">2/42</text>
+<text x="16" y="482" font-size="12.5">1 hour</text>
+<rect x="104" y="471" width="184" height="14" fill="#2a4274" rx="3"/>
+<rect x="104" y="471" width="21.2" height="14" fill="#ff8a4c" rx="3"/>
+<text x="342" y="483" text-anchor="end" font-weight="700" font-size="12.5">6/52</text>
+<text x="16" y="507" font-size="12.5">75 min</text>
+<rect x="104" y="496" width="184" height="14" fill="#2a4274" rx="3"/>
+<rect x="104" y="496" width="40.9" height="14" fill="#ff8a4c" rx="3"/>
+<text x="342" y="508" text-anchor="end" font-weight="700" font-size="12.5">2/9</text>
+<text x="16" y="532" font-size="12.5">90 min</text>
+<rect x="104" y="521" width="184" height="14" fill="#2a4274" rx="3"/>
+<rect x="104" y="521" width="20.4" height="14" fill="#ff8a4c" rx="3"/>
+<text x="342" y="533" text-anchor="end" font-weight="700" font-size="12.5">2/18</text>
+<text x="16" y="557" font-size="12.5">2 hours</text>
+<rect x="104" y="546" width="184" height="14" fill="#2a4274" rx="3"/>
+<rect x="104" y="546" width="161" height="14" fill="#ff8a4c" rx="3"/>
+<text x="342" y="558" text-anchor="end" font-weight="700" font-size="12.5">7/8</text>
+<text x="16" y="582" font-size="12.5">3 h or more</text>
+<rect x="104" y="571" width="184" height="14" fill="#2a4274" rx="3"/>
+<rect x="104" y="571" width="184" height="14" fill="#ff8a4c" rx="3"/>
+<text x="342" y="583" text-anchor="end" font-weight="700" font-size="12.5">30/30</text>
+</g>
+</svg>

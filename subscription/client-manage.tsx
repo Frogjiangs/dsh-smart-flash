@@ -4,15 +4,17 @@ import {useEffect,useState,type JSX,type MouseEvent,type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
 import {COMPACTION_PRESETS,COMPACTION_PRESET_CAPS,type CompactionPreset,type LiveCompaction,type LiveKeepAwake,type LiveKeepWarm,type LiveModelRow} from './contracts.ts'
 import {DEFAULT_REGISTRY,isLiveRouteId} from './channels.ts'
-import {AWAKE_FAILED,accountsOf,formatOfficialBalance,isOfficialBalanceRoute,isPaygRoute,isRecord,finite,pickShort,remainMeters,remainText,routesOf,tokens,usd,
+import {AWAKE_FAILED,accountsOf,formatOfficialBalance,isOfficialBalanceRoute,isPaygRoute,isRecord,finite,pickShort,shortWindow,remainMeters,remainText,routesOf,safeText,tokens,usd,
   type LiveViewExt,type RemainMeter,type RouteMeterDiagnosis} from './client-live.tsx'
 import type {Diags,Note,PanelProps} from './client-panel-types.ts'
 import {openAddAccount} from './client-accounts.tsx'
+import {useToolsNote} from './client-gateway-entry.tsx'
 import {DiscoveredChannels,TotalLimitControl} from './client-channels.tsx'
-import {EndpointEditor,RemoveBinding,type RemainCell} from './client-endpoints.tsx'
+import {EndpointEditor,EndpointsLockedCallout,RemoveBinding,type RemainCell} from './client-endpoints.tsx'
 import {UNREAD_CELL,accountStatus} from './client-quota.ts'
 import {isBusy,statusHealth} from './client-health.ts'
 import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
+import {planNoticeKey} from './probe-format-i18n.mjs'
 import {SharePolicySection} from './client-share.tsx'
 import {ChevronIcon,CloseIcon,Switch,type Tone} from './client-ui.tsx'
 
@@ -23,7 +25,9 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
   // 只在真的有设置正在存时锁；刷新用量不挡着人改。
   const locked=props.busy!==null
   const groups=view.groups?.length?view.groups:undefined
-  const routeMeta=Object.fromEntries(view.channels.map(c=>[c.id,{name:c.name,defaultProvider:c.defaultProvider,subscription:c.billing==='subscription'}]))
+  const routeMeta=Object.fromEntries(view.channels.map(c=>[c.id,{name:c.name,defaultProvider:c.defaultProvider,
+    subscription:c.billing==='subscription'||c.enrollment==='opt-in',...c.overageWarning?{overageWarning:planNoticeKey(c.overageWarning)}:{},
+    ...c.overageConsent?{overageConsent:c.overageConsent}:{}}]))
   // 同址多个号共用一条线路。换址后发现结果可能没有线路，仍要按原提供商找到停用的绑定。
   const removals=new Map<string,JSX.Element>(),[unbound,setUnbound]=useState<{id:string}>()
   for(const row of view.endpointPlan.endpoints){
@@ -40,9 +44,12 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
     ...props.note?[{...props.note,text:tr(props.note.text),id:'note',close:()=>props.setNote(null)}]:[],
     ...officialError!==undefined&&officialError!==read?[{tone:'error' as const,text:tr(officialError),id:'official',close:()=>{setRead(officialError);props.onClearOfficialError?.()}}]:[],
   ]
-  const headFits=isEn()?48:HEAD_FITS
+  const headFits=isEn()?32:HEAD_FITS
   const limitNote=props.limitNote?{...props.limitNote,text:tr(props.limitNote.text)}:props.limitNote
+  const settingsNotice=safeText(view.settingsNotice,240)
+  const toolsNote=useToolsNote(props.gateway,view.endpointPlan,props.onSettingsOpened??props.onClose)
   return <>
+    {view.endpointsLocked===true&&<EndpointsLockedCallout busy={locked} onRebuild={props.onRebuild}/>}
     <div style={{display:'flex',flexWrap:'wrap',alignItems:'flex-start',gap:8}} data-sfl="manage-top">
       <RuntimeInfo version={view.runtimeVersion}/>
       {/* Says what is switched on, not what runs now; scrolls to the group without touching any switch. */}
@@ -50,6 +57,7 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
         style={{flex:'1 1 150px',width:'auto'}} onClick={props.onBackground}>
         <BackgroundCount list={background}/><ChevronIcon/></button>}
     </div>
+    {settingsNotice&&<p className="sfl-warn-text" role="status" data-sfl="settings-notice">{settingsNotice}</p>}
     {/* 面板头上只有一行，说不下的在这里说全；那边点了 ×，这里也收起。 */}
     {said.filter(s=>s.text.length>headFits/said.length).map(s=>
       <p key={s.id} className={s.tone==='error'?'sfl-field-error':'sfl-note'} data-sfl="save-note-full">{s.text}</p>)}
@@ -58,13 +66,13 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
     </div>}
     <SharePolicySection view={view} busy={locked} error={trOpt(props.shareError)} onChange={props.onSetSharePolicy}/>
     <EndpointEditor plan={view.endpointPlan} statuses={view.endpoints} liveGroups={groups} saves={props.saves} providers={view.providers}
-      routeMeta={routeMeta}
-      remain={remainByGroup(view,props.diags,props.now)} locked={view.endpointsLocked===true} busy={locked} onRebuild={props.onRebuild}
+      routeMeta={routeMeta} toolsNote={toolsNote}
+      remain={remainByGroup(view,props.diags,props.now)} locked={view.endpointsLocked===true} hideLockedCallout busy={locked} onRebuild={props.onRebuild}
       onFill={props.onFill} onSetOfficial={props.onSetOfficial} officialPending={props.officialPending}
       onAddAccount={route=>{
         // The panel's AccountDialogHost receives it; false only where the accounts plugin could not mount one.
         if(!openAddAccount(accountProviderOf(view,route)))
-          props.setNote({tone:'ok',text:t('到「设置 → 模型」点「再加一个账号」，加完回到这里就能选。','Go to Settings → Models and click "Add another account", then return here to select it.')})
+          props.setNote({tone:'ok',get text(){return t('到「设置 → 模型」点「再加一个账号」，加完回到这里就能选。','Go to Settings → Models and click "Add another account", then return here to select it.')}})
       }}/>
     {/* A focus target, not a control. While focused it joins the Tab order so the dock's Tab wrap, which only
         knows tabbable elements, lets Shift+Tab go back one step instead of jumping to the last control. */}
@@ -105,14 +113,12 @@ function LimitsExplained():JSX.Element {
 const accountProviderOf=(view:LiveViewExt,route:string):string|undefined=>view.channels.find(c=>c.id===route)?.defaultProvider??DEFAULT_REGISTRY.get(route)?.defaultProvider
   ??view.endpointPlan.endpoints.find(e=>e.route===route&&e.providerRef)?.providerRef
 
-const WIN_EN:Readonly<Record<string,string>>={'5 小时':'5h','会话':'Session','本周':'Week','本月':'Month','套餐':'Plan'}
-
 /** 窗口名和剩余数来自同一条读数。不认识的窗口，name 就是上游的原始键，只显示剩余数。
  * busy：状态词说的是在跑，读数旧了、没读到就由这一格说。 */
 export function accountRemain(low:RemainMeter|undefined,expired:boolean,busy=false):{text:string;tone:Tone} {
   if(busy&&(expired||low?.left===undefined))return {text:t(UNREAD_CELL,'Quota pending'),tone:'mute'}
   if(low?.left===undefined)return {text:'—',tone:'mute'}
-  const name=isEn()?WIN_EN[low.name]??tr(low.name):low.name
+  const name=shortWindow(low.name)
   const label=low.name===low.key?t('剩余','Left'):isEn()?`${name} left`:name+'余'
   return {text:label+' '+remainText(low.left),tone:expired?'mute':low.tone}
 }
@@ -145,33 +151,17 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.6.13',notes:[
-  '你在等的先用答得快的：新对话先去快的账号；老对话停在明显慢的账号上，你发新消息时就换过去。',
-  '一家说「请求有误」，先换另一家答，都不收才停下；另一家满着、用完或暂停时如实说明，不再只叫你改内容。',
-  'OpenCode Go 的新账号没选 Global 时，换别的账号答，并写明去哪儿选。以前只会叫你改内容再发。',
-  '退出 DSH 不再拖着：以前每次都要等满 5 秒，现在不到 1 秒。',
-  '能在 DSH 0.4 上用了，0.3 照旧。升到 0.4 后，起标题、写时间线仍走订阅，不会改扣官方余额。',
-  '后台任务少等：给你的对话留的位子一到点，排队的马上接上，不用再多等半分钟。',
-  '面板更好读：账号行写明「在跑 0/2」，没成功的请求先写原因，要你处理的标红；下个对话理由和速度提示更准。',
-  '发消息前就看得到会不会花钱：新对话马上要扣官方余额时，输入栏写「官方」，变窄也不藏。',
-  '上次没成、这次已在排队或在答时，写明「不用重发」。读到新用量，「刷新失败」自己收起；设置页停在「读取中」时会自己更新。',
-  'Ollama 用完时写明几号恢复。余量一时读不到，就留着上次的读数，标成「待更新」。',
-  '重启后仍记得哪个账号用完了、你把上限调到了多少。提示会扣费时，点一下就能关掉官方余额。',
-  '「自动」的并发被压低后会慢慢放回：顺利 5 分钟加 1 条，最多到你设的上限。',
+export const RELEASE={version:'0.9.0',notes:[
+  '点一下就能让 Claude Code、Codex、OpenCode 等工具用上同一批订阅，重开 DSH 后自动恢复。',
+  '首页显示这个月命中了多少缓存、大约省了多少钱。',
+  '阶跃星辰、Chutes、MiniMax M 和腾讯云个人版能跑对话了，后两家要先在账号卡片里确认。',
+  '有新版会在面板里提示，点一下更新，也可以打开自动更新。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'Faster replies first: new chats pick faster accounts, and older chats on noticeably slow accounts switch when you send a new message.',
-  'When one provider rejects a request as invalid, another provider is tried first; if unavailable, full, or paused, the real reason is shown instead of telling you to rewrite.',
-  'When a new OpenCode Go account has not enabled Global, traffic routes to other accounts and shows where to enable it.',
-  'Exiting DSH is now under 1 second instead of waiting 5 seconds.',
-  'Works on DSH 0.4 as well as 0.3; titles and timelines continue using subscriptions instead of Official Balance.',
-  'Less waiting for background tasks: queued jobs take released chat slots immediately instead of waiting an extra half minute.',
-  'Clearer panel: account rows show "Running 0/2", failed requests lead with the cause, action items highlight in red, and speed/next-chat hints are sharper.',
-  'See billing before sending: when a new chat would charge Official Balance, the input bar shows "Official" even at narrow widths.',
-  'Shows "No need to resend" when a retry is already queued or running; "Refresh failed" clears automatically on new readings, and Settings auto-updates from "Reading".',
-  'Shows the reset date when Ollama runs out; when quota cannot be read briefly, previous readings remain marked "Pending".',
-  'Remembers exhausted accounts and custom concurrency caps across restarts, with one-click Official Balance toggle on cost warnings.',
-  'Auto concurrency gradually recovers after being throttled: +1 slot after 5 smooth minutes, up to your configured limit.',
+  'One click lets Claude Code, Codex, OpenCode and others use the same subscriptions, and they keep working after DSH restarts.',
+  'The home view shows how much came from cache this month and roughly what that saved.',
+  'StepFun, Chutes, MiniMax M and Tencent Cloud Personal can run chats. The last two need your confirmation on the account card first.',
+  'New versions are announced in the panel. Update with a click, or turn on automatic updates.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)
@@ -191,10 +181,11 @@ function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
 
 /** 「3 个 Go 都有，Ollama 没有」：开着的订阅账号里，哪些有这个模型。 */
 export function whoHas(view:LiveViewExt,model:LiveModelRow):string {
-  const on=new Set(view.endpointPlan.endpoints.filter(e=>e.enabled&&!isPaygRoute(view,e.route)).map(e=>e.group))
+  const missing=new Set(view.endpoints.filter(e=>e.status?.kind==='unset'||e.status?.kind==='gone').map(e=>e.id))
+  const on=new Set(view.endpointPlan.endpoints.filter(e=>e.enabled&&!missing.has(e.id)&&!isPaygRoute(view,e.route)).map(e=>e.group))
   if(!model.groups.some(g=>on.has(g)))return t('现在开着的账号都没有它','None of the enabled accounts have it')
   return routesOf(view).filter(r=>!isPaygRoute(view,r)).flatMap(route=>{
-    const all=view.endpointPlan.groups.filter(g=>g.route===route&&on.has(g.id)),n=all.length,name=tr(pickShort(route,view))
+    const all=view.endpointPlan.groups.filter(g=>g.route===route&&on.has(g.id)),n=all.length,name=pickShort(route,view)
     const k=all.filter(g=>model.groups.includes(g.id)).length
     if(n===0)return []
     return [isEn()
@@ -333,8 +324,8 @@ function keepWarmNote(kw:LiveKeepWarm):JSX.Element {
   const lines=[!kw.on?t('已关闭，不发任何保温请求。','Off. No keep-warm requests are sent.')
     :!kw.measured?t('已开启，但还没测出缓存能留多久，测出来以前不发任何保温请求。','On, waiting to measure cache TTL before sending keep-warm requests.')
     :kw.sessions?t(`当前保温 ${kw.sessions} 个会话（${kw.here?'含本会话':'不含本会话'}）`,`Warming ${kw.sessions} ${kw.sessions===1?'session':'sessions'} (${kw.here?'including this one':'excluding this one'}).`)
-    :t('已开启，正在等待符合条件的活跃会话。','On, waiting for eligible active sessions.')]
-  if(kw.on&&kw.measured)lines.push(t('长对话空闲时约每 4 分钟保温一次，最长 4 小时。','Sends a keep-warm ping roughly every 4 min while idle, up to 4 hours.'))
+    :t('已开启，正在等待符合条件的活跃会话。重开 DSH 后，要在原来的对话里再说一句，才接着保温。','On, waiting for eligible active sessions. After you reopen DSH, a chat is kept warm again once you write in it.')]
+  if(kw.on&&kw.measured)lines.push(t('长对话空闲时会定时保温，看各家缓存能留多久，每 4 到 30 分钟一次，最长 3 小时。','Idle long chats get a keep-warm ping every 4 to 30 min, depending on how long the provider keeps its cache, for up to 3 hours.'))
   if(kw.warms)lines.push(en
     ?`${kw.warms} keep-warm ${kw.warms===1?'ping':'pings'} since launch`+(finite(kw.lastHit)?` · Last cache hit ${Math.round(kw.lastHit*100)}%`:'')
     :`本次启动后累计保温 ${kw.warms} 次`+(finite(kw.lastHit)?` · 最近命中缓存 ${Math.round(kw.lastHit*100)}%`:''))
@@ -355,7 +346,7 @@ function keepAwakeNote(keepAwake:LiveKeepAwake):JSX.Element {
     ?keepAwake.state==='active'
       ?t('正在拦着电脑自动睡眠。请求都结束后，过几分钟就放开。','Preventing automatic sleep. Releases a few minutes after all requests finish.')
       :keepAwake.state==='battery'?t('正在用电池，不拦自动睡眠。插上电源后自动恢复。','On battery power; automatic sleep is allowed. Resumes when plugged in.')
-        :keepAwake.state==='failed'?t(AWAKE_FAILED,'Could not prevent system sleep. Adjust sleep timeout in Windows Settings.')
+        :keepAwake.state==='failed'?t(AWAKE_FAILED,'Could not prevent sleep. Adjust the sleep timeout in system power settings.')
           :t('有请求在跑或排队时，不让电脑自动睡眠。用电池时不拦；合盖、手动睡眠和息屏也不拦。','Prevents automatic sleep while requests are running or queued. Allows sleep on battery, lid close, manual sleep, and screen off.')
     :t('已关闭。电脑按系统设置自动睡眠。','Off. System sleep follows OS settings.')
   const failed=keepAwake.enabled&&keepAwake.state==='failed'

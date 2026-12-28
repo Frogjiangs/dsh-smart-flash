@@ -1,120 +1,70 @@
-name: Bug report
-description: Report a routing, billing, UI, or compatibility issue in Smart Flash
+name: Bug Report
+description: Something does not work. 报告问题。
 title: "[Bug]: "
 labels: ["bug", "triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting an issue.
-
-        **Never paste API keys, authorization headers, account emails/IDs, raw conversation transcripts, local file paths, or unredacted screenshots.**
-        If you are reporting a security vulnerability or an unexpected charge, please follow `SECURITY.md` (or open a private report under **Security → Advisories**) instead of posting sensitive details in a public issue.
-
-  - type: dropdown
-    id: dsh_version
-    attributes:
-      label: DeepSeek Harness (DSH) version
-      options:
-        - "0.3.x (0.3.0-rc.2 or later)"
-        - "0.4.x (0.4.0-rc.1 or later)"
-        - "Other / source build"
-    validations:
-      required: true
-
-  - type: input
-    id: smart_flash_version
-    attributes:
-      label: Smart Flash version
-      description: Check the lightning panel footer or Plugins list.
-      placeholder: "0.6.13"
-    validations:
-      required: true
+        Please do not paste API keys, tokens, raw logs or screenshots with chats in them.
+        For leaked keys or unexpected charges, report privately as described in `SECURITY.md`.
+        请不要贴密钥、令牌、日志原文或带对话的截图。密钥泄露或多扣钱，请按 `SECURITY.md` 私下报告。
 
   - type: dropdown
     id: os
     attributes:
-      label: Operating system
+      label: Operating System
       options:
-        - "Windows 11"
-        - "Windows 10"
-        - "macOS"
-        - "Linux"
+        - Windows (PowerShell 5.1)
+        - Windows (PowerShell 7 / pwsh)
+        - macOS (Apple Silicon / Intel)
+        - Linux
     validations:
       required: true
 
-  - type: dropdown
-    id: ui_language
+  - type: input
+    id: versions
     attributes:
-      label: UI language
-      options:
-        - "EN"
-        - "中文"
+      label: Smart Flash and DSH versions
+      placeholder: "Smart Flash x.y.z · DSH 0.4.0-rc.1"
     validations:
       required: true
 
-  - type: checkboxes
-    id: provider_family
+  - type: input
+    id: harness
     attributes:
-      label: Provider family
-      description: Select all provider families involved in this issue.
-      options:
-        - label: OpenCode Go
-        - label: Ollama Cloud
-        - label: Qwen Token Plan (Global / CN)
-        - label: Command Code
-        - label: Synthetic
-        - label: DeepSeek Official Balance
-        - label: Multiple / general routing or UI
-
-  - type: dropdown
-    id: official_balance_state
-    attributes:
-      label: Official balance (官方余额) switch state
-      options:
-        - "Off (default — subscriptions only)"
-        - "On — Signed-in DeepSeek wallet"
-        - "On — DeepSeek API key"
-        - "Not sure / not applicable"
+      label: Coding tool and API (if it is about connecting one)
+      placeholder: "Codex CLI 0.180.0, Responses"
     validations:
-      required: true
-
-  - type: textarea
-    id: description
-    attributes:
-      label: What happened vs. what you expected
-      description: Describe the observed behavior, expected route or UI state, and whether it happens consistently.
-      placeholder: "Expected Auto-route to stay on OpenCode Go; instead..."
-    validations:
-      required: true
+      required: false
 
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
+      label: What you did, what you expected and what happened
+      description: Step by step, in English or Chinese. 中英文都可以。
       placeholder: |
-        1. Connect ...
-        2. Open the lightning panel and ...
-        3. Send a short test prompt and observe ...
+        1. Click ⚡, then Add account
+        2. Expected: ...
+        3. What happened: ...
     validations:
       required: true
 
   - type: textarea
-    id: diagnostics
+    id: diag_bundle
     attributes:
-      label: Sanitized diagnostic log or error output
-      description: |
-        Paste only redacted snippets from the lightning panel or local run log.
-        Replace real account labels with generic names (e.g. `acct-a`) and verify no API keys, tokens, emails, or local paths appear.
-      placeholder: "Paste sanitized diagnostic lines here (never paste API keys)."
-      render: text
+      label: Output of `smart-flash diag` (optional)
+      description: It leaves out private details. Please read it once before you paste it.
+      render: markdown
+    validations:
+      required: false
 
   - type: checkboxes
-    id: hygiene_confirmation
+    id: safety_confirm
     attributes:
-      label: Hygiene confirmation
+      label: Before you submit
       options:
-        - label: I have removed all API keys, credentials, account identifiers, local paths, and private conversation content.
+        - label: This report contains no keys, tokens, credential files or personal paths.
           required: true
-        - label: This is not an unpatched security vulnerability or active billing incident (those follow SECURITY.md).
+        - label: This is not a security problem or an unexpected charge.
           required: true

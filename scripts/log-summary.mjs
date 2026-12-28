@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Smart Flash 本地运行日志汇总（只读，不写任何文件）。
-//   node scripts/log-summary.mjs <logs 目录> [--hours 24] [--json] [--fails 10] [--session <会话 id>] [--lang=en]
+//   node scripts/log-summary.mjs (<logs 目录> | --auto) [--hours 24] [--json] [--fails 10] [--session <会话 id>] [--lang=en]
 // <logs 目录> 是 Smart Flash 状态目录下的 logs/（subscription/run-log.ts 写的 run-YYYY-MM-DD.jsonl）。
 // --hours 0 看全部；--session 把会话 id 算成日志里的短哈希再筛（日志里没有会话原 id）。
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMainEntrypoint, resolveSmartFlashPaths } from './xplat-cli-paths.mjs'
 
 /** Same text as run-log.ts SESSION_HASH_PREFIX: the same session gives the same tag. */
 export const SESSION_HASH_PREFIX = 'smart-flash/run-log/v1:'
@@ -163,20 +163,20 @@ const REASON_EN = new Map([
   ['额度用完', 'Quota exhausted'], ['被限流', 'Rate limited'], ['余额不足', 'Insufficient balance'], ['刚出错', 'Recent error'],
   ['官方余额不足', 'Insufficient official balance'], ['DSH 中没有这个供应商', 'Provider missing in DSH'], ['[文本]', '[text]'],
 ])
-const isEnglish = locale => /^en(?:[-_]|$)/i.test(locale ?? '')
+const defaultLocale = () => process.env.SMART_FLASH_LOCALE?.trim() || process.env.DSH_LOCALE?.trim()
+const isEnglish = locale => /^en(?:[-_]|$)/i.test(String(locale ?? '').trim())
 
 /** Format the console report without changing the structured summary or user-supplied names. */
-export function render(s, locale = process.env.SMART_FLASH_LOCALE) {
+export function render(s, locale = defaultLocale()) {
   const en = isEnglish(locale)
   const t = (zh, english) => en ? english : zh
   const reason = value => en ? REASON_EN.get(value) ?? value : value
-  const account = name => {
-    if (!en) return name
-    if (name === '默认账号' || name === '默认额度组') return 'Default account'
-    if (name === 'DeepSeek 官方余额' || name === 'DeepSeek 官方') return 'DeepSeek official balance'
-    if (name === '官方余额') return 'Official balance'
-    if (name === '新账号') return 'New account'
-    return typeof name === 'string' ? name.replace(/^密钥 (\d+)$/, 'Key $1').replace(/^接入点 (\d+)$/, 'Endpoint $1') : name
+  // Log rows carry endpoint IDs, but no marker for generated key names.
+  const account = ({ route, ep, acct }) => {
+    if (!en || ep !== `${route}-1`) return acct
+    if (route === 'deepseek-api' && acct === 'DeepSeek 官方余额') return 'DeepSeek official balance'
+    if (['go', 'ollama', 'official'].includes(route) && acct === '接入点 1') return 'Endpoint 1'
+    return acct
   }
   const out = []
   out.push(t(
@@ -202,7 +202,7 @@ export function render(s, locale = process.env.SMART_FLASH_LOCALE) {
     out.push('', table(t(
       ['账号', '线路', '完成', '失败', '撤销', '其他', '换线', '官方', '辅助', '首字中位', '总用时中位', '缓存命中'],
       ['Account', 'Route', 'Completed', 'Failed', 'Canceled', 'Other', 'Switches', 'Official', 'Aux', 'Median TTFT', 'Median total', 'Cache hit']),
-      s.accounts.map(a => [account(a.acct) ?? t('（没拿到线路）', '(no route)'), a.ep ?? a.route ?? '—', a.ok, a.fail, a.cancel, a.other, a.handover, a.official, a.auxiliary,
+      s.accounts.map(a => [account(a) ?? t('（没拿到线路）', '(no route)'), a.ep ?? a.route ?? '—', a.ok, a.fail, a.cancel, a.other, a.handover, a.official, a.auxiliary,
         ms(a.ttftMedianMs), ms(a.totalMedianMs), pct(a.cacheHit)])))
   }
   const codes = Object.entries(s.failCodes).sort((a, b) => b[1] - a[1])
@@ -210,15 +210,15 @@ export function render(s, locale = process.env.SMART_FLASH_LOCALE) {
   if (s.failures.length) {
     out.push('', t(`最近 ${s.failures.length} 条失败：`, `Recent failures (${s.failures.length}):`), table(
       t(['时间', '会话', '账号', '结果', '原因', '次数'], ['Time', 'Session', 'Account', 'Result', 'Reason', 'Count']),
-      s.failures.map(r => [when(r.t), r.s ?? '—', r.k === 'fail' ? t('（整步报错）', '(step error)') : account(r.acct) ?? r.ep ?? '—',
+      s.failures.map(r => [when(r.t), r.s ?? '—', r.k === 'fail' ? t('（整步报错）', '(step error)') : account(r) ?? r.ep ?? '—',
         r.k === 'fail' ? t('报错', 'Error') : t(RES, RES_EN)[r.res] ?? r.res, reason(r.why ?? r.code ?? r.raw ?? '—'), r.n ?? 1])))
   }
   if (s.events.length) {
     const note = value => value ? t(`（${value}）`, ` (${value})`) : ''
     out.push('', t(`最近 ${s.events.length} 条事件：`, `Recent events (${s.events.length}):`), table(t(['时间', '类别', '内容'], ['Time', 'Type', 'Details']),
       s.events.map(r => [when(r.t), t(KIND, KIND_EN)[r.k] ?? r.k,
-        r.k === 'line' ? `${account(r.acct) ?? r.ep} ${r.from ?? '?'}→${r.to}${note(reason(r.why))}`
-          : r.k === 'cmd' ? `${r.name}${r.v === undefined ? '' : `=${r.v}`}${note(r.by)}${r.n > 1 ? ` ×${r.n}` : ''}`
+        r.k === 'line' ? `${account(r) ?? r.ep} ${r.from ?? '?'}→${r.to}${note(reason(r.why))}`
+          : r.k === 'cmd' ? `${r.name}${r.v === undefined ? '' : `=${reason(r.v)}`}${note(r.by)}${r.n > 1 ? ` ×${r.n}` : ''}`
             : r.k === 'diff' ? `${r.kind} ${r.line ?? ''} ${r.code ?? ''}${r.n > 1 ? ` ×${r.n}` : ''}`.trim()
               : r.k === 'start' ? t('版本 ', 'Version ') + (r.v ?? '?') : ''])))
   }
@@ -226,8 +226,29 @@ export function render(s, locale = process.env.SMART_FLASH_LOCALE) {
   return out.join('\n')
 }
 
+function takeLang(args) {
+  const eq = args.findIndex(arg => arg.startsWith('--lang='))
+  if (eq >= 0) return args.splice(eq, 1)[0].slice(7)
+  const sp = args.indexOf('--lang')
+  if (sp >= 0) {
+    const next = args[sp + 1]
+    if (next !== undefined && !next.startsWith('-')) return args.splice(sp, 2)[1]
+    args.splice(sp, 1)
+    return ''
+  }
+  return defaultLocale()
+}
+
 function main(argv) {
   const args = [...argv]
+  const locale = takeLang(args)
+  const usage = isEnglish(locale)
+    ? 'Usage: node log-summary.mjs (<logs directory> | --auto) [--hours 24] [--json] [--fails 10] [--session <session ID>] [--lang=en]'
+    : '用法：node log-summary.mjs (<logs 目录> | --auto) [--hours 24] [--json] [--fails 10] [--session <会话 id>] [--lang=en]'
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage)
+    return 0
+  }
   const flag = name => {
     const i = args.indexOf(name)
     if (i < 0) return undefined
@@ -239,13 +260,10 @@ function main(argv) {
   const hours = Number(flag('--hours') ?? 24)
   const fails = Number(flag('--fails') ?? 10)
   const session = flag('--session')
-  const lang = args.findIndex(arg => arg.startsWith('--lang='))
-  const locale = lang < 0 ? process.env.SMART_FLASH_LOCALE : args.splice(lang, 1)[0].slice(7)
-  const dir = args[0]
-  if (!dir || !Number.isFinite(hours) || hours < 0 || !Number.isFinite(fails) || fails < 0) {
-    console.error(isEnglish(locale)
-      ? 'Usage: node log-summary.mjs <logs directory> [--hours 24] [--json] [--fails 10] [--session <session ID>] [--lang=en]'
-      : '用法：node log-summary.mjs <logs 目录> [--hours 24] [--json] [--fails 10] [--session <会话 id>]')
+  const auto = args.includes('--auto')
+  const dir = auto ? resolveSmartFlashPaths().logsDir : args[0]
+  if (args.length !== 1 || !dir?.trim() || !Number.isFinite(hours) || hours < 0 || !Number.isFinite(fails) || fails < 0) {
+    console.error(usage)
     return 2
   }
   const since = hours > 0 ? Date.now() - hours * 3_600_000 : -Infinity
@@ -259,4 +277,4 @@ function main(argv) {
   return 0
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main ?? isMainEntrypoint(import.meta.url)) process.exitCode = main(process.argv.slice(2))

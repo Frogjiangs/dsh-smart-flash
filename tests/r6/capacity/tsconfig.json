@@ -1,5 +1,0 @@
-{
-  "extends": "../../../tsconfig.json",
-  "include": ["./*.ts", "../../../subscription/capacity.ts", "../../../subscription/routing.ts"],
-  "exclude": ["../../../node_modules", "../../../lib"]
-}

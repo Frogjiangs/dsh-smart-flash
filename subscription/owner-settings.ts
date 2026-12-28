@@ -79,17 +79,21 @@ export function savePlan(state: LinesState, plan: EndpointPlan, official = false
     }
     if (changed) {
       state.modes = { ...state.modes, groups, endpoints }
+      state.unreadableSettings.delete('modes')
       save(state, 'modes')
     }
   }
   // An official switched on again leaves an earlier 402 behind, and re-reads the newly bound source on next view.
-  if (official && on && state.insufficient) {
+  if (official && on && (!wasOn || state.insufficient)) {
+    const insufficient = state.insufficient
     state.insufficient = undefined
     for (const l of state.lines.values()) {
-      if (state.paid(l)) Object.assign(l, { restUntil: 0, strikes: 0, paused: undefined, meter: undefined, readAt: 0 })
+      if (!state.paid(l)) continue
+      l.lifted = (l.lifted ?? 0) + 1
+      l.meter = undefined
+      l.readAt = 0
+      if (insufficient) Object.assign(l, { restUntil: 0, strikes: 0, paused: undefined })
     }
-  } else if (official && on && !wasOn) {
-    for (const l of state.lines.values()) if (state.paid(l)) l.readAt = 0
   }
   state.apply()
   return state.plan
@@ -159,6 +163,7 @@ export function setTotalLimit(state: LinesState, limit: number | null | undefine
   if (limit !== null && limit !== undefined && !ok) throw Error('合计上限请填正整数，或选自动。')
   const { totalLimit: _old, ...rest } = state.modes
   state.modes = ok ? { ...rest, totalLimit: limit as number } : rest
+  state.unreadableSettings.delete('modes')
   save(state, 'modes')
   state.wake()
 }
@@ -181,6 +186,7 @@ export function setLimitMode(state: LinesState, groupId: string, mode: LimitMode
     const endpoints = { ...state.modes.endpoints }
     for (const l of own) delete endpoints[l.ep.id]
     state.modes = { ...state.modes, groups: { ...state.modes.groups, [groupId]: mode }, endpoints }
+    state.unreadableSettings.delete('modes')
     save(state, 'modes')
   }
   state.apply()
@@ -287,7 +293,7 @@ export function sharePolicy(state: LinesState): LiveSharePolicy {
 export function setSharePolicy(state: LinesState, input: SharePolicyInput): LiveSharePolicy {
   if (state.closed) throw Error(CLOSED)
   const validated = validateSharePolicyInput(input), was = state.share
-  const diff = Object.keys({ ...was.weights, ...validated.weights })
+  const diff = (validated.mode === 'ratio' && was.mode !== 'ratio') || Object.keys({ ...was.weights, ...validated.weights })
     .some(k => (was.weights[k] ?? DEFAULT_WEIGHT) !== (validated.weights[k] ?? DEFAULT_WEIGHT))
   state.share = { version: 1, ...validated, counts: diff ? {} : { ...was.counts }, countsSince: diff ? Date.now() : was.countsSince }
   if (!write(state, 'share')) {
@@ -295,6 +301,7 @@ export function setSharePolicy(state: LinesState, input: SharePolicyInput): Live
     throw Error('设置没存上：磁盘写不进去。请稍后再点一次')
   }
   state.unsaved.delete('share')
+  state.unreadableSettings.delete('share')
   state.wake()
   return sharePolicy(state)
 }

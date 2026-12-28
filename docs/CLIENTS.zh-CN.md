@@ -1,0 +1,162 @@
+# 接入其他编程工具
+
+[English](./CLIENTS.md) · **简体中文** · [回到主页](../README.zh-CN.md)
+
+Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅。全程在 DSH 里点，不用另外装东西，也不用自己复制令牌。
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./assets/zh/connect-phone-dark.webp" />
+    <source media="(max-width: 600px)" srcset="./assets/zh/connect-phone-light.webp" />
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/zh/connect-dark.webp" />
+    <img src="./assets/zh/connect-light.webp" width="100%" alt="左边是接好 Codex 之前的确认：要改哪个文件、令牌放在哪；右边是接好以后：启动命令、测一下、断开，以及谁在用" />
+  </picture>
+</p>
+
+## 接一个工具
+
+1. **打开本机网关。** 在 DSH「设置 → Flash 1214 · 订阅线路」里找到「给其他编程工具用」，打开「本机网关」。它只接受这台电脑的连接，平时是关着的。
+2. **允许用哪些账号。** 用的是 OpenCode Go 或 Ollama Cloud 时，先到服务商网站关掉超额扣费，再回来打开那一项确认。OpenCode Go 的开关叫 `Use balance`，Ollama Cloud 看[这里](./PROVIDERS.zh-CN.md#ollama-cloud)。MiniMax 和腾讯云在自己的账号卡片里确认过，就不用再来一遍。
+3. **选工具，点「接好」。** 这台电脑上已经装了的排在前面。它先列出要改哪个文件、令牌放在哪。看清楚了，点「确认接好」。
+4. **新开一个终端，** 运行面板给出的那一行命令。Windows 上要用 PowerShell。旧终端读不到新设置，一定要新开。
+
+点「测一下」能确认有没有通，不发对话，也不用额度。
+
+### 它改了什么
+
+- **配置文件**：只加我们自己的一段，你原来的模型和 MCP 设置都不动。改之前会备份，同一个文件夹里留最近 3 份。遇到看不懂的写法或者有冲突，会停下来告诉你，不会硬写。
+- **启动文件**：Claude Code 这类工具不改它自己的配置，而是在网关的文件夹里放一个小启动文件，里面没有令牌。断开时一起删掉。
+- **令牌**：每个工具一个，只能连这台电脑的 `127.0.0.1`，不是服务商的密钥。Windows 上存进当前用户的环境变量，配置里只写变量名。用你的账户运行的程序读得到这个变量。
+- **macOS 和 Linux**：面板会给一行设置命令，粘贴到终端，再在同一个终端里启动工具。换一个终端就要再设一次。
+
+不想让它保存，可以选「只给我令牌」，自己安排。
+
+> [!NOTE]
+> Codex 用单独一份设置，照面板给的命令启动即可。Windows 上用 npm 安装的 Codex，命令以 `codex.cmd` 开头，不用改 PowerShell 的脚本执行策略。平时的默认设置不变。在 Codex 里用 `/model` 换过模型也不要紧，下次照这条命令打开仍是你在面板里选的模型。
+>
+> 订阅接口不支持联网搜索、子代理、目标和中途提问，所以这份设置关掉了这些功能。它还会让 Codex 执行的命令看不到网关令牌，避免令牌写进终端快照。
+
+### 插件更新以后
+
+没改过的配置，会自动换成新写法。你自己改过的不动，面板会写「你改过这份配置，要用新写法请断开重接」。
+
+### 断开
+
+点「断开」。令牌马上失效，写进去的那段配置、启动文件和环境变量也会一起删掉。如果哪一步没做成，会写明还剩什么。
+
+## 用的时候
+
+- **重开 DSH，不用重接。** 网关会自己恢复，之前的同意也还在。你手动关掉的，就一直关着，在旧版本里关掉的也一样。
+- **谁先用空位。** DSH 里的对话先拿空位。真没空位，外部工具让出一个请求。DSH 已经占着座位时，剩下的空位给外部工具。DSH 5 分钟没人说话，外部可以用满。
+- **满了会先等。** 外部工具的请求会排队等空位，最多约 2 分钟，等不到才返回「太忙」（`429`）。
+- **同一段对话留在同一个账号，** 这样缓存不会断。
+- **同意按账号算。** 停用谁只停谁，其他账号照常。新加、重新启用或换过密钥的账号，要在面板里点「已关闭超额扣费，允许使用」，确认前外部工具不会用它。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/zh/accounts-dark.webp" />
+    <img src="./assets/zh/accounts-light.webp" width="640" alt="一个 Ollama Cloud 账号还没确认，外部工具暂时不用它，旁边有「已关闭超额扣费，允许使用」按钮" />
+  </picture>
+</p>
+
+- **在哪看用了没有。** 外部工具的请求显示在网关那一页的「谁在用」里，不会出现在 ⚡ 的「本会话」里。
+- **只用订阅。** 外部工具永远用不到 DeepSeek 官方余额。
+- **哪些订阅能用**：OpenCode Go、Ollama Cloud、NanoGPT 订阅、小米 MiMo 中国区个人版、阶跃星辰中国区、Chutes、MiniMax M 和腾讯云个人版。原因见[计费规则](./PROVIDERS.zh-CN.md)。
+- **一次提问可能不止一个请求。** 有些工具会另外起标题、做小总结，这些也算额度。
+
+## 真用起来怎么样
+
+2026 年 12 月 28 日，用一个真实的 OpenCode Go 账号，在 Windows 上让四个工具各做三段编程任务，每次两个工具同时跑。第三段之前歇了 6 分钟。
+
+| 工具 | 来回次数 | 第二个来回起，来自缓存 | 歇 6 分钟后第一句 |
+| --- | ---: | ---: | ---: |
+| Claude Code | 28 | 97.6% | 98.7% |
+| Codex | 47 | 98.0% | 98.5% |
+| OpenCode | 25 | 96.4% | 97.5% |
+| Pi | 23 | 93.9% | 97.0% |
+
+干到一半把网关关掉 10 秒再打开，四个工具都自己接着干完了。关得更久时，Pi 大约 14 秒后就不再重试，要跟它说一句「继续」。[测试条件](./TESTING.zh-CN.md#其他编程工具)
+
+## 点一下就写好配置的 30 个
+
+「测过的版本」是拿官方程序实际连过网关的版本。标了 ⭐ 的，还用真实的 OpenCode Go 账号跑通过，其他的回答是模拟的。除了 Zed，面板给的启动命令都在 Linux 上用官方程序真的跑过，能启动，选中的也是 Flash。
+
+| 工具 | 接口 | 测过的版本 | 要注意什么 |
+| --- | --- | --- | --- |
+| Codex CLI | Responses | 0.180.0 ⭐ | 你自己加的 MCP 工具照样能用 |
+| OpenCode | Chat、Responses、Messages | 2.6.7 ⭐、1.19.6 | 启动命令只适用 2.x，打开后只列出 Smart Flash 的模型。1.x 的配置不一样，看步骤 |
+| Pi | 四种都行 | 1.12.0 ⭐ | |
+| Oh My Pi | 四种都行 | 19.8.15 | 默认工具设置下，8 次读文件有 5 次没拿到结果 |
+| Hermes Agent | Chat | 1.1.1、0.19.0 | 你在它的 `auxiliary` 或 `fallback_providers` 里指定过别家的话，起标题这类小任务和失败后的重试仍走那家。想全走订阅，先去掉那几项 |
+| Continue | Chat、Messages | 1.5.47 | 测的是命令行版 `cn`。面板的命令让它读一份只含这个模型的文件，所以你自己 config.yaml 里的 MCP 服务和规则在这里不会加载 |
+| Crush | Chat、Messages | 1.2.1 | 一次做一件事，任务写在命令后面。有时会多发一次请求来起标题 |
+| Goose | Chat、Messages | 1.64.0 | 有时会多发一次请求来起标题 |
+| Qwen Code | Chat、Messages、Gemini | 0.32.0 | 有时会追加请求 |
+| Factory Droid | Chat、Responses、Messages | 1.42.0 | 一次做一件事，任务写在命令后面。全屏界面要先登录 Factory 账号 |
+| Mistral Vibe | Chat | 3.2.9 | |
+| Kimi Code CLI | Chat | 2.11.1 | |
+| CodeBuddy CLI | Chat | 2.192.0 | 全屏界面要先登录 CodeBuddy 账号，命令后加 `-p "任务"` 不用 |
+| Kilo Code | Chat、Messages | 7.11.3 | 照面板的命令打开时，只列出 Smart Flash 的模型 |
+| Junie CLI | Chat、Responses | 26.12.2 | 每次会多发 2 到 3 个辅助请求 |
+| Command Code CLI | Chat、Responses | 1.100.3 | 第一次启动会要求登录，按 Ctrl+O 跳过 |
+| MiMo Code | Chat、Messages | 0.1.18 | 照面板的命令打开时，只列出 Smart Flash 的模型。自定义配置目录时，有一次没拿到回答 |
+| Grok Build | Chat | 1.0.116 | |
+| Codewhale | Chat、Responses、Messages | 0.10.5 | 一次做一件事，任务写在命令后面 |
+| Nanocoder | Chat | 1.32.0 | |
+| OpenClaw | 四种都行 | 2026.12.22 | 一次做一件事，任务写在命令后面。先清掉用不到的云端密钥，免得它去联网搜索 |
+| nanobot | Chat | 0.5.1 | 面板的命令让它读单独一份设置，所以你自己 config.json 里的 MCP 服务在这里不会加载 |
+| ZeroClaw | Chat | 0.9.1 | 启动命令自带一个临时智能体，不动你已有的。你自己的 ZeroClaw 正开着时，它不让再开一个 |
+| Aider | Chat | 0.86.2 | |
+| VS Code 里的 Copilot | Chat、Responses、Messages | 1.151.1 | 令牌要粘贴一次，见下 |
+| Cline CLI | Chat | 3.0.77 | 单独用一份设置，不动你原来的 Cline。编辑器里的 Cline 扩展会明文存密钥，不替你设 |
+| Open Interpreter | Chat、Responses | 0.0.71 | |
+| Deep Agents Code | Chat、Messages | 0.2.30 | |
+| jcode | Chat | 1.12.0 | |
+| Zed | Chat、Messages | 还没测过对话 | 图形编辑器，只验证过配置写得对 |
+
+**VS Code 里的 Copilot 怎么接**
+
+1. 点「接好」，再运行面板给的命令。VS Code 会打开，令牌已经在剪贴板里。
+2. 按 `Ctrl+Shift+P`，运行 `Chat: Manage Language Models`。
+3. 右键 **Smart Flash**，选 **Update API Key**，粘贴。
+4. 把聊天框下方的 Copilot 改成 **Local**，再选 Smart Flash 的模型。
+
+令牌由 VS Code 加密保存。换过令牌后，第 3 步要再做一次。微软说 Local 这种方式会在 2027 年 2 月去掉，到时候我们再换接法。
+
+## 点一下、用启动文件接的 5 个
+
+Claude Code（2.1.358 ⭐）、Gemini CLI（0.74.1 测过）、Copilot CLI（1.0.129 测过）、OpenHands（1.16.0 测过），以及各种 OpenAI、Anthropic、Gemini SDK。它们只认启动时的设置，所以不改它们的配置，只放一个启动文件。
+
+## 给步骤的 11 个
+
+这些工具要么只能在自己的界面里设置，要么会把密钥明文写进文件，所以我们不替你改它们的配置。
+
+- **命令行**：ForgeCode（2.14.0 测过，见下）、Letta Code（0.34.127 测过，它会把令牌明文存在本机）
+- **编辑器和终端**：JetBrains AI（只能在它的设置界面里填）、Avante、CodeCompanion、gptel、Trae、Warp（不接受这台电脑的地址）
+- **其他**：Cherry Studio（会把令牌明文存在本机）、PicoClaw（0.3.1 测过）、NanoClaw
+
+ForgeCode 能用 Chat 和 Responses，但答完以后常常卡几秒到半分钟，然后异常退出，这是它自己的问题。它的 Messages 接口连不上。
+
+## 已停用的 4 个
+
+iFlow（2026 年 4 月停止服务）、Roo Code（2026 年 5 月归档）、Plandex（云端服务已停）、旧版 Void。面板里平时不显示，搜名字或者电脑上装了才出现，步骤还能看。
+
+## 走 ACP 或 Harness Bridge 的 11 个
+
+这些工具不直接用我们的模型接口，而是把任务交给 DSH，要另外装 [Harness Bridge](https://github.com/Frogjiangs/harness-bridge)。
+
+- **ACP**：T3 Code、Qoder
+- **MCP**：Cursor、Windsurf、Claude Desktop、Amp、Augment、Kiro、Antigravity、Rovo Dev、Amazon Q
+
+ACP 和 MCP 都是让编程工具互相调用的通用接口。Smart Flash 和 Harness Bridge 改的是配置文件里不同的段落，可以一起用。
+
+## 没列出来的工具
+
+只要它能改接口地址，大多也能接。选「通用」，拿到地址和令牌后填进去：
+
+| 接口 | 地址 |
+| --- | --- |
+| OpenAI Chat、Responses | `http://127.0.0.1:18432/v1` |
+| Anthropic Messages、Gemini | `http://127.0.0.1:18432` |
+
+请写 `127.0.0.1`，不要写 `localhost`。连不上时看[排障手册](./TROUBLESHOOTING.zh-CN.md#其他编程工具连不上)。喜欢用命令行，或者想写脚本，看[命令行参考](./CLI-REFERENCE.zh-CN.md)。

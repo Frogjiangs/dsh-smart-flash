@@ -1,102 +1,437 @@
-# Changelog
+# 更新日志 · Changelog
 
-Notable changes to **DSH Smart Flash** follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Early versions are grouped by milestone.
+<!-- 格式固定，GitHub Release 正文和文档站时间线从这里自动生成：新版在上；每版「## [版本] - 日期」，下面先「### 中文」后「### English」；各以一行加粗的一句话开头，再列条目，先写用户最能感到的。
+     Fixed format, used to generate GitHub Releases and the site timeline: newest first; "## [version] - date", then "### 中文" and "### English"; each starts with one bold line, then items, most noticeable first. -->
 
-## [Unreleased]
+这里只写用得到的变化。0.6.13 是第一个公开版本，0.6.14 到 0.8.0 是没有单独发布的开发版本，里面的变化都会进入下一个公开版本。
+
+Only changes you can notice are listed. 0.6.13 was the first public release. 0.6.14 to 0.8.0 were development builds, and everything in them goes into the next public release.
+- License: From this version on, a personal, noncommercial license that also rules out collection by AI crawlers and AI training. Earlier versions stay under the MIT license.
+
+## [0.9.0] - 2026-12-28
+
+### 中文
+
+**点一下接好其他编程工具，重开 DSH 自动恢复；贴一个网址就能装，新版在面板里点一下就换好。**
+
+- 新增：在面板里点「接好」，就能让 Claude Code、Codex、OpenCode 等工具用上同一批订阅，不用敲命令、复制令牌。「测一下」不用额度，「断开」会把写进去的一起删掉。
+- 新增：有新版时 ⚡ 面板会提示，点一下就换好，一般不用重启。也可以打开空闲时自动更新。它会等你和外部工具都答完再动手。装的时候 ⚡ 会消失一会儿，自己回来后写一次「已更新到」哪一版。新版起不来就自己装回原来那版，也会告诉你。
+- 新增：面板首页显示这个月命中了多少缓存、省了大约多少钱。点开能看近 7 天、每家各省多少、保温花了多少，以及换账号救回了几步。
+- 新增：阶跃星辰中国区套餐和 Chutes 能跑对话。MiniMax M 和腾讯云个人版也能用了，要先在账号卡片里确认不会另外扣费，换密钥后要重新确认。
+- 改进：额度用完、消息在排队时，输入框上方会写明几点恢复。加一个别家账号，这条消息会自己接着答。
+- 新增：⚡ 面板底部能直接进到接工具的卡片，接好后显示接了几个、有没有在用。刚打开时如果还差一步，会告诉你差的是哪个开关。
+- 新增：VS Code 里的 Copilot、Cline 命令行版、Open Interpreter、Deep Agents Code、jcode 和 Copilot CLI 也能点一下接好。
+- 新增：重开 DSH 后，本机网关自己恢复，接好的工具接着用。你手动关掉的，会一直关着。
+- 新增：在 DSH 的「添加插件」里贴发布页的网址就能安装，不用先下载文件。
+- 新增：⚡ →「加账号」里能直接选 Command Code、Synthetic、NanoGPT 订阅和小米 MiMo 中国区个人版。接好第一家后，「加账号」一直留在 ⚡ 首页，没接的服务商不再占一张空卡片。
+- 新增：`smart-flash` 能安全读写带注释和结尾逗号的 Zed 配置。以前遇到这种文件只会停下来，让你手动改。
+- 改名：插件包从 `@personal/dsh-smart-flash` 改名为 `dsh-smart-flash`。旧版要先卸载、保留数据，再装新版。
+- 改进：在 DSH 里说话，不再打断全部外部工具。没有空位时只让出一个请求，DSH 已经在用一个座位时，剩下的空位给外部工具。
+- 改进：给其他工具用的同意改成按账号算。停用谁只停谁，新加的账号确认后才会用。
+- 改进：外部工具用不了时，终端里直接写清原因和去哪里点，比如账号还没确认、额度几点恢复，不再只有一句“model unavailable”。设置里的网关卡片说的是同一句话。
+- 改进：给其他工具用之前要关掉哪个超额扣费开关，现在写出了它在服务商网站上的名字。
+- 改进：外部工具的同一段对话会留在同一个账号，不再来回换，丢掉缓存。
+- 改进：插件更新后，没改过的工具配置会自动换成新写法，改过的不动。同一个文件夹里留最近 3 份备份。
+- 改进：OpenCode Go 的缓存保温从每 4 分钟一次改成每 30 分钟一次，续命花的额度少了八成多。我们实测它的缓存歇半小时基本都在，歇 1 小时大约丢一成，歇 2 小时几乎都没了。别家还没量过，照旧。
+- 改进：正在聊的对话，缓存保温从最长 4 小时改成 3 小时。再续下去，花的额度会超过把前文重读一遍。
+- 改进：DSH 用英文时，插件的说明、模型名和报错也都是英文。
+- 改进：面板变窄时，账号的状态、速度和排队数分行显示，不再挤在一起。
+- 改进：主页、安装说明和其他文档重写，配图换成当前界面。
+- 修复：服务商的报错里碰巧出现某个数字时，不再误判成“本月额度用完”。
+- 修复：额度用完的账号，卡片会留在面板里并写明几点恢复，重置时间也写成平常的钟点。“本会话”的缓存统计不再漏掉 NanoGPT。
+- 修复：设置文件坏了，会先另存一份再用默认值，不再悄悄盖掉。
+- 修复：OpenCode 2.x 能正常打开了，以前给出的启动命令一跑就退出。Hermes、Mistral Vibe、nanobot、ZeroClaw 和 Nanocoder 打开就是 Flash，不用再选。
+- 修复：在没改过设置的 Windows 上，照面板给的命令启动 Codex 会报“禁止运行脚本”，现在给的命令能直接跑。
+- 修复：窗口小的模型（Kimi、GLM 等）接 Claude Code、OpenCode 这些工具，聊久了不再被服务商拒绝，会提前压缩前文。
+- 修复：外部工具用得多了，网关的记录文件不再一直变大，也不再拖慢请求。
+- 修复：一个账号本月用完时，外部工具会换到别的账号接着做，不再收到“25 天后再试”就停下。
+- 修复：归档的对话不再继续保温。
+- 修复：电脑睡醒后，外部工具说的第一句话不再报“没有可用账号”，也不会因此换掉有缓存的账号。
+- 修复：Codex 0.180 里装了 MCP 工具时，第一句话不再报错。
+- 修复：Claude Code 接 Kimi 这类没有思考开关的模型，不再直接报错退出。
+- 修复：你原来就给 Claude Code、OpenCode、Cline、Continue 等工具配过别的服务时，用面板给的命令打开，对话、起标题和压缩前文都只走订阅，不会再悄悄花到你自己的服务上。断开后，工具照旧用回你原来的服务。
+- 安全：Codex 保存终端环境时，不再把本机网关的令牌一起存进文件。
+- 许可：从这一版起改成个人非商用许可，不许 AI 爬虫抓取或拿去训练。以前的版本仍是 MIT。
+
+### English
+
+**One click connects other coding tools, and they keep working after DSH restarts. Paste one address to install, and update with one click in the panel.**
+
+- Added: Click **Connect** in the panel to let Claude Code, Codex, OpenCode and others use the same subscriptions, with no commands or tokens to copy. **Test connection** uses no quota, and **Disconnect** removes what was written.
+- Added: The ⚡ panel tells you about new versions and switches to them with one click, usually without a restart. You can also turn on automatic updates while idle. It waits until you and your external tools have finished. ⚡ disappears for a moment while it installs, then tells you once which version you are on. If the new version cannot start, the old one is put back and the panel tells you.
+- Added: The panel's home view shows how much came from cache this month and roughly what that saved. Open it for the last 7 days, savings per provider, the cost of warming and the steps recovered by switching accounts.
+- Added: StepFun Step Plan (China) and Chutes can now run chats. MiniMax M and Tencent Cloud Personal work too, once you confirm on the account card that nothing extra is billed. A new key needs a new confirmation.
+- Changed: While a message waits for a used-up quota, a line above the composer says when it is back. Add an account from another provider and that message goes on by itself.
+- Added: The bottom of the ⚡ panel leads straight to the card for connecting tools, then shows how many are connected and in use. If one step is missing after you turn it on, it names the switch.
+- Added: Copilot in VS Code, the Cline command line, Open Interpreter, Deep Agents Code, jcode and Copilot CLI also connect in one click.
+- Added: The local gateway comes back by itself when you reopen DSH, so connected tools keep working. If you turned it off by hand, it stays off.
+- Added: Paste the address from the release page under **Add plugin** in DSH to install, with no file to download first.
+- Added: Command Code, Synthetic, NanoGPT Subscription and Xiaomi MiMo CN Personal can be picked directly under ⚡ → **Add account**. That button now stays on the ⚡ home page after your first account, and providers you have not connected no longer take up an empty card.
+- Added: `smart-flash` can safely edit Zed settings that contain comments and trailing commas. It used to stop and ask you to edit them by hand.
+- Renamed: The package is now `dsh-smart-flash` instead of `@personal/dsh-smart-flash`. If you installed a package file, uninstall the old copy, keep its data and install once under the new name.
+- Changed: Sending a message in DSH no longer interrupts every external tool. When no seat is free, only one request gives way. While DSH is using a seat, the other free seats go to external tools.
+- Changed: You now allow accounts for other tools one by one. Disabling one stops only that one, and a new account is used only after you confirm it.
+- Changed: When an external tool cannot be served, its terminal now says why and where to click, such as an account to confirm or the time your quota is back, instead of just "model unavailable". The gateway card in Settings says the same sentence.
+- Changed: Before other tools may use an account, the panel now names the overage switch to turn off, as the provider's site calls it.
+- Changed: A conversation from an external tool stays on one account instead of moving back and forth and losing its cache.
+- Changed: After a plugin update, tool settings you have not touched move to the new format. Settings you edited are left alone. The 3 latest backups are kept in the same folder.
+- Changed: OpenCode Go chats are kept warm every 30 minutes instead of every 4, which uses over 80% less quota. In our tests its cache nearly always lasted half an hour. About one in ten were gone after an hour, and nearly all after two. Other providers have not been measured and stay as they were.
+- Changed: Chats are kept warm for up to 3 hours instead of 4. Beyond that, warming would use more quota than rereading the chat once.
+- Changed: When DSH is in English, the plugin's description, model names and errors are in English too.
+- Changed: In a narrow panel, account status, speed and queue length are on separate lines instead of squeezed together.
+- Changed: Rewritten home page, install guide and docs, with screenshots of the current interface.
+- Fixed: A number that happens to appear in a provider's error is no longer read as "monthly quota used up".
+- Fixed: An account that has used up its quota keeps its card and says when it is back, and reset times are written as ordinary clock times. The cache figures for this chat no longer leave out NanoGPT.
+- Fixed: A damaged settings file is now saved separately before defaults are used, instead of being overwritten silently.
+- Fixed: OpenCode 2.x opens normally. The start command given before quit at once. Hermes, Mistral Vibe, nanobot, ZeroClaw and Nanocoder now open with Flash already selected.
+- Fixed: On a Windows PC with default settings, the command shown for Codex failed with "running scripts is disabled". The command shown now works as it is.
+- Fixed: With small-context models such as Kimi and GLM, long chats in Claude Code, OpenCode and other tools are compacted in time instead of being refused by the provider.
+- Fixed: The gateway's record file no longer keeps growing and slowing requests down when external tools are used a lot.
+- Fixed: When one account runs out for the month, external tools go on with another account instead of stopping at "retry after 25 days".
+- Fixed: Archived chats are no longer kept warm.
+- Fixed: After the computer wakes up, the first message from an external tool no longer fails with "no account available" or leaves the account that holds its cache.
+- Fixed: Codex 0.180 no longer fails on the first message when MCP tools are installed.
+- Fixed: Claude Code works with models that have no thinking setting, such as Kimi, instead of quitting with an error.
+- Fixed: If Claude Code, OpenCode, Cline, Continue and others already had another service of yours, the command from the panel now keeps the whole conversation, its title and its summaries on your subscriptions. Nothing is charged to the other service behind your back. After you disconnect, the tool goes back to it.
+- Security: When Codex saves the terminal environment, the local gateway token no longer goes into that file.
+
+## [0.8.0] - 2026-12-28
+
+### 中文
+
+**外部工具的请求重试时，先用刚空出来的正常账号。**
+
+- 修复：外部工具的请求在重试时，如果刚好有一个正常账号空出来，现在会先用它，不再去试刚出过错的账号。
+
+### English
+
+**Retried requests from external tools use a healthy account as soon as one is free.**
+
+- Fixed: When a request from an external tool is retried and a healthy account has just become free, that account is used first instead of one that failed a moment ago.
+
+## [0.7.0] - 2026-12-28
+
+### 中文
+
+**中英文安装说明和排障手册，外部工具换账号更聪明。**
+
+- 新增：中英文安装说明和排障手册。
+- 新增：`--json` 输出的格式从这一版起固定，脚本可以放心依赖。
+- 改进：外部工具的请求要换账号时，先挑最近没出过错的。
+
+### English
+
+**Install and troubleshooting guides, and smarter account changes for external tools.**
+
+- Added: Install and troubleshooting guides in English and Chinese.
+- Added: The format of `--json` output is fixed from this version on, so scripts can rely on it.
+- Changed: When a request from an external tool has to move, accounts without recent errors are chosen first.
+
+## [0.6.19] - 2026-12-28
+
+### 中文
+
+**25 个工具可以一条命令接入，新增扫描、移除、状态和诊断命令。**
+
+- 新增：能一条命令写好配置的工具从 20 个增加到 25 个，新加 Zed、OpenClaw、nanobot、ZeroClaw 和 Aider。
+- 新增：五个新命令：`scan` 看本机装了哪些工具，`remove` 撤掉写进去的配置，`status` 检查网关，`caps` 给单个工具设上限，`diag` 生成去掉隐私信息的诊断报告。
+- 新增：四种终端的命令补全。
+- 新增：网关面板能看到每个工具的连接状态、成功和失败次数，常见错误会给出处理办法。
+- 新增：能读取 Kimi Code 套餐（中国区和全球区）的剩余额度。只读，不拿来跑对话。
+- 修复：CodeBuddy 连接时被误拒，现在能正常使用。
+- 修复：Junie 用 OpenAI Responses 接口时反复重试。
+- 修复：用 Responses 接口时，个别工具会为一个问题重复发很多次请求。
+
+### English
+
+**One-command setup for 25 tools, plus scan, remove, status and diagnostics.**
+
+- Added: One-command setup grew from 20 to 25 tools, adding Zed, OpenClaw, nanobot, ZeroClaw and Aider.
+- Added: Five new commands: `scan` finds the tools on your computer, `remove` takes out what was written, `status` checks the gateway, `caps` limits a single tool, and `diag` creates a diagnostic report with private details removed.
+- Added: Command completion for four shells.
+- Added: The gateway panel shows each tool's connection, successes and errors, with a suggested fix for common errors.
+- Added: Remaining quota for Kimi Code plans (CN and Global). Read-only, never used for chats.
+- Fixed: CodeBuddy was wrongly refused and can now connect.
+- Fixed: Junie kept retrying when it used the OpenAI Responses API.
+- Fixed: Some tools sent many requests for a single question over the Responses API.
+
+## [0.6.18] - 2026-12-27
+
+### 中文
+
+**能一条命令接入的工具从 6 个增加到 20 个，长回答不再卡住。**
+
+- 新增：能一条命令写好配置的工具从 6 个增加到 20 个，目录扩大到 58 个。
+- 新增：能读取 MiniMax M 套餐（中国区和全球区）的剩余额度。只读，不拿来跑对话。
+- 改进：所有正常账号都满时，网关会退一步去用暂时靠后的账号，不再直接回「忙」。
+- 修复：中文和表情较多的长回答偶尔卡住不动。
+- 修复：回答因为长度上限被截断时，外部工具收到的是报错，不是已有内容。
+- 修复：Command Code 套餐取消以后，不再被当成还有额度。
+
+### English
+
+**One-command setup grew from 6 to 20 tools, and long answers no longer stall.**
+
+- Added: One-command setup grew from 6 to 20 tools, in a catalog of 58.
+- Added: Remaining quota for MiniMax M plans (CN and Global). Read-only, never used for chats.
+- Changed: When every healthy account is full, the gateway falls back to accounts it had set aside for a while instead of answering "busy".
+- Fixed: Long answers with many Chinese characters or emoji could stall.
+- Fixed: When an answer was cut off by the length limit, external tools got an error instead of the text so far.
+- Fixed: A cancelled Command Code plan is no longer treated as having quota.
+
+## [0.6.17] - 2026-12-27
+
+### 中文
+
+**DSH 里内置本机网关，其他编程工具也能用同一批订阅。**
+
+- 新增：DSH 里内置了本机网关。打开以后，Claude Code、Codex、OpenCode 等工具可以用同一批订阅。默认关闭，只有这台电脑能连。
+- 新增：网关设置卡：搜索 52 个客户端，签发、轮换和撤销令牌。令牌只显示一次。
+- 安全：OpenCode Go 和 Ollama Cloud 给外部工具用之前，要先确认服务商那边已经关掉超额扣费。换密钥、增减账号或重启后，要再确认一次。
+- 安全：火山方舟套餐用完后可能转为后付费，不再参与选路。
+
+### English
+
+**A local gateway inside DSH, so other coding tools can share your plans.**
+
+- Added: A local gateway inside DSH. Turn it on to use the same subscriptions from Claude Code, Codex, OpenCode and others. It is off by default and only this computer can reach it.
+- Added: A gateway card to search 52 clients and to issue, rotate and revoke tokens. Each token is shown once.
+- Security: Before OpenCode Go and Ollama Cloud can serve external tools, you confirm that overage is off at the provider. You confirm again after changing keys, adding or removing accounts, or restarting.
+- Security: Volcengine Ark plans can switch to postpaid billing when they run out, so they no longer take part in routing.
+
+## [0.6.16] - 2026-12-27
+
+### 中文
+
+**用命令给其他编程工具生成配置，并检查连没连上。**
+
+- 新增：`smart-flash init` 能给 52 个客户端生成配置，其中 6 个可以直接写入。写之前先预览，旧文件留一份备份。
+- 新增：`smart-flash doctor` 检查配置和连接，不发对话，不用额度。
+- 新增：网关增加 Gemini 接口。
+
+### English
+
+**Commands that set up other coding tools and check the connection.**
+
+- Added: `smart-flash init` creates configuration for 52 clients and can write 6 of them directly. It previews first and keeps a backup of the old file.
+- Added: `smart-flash doctor` checks settings and connections without sending a chat or using quota.
+- Added: The gateway gained the Gemini API.
+
+## [0.6.15] - 2026-12-27
+
+### 中文
+
+**支持 NanoGPT 订阅和小米 MiMo，加账号前能先测密钥。**
+
+- 新增：账号旁边多了「测试额度读取」，不发对话就能知道密钥能不能读到余量。
+- 新增：支持 NanoGPT 订阅和小米 MiMo 中国区个人版。
+- 改进：DSH 0.4 里，面板语言跟着 DSH 走。
+- 改进：通义千问、百炼和火山方舟套餐改为手动加入。读不到余量时写「额度未知」，不再猜。
+
+### English
+
+**NanoGPT and Xiaomi MiMo plans, and a way to test a key first.**
+
+- Added: **Test Quota Read** next to each account tells you whether a key can read its quota, without sending a chat.
+- Added: Support for NanoGPT subscriptions and Xiaomi MiMo CN Personal.
+- Changed: On DSH 0.4, the panel follows the language of DSH.
+- Changed: Qwen, Bailian and Volcengine Ark plans must be added by hand. When quota cannot be read, the panel says so instead of guessing.
+
+## [0.6.14] - 2026-12-27
+
+### 中文
+
+**短对话会避开双倍计量的高峰时段，断网恢复后先跑你的对话。**
+
+- 改进：短对话会避开双倍计量的高峰时段。在 Go 变慢一倍的 300 个模拟工作日里，主对话落在双倍时段的比例从 24.9% 降到 17.5%。
+- 改进：某条线路刚拒绝过一个请求，不会马上又换回去。
+- 修复：断网恢复后，等着的主对话先走，不会被后来的后台任务抢先。
+- 修复：数据库忙时关闭 DSH 会卡两秒多，现在不会了。
+- 修复：英文界面在窄面板里文字溢出。
+- 安全：登录钱包和 API 密钥，选了哪个，重启后仍然只用哪个。
+- 安全：刚关掉官方余额就退出 DSH，重启后仍然是关着的。
+
+### English
+
+**Short chats avoid double-rate hours, and your chat goes first after a network drop.**
+
+- Changed: Short chats avoid peak hours that count double. Over 300 simulated workdays with Go at half speed, the share of main-chat replies at the double rate fell from 24.9% to 17.5%.
+- Changed: A route that has just refused a request is not tried again right away.
+- Fixed: After a network drop, a waiting main chat goes before background tasks that arrived later.
+- Fixed: Closing DSH while its database was busy could hang for more than two seconds.
+- Fixed: English text overflowed in narrow panels.
+- Security: The login wallet or API key you chose stays the only one charged after a restart.
+- Security: Turning Official Balance off and quitting DSH right away now keeps it off after a restart.
 
 ## [0.6.13] - 2026-12-27
 
-First public standalone open-source release of DSH Smart Flash for DeepSeek Harness Desktop (DSH). See the [release notes](./dist/RELEASE_NOTES.md) for downloads, verification and upgrade instructions.
+### 中文
 
-### Added
+**首次公开发布，面板支持中英文切换。**
 
-- The interface detects the DSH language and switches live with **EN / 中文**. CLI diagnostics support both languages, with `--lang=en` for English.
-- The subscription view exposes `accounts[].endpointIds`, non-blocking `refresh()` and `officialBalanceServesT3: false`. Harness Bridge v0.4.102 can match routes to account names and request fresh quota readings.
-- Quota readings for legacy Ollama session and weekly balance windows.
+- 新增：面板支持中英文，点一下就切换，也会跟随 DSH 的语言。
+- 新增：能读取 Ollama Cloud 旧版的会话和每周额度。
+- 改进：同一档的请求按先来后到处理。
+- 改进：某条线路反复没有回应时，后台任务按 1、2、4 分钟拉长重试间隔。在 300 个慢服务商的模拟工作日里，后台任务最长等待从 158.8 分钟降到 102.3 分钟。
+- 修复：窄输入框里「官方」标识会被挤掉。
+- 修复：冷启动时设置页一直转圈。
+- 修复：Command Code 拒绝某一条内容时，不再把整个账号暂停。
+- 安全：官方余额锁定你选的扣费来源。登录钱包或 API 密钥失效时，不会改扣另一边。
 
-### Changed
+### English
 
-- Requests within each of the four priority levels now run in arrival order. Repeated silent timeouts on background requests trigger backoff intervals of 1, 2 and 4 minutes. In [300 simulated workdays with a slow provider](./docs/BENCHMARKS.md), the longest background wait fell from 158.8 minutes on 0.6.12 to 102.3 minutes on 0.6.13.
-- Balance mode now rotates accounts with weekly-only or unmetered plans.
-- The DSH 0.4 send gate accepts a reduced `max_tokens` when it is a safe integer from 1 through the approved limit.
+**First public release, with a panel in English and Chinese.**
 
-### Fixed
-
-- The composer keeps the **Official** badge visible at 360 px. Pending receipts explain retries, fresh quota readings clear stale errors and Settings finishes loading on cold starts.
-- The scheduler no longer wakes 100 times per second when exhausted routes are excluded.
-- Startup preserves the saved configuration when the endpoint store is unreadable.
-- Command Code `403` content-policy responses no longer pause a healthy account for a permission error. Known Cloudflare gateway errors no longer trigger upstream difference reports.
-
-### Security
-
-- Official Balance stays locked to the selected **Login Wallet** or **API Key**. Losing access to one source cannot silently shift charges to the other.
-- The router treats Command Code accounts marked `cashOnly` as out of subscription quota.
-- Key redaction now covers standalone provider rows and the `oc_sk_`, `oc_`, `syn_` and `cmd_` prefixes.
+- Added: The panel is available in English and Chinese. Switch with one click, or let it follow DSH.
+- Added: Reads the older session and weekly quota of Ollama Cloud.
+- Changed: Requests of the same priority are handled in the order they arrive.
+- Changed: When a route stops responding, background tasks wait 1, 2 and then 4 minutes between retries. Over 300 simulated workdays with a slow provider, the longest background wait fell from 158.8 to 102.3 minutes.
+- Fixed: The **Official** badge could be pushed out of a narrow composer.
+- Fixed: Settings could keep loading after a cold start.
+- Fixed: When Command Code refuses one message, the whole account is no longer paused.
+- Security: Official Balance is locked to the source you choose. If the login wallet or API key stops working, the other one is not charged.
 
 ## [0.6.12] - 2026-12-27
 
-### Added
+### 中文
 
-- Before the first useful output, eligible `400`, `413` and `422` responses can trigger a retry with another subscription provider. This fallback excludes Official Balance. The panel explains when alternatives are full, paused or unavailable.
-- OpenCode Go `400` and `403` responses about the missing **Global** region now point to **Settings → Privacy → Regions** in the OpenCode console.
+**一家订阅拒绝了请求，会在开始回答前自动换另一家。**
 
-### Changed
+- 新增：某家订阅拒绝了请求，会在开始回答前换另一家再试。官方余额不参与。
+- 新增：OpenCode Go 没开 Global 地区时，面板会写明去哪里打开。
+- 改进：出错时先说原因。新对话会提示大概由哪个账号来答，以及为什么。
 
-- Failed requests show the cause first. New-chat hints explain which account is likely to answer and how speed influenced the choice.
+### English
+
+**When one subscription refuses a request, another one answers instead.**
+
+- Added: If one subscription refuses a request, another one is tried before the answer starts. Official Balance is never part of this.
+- Added: When an OpenCode Go account is missing the Global region, the panel tells you where to turn it on.
+- Changed: Errors state the cause first. New chats show which account is likely to answer and why.
 
 ## [0.6.11] - 2026-12-26
 
-### Added
+### 中文
 
-- Support for DSH `0.4.0-rc.1` and in-place upgrades from DSH 0.3. Smart Flash keeps titles, timelines and other auxiliary requests on subscriptions.
+**支持 DSH 0.4，新对话优先用答得快的账号。**
 
-### Changed
+- 新增：支持 DSH 0.4，可以从 0.3 原地升级，旧会话接着聊。
+- 改进：新对话优先用答得快的账号。老对话的线路一直很慢时，会在你发新消息时换走。
+- 改进：退出更快，实测 0.3 秒到 0.5 秒。
 
-- New chats favor faster accounts. An existing chat can move off a persistently slow route when the user sends another message.
-- Improved shutdown speed. In [four runs per host](./docs/BENCHMARKS.md), DSH exited in **263–292 ms** on `0.3.0-rc.2` and **422–466 ms** on `0.4.0-rc.1`.
+### English
+
+**DSH 0.4 support, and new chats prefer faster accounts.**
+
+- Added: Support for DSH 0.4, with in-place upgrades from 0.3. Existing chats carry on.
+- Changed: New chats prefer accounts that answer quickly. A chat on a persistently slow route moves when you send a new message.
+- Changed: Faster exit, measured at 0.3 to 0.5 seconds.
 
 ## [0.6.5] - 2026-12-26
 
-### Changed
+### 中文
 
-- Custom concurrency caps and exhausted account states survive restarts.
-- Cost warnings include a one-click Official Balance switch. Keep-awake controls can prevent sleep during active work.
-- Automatic concurrency recovers one slot at a time after enough healthy completions at full load and an initial five-minute wait. Repeated drops can extend the wait to 60 minutes. Recovery stops at the configured cap.
+**干活时可以不让电脑睡着，重启后仍记得哪些账号用完了。**
+
+- 新增：干活时可以不让电脑睡着。
+- 新增：费用提醒旁边就有官方余额的开关。
+- 改进：重启后仍然记得哪些账号用完了、你设过的并发上限。
+- 改进：限流过后，并发逐条恢复，不会一下子放满。
+
+### English
+
+**Keeps the computer awake while working, and remembers used-up accounts after a restart.**
+
+- Added: An option to keep the computer awake while work is running.
+- Added: An Official Balance switch right next to cost warnings.
+- Changed: Used-up accounts and your concurrency limits are remembered after a restart.
+- Changed: After a rate limit, concurrency comes back one request at a time.
 
 ## [0.6.0] - 2026-12-23
 
-### Added
+### 中文
 
-- Three account strategies in the lightning panel — **Balance by monthly quota**, **Custom ratio** and **Priority order**.
-- Additional models in the subscription menu share the router and queue. These models use subscriptions only.
-- Per-request receipts show which account answered and how the request ended. Upstream difference reports flag unexpected provider responses.
+**全新面板、三种分法、每次请求都有记录。**
+
+- 新增：全新的 ⚡ 面板。
+- 新增：三种分法：按本月余额平分、按我定的比例、按顺序。
+- 新增：每次请求都有记录：谁答的、用了多少、结果如何。
+- 新增：账号里的其他模型也能加进菜单，共用同一套选路和排队。
+
+### English
+
+**A new panel, three ways to split work and a record of every request.**
+
+- Added: A new ⚡ panel.
+- Added: Three ways to split work: balance by monthly quota, custom ratio and priority order.
+- Added: A record of every request: who answered, how much it used and how it ended.
+- Added: Other models on your accounts can join the menu and share the same routing and queue.
 
 ## [0.4.0] - 2026-12-21
 
-Includes changes through 0.4.70 (2026-12-23).
+### 中文
 
-### Added
+**缓存保温、自动压缩前文、更多账号一起用。**
 
-- Multiple accounts per provider and shared concurrency limits for keys drawing on the same quota.
-- Built-in Qwen Token Plan profiles for Global and CN, plus quota reporting for Command Code and Synthetic custom hosts.
-- Adaptive concurrency based on real request outcomes, with no synthetic load probes.
-- Automatic subscription-only cache warming for idle chats and three compaction presets — **Compact 256k**, **Balanced 512k** and **Long 1M**.
+包含到 0.4.70（2026-12-23）为止的更新。
+
+- 新增：同一家服务商可以加多个账号。同一账号的几把密钥共用一个上限。
+- 新增：缓存保温：长对话闲着时，自动替你续住缓存。
+- 新增：前文太长时自动压缩，三档可选。
+- 新增：并发上限跟着真实请求自动调整。
+- 新增：能读取 Command Code 和 Synthetic 的额度。
+
+### English
+
+**Cache warming, automatic compaction and more accounts working together.**
+
+Includes updates up to 0.4.70 (2026-12-23).
+
+- Added: Several accounts per provider. Keys that belong to the same account share one limit.
+- Added: Cache warming: long chats keep their cache while idle.
+- Added: Automatic compaction for long chats, with three levels.
+- Added: Concurrency limits that follow your real requests.
+- Added: Quota readings for Command Code and Synthetic.
 
 ## [0.3.0] - 2026-12-17
 
-Includes changes through 0.3.17 (2026-12-21).
+### 中文
 
-### Added
+**四档排队，你正在聊的对话排在最前面。**
 
-- Non-blocking quota polling and a four-tier priority queue. The scheduler protects the last slot for foreground chats when capacity permits.
-- Opt-in DeepSeek Official Balance, off by default. A write-ahead log (`paid-steps.jsonl`) records paid steps before dispatch. Unsaved account bindings cannot authorize paid sends.
+包含到 0.3.17（2026-12-21）为止的更新。
+
+- 新增：四档排队，你正在聊的对话排在最前，还会留一个空位给它。
+- 新增：可以打开 DeepSeek 官方余额作补充，默认关闭。每次付费前先在本机记一笔。
+
+### English
+
+**A four-level queue that puts the chat you are in first.**
+
+Includes updates up to 0.3.17 (2026-12-21).
+
+- Added: A four-level queue. The chat you are in goes first, and one seat is held for it.
+- Added: DeepSeek Official Balance as an optional backup, off by default. Every paid step is recorded on your computer first.
 
 ## [0.2.0] - 2026-12-16
 
-Includes changes through 0.2.27 (2026-12-17).
+### 中文
 
-### Added
+**把 OpenCode Go 和 Ollama Cloud 合成一个模型。**
 
-- **Flash 1214 · Smart Subscription** pools OpenCode Go and Ollama Cloud accounts behind one model.
-- `AsyncLocalStorage` tracks each streaming attempt. Eligible failures can switch routes silently before the first useful text, reasoning or tool output.
-- A read-only `smartFlashSubscriptions` view (`apiVersion: 1`) for external task bridges.
+包含到 0.2.27（2026-12-17）为止的更新。
+
+- 新增：「Flash 1214 · 智能订阅」：把 OpenCode Go 和 Ollama Cloud 的账号合成一个模型。
+- 新增：开始回答之前出错，自动换一条线路。
+
+### English
+
+**OpenCode Go and Ollama Cloud combined into one model.**
+
+Includes updates up to 0.2.27 (2026-12-17).
+
+- Added: **Flash 1214 · Smart Subscription** combines OpenCode Go and Ollama Cloud accounts into one model.
+- Added: When something fails before the answer starts, another route is tried automatically.
+
+[Unreleased]: https://github.com/Frogjiangs/dsh-smart-flash/compare/v0.6.13...HEAD
+[0.6.13]: https://github.com/Frogjiangs/dsh-smart-flash/releases/tag/v0.6.13

@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-typert-registry'
 import { isRemoteJsonValue, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { simulationInvocation, simulationPackage } from './client/remote.ts'
 
-type Handle = (sessionId: string, command: unknown) => Promise<unknown>
+type Handle = (sessionId: string, command: unknown, peer: HostConnectionHandle['browserPeer']) => Promise<unknown>
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -34,6 +34,7 @@ const GLOBAL_COMMANDS: ReadonlySet<string> = new Set([
   'setMonthlyResetDay',
   'refresh',
   'setKeepAwake',
+  'setKeepWarm',
   'setCompactionPreset',
   'markDifferencesSeen',
   'ackDifferences',
@@ -41,7 +42,13 @@ const GLOBAL_COMMANDS: ReadonlySet<string> = new Set([
   'fillAccount',
   'fillProvider',
   'accountCatalog',
+  'testQuotaRead',
+  'cancelQuotaRead',
   'bindAccount',
+  'updateMode', 'installUpdate', 'updateSeen',
+  'gatewayStatus', 'setGatewayEnabled', 'setGatewayMeteredPools',
+  'gatewayTools', 'gatewayPreview', 'gatewayConnect', 'gatewayCheck', 'gatewayDisconnect',
+  'gatewayCreateClient', 'gatewayRotateClient', 'gatewayRevokeClient',
 ])
 
 function isGlobalCommand(command: unknown): boolean {
@@ -51,14 +58,16 @@ function isGlobalCommand(command: unknown): boolean {
 }
 
 class SimulationRemote extends TypertRemoteService {
-  constructor(ctx: Context, private readonly handle: Handle) {
+  private readonly handle: Handle
+  constructor(ctx: Context, handle: Handle) {
     super(ctx, simulationInvocation.service)
+    this.handle = handle
   }
 
   async request(sessionId: string | undefined, command: unknown): Promise<unknown> {
     const peer = this.ctx.invocation?.peer
     if (peer?.principal.kind !== 'owner' || peer.signal.aborted || !this.isLocal(peer)) {
-      throw new RemoteError('smart-flash/local-owner-required', 'Smart Flash simulation requires the local DSH owner', {})
+      throw new RemoteError('smart-flash/local-owner-required', 'LOCAL_OWNER_REQUIRED', {})
     }
     const sid = sessionId ?? ''
     if (sid === '') {
@@ -70,7 +79,7 @@ class SimulationRemote extends TypertRemoteService {
       // (which can resume a cold session before executing the handler).
       throw new RemoteError('smart-flash/session-unavailable', 'This DSH session is not open in the host', {})
     }
-    const snapshot = await this.handle(sid, command)
+    const snapshot = await this.handle(sid, command, peer)
     if (!isRemoteJsonValue(snapshot)) {
       throw new RemoteError('smart-flash/invalid-snapshot', 'Smart Flash simulation returned a non-JSON snapshot', {})
     }

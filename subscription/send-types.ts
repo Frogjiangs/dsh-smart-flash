@@ -3,6 +3,7 @@ import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { LiveRoute } from './contracts.ts'
 import type { FinishChunk } from './history.ts'
 
+export type { GenerateOptions, LlmCallConfig, LlmFailure, PreparedLlmCall, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
 export type UsageChunk = Extract<StreamChunk, { type: 'usage' }>
 
 /** A failed attempt the step may send again elsewhere; nothing of it reached the consumer. */

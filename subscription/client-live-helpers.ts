@@ -9,7 +9,7 @@ import {
 } from './channels.ts'
 export type {DiscoveredChannel,LimitSource} from './channels.ts'
 export {OFFICIAL_BALANCE_ROUTE,QUOTA_UNKNOWN,QUOTA_UNKNOWN_TEXT,isOfficialBalanceRoute} from './channels.ts'
-import {ROUTE_LABELS,ROUTE_SHORT_LABELS} from './profiles/builtin.ts'
+import {BASELINE_ROUTES,ROUTE_LABELS,ROUTE_SHORT_LABELS} from './profiles/builtin.ts'
 import type {Tone} from './client-ui.tsx'
 import {UNKNOWN_BACK,WORDS,backAt,backTime,clock,dayClock,statusHealth,type HealthCode} from './client-health.ts'
 export {clock,recoverTime} from './client-health.ts'
@@ -29,6 +29,7 @@ export type LiveViewExt=LiveView&{
   }
   /** The Host's own version (asLiveView). */
   runtimeVersion?:string
+  updates?:import('./update-contract.ts').UpdateView
 }
 export type Channel=(command:LiveCommand)=>Promise<LiveViewExt>
 
@@ -55,9 +56,11 @@ export const plainRoute=(route:unknown):route is LiveRoute=>isLiveRouteId(route)
 
 const channelLabel=(id:string,field:'name'|'shortName',table:Readonly<Record<string,string>>,fallback:(id:LiveRoute)=>string,view?:LiveViewExt):string=>{
   const label=view?.channels.find(c=>c.id===id)?.[field]||(table[id]??(isLiveRouteId(id)?fallback(id):id))
-  if(label===ROUTE_LABELS[OFFICIAL_BALANCE_ROUTE])return ROUTE_NAME[OFFICIAL_BALANCE_ROUTE]
-  if(label===ROUTE_SHORT_LABELS[OFFICIAL_BALANCE_ROUTE])return PICK_SHORT[OFFICIAL_BALANCE_ROUTE]
-  return tr(label)
+  if(isOfficialBalanceRoute(id)){
+    if(label===ROUTE_LABELS[id])return ROUTE_NAME[id]
+    if(label===ROUTE_SHORT_LABELS[id])return PICK_SHORT[id]
+  }
+  return label
 }
 
 export const routeName=(route:unknown,view?:LiveViewExt):string=>
@@ -88,11 +91,16 @@ export function formatOfficialBalance(meter:Pick<LiveMeter,'balanceCny'|'balance
   return parts.join(' · ')||undefined
 }
 
+/** A plan that can also bill is no 'subscription' to the service until its account is confirmed and freshly read. It stays
+ * the user's plan all the same, and its card says what it waits for. Plans that nothing can ever prove are left out. */
+const waitsForProof=(c:LiveViewExt['channels'][number]):boolean=>
+  c.billing==='unknown'&&c.enabled&&(c.overageConsent!==undefined||c.quota!=='none')
+
 /** Whether `route` is DeepSeek official balance (or another non-subscription route). */
 export function isPaygRoute(view:LiveViewExt|undefined,route:string):boolean {
   if(isOfficialBalanceRoute(route))return true
   const c=view?.channels.find(ch=>ch.id===route)
-  return c!==undefined&&c.billing!=='subscription'
+  return c!==undefined&&c.billing!=='subscription'&&!waitsForProof(c)
 }
 
 /** Active routes on the main panel: core subscription routes first, then other subscription routes,
@@ -106,7 +114,7 @@ export function routesOf(view:LiveViewExt):LiveRoute[] {
   const add=(r:unknown)=>{
     if(!isLiveRouteId(r)||routes.has(r))return
     const ch=view.channels.find(c=>c.id===r),reg=DEFAULT_REGISTRY.get(r)
-    const ok=isOfficialBalanceRoute(r)?showOfficial:(ch?ch.billing==='subscription':isAllowedChannel(reg)&&reg?.billing==='subscription')
+    const ok=isOfficialBalanceRoute(r)?showOfficial:(ch?ch.billing==='subscription'||waitsForProof(ch):isAllowedChannel(reg)&&reg?.billing==='subscription')
     if(ok)routes.add(r)
   }
   for(const r of [
@@ -139,7 +147,7 @@ function readsSameUntil(view:LiveViewExt,at:number):number {
   const ends=[
     ...Object.values(view.routeStatus).map(s=>s?.until),...view.accounts.map(a=>a.status?.until),
     ...view.endpoints.flatMap(e=>[e.status?.until,e.retryAtMs]),...view.groups.map(g=>g.retryAtMs),
-    ...view.channels.map(c=>c.peakEndsAt),...meters.flatMap(m=>m?.windows?.map(w=>Date.parse(w.resetsAt))??[]),
+    ...view.channels.map(c=>c.peakEndsAt),...meters.flatMap(m=>m?.windows?.map(w=>Date.parse(w.resetsAt??''))??[]),
     // A balance with no windows (Ollama) starts again at its own `resetsAt`.
     ...meters.map(m=>Date.parse(m?.resetsAt??'')),
   ]
@@ -176,8 +184,13 @@ export const isWaitingFault=(waiting:SubscriptionWait,view:LiveViewExt,withPayg=
 
 /** Line and account, once when they have the same name. */
 export const accountName=(line:string,endpointId:string,label:string|undefined):string=>{
-  const name=tr(line),account=label&&(isEn()?displayGroupLabel(label):label)
-  return !label||label===endpointId||account===name?name:name+' · '+account
+  return !label||label===endpointId||label===line?line:line+' · '+label
+}
+
+/** An account in a list of several lines: its line first, and its own name unless that is a default one. */
+export const lineAccount=(a:{id:string;route:string;group:string;label:string},view?:LiveViewExt):string=>{
+  const line=routeName(a.route,view)
+  return isUnnamed(a.label,a)||isDefaultEndpoint(a.label,a)?line:accountName(line,a.id,a.label)
 }
 
 /** A length of time: seconds (to 0.1) up to two minutes, then two units at most. `exact` is false when rounded. */
@@ -193,13 +206,25 @@ export function lengthOf(ms:number):{text:string;exact:boolean} {
   return {text:Math.floor(shown/big)+' '+bigName+(rest?' '+rest+' '+smallName:''),exact:shown===ms}
 }
 
+/** A message that waits for a quota moves to a new account by itself, unless the chat is tied to one line or another model. */
+export const anotherAccountHelps=(waiting:SubscriptionWait,view:LiveViewExt):boolean=>
+  waiting.reason==='quota_reset'&&view.pick==='auto'&&!view.model&&!view.endpointsLocked
+
+/** The line above the composer while a message waits for a quota. DSH itself only shows that it is still working. */
+export function quotaWaitText(waiting:SubscriptionWait|undefined,view:LiveViewExt,now:number):string|undefined {
+  if(waiting?.reason!=='quota_reset')return undefined
+  const back=waiting.until!==undefined&&waiting.until>now?backAt(waiting.until,now):undefined
+  return (isEn()?`Quota used up. ${back??'Recovery time unknown'}. This message then goes on by itself.`:`额度用完，${back??UNKNOWN_BACK}，到时这条自己接着答。`)
+    +(anotherAccountHelps(waiting,view)?t('点 ⚡ 加一个别家账号，现在就能接着答。',' To go on now, click ⚡ and add an account from another provider.'):'')
+}
+
 /** What is said about a queued wait, for the panel and the trigger's accessible name. The Host sends facts only. */
 export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWaitDetail|undefined,view:LiveViewExt,now:number):string {
   const first=detail?.waitsFor
   const home=first&&first.until>now?view.endpoints.find(e=>e.id===first.endpointId):undefined
   const pays=detail?.paysFrom,paysNow=pays===0&&!first
   const paygRoute=waiting.route!==undefined&&isPaygRoute(view,waiting.route)
-  const target=home?t('原账号 ','Original account ')+accountName(routeName(home.route,view),home.id,safeText(home.label,48))+' '
+  const target=home?t('原账号 ','Original account ')+accountName(routeName(home.route,view),home.id,safeRawText(home.label,48))+' '
     :waiting.route?(isOfficialBalanceRoute(waiting.route)?t('官方余额这条线路','Official balance'):routeName(waiting.route,view)+' '):undefined
   const until=first?.until??(pays&&pays>0?pays:undefined)
   const cost=isEn()
@@ -237,23 +262,42 @@ export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWa
   }
   if(waited)meta.push(waited)
   const other=view.pick!=='auto'&&waiting.route!==undefined&&view.endpoints.some(e=>e.state==='ready'&&!isPaygRoute(view,e.route)&&e.route!==waiting.route)
+  const more=anotherAccountHelps(waiting,view)?t('加一个别家账号，这条会自己接着答','Add an account from another provider and this message goes on by itself'):undefined
   const stop=waiting.reason==='quota_reset'||waiting.reason==='rate_limited'?other?t('不想等可换线路，或点「停止生成」','To stop waiting, switch routes or click “Stop generating”'):t('不想等可点「停止生成」','To stop waiting, click “Stop generating”'):undefined
   if(isEn())return ['Queued. No need to resend',why+(meta.length?` (${meta.join(', ')})`:''),waiting.reason==='quota_reset'?undefined:cost,
-    detail?.paidOnce?'Your official balance was already charged for this step. You won’t be charged again':undefined,stop].filter(Boolean).join('. ')+'.'
+    detail?.paidOnce?'Your official balance was already charged for this step. You won’t be charged again':undefined,more,stop].filter(Boolean).join('. ')+'.'
   return ['正在排队，不用重发',why+(meta.length?`（${meta.join('，')}）`:''),waiting.reason==='quota_reset'?undefined:cost,
-    detail?.paidOnce?'这一步已经用过一次官方余额，不会再扣':undefined,stop].filter(Boolean).join('。')
+    detail?.paidOnce?'这一步已经用过一次官方余额，不会再扣':undefined,more,stop].filter(Boolean).join('。')
 }
 
-const UNNAMED=['默认账号','默认额度组'] as const
-export const isUnnamed=(label:string):boolean=>(UNNAMED as readonly string[]).includes(label)||(isEn()&&label==='Default account')
-export const displayGroupLabel=(label:string):string=>isUnnamed(label)?t(UNNAMED[0],'Default account'):tr(label)
-/** An account named outside its own line's block: the line's name stands in for a default label, and leads one that another line uses too. */
-export function accountShort(view:LiveViewExt,a:{route:LiveRoute;label:string}):string {
-  const line=routeName(a.route,view)
-  if(!a.label||isUnnamed(a.label))return line
-  const label=tr(a.label)
-  return view.accounts?.some(x=>x.route!==a.route&&tr(x.label)===label)?line+' '+label:label
+type GroupSource={route:string;group?:string;id?:string}
+/** Only the seeded main groups have a system label. Aliases may match any dictionary entry. */
+export function isUnnamed(label:string,source?:GroupSource):boolean {
+  if(!source||(source.group??source.id)!==source.route+'-main')return false
+  return isOfficialBalanceRoute(source.route)?label==='默认账号'
+    :BASELINE_ROUTES.some(r=>r===source.route)&&(label==='默认额度组'||label==='默认账号')
 }
+export function displayGroupLabel(label:string,source?:GroupSource):string {
+  return isUnnamed(label,source)?t('默认账号','Default account'):label
+}
+export function isDefaultEndpoint(label:string,source:{route:string;id:string}):boolean {
+  if(source.id!==source.route+'-1')return false
+  return isOfficialBalanceRoute(source.route)?label===ROUTE_LABELS[source.route]
+    :BASELINE_ROUTES.some(r=>r===source.route)&&label==='接入点 1'
+}
+/** An account named outside its own line's block: the line's name stands in for a default label, and leads one that another line uses too. */
+export function accountShort(view:LiveViewExt,a:GroupSource&{label:string}):string {
+  const line=routeName(a.route,view)
+  if(!a.label||isUnnamed(a.label,a))return line
+  return view.accounts?.some(x=>x.route!==a.route&&displayGroupLabel(x.label,x)===a.label)?line+' '+a.label:a.label
+}
+
+const SHORT_WINDOWS=new Map([
+  ['4 小时','4h'],['4 hours','4h'],['5 小时','5h'],['5 hours','5h'],['会话','Session'],
+  ['今日','Day'],['Today','Day'],['本周','Week'],['This week','Week'],
+  ['本月','Month'],['This month','Month'],['套餐','Plan'],['套餐周期','Period'],['Plan period','Period'],
+])
+export const shortWindow=(name:string)=>isEn()?SHORT_WINDOWS.get(name)??tr(name):name
 
 export const limitSummaryText=(limit:number,mode:LimitMode):string=>
   isEn()?`Up to ${limit} concurrent ${limit===1?'request':'requests'} · ${mode==='auto'?'Auto':'Fixed'}`:`最多同时 ${limit} 条 · ${mode==='auto'?'自动调整':'固定'}`
@@ -263,42 +307,55 @@ const LIMIT_SOURCE:Readonly<Record<LimitSource,()=>string>>={
 }
 export const limitSourceText=(source:LimitSource):string=>(Object.hasOwn(LIMIT_SOURCE,source)?LIMIT_SOURCE[source]:LIMIT_SOURCE.default)()
 
-export type Trouble={text:string;next?:string;tone?:'bad'}
+export type Trouble={zh:string;text:string;next?:string|undefined;tone?:'bad'}
+const trouble=(zh:string,en:string,next?:()=>string,tone?:'bad'):Trouble=>({
+  zh,get text(){return t(zh,en)},get next(){return next?.()},...tone?{tone}:{},
+})
 const here=()=>t('请在本机的 DSH 里打开这个会话，再点「重试」。','Open this chat in DSH on this device, then click Retry.')
 const reopen=()=>t('请重新打开这个会话，再点「重试」。','Reopen this chat, then click Retry.')
-const OFF:Trouble={get text(){return t('智能订阅没有启用','Smart Subscription is disabled')},
-  get next(){return t('请到 DSH「插件」启用 Smart Flash，再点「重试」。','Enable Smart Flash under Plugins in DSH, then click Retry.')},tone:'bad'}
+const OFF=trouble('智能订阅没有启用','Smart Subscription is disabled',
+  ()=>t('请到 DSH「插件」启用 Smart Flash，再点「重试」。','Enable Smart Flash under Plugins in DSH, then click Retry.'),'bad')
 export const TROUBLE:Readonly<Record<string,Trouble>>={
-  'smart-flash/local-owner-required':{get text(){return t('线路状态只能在本机的 DSH 里看','Route status is only available in DSH on this device')},get next(){return here()}},
-  'smart-flash/session-unavailable':{get text(){return t('这个会话没有打开','This chat isn’t open')},get next(){return reopen()}},
-  'smart-flash/no-session':{get text(){return t('请先打开会话','Open a chat first')},get next(){return reopen()}},
-  'smart-flash/invalid-snapshot':{get text(){return t('没能读出线路状态','Could not read route status')}},
-  'SMART_FLASH_SUBSCRIPTION_UNAVAILABLE':OFF,
-  'gateway/cancelled':{get text(){return t('操作已取消','Operation canceled')}},
-  'no local connection':{get text(){return t('没连上本机的 DSH','Could not connect to DSH on this device')},get next(){return here()}},
+  'smart-flash/local-owner-required':trouble('线路状态只能在本机的 DSH 里看','Route status is only available in DSH on this device',here),
+  'smart-flash/session-unavailable':trouble('这个会话没有打开','This chat isn’t open',reopen),
+  'smart-flash/no-session':trouble('请先打开会话','Open a chat first',reopen),
+  'smart-flash/invalid-snapshot':trouble('没能读出线路状态','Could not read route status'),
+  SMART_FLASH_SUBSCRIPTION_UNAVAILABLE:OFF,
+  'gateway/cancelled':trouble('操作已取消','Operation canceled'),
+  'no local connection':trouble('没连上本机的 DSH','Could not connect to DSH on this device',here),
   'not mounted':OFF,
 }
+export const troubleFor=(message:string)=>Object.values(TROUBLE).find(item=>item.zh===message||item.text===message
+  ||isEn()&&item.text.replace(/’/g,"'")===message.replace(/’/g,"'").replace(/^Please open /,'Open '))
 
 const SIM_OR_PATH=/simulat|模拟|mock|https?:|[A-Za-z]:\\Users\\|\/Users\/|\/home\//i
 
 /** A short, single line that names no simulation, URL, user path or credential; otherwise undefined. */
-export function safeText(text:unknown,max=200):string|undefined {
+export function safeRawText(text:unknown,max=200):string|undefined {
   if(typeof text!=='string')return undefined
   const line=text.replace(/\s+/g,' ').trim()
   if(!line||line.length>max||SIM_OR_PATH.test(line)||keyStub(line)||hideSecrets(line)!==line)return undefined
-  return tr(line)
+  return line
 }
 
-export function errorText(error:unknown,fallback:string):string {
+export function safeText(text:unknown,max=200):string|undefined {
+  const raw=safeRawText(text,max)
+  return raw&&tr(raw)
+}
+
+export function rawErrorText(error:unknown,fallback:string):string {
   // Callers compare UPDATED to detect a version mismatch before translating the banner.
   if(error instanceof OtherVersion)return UPDATED
   const code=(error as {code?:unknown}|null|undefined)?.code
-  if(typeof code==='string'&&TROUBLE[code])return TROUBLE[code].text
+  if(typeof code==='string'&&TROUBLE[code])return TROUBLE[code].zh
   const message=error instanceof Error?error.message:typeof error==='string'?error:''
-  if(/local DSH connection/i.test(message))return TROUBLE['no local connection']!.text
-  if(/remote is not mounted/i.test(message)||/SMART_FLASH_SUBSCRIPTION_UNAVAILABLE/.test(message))return TROUBLE['not mounted']!.text
-  return safeText(message)??tr(fallback)
+  if(/local DSH connection/i.test(message))return TROUBLE['no local connection']!.zh
+  if(/remote is not mounted/i.test(message)||/SMART_FLASH_SUBSCRIPTION_UNAVAILABLE/.test(message))return TROUBLE['not mounted']!.zh
+  return safeRawText(message)??fallback
 }
+
+export const showError=(raw:string):string=>raw===UPDATED?raw:troubleFor(raw)?.text??tr(raw)
+export const errorText=(cause:unknown,fallback:string):string=>showError(rawErrorText(cause,fallback))
 
 // ── Text & formatters ────────────────────────────────────────────────────────────────────────────
 
@@ -364,10 +421,11 @@ export type WindowRow={
 }
 /** What the panel calls a quota window, in the order it lists them. */
 export const WINDOW={
-  get hours(){return t('5 小时','5 hours')},get session(){return t('会话','Session')},
-  get week(){return t('本周','This week')},get month(){return t('本月','This month')},
+  get fourHours(){return t('4 小时','4 hours')},get hours(){return t('5 小时','5 hours')},
+  get session(){return t('会话','Session')},get day(){return t('今日','Today')},get week(){return t('本周','This week')},
+  get month(){return t('本月','This month')},get period(){return t('套餐周期','Plan period')},
 } as const
-export const WINDOW_ORDER:readonly string[]=['5 小时','会话','本周','本月']
+export const WINDOW_ORDER:readonly string[]=['4 小时','5 小时','会话','今日','本周','本月','套餐周期']
 export function windowRank(name:string):number {
   const i=isEn()?Object.values(WINDOW).indexOf(name):WINDOW_ORDER.indexOf(name)
   return i<0?WINDOW_ORDER.length:i
@@ -375,8 +433,8 @@ export function windowRank(name:string):number {
 
 export function windowName(key:string):string {
   const k=key.toLowerCase()
-  return /rolling|5h|hour/.test(k)?WINDOW.hours:k.includes('session')?WINDOW.session
-    :k.startsWith('week')?WINDOW.week:k.startsWith('month')?WINDOW.month:tr(key)
+  return k==='4h'?WINDOW.fourHours:/rolling|5h|hour/.test(k)?WINDOW.hours:k.includes('session')?WINDOW.session
+    :/^da(?:y|ily)/.test(k)?WINDOW.day:k.startsWith('week')?WINDOW.week:k.startsWith('month')?WINDOW.month:k==='period'?WINDOW.period:tr(key)
 }
 
 /** Window used-percent threshold that refuses dispatch. */
@@ -387,11 +445,11 @@ export const remainingOf=(used:unknown):number|undefined=>finite(used)&&used>=0&
 
 export function windowsOf(meter:LiveMeter|undefined,now=Date.now()):WindowRow[] {
   const rows=(meter?.windows??[]).map((w):WindowRow=>{
-    const resetAt=Date.parse(w.resetsAt)
+    const resetAt=Date.parse(w.resetsAt??'')
     return {
       key:w.key,name:windowName(w.key),percent:w.percent,remaining:remainingOf(w.percent),
-      reset:typeof w.resetsAt==='string'?windowReset(resetAt,now):undefined,
-      ...Number.isFinite(resetAt)?{resetAt}:{},expired:resetAt<=now,limited:w.status!=='ok',status:w.status,
+      ...Number.isFinite(resetAt)?{resetAt,reset:windowReset(resetAt,now)}:{},
+      expired:resetAt<=now,limited:w.status!=='ok',status:w.status,
     }
   })
   return rows.sort((a,b)=>windowRank(a.name)-windowRank(b.name))

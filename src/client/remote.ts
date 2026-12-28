@@ -3,8 +3,9 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {
   InvocationDescriptor, RemoteResult, TypertRemoteContribution,
 } from '@deepseek-ai/dsh-typert-protocol'
+import { getCordisRemote } from '../../subscription/dsh-compat.mjs'
 
-export const simulationPackage = '@personal/dsh-smart-flash'
+export const simulationPackage = 'dsh-smart-flash'
 const namespace = 'smartFlashSimulation'
 
 function parseSessionId(value: unknown): string {
@@ -47,13 +48,14 @@ export const simulationInvocation = {
 
 const contribution = { package: simulationPackage, descriptors: [simulationInvocation] } satisfies TypertRemoteContribution
 
+interface SimulationRemote { request(sessionId: string | undefined, command: unknown): Promise<RemoteResult<unknown>> }
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    'remote.smartFlashSimulation': { request(sessionId: string | undefined, command: unknown): Promise<RemoteResult<unknown>> }
+    'remote.smartFlashSimulation': SimulationRemote
+    'remote:smartFlashSimulation': SimulationRemote
   }
 }
-
-const remoteService = `remote.${namespace}` as const
 
 // A panel can render multiple times or issue concurrent reads in one plugin
 // fiber. Typert owns the contribution and withdraws it when that fiber unloads.
@@ -68,12 +70,12 @@ export async function request(ctx: ClientContext, sessionId: string | undefined,
   let mount = mounting.get(fiber)
   // The namespace is provided by $mount, so it cannot be a static inject of
   // the very same plugin. Look up the live service after the mount settles.
-  if (mount === undefined && ctx.get(remoteService) === undefined) {
+  if (mount === undefined && getCordisRemote<SimulationRemote>(ctx, namespace) === undefined) {
     mount = remote.$mount(contribution).finally(() => { mounting.delete(fiber) })
     mounting.set(fiber, mount)
   }
   if (mount !== undefined) await mount
-  const service = ctx.get(remoteService)
+  const service = getCordisRemote<SimulationRemote>(ctx, namespace)
   if (service === undefined) throw new Error('Smart Flash simulation remote is not mounted')
   const result = await service.request(sid, command)
   if (!result.ok) throw result.error

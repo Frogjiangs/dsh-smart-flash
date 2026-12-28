@@ -4,13 +4,13 @@ import type {SubscriptionDispatch} from './bridge-port.ts'
 import type {LimitMode,LiveMeter,LivePick,LiveRefusalReason,LiveRoute,LiveStatus,LiveStatusKind} from './contracts.ts'
 import {SIGN_IN} from './contracts.ts'
 import {ACCOUNT_PROVIDER,DEFAULT_REGISTRY,DEFAULT_ROUTE_SAFETY,QUOTA_UNKNOWN,isOfficialBalanceRoute,type LimitSource} from './channels.ts'
-import {minUsdWarnOf,quotaDisplayModeOf} from './profiles/builtin.ts'
+import {CUSTOM_HOST_RULES,minUsdWarnOf,quotaDisplayModeOf} from './profiles/builtin.ts'
 import {FLOOR_NOTE,WORDS,clock,statusHealth,type HealthCode,type LineState} from './client-health.ts'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import type {Tone} from './client-ui.tsx'
 import {
-  GO_BLOCK_PERCENT,PAYS_NEXT,displayGroupLabel,finite,formatOfficialBalance,isPaygRoute,lengthOf,remainNow,remainText,remainTone,
-  resetTime,routeName,routesOf,safeText,usd,windowsOf,
+  GO_BLOCK_PERCENT,PAYS_NEXT,displayGroupLabel,finite,formatOfficialBalance,isPaygRoute,isUnnamed,lengthOf,remainNow,remainText,remainTone,
+  resetTime,routeName,routesOf,safeRawText,usd,windowsOf,
   type Endpoint,type LiveReceiptExt,type LiveViewExt,type Receipt,type RouteReason,type WindowRow,
 } from './client-live-helpers.ts'
 
@@ -28,13 +28,14 @@ export interface RouteMeterDiagnosis {
   checkedAt?:number|undefined;checkedText?:string|undefined
   /** The Host's own sentence on what to fix, for a key, permission or model pause. */
   fix?:string|undefined
-  /** True when the route has no quota query endpoint and is judged by real upstream responses. */
+  /** The provider may still bill requests when no usable quota reading is available. */
+  overageHint?:string
   quotaUnknown?:boolean
 }
 
-/** Pauses only the user can lift: the Host's sentence says where to go. */
+/** Pauses only the user can lift: the Host's sentence says where to go. Keep sanitized raw text so consumers look up/translate once. */
 export const fixText=(e:{status?:LiveStatus;reason?:string}|undefined):string|undefined=>
-  e?.status?.kind==='key'||e?.status?.kind==='signin'||e?.status?.kind==='permission'||e?.status?.kind==='model'?trOpt(safeText(e.reason,100)):undefined
+  e?.status?.kind==='key'||e?.status?.kind==='signin'||e?.status?.kind==='permission'||e?.status?.kind==='model'?safeRawText(e.reason,100):undefined
 
 export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|undefined,meter:LiveMeter|undefined,keys:readonly Endpoint[],now:number):RouteMeterDiagnosis {
   const h=statusHealth(status)
@@ -45,7 +46,10 @@ export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|unde
   const resetsAt=!off&&typeof meter?.resetsAt==='string'&&meter.resetsAt?meter.resetsAt:undefined
   const balanceCny=num(meter?.balanceCny),balanceUsd=num(meter?.balanceUsd)
   const hasAnyReading=windows.length>0||includedUsd!==undefined||balanceCny!==undefined||balanceUsd!==undefined
-  const quotaUnknown=!off&&(meter?.quotaUnknown===true||(view.channels.find(c=>c.id===route)?.quota==='none'&&!hasAnyReading))
+  const quota=view.channels.find(c=>c.id===route)?.quota
+  const quotaUnknown=!off&&(meter?.quotaUnknown===true||(quota==='none'&&!hasAnyReading))
+  const overageHint=quotaUnknown&&h.state==='ready'&&CUSTOM_HOST_RULES.some(r=>r.quota===quota)
+    ?t('额度未知，仍会发送请求。超出套餐的用量可能由服务商另行计费。','Quota unknown. Requests still route here. Your provider may charge for overages.'):undefined
   const checkedAt=hasAnyReading?num(meter?.checkedAt,1):undefined
   const fix=keys.filter(e=>e.status?.kind===status?.kind).map(fixText).find(Boolean)
   const moneyMode=quotaDisplayModeOf(route,windows.length>0)==='money'
@@ -55,7 +59,7 @@ export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|unde
     windows,includedUsd,allowanceUsd,...resetsAt?{resetsAt}:{},balanceCny,balanceUsd,realZero:moneyMode&&includedUsd===0,
     expired:hasAnyReading&&h.state!=='unavailable'&&h.state!=='exhausted'&&(h.state==='expired'||meter?.stale===true),
     checkedAt,checkedText:clock(checkedAt),
-    ...quotaUnknown?{quotaUnknown}:{},...fix?{fix}:{},
+    ...overageHint?{overageHint}:{},...quotaUnknown?{quotaUnknown}:{},...fix?{fix}:{},
   }
 }
 
@@ -70,7 +74,7 @@ export interface RemainMeter {
 
 export function remainMeters(route:LiveRoute,diag:RouteMeterDiagnosis,view?:LiveViewExt):RemainMeter[] {
   if(diag.state==='disabled'||diag.quotaUnknown)return []
-  const stale=diag.expired,rName=tr(routeName(route,view)),sep=t('，',', ')
+  const stale=diag.expired,rName=routeName(route,view),sep=t('，',', ')
   if(quotaDisplayModeOf(route,diag.windows.length>0)==='windows'){
     return diag.windows.map(w=>{
       const left=w.remaining,atCap=w.percent!==undefined&&w.percent>=GO_BLOCK_PERCENT
@@ -119,7 +123,7 @@ export function tightestWindow(diag:RouteMeterDiagnosis):WindowRow|undefined {
 }
 
 export interface AccountRemain {
-  group:string;label:string;diag:RouteMeterDiagnosis;meters:RemainMeter[];low?:RemainMeter;reset?:string|undefined
+  group:string;label:string;unnamed?:boolean;diag:RouteMeterDiagnosis;meters:RemainMeter[];low?:RemainMeter;reset?:string|undefined
 }
 
 const accountRank=({diag:d}:AccountRemain):number=>
@@ -137,7 +141,7 @@ export function accountsOf(view:LiveViewExt,route:LiveRoute,now=Date.now()):Acco
     // its month over late), so the user's reset day, if any, is shown instead.
     const monthEnd=Date.parse(diag.resetsAt??'')
     const reset=tight?.reset??(monthEnd>now?resetTime(monthEnd,now):undefined)
-    return {group:a.group,label:displayGroupLabel(a.label),diag,meters,...low?{low}:{},...reset?{reset}:{}}
+    return {group:a.group,label:displayGroupLabel(a.label,a),unnamed:isUnnamed(a.label,a),diag,meters,...low?{low}:{},...reset?{reset}:{}}
   }).sort((x,y)=>accountRank(x)-accountRank(y)||(x.low?.left??101)-(y.low?.left??101))
 }
 
@@ -161,6 +165,7 @@ export const hasRoom=(d:RouteMeterDiagnosis):boolean=>d.state==='ready'&&d.statu
 export function accountsStatus(view:LiveViewExt|undefined,now=Date.now()):{tag:string;tone:Tone}|undefined {
   const all=(view?.accounts??[]).filter(a=>view!.endpointPlan.endpoints.some(e=>e.route===a.route&&e.enabled))
     .map(a=>({a,diag:diagnose(view!,a.route,a.status,a.meter,[],now)}))
+    .filter(({diag})=>diag.status?.kind!=='unset'&&diag.status?.kind!=='login')
   const works=({a,diag}:(typeof all)[number])=>a.usable===true&&hasRoom(diag)
   const subs=all.filter(({a})=>!isPaygRoute(view,a.route)),paygs=all.filter(({a})=>isPaygRoute(view,a.route))
   if(subs.length<2){
@@ -180,6 +185,7 @@ export function accountsStatus(view:LiveViewExt|undefined,now=Date.now()):{tag:s
 /** One short line for tight layouts: tightest window, money balance and share, official balance, or quota-unknown hint. */
 export function remainSummary(route:LiveRoute,diag:RouteMeterDiagnosis,view?:LiveViewExt):string|undefined {
   if(isOfficialBalanceRoute(route)){const sum=diag.status?.kind==='balance'?undefined:formatOfficialBalance(diag);return sum&&t('余额 ','Balance ')+sum}
+  if(diag.overageHint)return diag.overageHint
   if(diag.quotaUnknown)return diag.state==='ready'?t(QUOTA_UNKNOWN,'Quota unavailable'):tr(diag.tag)
   const mode=quotaDisplayModeOf(route,diag.windows.length>0)
   const meters=remainMeters(route,diag,view).filter(m=>m.left!==undefined||mode==='money'||diag.includedUsd!==undefined)
@@ -252,7 +258,7 @@ export function capacityOf(view:LiveViewExt):CapacitySummary {
       })
       routeUsable+=sumLimit(usableMembers,groupLimit)
       return {
-        id:g.id,label:displayGroupLabel(g.label||g.id),route,limit:groupLimit,limitSource,limitMode,
+        id:g.id,label:displayGroupLabel(g.label||g.id,g),route,limit:groupLimit,limitSource,limitMode,
         effectiveLimit:sumLimit(enabledMembers,groupLimit),inFlight,enabledCount:enabledMembers.length,
         shared:enabledMembers.length>1,endpoints:memberRows,
       }
@@ -397,11 +403,13 @@ export function receiptHint(fact:DispatchFact|undefined,view?:LiveViewExt):strin
     const endpoint=findEndpoint(view,fact.route,fact.endpointId)
     const current=providerOf(view,endpoint,fact.route)
     const changed=Boolean(fact.provider&&current&&fact.provider!==current&&fact.provider!==ACCOUNT_PROVIDER)
+    const now=statusHealth(endpoint?.status)
+    // Route-level refusal advice is stale once the same endpoint has recovered to ready.
+    if(!changed&&fact.refusal!==undefined&&fact.refusal!=='request'&&now.state==='ready')return undefined
     if(loginRefused(fact.refusal,fact.provider))return isEn()?`${WORDS.signin.word}: ${signInText()}.`:`${WORDS.signin.word}：${SIGN_IN}。`
     const kind=fact.refusal&&REFUSAL[fact.refusal]()
     if(kind)return isEn()?`${kind.name}: ${changed?movedText():kind.next+'.'}`:`${kind.name}：${changed?movedText():kind.next+'。'}`
     if(changed)return movedText()
-    const now=statusHealth(endpoint?.status)
     return now.tone==='bad'?(isEn()?`No reason recorded. This account is currently “${tr(now.text)}”; ${now.code==='signin'?signInText():'check it in DSH “Settings → Models”'}.`
       :`没记下原因。这个账号现在是「${now.text}」，${now.code==='signin'?SIGN_IN:'请到 DSH「设置 → 模型」核对'}。`):refusedNoFact()
   }

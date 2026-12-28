@@ -1,0 +1,133 @@
+# Testing and data
+
+**English** · [简体中文](./TESTING.zh-CN.md) · [Back to the home page](../README.md)
+
+For every number on the home page, this page says which version it came from and under what conditions. Simulated and real results are kept apart.
+
+## From real use
+
+Recorded on our own development computer on December 17, 2026: about 5 hours, 1,162 steps and 19 multi-step chats over OpenCode Go and Ollama Cloud.
+
+| Measure | Result |
+| --- | --- |
+| Share of input that came from cache | 97.9% (OpenCode Go 97.7%, Ollama Cloud 98.1%) |
+| Total cost at DeepSeek list prices | $2.41 |
+| The same requests with no cache at all | $41.53 |
+| Time to first token with a cache | Median 0.8 to 1.7 seconds |
+| Moved to a route with no cache, 195,548 tokens to reread | 18.9 seconds to first token |
+| Moved to a route with no cache, 438,022 tokens to reread | 86.6 seconds to first token |
+
+Please keep in mind:
+
+- This is one computer and one way of working. Your share will differ.
+- The last two times include queueing and retries, not only rereading.
+- $41.53 is what it would cost with no cache at all, not without this plugin. Providers cache on their own. The plugin's job is to make that cache break less often.
+
+**Providers used with a real account.** OpenCode Go, Ollama Cloud and Command Code, all on our own computer. NanoGPT, Xiaomi MiMo, Synthetic, StepFun, Chutes, MiniMax and Tencent Cloud were built from the official docs and tested with simulated replies only. They have not been checked with a real account yet.
+
+## The 66-minute chart
+
+December 28, 2026, DSH 0.4.0-rc.1, a development build of 0.9.0 and one real OpenCode Go account. Two copies of DSH ran side by side, one with Cache keep-warm on and one with it off. Each held three chats of about 34,700 tokens and was then left alone.
+
+| Idle for | Keep-warm on, from cache | Refreshes | Keep-warm off, from cache |
+| --- | ---: | ---: | ---: |
+| 66 minutes | 99.2% | 2 | 99.2% |
+| 66 minutes (the pair in the chart) | 99.4% (34,560 of 34,775) | 2 | 0% (all 34,914 read again) |
+| 107 minutes | 99.1% | 3 | 99.2% |
+
+- Three pairs is a small sample. The lower half of the chart rests on many more, see [how long the cache really lasts](./HOW-IT-WORKS.md#cache-warming).
+- At this length, losing the cache did not slow the first word down. The difference is in quota.
+- This was the official DSH program with a headless browser, not the installed window.
+
+## What one more question on 200,000 tokens is worth
+
+One more question on a 200,000-token chat, input only. Prices are from the [DeepSeek pricing page](https://api-docs.deepseek.com/quick_start/pricing) on December 28, 2026, off-peak, per 1 million tokens: $0.003 for a cache hit and $0.15 for a miss.
+
+- Everything reread: 200,000 × 0.15 ÷ 1,000,000 = **$0.0300**
+- 97.9% from cache: 4,200 × 0.15 ÷ 1,000,000 + 195,800 × 0.003 ÷ 1,000,000 = **$0.0012**
+
+The savings line in the panel uses the same idea: cached tokens × (miss price − hit price), minus the cost of warming. It uses off-peak prices, so it does not overstate. Subscriptions do not charge per token, so the figure shows roughly what the saved quota is worth.
+
+## Automated tests
+
+Version 0.9.0, December 28, 2026, on Linux.
+
+| Check | Result |
+| --- | --- |
+| Tests on DSH 0.4.0-rc.1 | Over 8,100 passed, 0 failed, 13 skipped |
+| Tests on DSH 0.3.0-rc.2 | Over 8,100 passed, 0 failed, 13 skipped |
+| Interface checks in both languages, light and dark, wide and narrow | All 344 passed |
+
+Of the 13 skipped tests, 9 are cases that do not apply to some APIs. The other 4 need PowerShell and were run on Windows.
+
+## Simulated workdays
+
+We built a simulator that creates a busy day: a few main chats and a batch of background tasks, with per-minute rate limits, a used-up 5-hour quota, a route that is down for 20 minutes, 5 minutes without network and an expired key. Time is virtual and answers are fake. Routing, queueing and billing run the real code.
+
+| Version | Conditions | Result |
+| --- | --- | --- |
+| 0.9.0 | 300 days | No routing or billing rule broken |
+| 0.6.14 | 300 days with Go at half speed, compared with 0.6.13 | Main-chat replies in double-rate hours fell from 24.9% to 17.5% |
+| 0.6.13 | 300 days with a slow provider, compared with 0.6.12 | Longest background wait fell from 158.8 to 102.3 minutes |
+
+A simulation shows that the rules are right. It does not predict your everyday speed.
+
+## Memory and exit time
+
+**A full day without closing it.** December 28, 2026, version 0.9.0 in a real DSH 0.4.0-rc.1 window with simulated replies. A day's work was squeezed into about 60 minutes: over 270 chats, over 2,100 turns and about 1,400 requests from external tools, with network loss, rate limits and used-up quota along the way. DSH without the plugin did a similar amount of work for comparison.
+
+| Measure | With the plugin | Without |
+| --- | ---: | ---: |
+| Main process memory, start → end | 109 → 300 MB | 104 → 291 MB |
+| Open handles, start → end | 41 → 305 | 30 → 316 |
+| CPU when nothing happens (share of one core) | 0.23% | 0.19%–0.22% |
+
+Memory grows because DSH keeps past chats in memory. It does so with or without the plugin.
+
+**Other numbers.** Version 0.6.13, December 27, 2026: 0.204 MB growth per 1,000 steps in the second half of 5,000 steps in a row. Quitting DSH took 263 to 466 milliseconds (4 times on each of two versions).
+
+## Other coding tools
+
+**Real account.** December 28, 2026, on Windows, with a development build of 0.9.0, one real OpenCode Go account and Flash 1214. Claude Code 2.1.358, Codex CLI 0.180.0, OpenCode 2.6.7 and Pi 1.12.0 each did three coding tasks, two tools at a time, with a 6-minute break before the third. All 15 acceptance checks passed for the four tools.
+
+| Tool | Round trips | From cache, second round trip on | First question after 6 minutes | Median first token |
+| --- | ---: | ---: | ---: | ---: |
+| Claude Code | 28 | 97.6% | 98.7% | 1.3 s |
+| Codex | 47 | 98.0% | 98.5% | 1.2 s |
+| OpenCode | 25 | 96.4% | 97.5% | 1.3 s |
+| Pi | 23 | 93.9% | 97.0% | 1.1 s |
+
+- **Changing accounts:** three moves between two Go accounts. The step right after each move still got 98% to 99% from cache.
+- **Gateway off for 10 seconds:** all four tools picked up again and finished. With simulated replies we also tried longer breaks. Pi gives up at 20 seconds, the other three still recover after 40.
+- **Billing:** of 264 requests, 262 billing records were checked and all showed no extra cost. The other 2 were cut off when we switched the gateway off, before a record arrived.
+- None of this was clicked in a real DSH window: switching the gateway off meant rebuilding it. Cache warming covers DSH chats only, so it had no part in the 6-minute result.
+- OpenCode used the settings written by **Connect**, but its start command was typed by hand.
+
+**Simulated replies:**
+
+- Three accounts and two external conversations of 30 rounds each: account changes fell from 29 to 0.
+- Eight requests at once: 7 used to get "too busy". Now all of them wait for a seat.
+- While DSH wrote one long 8-second answer, requests finished by an external tool on the free seat next to it rose from 1 to 11.
+
+**Connection only.** 29 official command-line tools connected to the local gateway on Linux, with simulated replies. They were tested in several batches, not all on the same version.
+
+For each tool's version and notes, see [Connecting other coding tools](./CLIENTS.md).
+
+## Not tested yet
+
+- Running on macOS.
+- Real chats inside Zed and other graphical editors.
+- Real StepFun, Chutes, MiniMax M, Tencent Cloud and Kimi Code accounts. Quota readings and error handling follow the official documentation and were checked against simulated replies.
+- Long-term data from other people's computers.
+
+## Run it yourself
+
+You need Node.js 24 and pnpm.
+
+```sh
+pnpm install --ignore-scripts
+pnpm check                                   # type checks
+pnpm test                                    # all tests
+node scripts/l1-micro-probes.mjs --repo .    # quick checks, a few seconds
+node scripts/ci-hygiene.mjs                  # repository rules
+```

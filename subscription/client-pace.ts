@@ -46,7 +46,7 @@ function dayHour(at:number,now:number):[string,number] {
  * 会用完的：那句说清是按哪段的平均用法推的、先到哪个上限（limit）、几点恢复（back）；格子窄，「用完」前面留一个空格好折行。 */
 export function paceWords(p:Pace,now:number,limit:'每周'|'每月',back:string|undefined,allowanceUsd?:number):{text:string;warn:boolean;speech:string} {
   if(p.kind==='out'){
-    const date=new Date(p.at).getDate(),soon=p.at-now<SOON_MS?dayHour(p.at,now):undefined
+    const day=new Date(p.at),date=`${day.getMonth()+1}月${day.getDate()}日`,soon=p.at-now<SOON_MS?dayHour(p.at,now):undefined
     if(isEn()){
       const weekly=limit==='每周'
       const when=soon?`${soon[0]} ${String(soon[1]).padStart(2,'0')}:00`:new Date(p.at).toLocaleDateString('en-US',{month:'short',day:'numeric'})
@@ -54,8 +54,8 @@ export function paceWords(p:Pace,now:number,limit:'每周'|'每月',back:string|
       return {text:'Out '+when,warn:true,
         speech:`Based on this ${period}’s average usage, you’ll reach the ${weekly?'weekly':'monthly'} limit first, around ${when}. Heavier evening use could bring that forward.`+(back?' '+tr(back):'')}
     }
-    return {text:soon?soon.join('')+'点 用完':date+'日用完',warn:true,
-      speech:`照这${limit==='每周'?'周':'个月'}到现在的平均用法推，约${soon?soon.join(' ')+' 点':` ${date} 日`}用完，晚上用得多会更早。先到${limit}上限，${back}`}
+    return {text:soon?soon.join('')+'点 用完':date+' 用完',warn:true,
+      speech:`照这${limit==='每周'?'周':'个月'}到现在的平均用法推，约${soon?soon.join(' ')+' 点':` ${date} `}用完，晚上用得多会更早。先到${limit}上限，${back}`}
   }
   const v=allowanceUsd!==undefined&&Number.isFinite(allowanceUsd)&&allowanceUsd>0
     ?'$'+Math.round(allowanceUsd*p.leftPct/100):Math.round(p.leftPct/5)*5+'%'

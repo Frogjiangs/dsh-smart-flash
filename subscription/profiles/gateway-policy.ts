@@ -1,0 +1,110 @@
+import type { LiveMeter } from '../contracts.ts'
+import type { GatewayWire, ModelDescriptor, WirePolicy } from '../harness/gateway-server.mjs'
+import type { Profile, Target } from '../native.mjs'
+import { getCatalogProfile, type CatalogProfile } from './catalog-0615.mjs'
+
+export const FLASH_PUBLIC = 'deepseek-v4.1-flash-1214'
+
+const GATEWAY_OPT_IN_ROUTES = new Set([
+  'nanogpt-subscription',
+  'mimo-cn-personal',
+  'stepfun-step-plan-cn',
+  'chutes-subscription',
+  'minimax-m-plan-cn',
+  'minimax-m-plan-global',
+  'tencent-tokenhub-personal',
+])
+
+/** Products eligible for the local gateway. Mixed plans still require explicit owner overage confirmation. */
+export function gatewayProduct(route: string) {
+  const product = getCatalogProfile(route)
+  if (product && (route === 'go' || route === 'ollama'
+    || (product.id === route && GATEWAY_OPT_IN_ROUTES.has(route)))) return product
+}
+
+export function gatewayQuota(product: CatalogProfile, meter: LiveMeter | undefined, allow: boolean, now: number) {
+  if (product.meterMode === 'none') {
+    return product.billingBoundary === 'hard-stop'
+      || (product.billingBoundary === 'mixed' && Boolean(product.overageConsent) && allow)
+  }
+  if (!meter?.eligible || meter.readFailed || meter.stale || meter.quotaUnknown || !Number.isFinite(meter.checkedAt)
+    || now < meter.checkedAt || now - meter.checkedAt > 120_000) return false
+  if (meter.proof && !(meter.proof.state === 'active' && meter.proof.spendPolicy === 'subscription-only'
+    && Number.isFinite(meter.proof.validUntil) && meter.proof.validUntil > now)) return false
+  if (product.billingBoundary === 'requires-proof' && !meter.proof) return false
+  if (product.billingBoundary === 'mixed') {
+    if (!allow || (!product.core && !product.overageConsent) || (product.core && product.overageWarning)) return false
+    const raw = meter as LiveMeter & { spendPolicy?: string; allowOverage?: boolean; allowBalance?: boolean }
+    if (raw.allowOverage || raw.allowBalance || (raw.spendPolicy && !['unknown', 'subscription-only', 'balance-denied'].includes(raw.spendPolicy))) return false
+    if (meter.includedUsd !== undefined && (!Number.isFinite(meter.includedUsd) || meter.includedUsd < (product.minUsdWarn ?? 1))) return false
+    if (meter.resetsAt !== undefined && !(Date.parse(meter.resetsAt) > now)) return false
+    if (product.quota === 'ollama' && !meter.windows?.length) return meter.includedUsd !== undefined
+    if (product.quota === 'go' && !['rolling', 'weekly', 'monthly'].every(k => meter.windows?.some(w => w.key === k))) return false
+  }
+  return !!meter.windows?.length && meter.windows.every(w => w.status === 'ok' && w.percent >= 0 && w.percent < 100
+    && (w.remaining === undefined || w.remaining > 0) && (w.used === undefined || w.limit === undefined || w.used < w.limit)
+    && Date.parse(w.resetsAt ?? '') > now)
+}
+
+const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0
+const min = (values: (number | undefined)[]) => values.some(positive) ? Math.min(...values.filter(positive)) : undefined
+
+export function modelLimits(product: CatalogProfile, profile: Profile, target: Target, output?: number) {
+  const row = profile.models?.find(m => m.id === target.model) as { contextWindow?: number; maxTokens?: number } | undefined
+  return { contextWindow: row?.contextWindow, maxOutputTokens: min([product.maxOutputCap, row?.maxTokens, target.maxTokens, output]) }
+}
+
+export type ModelRow = ReturnType<typeof modelLimits> & {
+  product: CatalogProfile
+  model?: string
+  target?: Pick<Target, 'model'>
+}
+
+const FLASH_BETAS = [
+  'claude-code-20250219', 'effort-2025-11-24', 'context-management-2025-06-27', 'interleaved-thinking-2025-05-14',
+] as const
+const MIMO_BETAS = ['claude-code-20250219', 'context-management-2025-06-27', 'interleaved-thinking-2025-05-14'] as const
+const FLASH_THINKING = ['enabled', 'low', 'medium', 'high', 'auto', 'concise', 'detailed'] as const
+const MIMO_THINKING = ['enabled', 'auto', 'concise', 'detailed'] as const
+
+export function rowCapabilities(id: string, row: Pick<ModelRow, 'product' | 'model' | 'target'>) {
+  const { product } = row
+  const explicit = row.target?.model ?? row.model
+  const flash = explicit !== undefined
+    ? product.flash1214Ids.includes(explicit)
+      || (row.target === undefined && explicit === FLASH_PUBLIC && product.flash1214Ids.length > 0)
+    : (id === FLASH_PUBLIC && product.flash1214Ids.length > 0) || product.flash1214Ids.includes(id)
+  const name = explicit ?? id
+  const mimo = !flash && product.id.startsWith('mimo-') && product.supportedModelIds.includes(name)
+  return {
+    reasoning: flash || mimo,
+    reasoningEffort: flash,
+    deepseekThinking: mimo || (flash && product.id === 'opencode-go'),
+    jsonSchema: flash || mimo,
+    strictSchema: flash || mimo,
+    allowedBetas: flash ? FLASH_BETAS : mimo ? MIMO_BETAS : ([] as readonly string[]),
+    thinkingModes: flash ? FLASH_THINKING : mimo ? MIMO_THINKING : ([] as readonly string[]),
+  }
+}
+
+export function describeModel(id: string, rows: ModelRow[], wires: GatewayWire[]): ModelDescriptor {
+  const contextWindow = min(rows.map(r => r.contextWindow)), maxOutputTokens = min(rows.map(r => r.maxOutputTokens))
+  const caps = rows.map(r => rowCapabilities(id, r))
+  const reasoning = caps.length > 0 && caps.every(c => c.reasoning)
+  const jsonSchema = caps.length > 0 && caps.every(c => c.jsonSchema)
+  const strictSchema = caps.length > 0 && caps.every(c => c.strictSchema)
+  const allowedBetas = caps.length ? caps[0]!.allowedBetas.filter(b => caps.every(c => c.allowedBetas.includes(b))) : []
+  const thinkingModes = reasoning ? caps[0]!.thinkingModes.filter(m => caps.every(c => c.thinkingModes.includes(m))) : []
+  const policy: WirePolicy = {
+    toolChoices: ['required', 'function'], parallelToolCalls: true,
+    allowedBetas,
+    responseFormats: jsonSchema ? ['json_object', 'json_schema'] : ['json_object'], strictSchema,
+    ...(reasoning ? { reasoningField: 'reasoning_content', thinkingModes } : {}),
+  }
+  return {
+    id, ...(contextWindow && { contextWindow }), ...(maxOutputTokens && { maxOutputTokens }),
+    capabilities: { wires, toolWires: wires, streaming: true, reasoning, json_object: true,
+      json_schema: jsonSchema, parallel_tool_calls: true },
+    policy: Object.fromEntries(wires.map(wire => [wire, wire === 'gemini' ? { ...policy, thinkingModes: [] } : policy])),
+  }
+}

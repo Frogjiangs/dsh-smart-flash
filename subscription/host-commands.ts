@@ -13,8 +13,8 @@ import { validateEndpoints, type EndpointPlan, type EndpointStore } from '../src
 import { officialProvider, type AccountLine } from './account-line.ts'
 import { isAccountCommand, runAccountCommand, type AccountCommand } from './accounts.ts'
 import type { SubscriptionDispatches } from './bridge-port.ts'
-import { CUSTOM_PAYG_UNAVAILABLE, DEFAULT_REGISTRY, createChannelRegistry, customRouteId, isOfficialBalanceRoute, type ChannelRegistry, type DiscoveredChannel } from './channels.ts'
-import { compactionTriggerTokens, declaredContextWindow, lineWindowOf } from './compaction.ts'
+import { DEFAULT_REGISTRY, createChannelRegistry, customRouteId, customUnavailable, isOfficialBalanceRoute, otherModels, type ChannelRegistry, type DiscoveredChannel } from './channels.ts'
+import { LIVE_CONTEXT_WINDOW, compactionTriggerTokens, declaredContextWindow, lineWindowOf } from './compaction.ts'
 import {
   DEFAULT_COMPACTION_PRESET, LIVE_PROVIDER, LOGIN_CANNOT_PAY, OFFICIAL_UNSET, isCompactionPreset,
   type CompactionPreset, type LiveCommand, type LiveCompaction, type LiveModelRow, type LiveRoute, type LiveView,
@@ -24,15 +24,23 @@ import {
   actualRef, routeProfile, waitAtMost,
   type OfficialLocks, type Providers, type Windows,
 } from './host-providers.ts'
+import { isGatewayCommandKind } from './gateway-contract.ts'
+import type { SmartFlashOwner } from './gateway-owner.ts'
 import type { KeepAwakeController } from './keep-awake.ts'
 import { keepOfficial, offIn, type Lines } from './lines.ts'
 import { changePlan } from './plan-change.ts'
+import { createQuotaPreview } from './quota-preview.ts'
+import type { ProbeFetch } from './quota-probe.mjs'
 import { commandFields } from './run-log.ts'
 
 const OFF_UNSAVED = '已关闭，但设置没存上。重启 DSH 后可能又会打开，请稍后再关一次。'
+const CONSENT_OFF_UNSAVED = '已取消确认，这个账号现在就不用了。设置还没存上，会自动再存。'
 const OFFICIAL_OFF_UNSAVED = '官方余额已关闭，重启 DSH 也不会打开。设置还没存上，会自动再存。'
 
 export interface RemoteHandlerDeps {
+  owner?: SmartFlashOwner
+  updates?: { command(value: Record<string, unknown>): unknown; view(): unknown }
+  quotaFetch?: ProbeFetch
   ctx: Context; root: string; store: EndpointStore; registry: ChannelRegistry; lines: Lines; providers: Providers
   account: AccountLine; officialLocks: OfficialLocks; keepAwake: KeepAwakeController; sessionWarmer: { setEnabled(on: boolean): unknown }
   saveKeepWarm: (on: boolean) => void; hostChanged: () => void
@@ -85,9 +93,30 @@ function resolveCustomBindRoute(
 }
 
 export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnType<typeof createCompactionStore>) {
+  const preview = createQuotaPreview(deps.ctx, deps.endSignal, deps.quotaFetch)
+  // Saving a model-specific subscription verifies an actual supported model, never a synthetic Flash target.
+  const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
+    const ch = deps.registry.get(ep.route)
+    return routeProfile(providers, ep, deps.registry, deps.account, ch?.catalog?.flash1214Ids.length === 0
+      ? (row, ref) => otherModels(row, ch, ref, LIVE_CONTEXT_WINDOW).values().next().value : undefined, locked)
+  }
   let warmOffUnsaved: string | undefined
-  return async (rawId: string, value: unknown): Promise<unknown> => {
+  return async (rawId: string, value: unknown, peer?: { readonly principal: { readonly kind: string }; readonly signal: AbortSignal }): Promise<unknown> => {
     const id = rawId ?? ''
+    const operation = asObject(value)
+    if (operation?.kind === 'updateMode' || operation?.kind === 'installUpdate' || operation?.kind === 'updateSeen') {
+      if (rawId !== '' || peer?.principal.kind !== 'owner' || peer.signal.aborted || !deps.updates) throw Error('LOCAL_OWNER_REQUIRED')
+      return deps.updates.command(operation)
+    }
+    if (isGatewayCommandKind(operation?.kind)) {
+      if (rawId !== '' || peer?.principal.kind !== 'owner' || peer.signal.aborted || !deps.owner) throw Error('LOCAL_OWNER_REQUIRED')
+      return deps.owner.command(value, peer)
+    }
+    if (operation?.kind === 'testQuotaRead' || operation?.kind === 'cancelQuotaRead') {
+      // Only SimulationRemote has the verified invocation context. Never read identity from the command.
+      if (peer?.principal.kind !== 'owner' || peer.signal.aborted) throw Error('LOCAL_OWNER_REQUIRED')
+      return preview(operation, peer.signal)
+    }
     deps.record('panel')
     // Account commands work with or without an open session (used by the settings form).
     if (isAccountCommand(value)) {
@@ -96,11 +125,11 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         read: () => deps.lines.endpointPlan(),
         check: ep => {
           const channel = deps.registry.get(ep.route)
-          if (channel?.custom && channel.billing !== 'subscription') throw Error(CUSTOM_PAYG_UNAVAILABLE)
+          if (channel?.custom && channel.billing !== 'subscription') throw Error(customUnavailable(channel))
           if (channel?.custom && !deps.canPick(ep.route)) {
             throw Error('请先在「管理线路和账号」点「加入选路」。')
           }
-          routeProfile(deps.providers, ep, deps.registry, deps.account, undefined,
+          checkBinding(deps.providers, ep,
             isOfficialBalanceRoute(ep.route) ? deps.officialLocks.get(ep.id) : undefined)
         },
         save: plan => {
@@ -116,6 +145,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     const cmd = value as LiveCommand
     const session = id === '' ? undefined : deps.sessionOf(id)
     if (id !== '' && !session) throw Object.assign(Error('请先打开会话'), { code: 'smart-flash/no-session' })
+    const officialSnapshot = cmd.kind === 'setOfficial' && cmd.on === true ? deps.providers() : undefined
     deps.syncDiscovery()
     if (id !== '') deps.syncSubagentPick(id)
     deps.lines.seen()
@@ -129,7 +159,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       deps.invalidateDiscovery(); deps.syncDiscovery(true)
       return deps.lines.officialOffUnsaved() ? (deps.lines.officialOffKept() ? OFFICIAL_OFF_UNSAVED : OFF_UNSAVED) : undefined
     }
-    const saveChecked = (raw: unknown, official = false, fixedGroups?: readonly string[], pendingOfficialLocks?: ReadonlyMap<string, string>): string | undefined => {
+    const saveChecked = (raw: unknown, official = false, fixedGroups?: readonly string[], pending?: { id: string; source?: string; providers: Providers }): string | undefined => {
       const inForce = deps.lines.endpointPlan(), plan: EndpointPlan = official ? validateEndpoints(raw) : keepOfficial(validateEndpoints(raw), inForce)
       const prevById = new Map(inForce.endpoints.map(e => [e.id, e])), configured = new Set<string>()
       for (const ep of plan.endpoints) {
@@ -142,7 +172,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         const channel = deps.registry.get(ep.route)
         if (channel?.custom) {
           if (channel.billing !== 'subscription') {
-            if (ep.enabled) throw Error(CUSTOM_PAYG_UNAVAILABLE)
+            if (ep.enabled) throw Error(customUnavailable(channel))
             ep.paidApproved = false
           }
           if (cmd.kind === 'saveEndpoints' && !sameBinding) throw Error('请在「管理线路和账号」点「加入选路」。')
@@ -160,8 +190,8 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
           officialRow ? !official && prev.paidApproved === true && actualRef(prev, deps.registry) === actual : actualRef(prev, deps.registry)?.toLowerCase() === ref
         )
         if (ep.enabled && !untouched) {
-          const lockedOfficial = officialRow ? (pendingOfficialLocks?.get(ep.id) ?? (official ? undefined : deps.officialLocks.get(ep.id))) : undefined
-          try { routeProfile(deps.providers, ep, deps.registry, deps.account, undefined, lockedOfficial) } catch (err) {
+          const lockedOfficial = officialRow ? (pending?.id === ep.id ? pending.source : deps.officialLocks.get(ep.id)) : undefined
+          try { checkBinding(pending?.providers ?? deps.providers, ep, lockedOfficial) } catch (err) {
             const code = officialRow && err instanceof Error ? err.message : ''
             if (code === 'LOGIN_CANNOT_PAY') throw Error(LOGIN_CANNOT_PAY + '，再打开。')
             if (code === 'PROVIDER_NOT_CONFIGURED') throw Error(OFFICIAL_UNSET + '，再打开。')
@@ -170,6 +200,11 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         }
       }
       const officialWas = deps.lines.isOfficialEnabled()
+      // Persist consent before the plan can go live or wake a waiting request.
+      if (pending) {
+        if (!pending.source) throw Error(OFFICIAL_UNSET + '，再打开。')
+        deps.officialLocks.lock(pending.id, pending.source)
+      }
       try { deps.lines.save(plan, official, fixedGroups) } finally {
         if (!deps.lines.isOfficialEnabled()) deps.officialLocks.clear()
         if (deps.lines.isOfficialEnabled() !== officialWas) deps.logCommand('official', !officialWas, id || undefined, 'user')
@@ -187,7 +222,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         if (pickCmd.value !== 'auto' && !deps.canPick(pickCmd.value)) throw Error('这条线路现在不能选，请选别的。')
         deps.lines.pick(id, pickCmd.value, 'user'); break
       }
-      case 'refresh': await deps.lines.refresh(deps.endSignal); break
+      case 'refresh': deps.invalidateDiscovery(); await deps.lines.refresh(deps.endSignal); break
       case 'rebuildEndpoints':
         deps.store.rebuild?.(); deps.lines.reload(); deps.invalidateDiscovery(); deps.syncDiscovery(true); break
       case 'setLimitMode': { const c = cmd as Extract<LiveCommand, { kind: 'setLimitMode' }>; deps.lines.setLimitMode(c.groupId, c.mode, c.limit); break }
@@ -228,9 +263,16 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         const c = cmd as Extract<LiveCommand, { kind: 'setModel' }>
         await deps.readGoModels()
         const row = deps.modelRows().find(m => m.id === c.id)
-        if (!row || typeof c.on !== 'boolean') throw Error('你的账号里没有这个模型了')
+        if (!row || typeof c.on !== 'boolean' || (c.on && !row.groups.length)) throw Error('你的账号里没有这个模型了')
         // INV-09a: never mutate host llm-pi-ai; only persist Smart Flash's own models.json selection.
         deps.setModelTicked(row.id, row.name, c.on); deps.hostChanged(); break
+      }
+      case 'setOverageConsent': {
+        const c = cmd as Extract<LiveCommand, { kind: 'setOverageConsent' }>
+        if (typeof c.endpoint !== 'string' || typeof c.allow !== 'boolean') throw Error('不支持的订阅操作')
+        await deps.lines.setOverageConsent(c.endpoint, c.allow)
+        if (!c.allow && !deps.lines.overageConsentSaved()) offNote = CONSENT_OFF_UNSAVED
+        break
       }
       case 'saveEndpoints': offNote = saveChecked((cmd as Extract<LiveCommand, { kind: 'saveEndpoints' }>).plan); break
       case 'changePlan': {
@@ -259,14 +301,15 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         }
         if (row.enabled && row.paidApproved === true && deps.lines.isOfficialEnabled()) break
         // INV-04.4: lock to the exact official source active at opt-in (API Key wins if configured, else login wallet).
-        const chosenSource = officialProvider(ref, deps.providers(), deps.account.ready())
+        const snapshot = officialSnapshot
+        if (snapshot === undefined) throw Error('官方余额未开启：还没读到模型设置，请稍后再试。')
+        const source = officialProvider(ref, snapshot, deps.account.ready())
         offNote = saveChecked(
           { ...inForce, endpoints: inForce.endpoints.map(e => e.id === row.id ? { ...e, enabled: true } : e) },
           true,
           undefined,
-          chosenSource ? new Map([[row.id, chosenSource]]) : undefined,
+          { id: row.id, source, providers: () => snapshot },
         )
-        if (chosenSource) deps.officialLocks.lock(row.id, chosenSource)
         break
       }
       default:
@@ -283,7 +326,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     const { active: busy, lastDispatch, lastReceipt, auxiliary, waiting, accounts } = deps.dispatches.project(session, view, deps.lines.waiting(id))
     const waitDetail = waiting ? deps.lines.waitDetail(id) : undefined
     return JSON.parse(JSON.stringify({
-      ...view,
+      ...view, updates: deps.updates?.view(),
       ...(warmOffUnsaved && view.keepWarm ? { keepWarm: { ...view.keepWarm, offUnsaved: warmOffUnsaved } } : {}),
       ...(deps.runtimeVersion !== undefined ? { runtimeVersion: deps.runtimeVersion } : {}),
       projection: {

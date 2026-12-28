@@ -1,12 +1,39 @@
 /** What goes to disk: one way to write, one way to retry. lines.json (what was learned), limit-modes.json, share-policy.json
- * and picks.json (what the owner chose), endpoints.sqlite (the stored plan). Atomic fsync + .bak + 5× retry: files.ts. */
+ * picks.json and plan-consent.json (what the owner chose), endpoints.sqlite (the stored plan). Atomic fsync + .bak + 5× retry: files.ts. */
+import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { EndpointPlan } from '../src/endpoints.ts'
 import { PACE_KEEP_MS } from './choose.ts'
-import { asObject, readState, writeState } from './files.ts'
+import { asObject, readState, writeState, type FileRetryOptions } from './files.ts'
+import { ensurePrivateDirectory, ensurePrivateFile } from './posix-perms.mjs'
 import { WAIT, finite, officialOnIn, offIn, type Line, type LinesState, type SavedLines, type StateFile } from './lines-state.ts'
 
+/** Only the live plugin owns this directory. Offline imports never change permissions. */
+export function prepareStateDirectory(root: string): void {
+  ensurePrivateDirectory(root)
+  if (process.platform === 'win32') return
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.name === 'logs' && (entry.isDirectory() || entry.isSymbolicLink())) {
+      const logs = join(root, entry.name)
+      ensurePrivateDirectory(logs)
+      for (const name of readdirSync(logs)) {
+        if (/^run-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)) ensurePrivateFile(join(logs, name))
+      }
+    }
+    if (!entry.isFile() || !/(\.json(\.bak)?|^paid-steps\.jsonl)$/.test(entry.name)) continue
+    ensurePrivateFile(join(root, entry.name))
+  }
+}
+
 export const SPENT_HOLD_MS = 7 * 86_400_000, SPENT_BACK_MAX_MS = 35 * 86_400_000
+/** Combined wall-clock retry budget across all state files during shutdown/dispose flushes (<= 350 ms). */
+export const DISPOSE_FLUSH_MAX_WAIT_MS = 200
+export type FlushOptions = {
+  /** Bounded dispose/shutdown mode (defaults to `state.closed`). */
+  disposeMode?: boolean
+  /** Override combined wall-clock retry wait cap in milliseconds (`0` = single attempt per file, no sleep). */
+  maxWaitMs?: number
+}
 export type { SavedLines }
 const capAt = (v: unknown, now: number, max: number) => finite(v) && v > now ? Math.min(Math.round(v), now + max) : undefined
 
@@ -24,7 +51,7 @@ export function restoreSpent(raw: unknown, now = Date.now()): { spent: NonNullab
 
 export function fileOf(state: LinesState, what: StateFile): string | undefined {
   return what === 'lines' ? state.d.file : what === 'modes' ? state.d.modesFile : what === 'share' ? state.d.sharePolicyFile
-    : state.d.file && join(dirname(state.d.file), 'picks.json')
+    : state.d.file && join(dirname(state.d.file), what === 'picks' ? 'picks.json' : 'plan-consent.json')
 }
 
 /** Read a state file with automatic `.bak` recovery on primary corruption and `.v1.json` future-version preservation. */
@@ -32,14 +59,18 @@ export function read(state: LinesState, what: StateFile): { ours?: Record<string
   return readState(fileOf(state, what))
 }
 
-/** All four files share the same commit result. A refused backup leaves the change pending in flush(). */
-export function write(state: LinesState, what: StateFile): boolean {
+/** All these files share the same commit result. A refused backup leaves the change pending in flush(). */
+export function write(state: LinesState, what: StateFile, opts?: FileRetryOptions): boolean {
   const file = fileOf(state, what)
   if (file === undefined) return true
+  if (what === 'consent') {
+    const change = () => state.consent.write(opts)
+    try { return state.d.store.withConsentLock?.(change) ?? change() } catch { return false }
+  }
   const value = what === 'lines' ? linesBody(state)
     : what === 'picks' ? { version: 1, picks: [...state.picks] }
     : what === 'modes' ? state.modes : state.share
-  return writeState(file, value, what === 'modes' || what === 'share' ? 2 : undefined)
+  return writeState(file, value, what === 'modes' || what === 'share' ? 2 : undefined, opts)
 }
 
 /** lines.json: what was learned per line, and the mark of an off (402 or the owner's) endpoints.sqlite has not taken. */
@@ -80,10 +111,33 @@ export function save(state: LinesState, what: StateFile, ms = 0): void {
 }
 
 /** Write what waits for the disk (`store`: a pending off into endpoints.sqlite too). Never throws: what the disk
- * refuses (busy, read-only, full, a file held open on Windows) is tried again later, and once more at the end. */
-export function flush(state: LinesState, store = false): void {
-  if (store && state.offPending) writeOff(state)
-  for (const what of state.unsaved) if (write(state, what)) state.unsaved.delete(what)
+ * refuses (busy, read-only, full, a file held open on Windows) is tried again later, and once more at the end.
+ * During shutdown (`state.closed` or `opts.disposeMode`), enforces a shared wall-clock retry cap across all files. */
+export function flush(state: LinesState, store = false, opts?: FlushOptions): void {
+  const bounded = opts?.maxWaitMs !== undefined || opts?.disposeMode === true || (opts?.disposeMode !== false && state.closed)
+  const budgetMs = bounded
+    ? (opts?.maxWaitMs !== undefined && Number.isFinite(opts.maxWaitMs) ? Math.max(0, opts.maxWaitMs) : DISPOSE_FLUSH_MAX_WAIT_MS)
+    : undefined
+  const startNs = budgetMs !== undefined ? process.hrtime.bigint() : 0n
+  if (store && state.offPending) writeOff(state, bounded)
+  const pending = [...state.unsaved]
+  for (let i = 0; i < pending.length; i++) {
+    const what = pending[i]!
+    let writeOpts: FileRetryOptions | undefined
+    if (budgetMs !== undefined) {
+      const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1_000_000
+      const remainingMs = Math.max(0, budgetMs - elapsedMs)
+      const leftFiles = pending.length - i
+      const perFileMs = leftFiles <= 1 ? remainingMs : Math.floor(remainingMs / leftFiles)
+      writeOpts = { maxWaitMs: perFileMs }
+    }
+    if (write(state, what, writeOpts)) state.unsaved.delete(what)
+  }
+  if (state.closed) {
+    clearTimeout(state.retryTimer)
+    state.retryTimer = undefined
+    return
+  }
   if (state.offPending || state.unsaved.size) {
     later(state)
     return
@@ -117,15 +171,17 @@ export function saveStore(state: LinesState, next: EndpointPlan, keepOff = true)
 
 /** Put a pending off into endpoints.sqlite. Read first: a read is how the store finds a lock gone, and a store that
  * could not read (it then serves every line off and says unreadable) is no proof the off is there. */
-function writeOff(state: LinesState): void {
-  try {
-    const disk = state.d.store.read()
-    if (state.d.store.unreadable === true) return
-    const on = officialOnIn(disk)
-    state.storedPlan = state.normalized(on ? state.d.store.save(offIn(disk)) : disk)
-  } catch {
-    return
+function writeOff(state: LinesState, bounded: boolean): void {
+  const { store } = state.d
+  const write = () => {
+    const disk = store.read()
+    if (store.unreadable === true) return
+    state.storedPlan = state.normalized(officialOnIn(disk) ? store.save(offIn(disk)) : disk)
+    state.offPending = false
+    state.unsaved.add('lines')
   }
-  state.offPending = false
-  state.unsaved.add('lines')
+  try {
+    if (bounded && 'withoutWait' in store && typeof store.withoutWait === 'function') store.withoutWait(write)
+    else write()
+  } catch { /* Keep officialOff in lines.json until SQLite takes the change. */ }
 }

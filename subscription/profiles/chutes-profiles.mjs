@@ -1,0 +1,48 @@
+export const CHUTES_MODELS = Object.freeze([
+  'deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE',
+  'deepseek-ai/DeepSeek-V3.2-TEE',
+])
+export const CHUTES_FLASH_1214_IDS = Object.freeze(['deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE'])
+
+const EMPTY = Object.freeze([])
+
+export const CHUTES_SUBSCRIPTION = Object.freeze({
+  id: 'chutes-subscription',
+  aliases: Object.freeze(['chutes', 'chutes-ai']),
+  variant: 'default',
+  tier: 'A',
+  name: 'Chutes Subscription',
+  shortName: 'Chutes',
+  api: 'openai-completions',
+  credentialKind: 'bearer',
+  enrollment: 'opt-in',
+  allowBuiltinBare: false,
+  exactBases: Object.freeze(['https://llm.chutes.ai/v1']),
+  defaultProvider: 'chutes-subscription',
+  providerIds: Object.freeze(['chutes-subscription']),
+  supportedModelIds: CHUTES_MODELS,
+  flash1214Ids: CHUTES_FLASH_1214_IDS,
+  meterMode: 'http',
+  quota: 'chutes',
+  billingBoundary: 'requires-proof',
+  scope: 'account',
+  peakRules: EMPTY,
+  defaultLimit: 2,
+  sharedAccountCache: false,
+  quotaDisplay: 'windows',
+  keyPage: 'chutes.ai/app/api',
+  intro: {
+    zhName: 'Chutes 订阅', enName: 'Chutes Subscription',
+    keywords: ['chutes ai', 'chutesai', '降落伞', 'jiangluosan'],
+    planNote: {
+      zh: '月费满 10 美元、预充余额为 0、没开后付费账单，而且密钥能读账户信息，才会用它。缺一样就拦住并说明原因。',
+      en: 'Used only when the plan is $10/month or more, the prepaid balance is $0, invoice billing is off and the key can read the account. Otherwise it is blocked and the reason is shown.',
+    },
+    tos: {
+      zh: 'Chutes 条款：订阅只供直接交互和少量 API 调用。禁止用多账号或多订阅绕过限制，也不得共享账号或密钥。',
+      en: 'Chutes’ terms: direct, interactive use and low-volume API use only. No multiple accounts or subscriptions to evade limits, and no sharing accounts or keys.',
+    },
+  },
+})
+
+export const CHUTES_PROFILES = Object.freeze([CHUTES_SUBSCRIPTION])

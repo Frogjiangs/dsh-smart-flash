@@ -1,18 +1,20 @@
 /**
  * L1 声明式供应商静态档案（唯一允许集中声明厂商标识、端点地址、峰时表、共享缓存与默认上限之处）。
  *
- * 零外部项目依赖（0 imports），纯静态不可变数据 + 纯查询函数，供 Host / native.mjs / 浏览器端共用。
+ * 浏览器安全的纯静态不可变数据 + 纯查询函数，供 Host / native.mjs / 浏览器端共用。
  * 任何未知自定义供应商一律不在此列，默认按 `billing: 'payg'` 走六道按量防线（INV-05）。
  */
 
+import { CATALOG_PROFILES_0615, DEFAULT_SESSION_HEADER, type CatalogProfile } from './catalog-0615.mjs'
+
 export type ProfileBillingKind = 'subscription' | 'payg' | 'unknown'
 export type ProfileLimitSource = 'official' | 'learned' | 'user' | 'default'
-export type ProfileQuotaKind = 'opencode-go' | 'ollama' | 'deepseek' | 'command-code' | 'synthetic' | 'none'
+export type ProfileQuotaKind = 'opencode-go' | 'ollama' | 'deepseek' | 'command-code' | 'synthetic' | 'nanogpt' | 'mimo' | 'minimax' | 'kimi' | 'stepfun' | 'chutes' | 'none'
 export type BaselineRoute = 'go' | 'ollama' | 'official'
 export type PeakWindow = readonly [fromUtcHour: number, toUtcHour: number]
 
 export const DEFAULT_ROUTE_SAFETY = 10_000
-export const DEFAULT_SESSION_HEADER = 'x-opencode-session'
+export { DEFAULT_SESSION_HEADER }
 
 export const GO_PROVIDER = 'opencode-go'
 export const GO_FLASH_MODEL = 'deepseek-v4.1-flash'
@@ -70,6 +72,11 @@ export interface BuiltinProfileDef {
   readonly modelIds: readonly string[]
   readonly approvedBaseURLs: readonly string[]
   readonly quota: ProfileQuotaKind
+  readonly enrollment?: CatalogProfile['enrollment']
+  readonly overageWarning?: CatalogProfile['overageWarning']
+  readonly catalog?: CatalogProfile
+  /** False when the endpoint rejects the developer role. */
+  readonly supportsDeveloperRole?: boolean
   readonly billing: ProfileBillingKind
   readonly defaultLimit: number
   readonly limitSource: ProfileLimitSource
@@ -91,12 +98,35 @@ export interface BuiltinProfileDef {
   readonly keyPage?: string
   /** 新账号除了密钥还要做的一件事，写在「加账号」里；没做，发出去会被拒绝。 */
   readonly newAccountStep?: string
+  /** 加完账号后当场提醒（当额度接口无法校验某个必要控制台开关时，例如 Global 区域）。 */
+  readonly postAddNote?: readonly [zh: string, en: string]
   /** 「谁改了线路」提示句中是否沿用短名。 */
   readonly shortInPickedNote?: boolean
 }
 
 /** 新开的 OpenCode 工作区只放行放在欧洲和美国的模型，Flash 1214 不在其中（failures.ts `region`）。 */
 export const ALLOW_GLOBAL = '到 OpenCode 控制台的 Settings › Privacy › Regions 选上 Global'
+/** OpenCode Go Teams 默认开着 Use balance，接入前需先关闭。 */
+export const GO_TEAMS_BALANCE = '团队版（Go Teams）默认开着 Use balance（超额扣费），先去关掉。'
+
+// Metered plans can be enrolled before they have a reading. A route describes the
+// product, while a specific account must pass the live billing check before use.
+const optIn = CATALOG_PROFILES_0615.filter(p => p.tier === 'A' || (p.tier === 'B' && p.flash1214Ids.length))
+  .map((p): BuiltinProfileDef => Object.freeze({
+    id: p.id, name: p.name, shortName: p.shortName, defaultProvider: p.defaultProvider, catalog: p,
+    match: Object.freeze({
+      providerIds: Object.freeze([...new Set([...p.providerIds, ...p.aliases])]),
+      baseURLs: p.exactBases, apis: Object.freeze([p.api]), allowBuiltinBare: p.allowBuiltinBare,
+    }),
+    modelIds: p.supportedModelIds, approvedBaseURLs: p.exactBases, enrollment: p.enrollment,
+    quota: p.quota === 'go' ? 'opencode-go' : p.quota,
+    billing: p.billingBoundary === 'requires-proof' || p.overageConsent ? 'unknown' : 'subscription',
+    ...(p.overageWarning ? { overageWarning: p.overageWarning } : {}),
+    ...(p.supportsDeveloperRole === undefined ? {} : { supportsDeveloperRole: p.supportsDeveloperRole }),
+    defaultLimit: p.defaultLimit, limitSource: 'default', safetyLimit: DEFAULT_ROUTE_SAFETY,
+    sharedAccountCache: p.sharedAccountCache, peakHours: p.peakRules, maxOutputCap: p.maxOutputCap,
+    ...(p.quotaDisplay === 'none' ? {} : { quotaDisplay: p.quotaDisplay }), keyPage: p.keyPage,
+  }))
 
 export const BUILTIN_PROFILE_DEFS: readonly BuiltinProfileDef[] = Object.freeze([
   Object.freeze({
@@ -126,6 +156,7 @@ export const BUILTIN_PROFILE_DEFS: readonly BuiltinProfileDef[] = Object.freeze(
     quotaDisplay: 'windows',
     keyPage: 'opencode.ai/console',
     newAccountStep: ALLOW_GLOBAL,
+    postAddNote: Object.freeze(['用 1214 前先在 Privacy › Regions 选 Global。', 'Before using Flash 1214, select Global under Privacy › Regions.'] as const),
   }),
   Object.freeze({
     id: 'ollama',
@@ -153,50 +184,7 @@ export const BUILTIN_PROFILE_DEFS: readonly BuiltinProfileDef[] = Object.freeze(
     keyPage: 'ollama.com/settings/keys',
     shortInPickedNote: true,
   }),
-  Object.freeze({
-    id: 'qwen-token-plan',
-    name: 'Qwen Token Plan',
-    shortName: 'Qwen',
-    defaultProvider: 'qwen-token-plan',
-    match: Object.freeze({
-      providerIds: Object.freeze(['qwen-token-plan', 'qwen-token-plan-individual']),
-      baseURLs: Object.freeze(['https://token-plan.maas.qwencloudapi.com/compatible-mode/v1']),
-      apis: Object.freeze(['openai-completions']),
-      allowBuiltinBare: false,
-    }),
-    modelIds: Object.freeze(['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash:1214']),
-    approvedBaseURLs: Object.freeze(['https://token-plan.maas.qwencloudapi.com/compatible-mode/v1']),
-    quota: 'none',
-    billing: 'subscription',
-    defaultLimit: 2,
-    limitSource: 'default',
-    safetyLimit: DEFAULT_ROUTE_SAFETY,
-    sharedAccountCache: false,
-    peakHours: Object.freeze([Object.freeze([1, 4] as const), Object.freeze([6, 10] as const)]),
-    maxOutputCap: 384_000,
-  }),
-  Object.freeze({
-    id: 'qwen-token-plan-cn',
-    name: 'Qwen Token Plan CN',
-    shortName: 'Qwen CN',
-    defaultProvider: 'qwen-token-plan-cn',
-    match: Object.freeze({
-      providerIds: Object.freeze(['qwen-token-plan-cn', 'qwen-token-plan-individual-cn']),
-      baseURLs: Object.freeze(['https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1']),
-      apis: Object.freeze(['openai-completions']),
-      allowBuiltinBare: false,
-    }),
-    modelIds: Object.freeze(['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash:1214']),
-    approvedBaseURLs: Object.freeze(['https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1']),
-    quota: 'none',
-    billing: 'subscription',
-    defaultLimit: 2,
-    limitSource: 'default',
-    safetyLimit: DEFAULT_ROUTE_SAFETY,
-    sharedAccountCache: false,
-    peakHours: Object.freeze([Object.freeze([1, 4] as const), Object.freeze([6, 10] as const)]),
-    maxOutputCap: 384_000,
-  }),
+  ...optIn,
   Object.freeze({
     id: OFFICIAL_BALANCE_ROUTE,
     name: 'DeepSeek 官方余额',
@@ -228,6 +216,9 @@ export interface CustomHostRule {
   readonly peakHours?: readonly PeakWindow[]
   readonly sharedAccountCache?: boolean
   readonly maxOutputCap?: number
+  readonly requiredModelPrefixes?: readonly string[]
+  readonly flashAliases?: readonly string[]
+  readonly modelPrefixHint?: string
 }
 
 /**
@@ -252,6 +243,9 @@ export const CUSTOM_HOST_RULES: readonly CustomHostRule[] = Object.freeze([
     defaultLimit: 2,
     sharedAccountCache: false,
     maxOutputCap: 65_536,
+    requiredModelPrefixes: Object.freeze(['hf:', 'syn:']),
+    flashAliases: Object.freeze(['syn:large:text']),
+    modelPrefixHint: 'Synthetic 的模型名必须带 hf: 或 syn: 前缀，请到「设置 → 模型」改为 hf:deepseek-ai/DeepSeek-V4.1-Flash-1214 或 syn:large:text。',
   }),
 ])
 
@@ -313,11 +307,15 @@ export function quotaDisplayModeOf(route: string, hasWindows: boolean): 'windows
 }
 
 export function keyPageOf(route: string): string | undefined {
-  return BY_ID.get(route)?.keyPage
+  return BY_ID.get(route)?.keyPage ?? catalogSubscriptionPlanOf(route)?.keyPage
 }
 
 export function newAccountStepOf(route: string): string | undefined {
   return BY_ID.get(route)?.newAccountStep
+}
+
+export function postAddNoteOf(route: string): readonly [string, string] | undefined {
+  return BY_ID.get(route)?.postAddNote
 }
 
 export function usesShortNameInPickedNote(route: string): boolean {
@@ -331,8 +329,7 @@ export function isCoreBuiltinRoute(route: string): boolean {
 export const RUN_LOG_KNOWN_WORDS: readonly string[] = Object.freeze([
   'go',
   'ollama',
-  'qwen-token-plan',
-  'qwen-token-plan-cn',
+  ...optIn.map(p => p.id),
   'command-code',
   'synthetic',
 ])
@@ -368,4 +365,71 @@ export function coreSubscriptionOf(route: string | undefined): CoreSubscriptionR
 export function coreSubscriptionRank(route: string | undefined): number {
   const idx = route ? CORE_SUBSCRIPTION_ROUTES.indexOf(route as CoreSubscriptionRoute) : -1
   return idx >= 0 ? idx : route ? CORE_SUBSCRIPTION_ROUTES.length : CORE_SUBSCRIPTION_ROUTES.length + 1
+}
+
+export interface CatalogAddPlan {
+  readonly route: string
+  readonly provider: string
+  readonly name: string
+  readonly api: string
+  readonly baseURL: string
+  readonly model: string
+  /** What a first account is written with: Flash once, then the plan's other models. */
+  readonly models: readonly { readonly id: string; readonly maxTokens?: number }[]
+  readonly core: boolean
+  readonly optIn: boolean
+  /** False: found by search and explained, but never used for chats. */
+  readonly joinable: boolean
+  readonly allowBuiltinBare: boolean
+  readonly keyPage?: string
+}
+
+function canJoin(p: CatalogProfile): boolean {
+  if (p.enrollment === 'official-only' || p.billingBoundary === 'official-only') return false
+  if (!p.defaultProvider || !p.exactBases[0] || !p.supportedModelIds[0]) return false
+  if (p.core === true) return true
+  if (p.overageConsent) return BY_ID.has(p.id)
+  if (p.interactiveOnly === true || p.overageWarning) return false
+  if (p.billingBoundary === 'hard-stop') return BY_ID.has(p.id)
+  if (p.billingBoundary === 'mixed') {
+    try { return matchCustomHost(new URL(p.exactBases[0]).hostname)?.billing === 'subscription' } catch { return false }
+  }
+  return p.billingBoundary === 'requires-proof' && p.meterMode === 'http' && BY_ID.has(p.id)
+}
+
+/** Everything the add dialog offers, read off the plan catalog and nowhere else: Go and Ollama, the plans chats can use,
+ * then the ones that are only explained. A new provider needs its catalog entry and nothing here. */
+export const CATALOG_SUBSCRIPTION_PLANS: readonly CatalogAddPlan[] = Object.freeze([
+  ...CORE_SUBSCRIPTION_ROUTES.map(route => {
+    const def = BY_ID.get(route)!, plan = SUBSCRIPTION_PLANS[route]
+    return Object.freeze({
+      route, provider: plan.provider, name: def.name, api: plan.api, baseURL: plan.baseURL, model: plan.model, models: [{ id: plan.model }],
+      core: true, optIn: false, joinable: true, allowBuiltinBare: def.match.allowBuiltinBare === true,
+      ...(def.keyPage ? { keyPage: def.keyPage } : {}),
+    })
+  }),
+  ...CATALOG_PROFILES_0615.filter(p => !p.core && p.billingBoundary !== 'official-only' && (canJoin(p) || p.intro)).map(p => {
+    const flash = p.flash1214Ids[0], others = p.supportedModelIds.filter(id => !p.flash1214Ids.includes(id))
+    return Object.freeze({
+      route: p.id, provider: p.defaultProvider, name: p.name, api: p.api, baseURL: p.exactBases[0]!, model: flash ?? others[0]!,
+      models: [...(flash ? [{ id: flash, ...(p.maxOutputCap ? { maxTokens: p.maxOutputCap } : {}) }] : []), ...others.map(id => ({ id }))],
+      core: false, optIn: canJoin(p), joinable: canJoin(p), allowBuiltinBare: p.allowBuiltinBare === true,
+      ...(p.keyPage ? { keyPage: p.keyPage } : {}),
+    })
+  }).sort((a, b) => Number(b.joinable) - Number(a.joinable)),
+])
+
+/** How many providers chats can use. One that sells two regions counts once: names start with the provider. */
+export const SUBSCRIPTION_PROVIDER_COUNT = new Set(CATALOG_SUBSCRIPTION_PLANS.filter(p => p.joinable).map(p => p.name.split(' ')[0])).size
+
+const CATALOG_PLAN_BY_ROUTE = new Map<string, CatalogAddPlan>(CATALOG_SUBSCRIPTION_PLANS.map(p => [p.route, p]))
+
+export function catalogSubscriptionPlanOf(route: string | undefined): CatalogAddPlan | undefined {
+  return route ? CATALOG_PLAN_BY_ROUTE.get(route) : undefined
+}
+
+export function catalogSubscriptionRank(route: string | undefined): number {
+  if (!route) return CATALOG_SUBSCRIPTION_PLANS.length + 1
+  const idx = CATALOG_SUBSCRIPTION_PLANS.findIndex(p => p.route === route)
+  return idx >= 0 ? idx : CATALOG_SUBSCRIPTION_PLANS.length
 }
