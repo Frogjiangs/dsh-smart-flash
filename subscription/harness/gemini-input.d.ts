@@ -11,6 +11,8 @@ export type DecodeGeminiContext = Partial<Pick<Turn, 'requestId' | 'session' | '
   /** Direct callers may supply the route model here instead of in the gateway-normalized body. */
   readonly model?: string
   readonly pathModel?: string
+  /** For counting only: the answer of a tool may come without its call. */
+  readonly counting?: boolean
 }
 export type GeminiTurn = Omit<Turn, 'wire' | 'controls'> & {
   readonly wire: 'gemini'

@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **Install a separate copy.** To type `smart-flash` anywhere, install it globally:
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
 ```
 
 The last two need Node.js 24.x from `24.22.3`, or `26.13.1` and later. Keep `--legacy-peer-deps`, otherwise npm looks for packages that exist only inside DSH. This copy is the command line only and does not touch the plugin in DSH. Install it again after you update the plugin.
@@ -76,15 +76,16 @@ When you are done with it, run `smart-flash remove pi` and revoke the token in D
 smart-flash init --list [--category cli|ext|ide|framework|mcp]
 smart-flash init <tool> [--wire chat|responses|messages|gemini] [--port PORT] [--model ID]
   [--token-env NAME] [--shell sh|pwsh] [--opencode-version 1|2]
-  [--context-window TOKENS] [--max-output-tokens TOKENS] [--write [--dry-run]]
+  [--context-window TOKENS] [--max-output-tokens TOKENS] [--images] [--write [--dry-run]]
 ```
 
 Without `--write` it only shows the config and steps. Defaults: port `18432`, model `deepseek-v4.1-flash-1214`, variable `SMART_FLASH_TOKEN`.
 
 - **Several tools at once:** each tool has its own token, so give each a different variable with `--token-env`. Nanocoder and OpenClaw need upper-case names.
-- **Before writing** it checks the path. It stops at links, conflicting settings and an existing `.bak`.
+- **Before writing** it checks the path. It stops at links, conflicting settings and an existing `.bak`. Clicking **Connect** in the panel is not bound by this and keeps the 3 latest backups.
 - Set `--context-window` to the model's published context size. **Connect** fills in known limits automatically so tools such as Claude Code can compact the chat early. Codex can lower its default window but cannot raise it. Gemini CLI and OpenHands have no window setting.
 - `--max-output-tokens` reserves up to half the window for output. It works with Claude Code, OpenCode, Pi, Oh My Pi, Hermes, Continue, Qwen Code, CodeBuddy, Kimi Code, Codewhale, Kilo Code, MiMo Code, Droid, Copilot BYOK, Copilot CLI, Zed, OpenClaw, nanobot, ZeroClaw and Aider. Crush and Deep Agents support it only over Messages. Run `smart-flash init --help` for the client IDs.
+- `--images` tells the tool that the model takes pictures. Flash 1214 does. **Connect** sets it automatically.
 
 ## remove
 

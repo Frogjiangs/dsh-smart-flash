@@ -53,7 +53,7 @@ it('saves OFF and a withdrawn consent in place when the file cannot be replaced'
       const next = boot(f)
       try {
         await sleep(80)
-        expect(await next.read()).toMatchObject({ phase: command === off ? 'off' : 'running', allowMeteredPools: false })
+        await vi.waitFor(async () => expect(await next.read()).toMatchObject({ phase: command === off ? 'off' : 'running', allowMeteredPools: false }))
       } finally { await next.owner.stop() }
     } finally { await f.close() }
   }
@@ -127,6 +127,19 @@ it('takes OFF while another DSH holds the gateway or the port is taken, and keep
   }
 })
 
+it('opens by itself after another DSH that started at the same moment was writing the ledger', async () => {
+  const f = await consented()
+  await f.owner.stop()
+  const db = new DatabaseSync(join(f.root, 'gateway', 'pool.sqlite'))
+  db.exec('BEGIN IMMEDIATE')
+  const next = boot(f)
+  try {
+    await vi.waitFor(async () => expect(await next.read()).toMatchObject({ phase: 'error', errorCode: 'OWNER_LOCKED', reopens: true }))
+    db.exec('ROLLBACK')
+    await vi.waitFor(async () => expect(await next.read()).toMatchObject({ phase: 'running', allowMeteredPools: true }), 5000)
+  } finally { db.close(); await next.owner.stop(); await f.close() }
+})
+
 it('OFF in a second DSH stops the listener in the first one before it sends again', async () => {
   const f = await consented(), other = boot(f)
   try {
@@ -191,14 +204,19 @@ it('a scan that holds the switch file for a moment does not cut off the connecte
   try {
     held.read = true
     expect(await f.command(status)).toMatchObject({ phase: 'running' })
-    await sleep(1500)
-    held.read = false
-    expect(await f.command(status)).toMatchObject({ phase: 'running', allowMeteredPools: true })
+    // The clock stops after the 1.5 seconds. A busy machine must not make a lasting one of it.
+    const now = Date.now, end = now() + 1500
+    Date.now = () => Math.min(now(), end)
+    try {
+      await sleep(1500)
+      held.read = false
+      expect(await f.command(status)).toMatchObject({ phase: 'running', allowMeteredPools: true })
+    } finally { Date.now = now }
     held.read = true
     expect(await f.command(status)).toMatchObject({ phase: 'running' })
     await vi.waitFor(async () => expect(await f.command(status)).toMatchObject({ phase: 'error', errorCode: 'STORE_ERROR' }), 8000)
   } finally { held.read = false; await f.close() }
-}, 15_000)
+})
 
 it('saves OFF even while an earlier stop is still unfinished', async () => {
   const f = await consented()
@@ -215,8 +233,26 @@ it('saves OFF even while an earlier stop is still unfinished', async () => {
     expect(disk(f)).toEqual({ version: 1, enabled: false })
     closed.resolve()
     await sleep(0)
+    expect(await f.command(status)).toMatchObject({ phase: 'off' })
     expect(await f.command(off)).toMatchObject({ phase: 'off' })
   } finally { closed.resolve(); slow.mockRestore(); await f.close() }
+})
+
+it('preserves STORE_ERROR when OFF fails to save and a timed-out close drains within five turns', async () => {
+  const f = await consented()
+  const close = Server.prototype.close
+  const slow = vi.spyOn(Server.prototype, 'close').mockImplementation(function (this: Server, done) {
+    return close.call(this, () => { setImmediate(() => setImmediate(() => done?.())) })
+  })
+  try {
+    held.replace = held.write = true
+    const replyPromise = f.command(off)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 860)
+    expect(await replyPromise).toMatchObject({ phase: 'error', errorCode: 'STORE_ERROR', unsaved: 'off' })
+    held.replace = held.write = false
+    await vi.waitFor(async () => expect(await f.command(status)).toMatchObject({ phase: 'off' }), 4000)
+    expect(disk(f)).toEqual({ version: 1, enabled: false })
+  } finally { held.replace = held.write = false; slow.mockRestore(); await f.close() }
 })
 
 it('does not open after an older version ran the gateway, even while that cannot be written down', async () => {

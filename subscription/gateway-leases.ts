@@ -47,8 +47,8 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
       const windowsJson = row ? stamp(row.account) : current?.windowsJson
       const replaced = current?.windowsJson && current.windowsJson !== windowsJson
       const cooldownUntil = Math.max(replaced ? 0 : current?.cooldownUntil ?? 0, row?.restUntil ?? 0)
-      const signature = JSON.stringify([cap, endpointId, globalCap, row?.groupCap, cooldownUntil, row?.meter,
-        all.map(r => [r.key, r.eligible])])
+      // Not the quota reading itself: a new one would stop a request on its way out, although the account may still answer.
+      const signature = JSON.stringify([cap, endpointId, globalCap, row?.groupCap, cooldownUntil, all.map(r => [r.key, r.eligible])])
       if (signatures.get(id) === signature) continue
       const quotaRev = (current?.quotaRev ?? 0) + 1
       if (!pool.upsertAccountQuota(id, { cap, endpointId, cooldownUntil, windowsJson, quotaRev, sampledAt: now }, now)) throw Error('STORE_ERROR')
@@ -72,7 +72,7 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
     onFailure()
   }
 
-  function reserve(seat: Seat, row: GatewayBinding, turn: GatewayTurn) {
+  function reserve(seat: Seat, row: GatewayBinding, turn: GatewayTurn, attemptNo = 1) {
     const accountId = row.ep.id, { requestId, deadline: until } = turn
     const holdUntil = (now: number) => Math.min(until, now + 120_000)
     let id: string, quotaRev: number, lastBeat: number
@@ -82,7 +82,7 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
       if (!account || !account.cap || failed) throw Error('UNAVAILABLE')
       quotaRev = account.quotaRev
       lastBeat = Date.now()
-      const result = pool.acquireLease({ attemptId: requestId, scope: row.scope, requestId, attemptNo: 1,
+      const result = pool.acquireLease({ attemptId: requestId + (attemptNo > 1 ? ':' + attemptNo : ''), scope: row.scope, requestId, attemptNo,
         accountId, host: 'gateway', deadline: holdUntil(lastBeat) }, lastBeat)
       if (!result.ok) throw Object.assign(Error('BUSY'), { status: 429, code: 'LOCAL_SEATS_BUSY', retryAfterSec: 1 })
       if (result.lease.epoch !== epoch || result.lease.state !== 'held') throw Error('STALE_EPOCH')

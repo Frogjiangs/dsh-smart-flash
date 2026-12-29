@@ -78,7 +78,7 @@ function SettingsGuide({keepWarm}:{keepWarm:boolean}):JSX.Element {
       <li data-sfl="guide-cost" data-tone="warn"><b>{t('费用','Cost')}</b><span>{isEn()
         ?<>DeepSeek Official Balance is off by default; enabling it may incur charges when subscriptions cannot cover a request.{keepWarm&&' Cache keep-warm also uses subscription quota when enabled.'}</>
         :<>DeepSeek 官方余额默认关闭，开启后订阅不够用时可能走官方并扣费。{keepWarm&&'缓存保温开着时，也会用订阅额度。'}</>}</span></li>
-      <li data-sfl="guide-exit"><b>{t('退出','Uninstall')}</b><span>{t('先新开一个会话选回原模型（新会话的默认也随之改回），再逐个换回用过它的会话，最后到「插件」页停用或卸载。DSH 不会自动换回旧会话的模型，漏掉的旧会话发消息会报错。','Open a new session and switch back to your original model first (this resets the default for new sessions), switch back any older sessions that used it, then disable or uninstall under Plugins. DSH does not auto-revert old sessions, so missed ones will fail on send.')}</span></li>
+      <li data-sfl="guide-exit"><b>{t('退出','Uninstall')}</b><span>{t('到「插件」页停用或卸载，那一页写着新会话会换成哪个模型。DSH 不会自动换回旧会话的模型，点输入框右下角的「请选择模型」选一个，就能接着聊。','Disable or uninstall it under Plugins. That page says which model new sessions will use. DSH does not switch older sessions back, so click Select model at the bottom right of the message box, pick one and carry on.')}</span></li>
     </ul>
   </div>
 }

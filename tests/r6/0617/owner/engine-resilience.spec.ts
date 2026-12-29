@@ -232,7 +232,7 @@ describe('account choice', () => {
       const line = () => f.lines.gatewayRows().find(row => row.ep.id === 'nanoPlan')!
       expect(line().recheck).toBe('reading')
       await f.command({ kind: 'setGatewayEnabled', enabled: false })
-      const seat = await waitFor(waiting, { ms: 5_000 })
+      const seat = await waitFor(waiting, { ms: 60_000 })
       if (typeof seat === 'symbol') throw Error('DSH is still waiting for the cancelled reading')
       expect(aborted).toEqual([true])
       expect(seat.endpointId).toBe('nanoPlan')

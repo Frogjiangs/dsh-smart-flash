@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { rmSync, unlinkSync } from 'node:fs'
+import { unlinkSync } from 'node:fs'
 import type { ConfigTarget, Dependencies, Patch, Settings, Snapshot, WritableClient } from '../scripts/cli/contracts.js'
 import { publish } from '../scripts/cli/atomic-write.mjs'
 import { keepSecret, oldCodexRows, planPatch } from '../scripts/cli/config-patch.mjs'
@@ -8,11 +8,12 @@ import { snapshot } from '../scripts/cli/config-targets.mjs'
 import { inspectWrite25Entry } from '../scripts/cli/write25-remove.mjs'
 import { renameWithRetry, writeDurableFile } from './files.ts'
 import type { GatewayModelSummary } from './gateway-contract.ts'
-import { added, contentDigest, extraState, installExtra, matchesProfile, picked, removeExtra, written, type Extra, type Written } from './gateway-launch.ts'
+import { added, besideState, contentDigest, extraState, installExtra, matchesProfile, picked, removeExtra, written, type Beside, type Extra, type Written } from './gateway-launch.ts'
 import { isWrite30 } from './harness/templates/index.mjs'
 import { previousLaunch, shPath } from './harness/templates/launchers.mjs'
 
 export type Receipt = Pick<GatewayModelSummary, 'contextWindow' | 'maxOutputTokens'> & Written & {
+  images?: boolean
   port: number
   target?: string
   owned: boolean
@@ -61,16 +62,30 @@ export async function removeEntry(id: WritableClient, settings: Settings, target
 const notes = /^(?:\n|\[tui\]\nscreen_reader_detection_done = true\n|\[projects\.(?:'[^'\n]+'|"(?:[^"\\\n]|\\.)+")\]\ntrust_level = "trusted"\n)*$/
 
 /** Takes the start file away. It was created for this connection, so it goes even if it has changed, but then a copy stays. */
-export async function removeStart(extra: Extra, r: Receipt, deps: Dependencies) {
-  const { target } = extra, original = snapshot(target), state = extraState(extra, r, original)
-  // Some start files write settings beside themselves on every run.
-  if (!extra.grows) rmSync(target.file + '.json', { force: true })
-  if (state === 'absent') return
-  const rest = state === 'ours' ? '' : added(extra, r, original.bytes!)
-  if (rest !== undefined && notes.test(rest.replaceAll('\r\n', '\n')) && picked(extra, original.bytes!).equals(original.bytes!)) return unlinkSync(target.file)
-  // The provider name alone does not identify our profile.
-  if (state === 'changed' && !matchesProfile(extra, original.bytes!, true)) throw Error('CONFIG_CHANGED')
-  await apply({ target, original }, deps)
+export async function removeStart(extra: Extra, r: Receipt, deps: Dependencies): Promise<string | undefined> {
+  const { target, beside } = extra, left: string[] = []
+  try {
+    const original = snapshot(target), state = extraState(extra, r, original)
+    if (state !== 'absent') {
+      const rest = state === 'ours' ? '' : added(extra, r, original.bytes!)
+      if (rest !== undefined && notes.test(rest.replaceAll('\r\n', '\n')) && picked(extra, original.bytes!).equals(original.bytes!)) {
+        unlinkSync(target.file)
+      } else {
+        // The provider name alone does not identify our profile.
+        if (state === 'changed' && !matchesProfile(extra, original.bytes!, true)) throw Error('CONFIG_CHANGED')
+        await apply({ target, original }, deps)
+      }
+    }
+  } catch { left.push(target.display) }
+  // Always inspect an owned beside JSON so modified or unremovable files are preserved and reported too.
+  if (beside) {
+    try {
+      const original = snapshot(beside.target), state = besideState(extra, r, original)
+      if (state === 'changed') left.push(beside.target.display)
+      else if (state === 'ours') await apply({ target: beside.target, original }, deps)
+    } catch { left.push(beside.target.display) }
+  }
+  return left.length ? left.join(', ') : undefined
 }
 
 type Main = { id: WritableClient; settings: Settings; target: ConfigTarget; patch: Patch; previous?: ConfigTarget }
@@ -108,9 +123,9 @@ function legacyEntry({ id, settings, patch }: Pick<Main, 'id' | 'settings' | 'pa
 // Inspect every file before publishing any change. Legacy receipts may claim a file
 // only if the old exact-template check succeeds. Never adopt arbitrary disk contents.
 export async function upgrade(file: string, r: Receipt, main: Main | undefined, extra: Extra | undefined, deps: Dependencies,
-  former?: Former) {
+  former?: Former, priorBeside?: Beside) {
   const edits: (Edit & { update: Partial<Receipt> })[] = []
-  let backfill = false
+  let backfill = false, besideBackfill: string | undefined
   // nanobot had no start file before, and that of Continue had another name. Create one only where nothing exists.
   const old = extra?.was?.target.display === r.extra ? extra?.was : undefined
   const fresh = (old || r.extra === undefined) && extra && extraState(extra) === 'absent' ? extra : undefined
@@ -122,15 +137,35 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
     if (r.extraDigest === undefined) {
       const known = [next, written({ body: previousScript((old ?? former?.extra ?? start).body) })].find(holds)
       if (!known) return 'changed'
-      Object.assign(r, known)
+      Object.assign(r, { extraDigest: known.extraDigest, extraBytes: known.extraBytes })
       backfill = true
     } else if (!holds(r)) return 'changed'
+    if (!old && start.beside) {
+      const besideSnap = snapshot(start.beside.target)
+      if (r.besideDigest === undefined) {
+        if (besideSnap.bytes) {
+          if (!priorBeside || contentDigest(besideSnap.bytes) !== contentDigest(priorBeside.body)) return 'changed'
+          if (next.besideDigest !== contentDigest(priorBeside.body)) {
+            edits.push({ target: start.beside.target, original: besideSnap, update: { besideDigest: next.besideDigest } })
+          }
+        }
+        if (next.extraDigest === r.extraDigest && !edits.some(e => e.target === start.beside!.target)) {
+          besideBackfill = next.besideDigest
+        }
+      } else {
+        const bState = besideState(start, r, besideSnap)
+        if (bState === 'changed') return 'changed'
+        if (bState === 'ours' && next.besideDigest !== r.besideDigest) {
+          edits.push({ target: start.beside.target, original: besideSnap, update: { besideDigest: next.besideDigest } })
+        }
+      }
+    }
     if (!old && next.extraDigest !== r.extraDigest) {
       const rest = added(start, r, original.bytes!) ?? ''
-      // The new text may name a table that is already further down. Codex refuses a file that has one twice.
-      const tables = (text: string): string[] => text.match(/^\[.*$/gm) ?? []
-      if (tables(rest).some(row => tables(start.body).includes(row))) return 'changed'
-      edits.push({ target: start.target, original, bytes: Buffer.from(start.body + rest), executable: start.executable, update: next })
+      // Codex rejects duplicate tables even when one header has a comment or different spacing.
+      const bytes = Buffer.from(start.body + rest)
+      if (rest && !matchesProfile(start, bytes)) return 'changed'
+      edits.push({ target: start.target, original, bytes, executable: start.executable, update: next })
     }
   }
   if (main?.previous) {
@@ -176,6 +211,7 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
     Object.assign(r, { extra: fresh.target.display, ...written(fresh) })
     backfill = true
   }
+  if (besideBackfill) { r.besideDigest = besideBackfill; backfill = true }
   if (backfill) saveReceipt(file, r)
   if (old) unlinkSync(old.target.file)
   for (const edit of edits) {

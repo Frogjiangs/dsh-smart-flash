@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { createSmartFlashOwner } from '../../../../subscription/gateway-owner.ts'
 import { openPoolStore } from '../../../../subscription/harness/pool-store.mjs'
@@ -30,8 +29,8 @@ async function quit() {
 async function boot(f: Fixture, port?: number) {
   const owner = createSmartFlashOwner({ ...f.deps, port: port ?? 0 })
   const read = (): Promise<any> => owner.command(status, peer())
-  await vi.waitFor(async () => expect((await read()).phase).toMatch(/off|running|error/))
-  await sleep(20)
+  // It starts in the next turn. Until then it is off, too.
+  await new Promise<void>(resolve => { setImmediate(resolve) })
   await vi.waitFor(async () => expect((await read()).phase).toMatch(/off|running|error/))
   return { owner, read, send: (cmd: unknown): Promise<any> => owner.command(cmd, peer()) }
 }

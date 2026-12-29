@@ -7,12 +7,13 @@ import { getCatalogProfile } from '../../../../subscription/profiles/catalog-061
 import { done, frame, model, nanoMeter, ownerFixture } from './fixture.ts'
 
 it.each(['pi', 'opencode'])('streams the first plain Chat thought to %s while upstream is still thinking', async client => {
-  let closed = false, first = 0
+  let closed = false
+  const seen = Promise.withResolvers<void>()
   const f = await ownerFixture({ transport: async function* (_, __, admit) {
     if (!admit()) return
-    first = performance.now()
     yield Buffer.from(frame({ reasoning_content: 'part1' }))
-    await sleep(400)
+    // Goes on once the tool has read the first part. If that comes only with the rest, this gives up.
+    await Promise.race([seen.promise, sleep(20_000)])
     closed = true
     yield Buffer.from(frame({ reasoning_content: 'part2' }) + frame({ content: 'end' }) + done)
   } })
@@ -20,12 +21,11 @@ it.each(['pi', 'opencode'])('streams the first plain Chat thought to %s while up
     const { token } = await f.issue(client, 'openai-chat')
     const res = await f.post(token, { stream: true })
     expect(res.status).toBe(200)
-    let stream = '', live = false, elapsed = -1
+    let stream = '', live: boolean | undefined
     for await (const chunk of res.body!) {
       stream += Buffer.from(chunk).toString()
-      if (elapsed < 0 && stream.includes('part1')) { live = !closed; elapsed = Math.round(performance.now() - first) }
+      if (live === undefined && stream.includes('part1')) { live = !closed; seen.resolve() }
     }
-    console.log('daily first visible', { client, elapsed })
     expect(stream.match(/part[12]/g)).toEqual(['part1', 'part2'])
     expect(live).toBe(true)
   } finally { await f.close() }

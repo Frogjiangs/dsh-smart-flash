@@ -9,7 +9,7 @@ import { checkWrite30Guards, inspectWrite30, snapshotWrite30, write30Target, Wri
 
 export { BACKUP_SUFFIX }
 export const removable = Object.freeze([...legacyIds, ...WRITE30_IDS])
-export const recipeFlags = Object.freeze(['wire', 'model', 'port', 'token-env', 'context-window', 'max-output-tokens'])
+export const recipeFlags = Object.freeze(['wire', 'model', 'port', 'token-env', 'context-window', 'max-output-tokens', 'images'])
 
 export function removeCommand(id, values, lang, deps, clients) {
   requireOption(id, 'harness')

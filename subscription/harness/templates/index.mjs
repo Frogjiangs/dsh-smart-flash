@@ -47,13 +47,13 @@ export function renderHarnessPlan(id, options = {}) {
     lang, shell: options.shell, port: options.port, model: options.model, wire: options.wire,
     tokenEnv: options.tokenEnv, tokenEnvVar: options.tokenEnvVar, opencodeVersion: options.opencodeVersion,
     maxContextTokens: options.maxContextTokens, contextWindow: options.contextWindow,
-    maxOutputTokens: options.maxOutputTokens,
+    maxOutputTokens: options.maxOutputTokens, images: options.images,
   })
   // settingsFor checks the port but does not return it.
   const result = isWrite30(row.id) ? renderWrite30Recipe(row.id, { ...settings, port: options.port }) : recipe(row, settings, id)
   const formatted = formatHarnessInitGuide(row.id, result.snippet, lang, result.launch, result.instructions)
   const status = row.fixtureWires.includes(settings.wire) ? 'fixture' : 'guide'
-  const guide = Object.freeze({ ...formatted, wire: settings.wire, status })
+  const guide = Object.freeze({ ...formatted, wire: settings.wire, status, ...(result.beside && { beside: result.beside }) })
   if (!row.patch) return { guide }
   return { guide, patch: isWrite30(row.id) ? write30Intent(row.id, result) : intent(row, result) }
 }

@@ -13,6 +13,7 @@ import { subscriptionProfile, type Profile } from '../../../../subscription/nati
 import { getCatalogProfile } from '../../../../subscription/profiles/catalog-0615.mjs'
 
 export const model = 'deepseek-v4.1-flash-1214'
+const usedPorts = new Set<number>()
 export const peer = () => ({ principal: { kind: 'owner' }, signal: new AbortController().signal })
 export const frame = (delta: object, finish_reason: string | null = null) =>
   'data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'
@@ -35,6 +36,7 @@ type Options = {
   onSettlement?: LinesDeps['onSettlement']
   transport?: GatewayTransport; port?: number; limit?: number; off?: boolean; sibling?: boolean
   locale?: SmartFlashOwnerDeps['locale']
+  /** The accounts whose model takes pictures, read anew for each request. */ sees?: Set<string>; readSight?: SmartFlashOwnerDeps['readSight']
   resolveCredential?: SmartFlashOwnerDeps['resolveCredential']; checks?: Record<string, NonNullable<LinesDeps['check']>>
 }
 
@@ -73,7 +75,7 @@ export async function ownerFixture(options: Options = {}) {
   }
   const reads: string[] = [], sent: Record<string, unknown>[] = [], resolved: string[] = []
   const lines = new Lines({
-    store, registry, onSettlement: options.onSettlement,
+    store, registry, onSettlement: options.onSettlement, supportsImage: ep => options.sees?.has(ep.id) === true,
     target(ep, m) { const { ref, ...target } = profileOf(ep, m).target; return { ...target, provider: ref } },
     keyStamp: async ep => {
       const profile = profiles[ep.id]!, ref = profile?.apiKeyEnv
@@ -92,7 +94,7 @@ export async function ownerFixture(options: Options = {}) {
   })))
   const config = { seq: 0, current: true, models: [] as { id: string; output?: number }[] }
   const deps: SmartFlashOwnerDeps = {
-    connection: { homedir: root, env: {}, windows: false, ...options.connection }, locale: options.locale,
+    connection: { homedir: root, env: {}, windows: false, ...options.connection }, locale: options.locale, readSight: options.readSight,
     root, lines, registry, store, profileOf, otherModels: () => config.models, getProviderSeq: () => config.seq,
     endSignal: end.signal, current: () => config.current, port: options.port ?? 0,
     resolveCredential: options.resolveCredential ?? (async ref => { resolved.push(ref); return { value: keys[ref] ?? 'offline-key-' + ref } }),
@@ -126,7 +128,13 @@ export async function ownerFixture(options: Options = {}) {
   // A port the system hands out can go to another test file while a gateway here is off for a moment. These it never hands out.
   let initial = await command({ kind: 'gatewayStatus' })
   for (let n = 0; !options.off && n < 5 && (!n || (!options.port && initial.errorCode === 'PORT_IN_USE')); n++) {
-    deps.port = options.port ?? 10_000 + Math.floor(Math.random() * 22_000)
+    // fetch refuses to call 10080, and reusing a just-closed port in one worker can hit an idle keep-alive socket.
+    let pick = options.port
+    if (pick === undefined) {
+      do { pick = 10_100 + Math.floor(Math.random() * 21_900) } while (usedPorts.has(pick))
+      usedPorts.add(pick)
+    }
+    deps.port = pick
     initial = await command({ kind: 'setGatewayEnabled', enabled: true })
   }
   const baseUrl = 'http://127.0.0.1:' + initial.port

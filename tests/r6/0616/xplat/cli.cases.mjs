@@ -43,7 +43,7 @@ export function registerCli(test) {
             assert.match(result.launch, /\bcodex\b/)
             assert.ok(result.text.includes(lang === 'zh' ? '启动命令' : 'Launch command'))
           } else if (id === 'claude-code') {
-            assert.equal(launch.match(/ANTHROPIC_\w*MODEL\b/g).length, 5)
+            assert.equal(launch.match(/ANTHROPIC_\w*MODEL\b/g).length, 7)
             assert.match(launch, /ANTHROPIC_AUTH_TOKEN/)
           } else if (id === 'aider') {
             assert.match(launch, /OPENAI_API_BASE/)

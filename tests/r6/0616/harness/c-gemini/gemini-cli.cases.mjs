@@ -202,6 +202,8 @@ export function registerGeminiCli(test) {
     }, headers)
     assert.equal(disabledBudget.status, 200)
     assert.ok((await disabledBudget.json()).totalTokens > 0)
+    const picture = await send(prefix + 'countTokens', { contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'AAAA' } }] }] }, headers)
+    assert.equal(picture.status, 200)
 
     for (const [body, expectedMessage] of [
       [{ generateContentRequest: { contents: [prompt], generationConfig: { thinkingConfig: { includeThoughts: true, thinkingBudget: 8192 } } } }, 'UNSUPPORTED THINKING'],
@@ -209,7 +211,7 @@ export function registerGeminiCli(test) {
       [{ generateContentRequest: { contents: [prompt], generationConfig: { thinkingConfig: { includeThoughts: true, thinkingLevel: 'HIGH' } } } }, 'UNSUPPORTED THINKING'],
       [{ generateContentRequest: { contents: [prompt], generationConfig: { thinkingConfig: { thinkingBudget: -2 } } } }, 'INVALID THINKING BUDGET'],
       [{ contents: [prompt, { role: 'model', parts: [{ ...call1, thoughtSignature: 'SENTINEL' }] }, { role: 'user', parts: [resp1] }] }, 'invalid request'],
-      [{ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'SENTINEL' } }] }] }, 'invalid request'],
+      [{ contents: [{ role: 'user', parts: [{ inlineData: { data: 'SENTINEL' } }] }] }, 'invalid request'],
     ]) {
       const denied = await send(prefix + 'countTokens', body, headers)
       assert.equal(denied.status, 400)

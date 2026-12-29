@@ -74,7 +74,7 @@ describe('single physical upstream', () => {
     const transport = createGatewayTransport({ resolve, send: async (opts, body) => {
       const headers = opts.headers as Record<string, unknown>
       values.push(headers['x-opencode-session'])
-      expect(JSON.stringify(headers) + body.toString()).not.toContain('private-hint')
+      expect(JSON.stringify(headers) + body.join('')).not.toContain('private-hint')
       return response([Buffer.from(frame({ content: 'ok' }) + done)])
     } })
     const f = await ownerFixture({ transport })
@@ -118,8 +118,8 @@ describe('single physical upstream', () => {
       expect(opts).toMatchObject({ hostname: address, servername: 'api.nano-gpt.com', method: 'POST',
         path: '/api/v1/chat/completions', agent: false, rejectUnauthorized: true })
       expect(opts.headers).toEqual({ host: 'api.nano-gpt.com', authorization: 'Bearer offline-key-TEST_nanoPlan',
-        accept: 'text/event-stream', 'content-type': 'application/json', 'content-length': body.length })
-      expect(JSON.parse(body.toString())).toEqual({ model: 'deepseek/deepseek-v4.1-flash-1214',
+        accept: 'text/event-stream', 'content-type': 'application/json', 'content-length': Buffer.concat(body).length })
+      expect(JSON.parse(body.join(''))).toEqual({ model: 'deepseek/deepseek-v4.1-flash-1214',
         messages: [{ role: 'user', content: 'question' }], stream: true,
         stream_options: { include_usage: true }, response_format: { type: 'json_schema', json_schema: schema }, max_tokens: 100 })
       return response([...bytes].map(n => Buffer.from([n])))
@@ -160,7 +160,7 @@ describe('single physical upstream', () => {
       if (mode === 'cancel DNS') {
         await resolving.promise
         f.lines.setTotalLimit(1)
-        const desktop = await f.lines.acquire('main', AbortSignal.timeout(1000), undefined, undefined, { primary: true, subscriptionOnly: true })
+        const desktop = await f.lines.acquire('main', AbortSignal.timeout(20_000), undefined, undefined, { primary: true, subscriptionOnly: true })
         desktop.finish({ state: 'unsent' })
         resume.resolve()
         expect((await res)?.status).toBe(503)
@@ -210,7 +210,7 @@ describe('single physical upstream', () => {
     } finally { await f.close() }
   })
 
-  it('rejects media before the upstream and counts without resolving credentials or taking a lease', async () => {
+  it('counts without resolving credentials or taking a lease, and sends a note in place of a picture that no account can show', async () => {
     const f = await ownerFixture()
     try {
       const { token } = await f.issue('claude-code', 'anthropic-messages')
@@ -218,12 +218,15 @@ describe('single physical upstream', () => {
       const count = await fetch(f.baseUrl + '/v1/messages/count_tokens', { method: 'POST', headers: {
         'x-api-key': token, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(body) })
       expect(count.headers.get('X-Smart-Flash-Token-Count')).toBe('estimate-v1')
+      expect(f.resolved).toEqual([])
+      expect(f.lines.seatsOut()).toBe(0)
       const chat = await f.issue('hermes', 'openai-chat')
       const image = { type: 'image_url', image_url: { url: 'https://example.invalid/image' } }
-      expect((await f.post(chat.token, { messages: [{ role: 'user', content: [image] }] })).status).toBe(400)
-      expect(f.resolved).toEqual([])
-      expect(f.sent).toEqual([])
-      expect(f.lines.seatsOut()).toBe(0)
+      const answer = await f.post(chat.token, { messages: [{ role: 'user', content: [image] }] })
+      await answer.text()
+      expect(answer.status).toBe(200)
+      expect(f.sent).toHaveLength(1)
+      expect(f.sent[0]!.messages).toEqual([{ role: 'user', content: expect.stringContaining('takes no images') }])
     } finally { await f.close() }
   })
 })

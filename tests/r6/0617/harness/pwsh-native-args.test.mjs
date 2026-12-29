@@ -18,7 +18,7 @@ function expectedArgs(id, wire, model) {
   return {
     'claude-code': ['claude'],
     'codex-cli': ['codex', '-c', "model_provider='smart_flash'", '-m', model, '-c', "web_search='disabled'",
-      '-c', 'features.multi_agent=false', '-c', 'features.goals=false', '-c', 'tools.experimental_request_user_input.enabled=false',
+      '-c', 'model_providers.smart_flash.model_catalog_url=http://127.0.0.1:18432/v1/models',
       '-c', 'shell_environment_policy.set.SMART_FLASH_TOKEN='],
     'gemini-cli': ['gemini', '--model', model],
     hermes: ['hermes', 'chat', '--provider', 'custom:smart_flash', '--model', model],

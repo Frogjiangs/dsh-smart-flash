@@ -4,19 +4,19 @@
   <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
   <h3>几份编程套餐，在 DSH 里合成一份用</h3>
   <p>
-    <a href="https://github.com/Frogjiangs/dsh-smart-flash/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.9.0-2563eb?style=flat-square" alt="最新版" /></a>
+    <a href="https://github.com/Frogjiangs/dsh-smart-flash/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.9.1-2563eb?style=flat-square" alt="最新版" /></a>
     <a href="./docs/INSTALL.zh-CN.md"><img src="https://img.shields.io/badge/DSH-0.3_%7C_0.4-0ea5e9?style=flat-square" alt="支持 DSH 0.3 和 0.4" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-%E9%9D%9E%E5%95%86%E7%94%A8-64748b?style=flat-square" alt="个人非商用许可" /></a>
   </p>
   <p><a href="#安装">安装</a> · <a href="#哪些套餐能用">哪些套餐能用</a> · <a href="#哪些编程工具能接">哪些编程工具能接</a> · <a href="#会不会多花钱">会不会多花钱</a> · <a href="#现在还不行的">现在还不行的</a></p>
 </div>
 
-DeepSeek Harness（简称 DSH）是一个桌面编程工具，这是它的插件，免费，源码公开。你把手里的包月套餐都加进来，聊天时它挑一份用，用完了接着用下一份。你走开一阵再回来，服务商那边存着的前文还在，不用从头读。Claude Code、Codex 这些工具也能用上同一批套餐。
+DeepSeek Harness（简称 DSH）是一个桌面编程工具，这是它的插件，免费，源码公开，不能商用。你把手里的包月套餐都加进来，聊天时它挑一份用，用完了接着用下一份。你走开一阵再回来，服务商那边存着的前文还在，不用从头读。Claude Code、Codex 这些工具也能用上同一批套餐。
 
 要 Windows 版 DSH 0.3 或 0.4，加至少一份套餐。在 DSH 里点「插件 → 添加插件」，贴上这行：
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
 ```
 
 ## 装上以后有什么不一样
@@ -143,7 +143,7 @@ https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart
 1. 在 DSH 左边点「插件」，再点右上角「添加插件」。贴上这行网址，点「安装」：
 
    ```text
-   https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
+   https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
    ```
 
    <picture>
@@ -156,7 +156,7 @@ https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart
 4. 点「选用」，发一句话。再点 ⚡ 往下翻，「本会话」里写着这句是哪个账号答的。
 
 - **更新**：有新版时，⚡ 面板顶上会提示，点「更新」就换好，一般不用重启，面板会写「已更新到」哪一版。把新版的网址照第 1 步再贴一次也行。0.8.0 和更早的版本用的是另一个名字，要先卸载旧的，保留数据，再装。
-- **卸载**：先把用过它的对话换回原来的模型，再到「插件」里卸载。顺序反了，那些对话会报错。[怎么清干净](./docs/INSTALL.zh-CN.md#停用和卸载)
+- **卸载**：到「插件」里卸载。原来的默认模型是订阅的话，新对话自动换回去。用过它的旧对话，点「请选择模型」选一个就能接着聊。[怎么清干净](./docs/INSTALL.zh-CN.md#停用和卸载)
 
 ## 会不会多花钱
 
@@ -183,14 +183,16 @@ https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart
 - Mac 上没试过。
 - NanoGPT、小米 MiMo、Synthetic、阶跃星辰、Chutes、MiniMax、腾讯云没用真账号验过。
 - 缓存能放多久，只量过 OpenCode Go。
-- Codex 接上以后，联网搜索、子代理、目标和中途提问用不了，套餐的接口不支持。
-- Hermes 里要是另外指定过别家的服务，起标题这类小任务和失败后的重试仍会走那家。[怎么改](./docs/CLIENTS.zh-CN.md#点一下就写好配置的-30-个)
+- Claude Code、Codex、Gemini CLI 接上以后，自带的联网搜索用不了。搜索在它们自家的服务器上运行，套餐的接口没有。要搜索，给工具加一个搜索 MCP。
+- 接上的工具能给模型看图片，还不能看 PDF。PDF 会换成一句说明，对话照常继续。
+- Hermes 里要是另外指定过别家的服务，起标题这类小任务和失败后的重试仍会走那家。接好以后，面板会列出是哪几项。[怎么改](./docs/CLIENTS.zh-CN.md#点一下就写好配置的-30-个)
 - Zed 只核对过配置，还没在里面聊过。
 
 ## 更新记录
 
 | 版本 | 日期 | 主要变化 |
 | --- | --- | --- |
+| **0.9.1** | 12-28 | 接上的工具能给模型看图片；Codex 子代理、目标和提问可用；停用插件后自动换回原订阅模型 |
 | **0.9.0** | 12-28 | 点一下接好其他编程工具，重开 DSH 不用再接；新加阶跃星辰、Chutes、MiniMax、腾讯云 |
 | **0.8.0** | 12-28 | 外部工具的请求重试时，先用刚空出来的正常账号 |
 | **0.6.19** | 12-28 | 25 个工具能用一条命令接入 |

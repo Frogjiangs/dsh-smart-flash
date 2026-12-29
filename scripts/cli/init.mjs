@@ -33,6 +33,10 @@ export function settingsFor(row, values, lang) {
     requireOption(takesOutputLimit(row.id, wire))
     settings.maxOutputTokens = positive(values['max-output-tokens'])
   }
+  if (values.images) {
+    requireOption(row.transport === 'http')
+    settings.images = true
+  }
   return settings
 }
 
@@ -75,8 +79,8 @@ function writeReport(result, id, settings, { launch, steps }, dryRun) {
     if (isWrite30(id)) lines.push(...steps)
     if (isCommunity(id)) lines.push(...communityNotes(id, settings))
     if (id === 'opencode') lines.push((zh ? '选择 ' : 'Select ') + 'smart_flash/' + model)
-    if (id === 'codex-cli') lines.push(zh ? '以下命令仅为本次运行关闭网页搜索、子智能体、目标和交互提问。'
-      : 'This command turns off web search, subagents, goals and interactive questions for this run only.')
+    if (id === 'codex-cli') lines.push(zh ? '以下命令仅为本次运行关闭自带的联网搜索。'
+      : 'This command turns off the built-in web search for this run only.')
     if (id === 'hermes') lines.push(zh ? '在 Hermes 中选择 custom:smart_flash。首次配置时，可运行以下命令将它设为默认模型。'
       : 'Select custom:smart_flash in Hermes. For a new profile, these commands save it as the default model.',
       'hermes config set model.provider custom:smart_flash', 'hermes config set model.default ' + model)

@@ -1,4 +1,4 @@
-import { isObj, nonEmpty, onlyKeys, readControls, validateThinking, validateToolHistory } from './request-controls.mjs'
+import { fileNote, isObj, nonEmpty, onlyKeys, readControls, validateThinking, validateToolHistory } from './request-controls.mjs'
 
 export class MessagesCodecError extends Error {
   constructor(code, message = code, status = 400, param) {
@@ -60,31 +60,43 @@ function preservesHistory(config) {
 
 function image(source) {
   if (!isObj(source)) return false
+  if (source.type === 'file') return nonEmpty(source.file_id)
   if (source.type === 'url') return nonEmpty(source.url)
   return source.type === 'base64' && nonEmpty(source.media_type) && nonEmpty(source.data)
+}
+
+// Claude Code sends a PDF as it is. A text file carries its words, and sometimes pictures between them.
+function documentParts({ source, title }) {
+  if (!isObj(source) || !['base64', 'url', 'file', 'text', 'content'].includes(source.type)) fail('INVALID_CONTENT_BLOCK')
+  const text = text => ({ type: 'text', text })
+  const words = source.type === 'text' ? source.data : source.content
+  const parts = typeof words === 'string' ? [text(words)] : Array.isArray(words) ? words.map(p =>
+    p?.type === 'image' && image(p.source) ? { type: 'image', source: p.source } : text(p?.type === 'text' ? p.text : '')) : undefined
+  return parts ? [...(nonEmpty(title) ? [text(title + '\n')] : []), ...parts, text('\n')] : [text(fileNote)]
 }
 
 function result(block) {
   if (!nonEmpty(block.tool_use_id) || (block.is_error !== undefined && typeof block.is_error !== 'boolean')) {
     fail('INVALID_TOOL_RESULT')
   }
-  const content = block.content === undefined ? '' : block.content
+  let content = block.content === undefined ? '' : block.content
   if (typeof content !== 'string') {
     if (!Array.isArray(content)) fail('INVALID_TOOL_RESULT')
     for (const part of content) {
       checkCache(part?.cache_control)
       if (part?.type === 'text' && typeof part.text === 'string') continue
-      if (part?.type === 'image' && image(part.source)) continue
+      if (part?.type === 'image' && image(part.source) || part?.type === 'document') continue
       fail('UNSUPPORTED_CONTENT_BLOCK')
     }
   }
+  if (Array.isArray(content)) content = content.flatMap(p => p.type === 'document' ? documentParts(p) : p)
   return { content, ...(block.is_error !== undefined ? { is_error: block.is_error } : {}) }
 }
 
 function blocks(role, content) {
   if (typeof content === 'string') return [{ kind: 'text', value: content }]
   if (!Array.isArray(content) || !content.length) fail(role === 'system' ? 'INVALID_SYSTEM' : 'INVALID_CONTENT')
-  return content.map(b => {
+  return content.flatMap(b => {
     if (!isObj(b) || typeof b.type !== 'string') fail('INVALID_CONTENT_BLOCK')
     checkCache(b.cache_control)
     const cache = b.cache_control ? { cache: b.cache_control } : {}
@@ -92,6 +104,7 @@ function blocks(role, content) {
     if (role === 'system') fail('INVALID_SYSTEM')
     if (role === 'user') {
       if (b.type === 'image' && image(b.source)) return { kind: 'image', value: b.source, ...cache }
+      if (b.type === 'document') return documentParts(b).map(p => p.type === 'image' ? { kind: 'image', value: p.source } : { kind: 'text', value: p.text })
       if (b.type === 'tool_result') return { kind: 'result', id: b.tool_use_id, value: result(b), ...cache }
     } else {
       if (b.type === 'thinking' && typeof b.thinking === 'string') {

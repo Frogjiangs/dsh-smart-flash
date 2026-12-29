@@ -64,13 +64,15 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
     defaultModel: LiveView['defaultModel']; warm: WarmProfiles; effective: EffectiveProfiles; locale?: HostLocale
   }
   type Source = { provider: string; settingsNs: string; settingsPath?: readonly string[] }
+  // The root context stays alive after this plugin is disposed (used by default-model's post-dispose check).
+  const root = (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')] ?? ctx
   let projecting = false
   let kept: (Reading & { until: number }) | undefined, freshTurn: Reading | undefined, freshToken = 0
   const hasSnapshot = () => !!kept && performance.now() < kept.until
   const dropFresh = () => { freshTurn = undefined; freshToken++ }
   // Flash also announces its own adapter. Only a new settings source invalidates the reading.
   const sources = (): Source[] => {
-    const raw = ctx.llm.listConfigurableProviders()
+    const raw = root.llm.listConfigurableProviders()
     if (!Array.isArray(raw)) throw TypeError('listConfigurableProviders must return array')
     return raw.map(item => {
       const e = asObject(item), p = e?.settingsPath
@@ -107,7 +109,7 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
     if (!fresh && hasSnapshot()) return kept
     if (projecting) return undefined
     try {
-      const sections = ctx.settings.describe({ redactSecrets: true })
+      const sections = root.settings.describe({ redactSecrets: true })
       if (!Array.isArray(sections)) {
         onDiff?.('host_api_changed', 'dsh', 'ctx.settings.describe -> array', describeShape(sections))
         return undefined

@@ -42,8 +42,8 @@ const HINTS = {
     'Another DSH instance is using the gateway. Close it, then turn the gateway on again.',
     '另一个 DSH 正在使用网关。请先关闭它，再重新开启网关。', 'status'],
   RATE_LIMITED: [
-    'The subscription accounts are busy or rate limited. Wait a minute, then try again with fewer requests at once.',
-    '订阅账号正忙或被限流。请等一分钟再试，并减少同时进行的请求。'],
+    'The subscription accounts are busy or used up. Click ⚡ in DSH to see when they are back.',
+    '订阅账号正忙，或者额度用完了。在 DSH 点 ⚡ 看几点恢复。'],
   REQUEST_TOO_LARGE: [
     'The conversation or an attachment is too large. Compact the conversation, start a new one, or remove large attachments.',
     '对话或附件太大了。请压缩对话、新开对话，或去掉较大的附件。'],
@@ -74,6 +74,12 @@ const REFUSALS = {
     'Smart Flash 只提供 {model}。用 /model 换回来，或重开这个工具。'],
   wire: ['Smart Flash: this tool now uses another protocol. In DSH, click ⚡ → Coding tools, then disconnect it and connect it again.',
     'Smart Flash：这个工具换了协议，和接好时不一样。在 DSH 点 ⚡ → 编程工具，断开后重新接好。'],
+  search: ['Smart Flash: these plans have no web search. Do not retry. Open a page by its address, or add an MCP server that searches.',
+    'Smart Flash：套餐不带联网搜索，不用重试。可以直接打开网址，或接一个能搜索的 MCP 服务。'],
+  large: ['Smart Flash: over 64 MB, mostly pictures. Start a new chat or send fewer.',
+    'Smart Flash：超过 64 MB，多半是图片太多。新开一个对话，或少带几张图。'],
+  crowded: ['Smart Flash: other requests with pictures are still going out. Try again.',
+    'Smart Flash：前面几个带图的请求还没发完。稍等再试就好。'],
   closing: ['Smart Flash: gateway closing. In DSH: ⚡ → Coding tools → Local gateway.',
     'Smart Flash 网关正在关闭。在 DSH 点 ⚡ → 编程工具，看「本机网关」开着没有。'],
   moment: ['Smart Flash: a DSH chat took this slot, or an account changed. Try again.',

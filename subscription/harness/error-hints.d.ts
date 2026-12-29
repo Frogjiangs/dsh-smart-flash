@@ -28,7 +28,7 @@ export interface GatewayErrorHint {
 export const GATEWAY_HINT_CODES: readonly GatewayHintCode[]
 
 /** Why the gateway turned a request away, as far as the user can do something about it. */
-export type GatewayRefusal = 'unconfirmed' | 'card' | 'off' | 'limits' | 'next' | 'full' | 'cap' | 'updating' | 'model' | 'wire'
+export type GatewayRefusal = 'unconfirmed' | 'card' | 'off' | 'limits' | 'next' | 'full' | 'cap' | 'updating' | 'model' | 'wire' | 'search' | 'large' | 'crowded'
   | 'closing' | 'moment' | 'none'
 export const GATEWAY_REFUSALS: readonly GatewayRefusal[]
 /** The sentence a tool prints for it. `model` must come from the grant, never from the request. */

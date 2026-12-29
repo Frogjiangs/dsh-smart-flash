@@ -151,17 +151,17 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.0',notes:[
-  '点一下就能让 Claude Code、Codex、OpenCode 等工具用上同一批订阅，重开 DSH 后自动恢复。',
-  '首页显示这个月命中了多少缓存、大约省了多少钱。',
-  '阶跃星辰、Chutes、MiniMax M 和腾讯云个人版能跑对话了，后两家要先在账号卡片里确认。',
-  '有新版会在面板里提示，点一下更新，也可以打开自动更新。',
+export const RELEASE={version:'0.9.1',notes:[
+  '接上的 Codex 能用子代理、目标（/goal）和计划模式里的提问了。',
+  '接上的工具能给模型看图片了（Flash 1214 等支持的模型）；读到 PDF 也会换成说明，不再毁掉整段对话。',
+  'Claude Code 的子代理、Gemini CLI 的压缩和读网页能正常用。',
+  '停用或卸载插件后，新对话自动换回你原来的订阅模型。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'One click lets Claude Code, Codex, OpenCode and others use the same subscriptions, and they keep working after DSH restarts.',
-  'The home view shows how much came from cache this month and roughly what that saved.',
-  'StepFun, Chutes, MiniMax M and Tencent Cloud Personal can run chats. The last two need your confirmation on the account card first.',
-  'New versions are announced in the panel. Update with a click, or turn on automatic updates.',
+  'A connected Codex can use subagents, goals (/goal) and Plan mode questions.',
+  'Connected tools can now show pictures to models that accept them (such as Flash 1214); PDFs become a short note instead of breaking the chat.',
+  'Claude Code sub-agents and Gemini CLI’s compression and page reading work.',
+  'After you disable or uninstall the plugin, new chats go back to your previous subscription model.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)

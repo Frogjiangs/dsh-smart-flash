@@ -100,14 +100,35 @@ function inlineSettings(id, model, windows) {
     'export ' + name + '="${c:-{}' + chosen.replaceAll('"', '\\"') + '"']
 }
 
-// Both take one more settings file for a single run. The start file writes it beside itself, and it goes when the tool is disconnected.
-// Qwen Code: "" is the model of the conversation. Settings of an organization stay in force, so ours are left out then.
-function besideSettings(id, model, windows) {
-  if (!['qwen-code', 'oh-my-pi'].includes(id)) return []
+/** JSON text a start script writes beside itself on launch, if any. */
+export function besideText(id, model, beside) {
+  if (beside) return beside
+  if (!['qwen-code', 'oh-my-pi'].includes(id)) return undefined
   const ref = 'smart-flash/' + model, roles = 'smol slow vision plan commit tiny memory task advisor widget'.split(' ')
   const each = (names, value) => Object.fromEntries(names.map(name => [name, value]))
-  const text = JSON.stringify(id === 'qwen-code' ? { ...each(['fastModel', 'compactionModel', 'advisorModel', 'visionModel', 'modelFallbacks'], '') }
+  return JSON.stringify(id === 'qwen-code' ? { ...each(['fastModel', 'compactionModel', 'advisorModel', 'visionModel', 'modelFallbacks'], '') }
     : { modelRoles: each(roles, ref), retry: { fallbackChains: each(['default', ...roles], []) } })
+}
+
+// These take one more settings file for a single run. The start file writes it beside itself, and it goes when the tool is disconnected.
+// Qwen Code: "" is the model of the conversation. Settings of an organization stay in force, so ours are left out then.
+function besideSettings(id, model, windows, beside) {
+  const text = besideText(id, model, beside)
+  if (!text) return []
+  // Aider has a name for every option. Keep a user-specified or edited file untouched, create only when absent, and verify content before exporting.
+  if (beside) {
+    if (windows) {
+      const esc = text.replaceAll('"', '\\"'), len = text.length + 2
+      return [
+        'if not defined AIDER_MODEL_METADATA_FILE (dir /a "%~f0.json" >nul 2>&1 || >"%~f0.json" echo ' + text + ')',
+        'if not defined AIDER_MODEL_METADATA_FILE for %%F in ("%~f0.json") do if "%%~zF"=="' + len +
+          '" (echo %%~aF| findstr /i "[dl]" >nul || (findstr /l /x /c:"' + esc + '" "%~f0.json" >nul && (findstr /v /l /x /c:"' + esc + '" "%~f0.json" >nul || set "AIDER_MODEL_METADATA_FILE=%~f0.json")))',
+      ]
+    }
+    return [
+      '[ -n "${AIDER_MODEL_METADATA_FILE-}" ] || { _sfJ=\'' + text + '\'; [ -e "$0.json" ] || [ -L "$0.json" ] || (set -C; printf \'%s\\n\' "$_sfJ" > "$0.json") 2>/dev/null || :; [ -f "$0.json" ] && [ ! -L "$0.json" ] && [ "$(cat "$0.json"; printf x)" = "$(printf \'%s\\nx\' "$_sfJ")" ] && export AIDER_MODEL_METADATA_FILE="$0.json" || :; unset _sfJ; }',
+    ]
+  }
   if (windows) return ['>"%~f0.json" echo ' + text, ...id === 'qwen-code'
     ? ['if not defined QWEN_CODE_SYSTEM_SETTINGS_PATH if not exist "%ProgramData%\\qwen-code\\settings.json" set "QWEN_CODE_SYSTEM_SETTINGS_PATH=%~f0.json"']
     : ['if defined PI_CONFIG_FILES (set "PI_CONFIG_FILES=%PI_CONFIG_FILES%;%~f0.json") else set "PI_CONFIG_FILES=%~f0.json"']]
@@ -121,9 +142,9 @@ export function previousLaunch(body) {
   const model = /smart_flash\/([\w.:+/-]+)/.exec(body)?.[1]
   return body.replace(/^set _sfArgs=%\*\r\ncall (.*) %%_sfArgs%%/m, (_, command) => command.replaceAll('%%', '%') + ' %*')
     .replace(/setlocal EnableDelayedExpansion\r\nset "_sfC=\{"[^]*?setlocal DisableDelayedExpansion\r\n/, '')
-    .replace(/^(?:c=\$\{(?:OPENCODE|KILO|MIMOCODE)_|case \$c|(?:export |set "|if not defined )(?:(?:OPENCODE|KILO|MIMOCODE)_CONFIG_CONTENT|GROK_\w+_MODEL|PI_(?:SMOL|SLOW|PLAN)_MODEL|LM_API_KEY|CODEBUDDY_DISABLE_SHELL_SNAPSHOT|KIMI_MODEL_MAX_CONTEXT_SIZE|CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST|VIBE_ACTIVE_MODEL|ZEROCLAW_(?:agents|risk_profiles)__)).*\r?\n/gm, '')
-    .replace(/^(?:printf '%s\\n' '\{|>"%~f0\.json"|\[ -n "\$\{QWEN_|if not defined QWEN_|if defined PI_CONFIG|export PI_CONFIG).*\r?\n/gm, '')
-    .replace(/^(?:unset |set ")(?:DEEPSEEK|CODEWHALE)_(?:BASE_URL|MODEL)(?:=")?\r?\n/gm, '').replace(/^(exec )?grok(?= (?:%|"))/m, '$& --model smart-flash')
+    .replace(/^(?:c=\$\{(?:OPENCODE|KILO|MIMOCODE)_|case \$c|(?:export |set "|if not defined )(?:(?:OPENCODE|KILO|MIMOCODE)_CONFIG_CONTENT|GROK_\w+_MODEL|PI_(?:SMOL|SLOW|PLAN)_MODEL|LM_API_KEY|CODEBUDDY_DISABLE_SHELL_SNAPSHOT|KIMI_MODEL_MAX_CONTEXT_SIZE|CLAUDE_CODE_(?:PROVIDER_MANAGED_BY_HOST|SUBAGENT_MODEL|SUBAGENT_MODEL_FORCE|AUTO_MODE_MODEL)|ANTHROPIC_DEFAULT_FABLE_MODEL|VIBE_ACTIVE_MODEL|COPILOT_PROVIDER_VISION|ZEROCLAW_(?:agents|risk_profiles)__)).*\r?\n/gm, '')
+    .replace(/^(?:printf '%s\\n' '\{|>"%~f0\.json"|\[ -n "\$\{(?:QWEN_|AIDER_MODEL_METADATA_FILE)|if not defined (?:QWEN_|AIDER_MODEL_METADATA_FILE)|if defined PI_CONFIG|export PI_CONFIG).*\r?\n/gm, '')
+    .replace(/^(?:unset |set ")(?:(?:DEEPSEEK|CODEWHALE)_(?:BASE_URL|MODEL)|ANTHROPIC_DEFAULT_MODEL|CLAUDE_CODE_WEB_SEARCH_MODEL)(?:=")?\r?\n/gm, '').replace(/^(exec )?grok(?= (?:%|"))/m, '$& --model smart-flash')
     .replace(/\bAIDER_(?=OPENAI_)/g, '').replace(/ --editor-model \S+ --set-env \S+/, '')
     .replace('opencode --standalone', 'opencode --model smart_flash/' + model)
     .replace(/^(exec )?vibe(?= )/m, '$&' + ' --model smart-flash')
@@ -135,7 +156,7 @@ export function previousLaunch(body) {
 export const needsTask = id => ['crush', 'droid', 'codewhale', 'openclaw'].includes(id)
 
 // The panel owns the wrapper file. The CLI still renders the same stand-alone guides.
-export function panelLaunch(id, { launch: startup, snippet }, model, env, windows) {
+export function panelLaunch(id, { launch: startup, snippet, beside }, model, env, windows) {
   validateModel(model, 'en')
   validateTokenName(env, 'en')
   if (id === 'copilot-byok') return { script: editorLaunch(env, windows) }
@@ -168,7 +189,7 @@ export function panelLaunch(id, { launch: startup, snippet }, model, env, window
   if (id === 'hermes') lines.unshift('export LM_API_KEY="${LM_API_KEY:-unused}"')
   // One server per run. The shared one keeps the provider and the keys of whoever started it. Without a client it quits after five minutes.
   if (id === 'jcode') command = 'jcode --socket "' + (windows ? '%TEMP%\\sf-jcode-%RANDOM%%RANDOM%' : '${TMPDIR:-/tmp}/sf-jcode-$$') + '.sock"' + command.slice(5)
-  const select = inline[id] ? inlineSettings(id, model, windows) : besideSettings(id, model, windows)
+  const select = inline[id] ? inlineSettings(id, model, windows) : besideSettings(id, model, windows, beside)
   if (id === 'codewhale') command = command.replace(/ task$/, '')
   if (!windows) {
     return { script: ['#!/bin/sh', 'set -e', shPath, ': "${' + env + ':?Missing gateway token}"', ...lines, ...select, 'exec ' + command + ' "$@"', ''].join('\n') }
@@ -205,23 +226,35 @@ function checkWindow(value, lang) {
   }
 }
 
+function gatewayPort(port, base, lang) {
+  if (base === undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw new RangeError(lang === 'zh' ? '端口无效。' : 'Invalid port')
+  }
+  const match = typeof base === 'string' ? /^http:\/\/127\.0\.0\.1:(\d{1,5})(?:\/v1)?$/.exec(base) : null
+  if (base !== undefined && (!match || Number(match[1]) < 1 || Number(match[1]) > 65535)) {
+    throw new RangeError(lang === 'zh' ? '基础地址无效。' : 'Invalid base URL')
+  }
+  return match ? Number(match[1]) : port
+}
+
 export function renderCodexLaunch({
   shell = 'sh', tokenEnvVar = 'SMART_FLASH_TOKEN', tokenEnv = tokenEnvVar, lang = 'en', model, knownWindow,
+  port = 18432, base,
 } = {}) {
   if (!['sh', 'pwsh'].includes(shell)) throw new RangeError(lang === 'zh' ? '命令行无效。' : 'Invalid client shell')
   validateTokenName(tokenEnv, lang)
   if (model !== undefined) validateModel(model, lang)
   checkWindow(knownWindow, lang)
   const select = model === undefined ? '' : " -m '" + model + "'"
-  // Codex includes hosted search and namespaced tools by default. Only change this invocation.
+  // The search tool of Codex runs at OpenAI. Only change this invocation.
   const provider = ` -c 'model_provider=${stringLiteral(shell, 'smart_flash')}'`
   const search = ` -c 'web_search=${stringLiteral(shell, 'disabled')}'`
-  const localTools = ' -c features.multi_agent=false -c features.goals=false' +
-    ' -c tools.experimental_request_user_input.enabled=false' +
+  // With its own GPT models in the list, the full screen of Codex turns goals off.
+  const local = ' -c model_providers.smart_flash.model_catalog_url=http://127.0.0.1:' + gatewayPort(port, base, lang) + '/v1/models' +
     // An empty value keeps the token out of the commands Codex runs and out of its shell snapshots.
     ' -c shell_environment_policy.set.' + tokenEnv + '=' +
     (knownWindow ? ' -c model_context_window=' + knownWindow : '')
-  return launch({ shell, tokenEnv, lang }, 'codex' + provider + select + search + localTools)
+  return launch({ shell, tokenEnv, lang }, 'codex' + provider + select + search + local)
 }
 
 const grokClear = ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY', 'XAI_API_BASE']
@@ -237,7 +270,12 @@ export function renderAgentLaunch(options) {
         ANTHROPIC_DEFAULT_OPUS_MODEL: model,
         ANTHROPIC_DEFAULT_SONNET_MODEL: model,
         ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
+        ANTHROPIC_DEFAULT_FABLE_MODEL: model,
         ANTHROPIC_SMALL_FAST_MODEL: model,
+        // Sub-agents also follow the model named in the terminal or in the agent's own file. Only ours can answer here.
+        CLAUDE_CODE_SUBAGENT_MODEL: model,
+        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
+        CLAUDE_CODE_AUTO_MODE_MODEL: model,
         // Otherwise an address or a key under "env" in the user's settings.json replaces the ones above.
         CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
@@ -247,7 +285,7 @@ export function renderAgentLaunch(options) {
         // it compact in time. The second is needed only below 32000, because output takes room from the conversation.
         ...(knownWindow && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(knownWindow) }),
         ...(maxOutputTokens < 32000 && { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
-      }, ['ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS'])
+      }, ['ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_DEFAULT_MODEL', 'CLAUDE_CODE_WEB_SEARCH_MODEL'])
     case 'gemini-cli':
       return launch(options, "gemini --model '" + model + "'", 'GEMINI_API_KEY', {
         GEMINI_CLI_AUTH_OVERRIDE: 'gemini-api-key',
@@ -318,7 +356,7 @@ export const COPILOT_CLEAR = Object.freeze(['GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT
 // COPILOT_PROVIDER_TYPE=google targets /interactions (incompatible with :generateContent).
 export function renderCopilotLaunch({
   shell = 'sh', wire = 'chat', port = 18432, base, model = 'deepseek-v4.1-flash-1214',
-  tokenEnvVar = 'SMART_FLASH_TOKEN', tokenEnv = tokenEnvVar, knownWindow, maxOutputTokens, lang = 'en',
+  tokenEnvVar = 'SMART_FLASH_TOKEN', tokenEnv = tokenEnvVar, knownWindow, maxOutputTokens, images, lang = 'en',
 } = {}) {
   if (!['sh', 'pwsh'].includes(shell)) throw new RangeError(lang === 'zh' ? '命令行无效。' : 'Invalid client shell')
   if (!['chat', 'responses', 'messages'].includes(wire)) {
@@ -333,13 +371,7 @@ export function renderCopilotLaunch({
   if (COPILOT_CLEAR.includes(tokenEnv.toUpperCase())) {
     throw new TypeError(lang === 'zh' ? '请用独立的环境变量保存网关令牌。' : 'Use a separate environment variable for the gateway token.')
   }
-  if (base === undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
-    throw new RangeError(lang === 'zh' ? '端口无效。' : 'Invalid port')
-  }
-  const match = typeof base === 'string' ? /^http:\/\/127\.0\.0\.1:(\d{1,5})(?:\/v1)?$/.exec(base) : null
-  if (base !== undefined && (!match || Number(match[1]) < 1 || Number(match[1]) > 65535)) {
-    throw new RangeError(lang === 'zh' ? '基础地址无效。' : 'Invalid base URL')
-  }
+  gatewayPort(port, base, lang)
   if (maxOutputTokens !== undefined && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1)) {
     throw new RangeError(lang === 'zh' ? '输出上限无效。' : 'Invalid output limit')
   }
@@ -353,6 +385,8 @@ export function renderCopilotLaunch({
     COPILOT_MODEL: model,
     ...(knownWindow && { COPILOT_PROVIDER_MAX_PROMPT_TOKENS: String(knownWindow - (maxOutputTokens ?? 0)) }),
     ...(maxOutputTokens !== undefined && { COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
+    // Without it Copilot leaves out the pictures its own tools return.
+    ...(images === true && { COPILOT_PROVIDER_VISION: 'true' }),
   }
   return launch({ shell, tokenEnv, lang }, 'copilot', 'COPILOT_PROVIDER_API_KEY', settings, [...COPILOT_CLEAR])
 }

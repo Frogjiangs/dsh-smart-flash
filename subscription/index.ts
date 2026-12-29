@@ -8,6 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-session-store'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
@@ -28,7 +29,7 @@ import { createSmartFlashOwner } from './gateway-owner.ts'
 import { createCompactionStore, createRemoteHandler } from './host-commands.ts'
 import { createHostLocale, localizeHostText, type LocaleHostLike } from './host-locale.ts'
 import {
-  PROVIDERS_NS, actualRef, configuredProviders, configuredSettings, createHostProviders,
+  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, configuredProviders, configuredSettings, createHostProviders,
   createOfficialLocks, planForDesktop,
 } from './host-providers.ts'
 import {
@@ -45,6 +46,7 @@ import { SessionWarmer, type SessionWarmerOptions } from './session-warmer.ts'
 import { prepareStateDirectory } from './state-files.ts'
 import { installLiveAdapter } from './step.ts'
 import { UPDATING, createUpdates, standIn, type UpdateManager } from './updates.ts'
+import { createDefaultModel, isRestorableSubscription, type DefaultModelHost } from './default-model.ts'
 import { V2_STATE_DIR_NAME } from './storage/v2-store.ts'
 
 export const name = 'smart-flash-subscriptions'
@@ -193,6 +195,7 @@ export function apply(ctx: Context, options: {
   const gateway = createSmartFlashOwner({
     root, lines, registry, store, current, endSignal: end.signal,
     profileOf: hp.profileOf, otherModels: hp.otherModels, getProviderSeq: hp.getProviderSeq, locale: () => hostLocale.get(),
+    readSight: (model, signal) => hp.needsWindows(model) ? hp.ensureWindows(signal, model) : undefined,
     resolveCredential: ref => {
       if (updating()) throw Object.assign(Error('UPDATING'), { status: 429, code: 'RATE_LIMITED', reason: 'updating', retryAfterSec: 5 })
       return ctx.credentials.resolve(ref as Parameters<typeof ctx.credentials.resolve>[0])
@@ -245,7 +248,12 @@ export function apply(ctx: Context, options: {
   }, savedLocale)
   ctx.effect(() => () => hostLocale.dispose(), 'smart-flash: stop locale watcher')
   let previous: { revision: number; fields: Partial<LiveView> } | undefined
-  const defaultModelFields = () => { const value = defaultModel(); return value ? { defaultModel: value } : {} }
+  const host = ctx[Symbol.for('cordis.root') as typeof Context.root]
+  const defaults = createDefaultModel({
+    file: join(root, 'default-model.json'), host: host as unknown as DefaultModelHost, live: LIVE_PROVIDER, signal: end.signal,
+    subscription: (choice, bareModels) => isRestorableSubscription(choice, { registry, effectiveProfiles, host: host as unknown as DefaultModelHost, refreshProfiles: () => end.signal.aborted && warmProfiles(true), hasVerifiedMeter: (r, p, u) => lines.hasVerifiedMeter(r, p, u), bareModels }),
+  })
+  const defaultModelFields = () => { const value = defaultModel(); return { ...value ? { defaultModel: value } : {}, ...defaults.fields(updates?.view()?.notice === 'installing') } }
   const diffFields = () => { const d = diffs.unread().filter(i => i.line !== ACCOUNT_PROVIDER || hp.loginPays()); return d.length ? { differences: d } : {} }
   const fullView = (id: string, model: string | undefined): LiveView => {
     const discovered = hp.syncDiscovery(), base = lines.view(id, model)
@@ -400,7 +408,7 @@ export function apply(ctx: Context, options: {
   bindDshLifecycle(ctx, { end, hp, lines, sessionWarmer })
   ctx.effect(() => () => sessionWarmer.dispose(), 'smart-flash: stop session cache warmer')
   ctx.on('credentials/reference-updated', ref => sessionWarmer.accountsChanged(String(ref)))
-  ctx.on('settings/document-updated', () => { sessionWarmer.accountsChanged(); lines.accountsChanged() })
+  ctx.on('settings/document-updated', ns => { if (String(ns) === DEFAULT_MODEL_NS) defaults.note(); sessionWarmer.accountsChanged(); lines.accountsChanged() })
   ctx.on('llm/adapters-updated', () => sessionWarmer.accountsChanged())
   // Archiving a whole workspace says this once per chat. A deleted chat is disposed, which already forgets it.
   ctx.on('workspace/session-archived' as never, (({ sessionId }: { sessionId: unknown }) => sessionWarmer.forget(String(sessionId))) as never)
@@ -445,8 +453,10 @@ export function apply(ctx: Context, options: {
   })
 
   ctx.provide(SUBSCRIPTIONS_SERVICE, access)
+  let outside: NonNullable<Parameters<typeof createUpdates>[0]['outside']> = run => run()
   const updates = typeof __HB_VERSION__ === 'string' ? createUpdates({
     root, version: buildVersion, signal: end.signal, changed: hostChanged, ended: () => stand?.ended(),
+    leaving: () => defaults.leave()?.(), stayed: () => void defaults.back(true), outside: run => outside(run),
     manager: () => ctx.get('pluginManager' as never) as UpdateManager | undefined,
     busy: () => {
       if (!current() || active.size || acquiring.size || gateway.busy()) return true
@@ -455,11 +465,19 @@ export function apply(ctx: Context, options: {
         agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0)
     },
   }) : undefined
+  // DSH says this after each change to its plugins, also the one that has just enabled this one.
+  ctx.on('plugin-manager/operation' as never, (({ phase }: { phase: string }) => {
+    if (phase === 'started') return
+    outside = AsyncLocalStorage.snapshot()
+    void updates?.tick()
+    void defaults.back(true)
+  }) as never)
+  defaults.fields()
   let stand: ReturnType<typeof standIn> | undefined
   ctx.effect(() => () => {
-    if (!updating()) return
+    if (!updating()) return defaults.left()
     // This context is on its way out, so the root one holds the place.
-    const models = hp.otherModels(), lang = hostLocale.get(), host = ctx[Symbol.for('cordis.root') as typeof Context.root]
+    const models = hp.otherModels(), lang = hostLocale.get()
     stand = standIn(lang, stream => host.llm.registerAdapter([LIVE_PROVIDER],
       Object.assign(new LiveFlashAdapter(undefined, { otherModels: () => models }, undefined, () => lang), { stream: stream as LiveFlashAdapter['stream'] })))
   }, 'smart-flash: answer until the updated copy loads')

@@ -21,6 +21,11 @@ export type DecodedControls = Readonly<{
 export function isObj(value: unknown): value is Record<string, unknown>
 export function nonEmpty(value: unknown): value is string
 export function onlyKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown>
+export const fileNote: string
+export const imageNote: string
+export const imageRefusedNote: string
+export const imageStoredNote: string
+export const imageAddressNote: string
 export function groupedName(group: unknown, name: string): string
 export function invalid(code: string, param?: string): never
 export function normalizeToolChoice(wire: Wire | 'gemini', choice: unknown, tools: Turn['tools'], fail?: Fail): ToolChoice

@@ -67,16 +67,16 @@ export function normalizeWrite30Options(id, opts = {}) {
   const origin = 'http://127.0.0.1:' + port
   const base = wire === 'chat' || wire === 'responses' ? origin + '/v1' : origin
   return Object.freeze({
-    id, lang, wire, shell, port, model, tokenEnv, contextWindow, origin, base,
+    id, lang, wire, shell, port, model, tokenEnv, contextWindow, origin, base, images: opts.images === true,
     ...(maxOutputTokens !== undefined && { maxOutputTokens }),
   })
 }
 
-function zedRecipe({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, shell, lang }) {
+function zedRecipe({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, images, shell, lang }) {
   const bucket = wire === 'messages' ? 'anthropic_compatible' : 'openai_compatible'
   const ownedPath = 'language_models.' + bucket + '.smart_flash'
   const capabilities = wire === 'messages'
-    ? { tools: true, images: false, prompt_caching: false } : { tools: true, images: false }
+    ? { tools: true, images, prompt_caching: false } : { tools: true, images }
   const entry = {
     name: model, display_name: model, max_tokens: contextWindow,
     ...(maxOutputTokens !== undefined && { max_output_tokens: maxOutputTokens }), capabilities,
@@ -92,14 +92,14 @@ function zedRecipe({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens
   }
 }
 
-function openclawRecipe({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, lang }) {
+function openclawRecipe({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, images, lang }) {
   const ownedPath = 'models.providers.smart-flash'
   const value = {
     baseUrl: wire === 'gemini' ? base + '/v1beta' : base,
     api: OPENCLAW_API[wire],
     apiKey: { source: 'env', provider: 'default', id: tokenEnv },
     models: [{
-      id: model, name: model, reasoning: false, input: ['text'], contextWindow,
+      id: model, name: model, reasoning: false, input: images ? ['text', 'image'] : ['text'], contextWindow,
       ...(maxOutputTokens !== undefined && { maxTokens: maxOutputTokens }),
     }],
   }
@@ -161,9 +161,11 @@ function zeroclawRecipe({ base, model, tokenEnv, contextWindow, maxOutputTokens,
   }
 }
 
-function aiderRecipe({ base, model, tokenEnv, maxOutputTokens, shell, lang }) {
+function aiderRecipe({ base, model, tokenEnv, maxOutputTokens, images, shell, lang }) {
   const name = 'openai/' + model
   const extra_params = { api_base: base, ...(maxOutputTokens !== undefined && { max_tokens: maxOutputTokens }) }
+  // Aider looks this up in a file of its own, never in the settings of the model.
+  const beside = images ? JSON.stringify({ [name]: { supports_vision: true } }) : undefined
   const value = { name, edit_format: 'diff', use_repo_map: true, extra_params }
   const lines = [
     '- name: ' + JSON.stringify(name),
@@ -176,10 +178,11 @@ function aiderRecipe({ base, model, tokenEnv, maxOutputTokens, shell, lang }) {
   return {
     operation: 'append-yaml-item', ownedPath: 'models[' + name + ']', ownedPaths: ['models[' + name + ']'],
     value, snippet: lines.join('\n'),
-    launch: renderAgentLaunch({ id: 'aider', wire: 'chat', base, model, tokenEnv, shell, lang }),
+    launch: renderAgentLaunch({ id: 'aider', wire: 'chat', base, model, tokenEnv, shell, lang }), ...(beside && { beside }),
     instructions: [lang === 'zh'
       ? `~/.aider.model.settings.yml 不保存密钥。请用启动命令运行，它只在子进程里把 ${tokenEnv} 传给 OPENAI_API_KEY。`
-      : `No key is written to ~/.aider.model.settings.yml. Use the launch command. It passes ${tokenEnv} as OPENAI_API_KEY in a child process only.`],
+      : `No key is written to ~/.aider.model.settings.yml. Use the launch command. It passes ${tokenEnv} as OPENAI_API_KEY in a child process only.`,
+    ...(beside ? [(lang === 'zh' ? '要让 Aider 看图片，再把这一行写进 ~/.aider.model.metadata.json：' : 'To let Aider look at pictures, also put this line into ~/.aider.model.metadata.json: ') + beside] : [])],
   }
 }
 

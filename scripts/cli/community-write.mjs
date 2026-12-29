@@ -12,8 +12,8 @@ const field = (value, key) => own(value, key) ? value[key] : undefined
 const pos = value => Number.isSafeInteger(value) && value > 0 ? value : undefined
 
 // Render again from the fixed templates. An injected recipe can never supply a different value.
-function trusted(id, { lang, wire, port, model, shell, tokenEnvVar, contextWindow, maxOutputTokens }) {
-  const options = { lang, wire, port, model, shell, tokenEnvVar, contextWindow, maxOutputTokens }
+function trusted(id, { lang, wire, port, model, shell, tokenEnvVar, contextWindow, maxOutputTokens, images }) {
+  const options = { lang, wire, port, model, shell, tokenEnvVar, contextWindow, maxOutputTokens, images }
   return renderCommunityClient(settingsFor(getHarness(id), options))
 }
 

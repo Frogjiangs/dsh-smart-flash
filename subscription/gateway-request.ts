@@ -2,6 +2,8 @@ import { asObject } from './files.ts'
 import type { GatewayBinding } from './gateway-routes.ts'
 import type { GatewayTurn } from './harness/gateway-server.mjs'
 import type { Block, Json } from './harness/harness-port.js'
+import { isPicture, pictureOf, type Picture } from './gateway-images.ts'
+import { fileNote, imageNote } from './harness/request-controls.mjs'
 import { normalizeUpstreamRoles } from './profiles/bailian-profiles.mjs'
 import { rowCapabilities } from './profiles/gateway-policy.ts'
 
@@ -11,24 +13,48 @@ function invalid(code = 'UNSUPPORTED_PARAMETER'): never {
   throw Object.assign(Error(code), { status: 400, code })
 }
 
-function textParts(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (!Array.isArray(value)) invalid('UNSUPPORTED_MEDIA')
-  return value.map(part => {
+type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: Picture }
+/** The sentence in place of a picture that has to stay out. */
+type Note = (picture: unknown) => string | undefined
+
+/** One picture, or the words that stand for it. */
+function image(value: unknown, note: Note): Part {
+  const picture = pictureOf(value), text = typeof picture === 'string' ? picture : note(value)
+  return text === undefined ? { type: 'image_url', image_url: picture as Picture } : { type: 'text', text }
+}
+
+/** Plain text stays a string, as it was before pictures were sent. */
+function content(parts: Part[]): string | Part[] {
+  if (parts.every(p => p.type === 'text')) return parts.map(p => p.text).join('')
+  const out: Part[] = []
+  for (const part of parts) {
+    const last = out.at(-1)
+    if (part.type === 'text' && last?.type === 'text') out[out.length - 1] = { type: 'text', text: last.text + part.text }
+    else if (part.type !== 'text' || part.text) out.push(part)
+  }
+  return out
+}
+
+const attached = 'Attached image(s) from tool result:'
+/** Many providers take only text as the answer of a tool. DSH itself sends its pictures right after all answers, and so do we. */
+function result(value: Json, wire: GatewayTurn['wire'], note: Note): { text: string; images: Part[] } {
+  if (wire === 'gemini') return { text: JSON.stringify(value), images: [] }
+  const nested = wire === 'messages' ? asObject(value) : undefined, body: unknown = nested ? nested.content : value
+  const images: Part[] = []
+  if (typeof body !== 'string' && !Array.isArray(body)) invalid('UNSUPPORTED_MEDIA')
+  const text = typeof body === 'string' ? body : body.map(part => {
     if (typeof part === 'string') return part
+    if (part?.type === 'input_file') return fileNote
+    if (isPicture(part)) {
+      const shown = image(part, note)
+      if (shown.type === 'text') return shown.text
+      images.push(shown)
+      return '\n(see attached image)\n'
+    }
     if (!['text', 'input_text', 'output_text'].includes(part?.type) || typeof part.text !== 'string') invalid('UNSUPPORTED_MEDIA')
     return part.text
   }).join('')
-}
-
-function result(value: Json, wire: GatewayTurn['wire']) {
-  if (wire === 'gemini') return JSON.stringify(value)
-  const nested = asObject(value)
-  if (wire === 'messages' && nested) {
-    const content = textParts(nested.content)
-    return nested.is_error ? JSON.stringify({ is_error: true, content }) : content
-  }
-  return textParts(value)
+  return { text: nested?.is_error ? JSON.stringify({ is_error: true, content: text }) : text, images }
 }
 
 function reasoning(block: Block) {
@@ -41,7 +67,7 @@ function reasoning(block: Block) {
 }
 
 /** Input is the decoded, model-checked Turn. No original request headers or envelope fields survive. */
-export function toChatRequest(turn: GatewayTurn, binding: GatewayBinding): Record<string, unknown> {
+export function toChatRequest(turn: GatewayTurn, binding: GatewayBinding, note: Note = () => binding.sees ? undefined : imageNote): Record<string, unknown> {
   const merged: { role: string; blocks: Block[] }[] = []
   for (const { role, blocks } of turn.messages) {
     const prev = merged.at(-1)
@@ -49,17 +75,28 @@ export function toChatRequest(turn: GatewayTurn, binding: GatewayBinding): Recor
     else merged.push({ role, blocks: [...blocks] })
   }
   const caps = binding.product ? rowCapabilities(binding.id ?? turn.model, binding) : undefined
-  const messages: ChatMessage[] = [], pending = new Set<string>()
+  const messages: ChatMessage[] = [], deferred: ChatMessage[] = [], pending = new Set<string>(), images: Part[] = []
   for (const { role, blocks } of merged) {
     const calls = blocks.filter(b => b.kind === 'call'), results = blocks.filter(b => b.kind === 'result')
-    const text = blocks.filter(b => b.kind === 'text' || b.kind === 'refusal').map(b => textParts(b.value)).join('')
+    const text = content(blocks.filter(b => ['text', 'refusal', 'image'].includes(b.kind)).map(b => b.kind === 'image'
+      ? image(b.value, role === 'user' ? note : () => '\n[Image left out: only a user message can hold one.]\n')
+      : { type: 'text', text: typeof b.value === 'string' ? b.value : invalid('UNSUPPORTED_MEDIA') }))
     const thought = blocks.filter(b => b.kind === 'reasoning').map(reasoning).join('')
-    if (blocks.some(b => b.kind === 'image')) invalid('UNSUPPORTED_MEDIA')
     for (const block of results) {
       if (!block.id || !pending.delete(block.id)) invalid('UNMATCHED_TOOL_RESULT')
-      messages.push({ role: 'tool', tool_call_id: block.id, content: result(block.value, turn.wire) })
+      const answer = result(block.value, turn.wire, note)
+      images.push(...answer.images)
+      messages.push({ role: 'tool', tool_call_id: block.id, content: answer.text })
     }
+    // Gemini and Messages can return parallel results in separate messages, each with its own picture or text.
+    // Chat requires all tool replies together. Keep their accompanying messages in order just after the last one.
+    if (!pending.size && images.length) messages.push({ role: 'user', content: [{ type: 'text', text: attached }, ...images.splice(0)] })
+    if (!pending.size && deferred.length) messages.push(...deferred.splice(0))
     if (role === 'tool' || (results.length && !text)) continue
+    if (pending.size && role === 'user' && (turn.wire === 'gemini' || turn.wire === 'messages')) {
+      deferred.push({ role, content: text })
+      continue
+    }
     if (pending.size) invalid('UNMATCHED_TOOL_RESULT')
     const message: ChatMessage = { role, content: text || (calls.length ? null : '') }
     if (calls.length) {

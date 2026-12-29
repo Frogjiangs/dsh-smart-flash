@@ -32,9 +32,13 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 不想让它保存，可以选「只给我令牌」，自己安排。
 
 > [!NOTE]
-> Codex 用单独一份设置，照面板给的命令启动即可。Windows 上用 npm 安装的 Codex，命令以 `codex.cmd` 开头，不用改 PowerShell 的脚本执行策略。平时的默认设置不变。在 Codex 里用 `/model` 换过模型也不要紧，下次照这条命令打开仍是你在面板里选的模型。
+> Codex 用单独一份设置，照面板给的命令启动即可。Windows 上用 npm 安装的 Codex，命令以 `codex.cmd` 开头，不用改 PowerShell 的脚本执行策略。平时的默认设置不变。Codex 里的 `/model` 不列别的模型，要换模型就在面板里断开，选好再接一次。
 >
-> 订阅接口不支持联网搜索、子代理、目标和中途提问，所以这份设置关掉了这些功能。它还会让 Codex 执行的命令看不到网关令牌，避免令牌写进终端快照。
+> 子代理、目标（`/goal`）和 MCP 照常用。Codex 在计划模式（`Shift+Tab`）里会中途问你。想让它在普通模式也问，运行 `codex features enable default_mode_request_user_input`，Codex 自己还把这个开关标为开发中。
+>
+> 自带的联网搜索是关着的，它在 OpenAI 的服务器上运行，订阅接口没有。要在 Codex 里搜索，加一个搜索 MCP：`codex mcp add <名字> --url <地址>`，本机程序用 `codex mcp add <名字> -- <命令>`。
+>
+> 这份设置会让 Codex 和它的子代理执行的命令看不到网关令牌，避免令牌写进终端快照。
 
 ### 插件更新以后
 
@@ -77,6 +81,18 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 
 干到一半把网关关掉 10 秒再打开，四个工具都自己接着干完了。关得更久时，Pi 大约 14 秒后就不再重试，要跟它说一句「继续」。[测试条件](./TESTING.zh-CN.md#其他编程工具)
 
+## 工具自带的功能还能用吗
+
+2026 年 12 月 28 日，用官方程序在 Linux 上试了 Claude Code、Codex、OpenCode、Pi、Gemini CLI、Qwen Code 和 Cline，回答是模拟的。读文件、子代理、MCP、压缩对话、接着上次聊、打断后重说，这些工具原来有的，接上以后都能用。
+
+图片可以贴进对话，也可以让工具自己去读，Flash 1214 都看得到。服务商不收某张图时，比如 SVG 或者坏掉的图，只去掉那一张，对话照常继续。工具每次都会把整段对话连图一起重发，一次最多 64 MB。
+
+有三处不一样：
+
+- **看不了 PDF。** 工具打开 PDF 时，模型收到的是一句说明，对话照常继续。可以让它用 `pdftotext` 这类命令取出文字。
+- **Claude Code、Codex、Gemini CLI 自带的联网搜索用不了。** 搜索在它们自家的服务器上运行，套餐的接口没有。要搜索，给工具加一个搜索 MCP。Claude Code 和 Gemini CLI 照样能打开你给的网址。
+- **子代理和主对话用同一个模型。** 你在 Claude Code 的子代理文件或终端变量里指定过别的模型的话，用面板的命令启动时不生效。平时直接打开的 Claude Code 不受影响。
+
 ## 点一下就写好配置的 30 个
 
 「测过的版本」是拿官方程序实际连过网关的版本。标了 ⭐ 的，还用真实的 OpenCode Go 账号跑通过，其他的回答是模拟的。除了 Zed，面板给的启动命令都在 Linux 上用官方程序真的跑过，能启动，选中的也是 Flash。
@@ -87,7 +103,7 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 | OpenCode | Chat、Responses、Messages | 2.6.7 ⭐、1.19.6 | 启动命令只适用 2.x，打开后只列出 Smart Flash 的模型。1.x 的配置不一样，看步骤 |
 | Pi | 四种都行 | 1.12.0 ⭐ | |
 | Oh My Pi | 四种都行 | 19.8.15 | 默认工具设置下，8 次读文件有 5 次没拿到结果 |
-| Hermes Agent | Chat | 1.1.1、0.19.0 | 你在它的 `auxiliary` 或 `fallback_providers` 里指定过别家的话，起标题这类小任务和失败后的重试仍走那家。想全走订阅，先去掉那几项 |
+| Hermes Agent | Chat | 1.1.1、0.19.0 | 你在它的 `auxiliary` 或 `fallback_providers` 里指定过别家的话，起标题这类小任务和失败后的重试仍走那家。接好以后，面板会列出是哪几项。想全走订阅，就去掉它们 |
 | Continue | Chat、Messages | 1.5.47 | 测的是命令行版 `cn`。面板的命令让它读一份只含这个模型的文件，所以你自己 config.yaml 里的 MCP 服务和规则在这里不会加载 |
 | Crush | Chat、Messages | 1.2.1 | 一次做一件事，任务写在命令后面。有时会多发一次请求来起标题 |
 | Goose | Chat、Messages | 1.64.0 | 有时会多发一次请求来起标题 |

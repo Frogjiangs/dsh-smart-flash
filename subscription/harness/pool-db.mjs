@@ -73,7 +73,7 @@ export class PoolDatabase {
     if (!Number.isFinite(deadline)) throw new RangeError('Invalid deadlineMs')
     for (;;) {
       signal.throwIfAborted()
-      if (Date.now() >= deadline) throw busyError()
+      // Time may have run out while the machine slept or was too busy to run this. The ledger is probably free by now, so ask once more.
       const previous = this.#busyDeadline
       try {
         this.#busyDeadline = deadline
@@ -84,7 +84,7 @@ export class PoolDatabase {
         this.#busyDeadline = previous
       }
       try {
-        await delay(Math.min(Math.max(1, delayMs), deadline - Date.now()), undefined, { signal })
+        await delay(Math.min(Math.max(1, delayMs), Math.max(1, deadline - Date.now())), undefined, { signal })
       } catch (error) {
         throw signal.reason ?? error
       }

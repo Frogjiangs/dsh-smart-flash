@@ -1,6 +1,6 @@
 import { formatSseEvent } from './sse.mjs'
 import { aggregateStream, createCodecStream, totalInput } from './codec-shared.mjs'
-import { groupedName, isObj, nonEmpty, onlyKeys, readControls, validateToolHistory } from './request-controls.mjs'
+import { fileNote, groupedName, isObj, nonEmpty, onlyKeys, readControls, validateToolHistory } from './request-controls.mjs'
 
 const MSG_ROLES = new Set(['system', 'developer', 'user', 'assistant'])
 export const contextError = 'Your input exceeds the context window of this model. Please adjust your input and try again.'
@@ -26,9 +26,31 @@ function decodeParts(content, idx) {
     if (!isObj(p) || typeof p.type !== 'string') fail('INVALID_CONTENT_PART', `Invalid content part at input[${idx}].content[${k}]`)
     if ((p.type === 'input_text' || p.type === 'output_text' || p.type === 'text') && typeof p.text === 'string') return { kind: 'text', value: p.text }
     if (p.type === 'input_image' && (nonEmpty(p.image_url) || nonEmpty(p.file_id))) return { kind: 'image', value: p.image_url ?? p.file_id }
+    if (p.type === 'input_file') return { kind: 'text', value: fileNote }
     if (p.type === 'refusal' && typeof p.refusal === 'string') return { kind: 'refusal', value: p.refusal }
     fail('UNSUPPORTED_CONTENT_PART', 'Unsupported Responses content part', 400, `input[${idx}].content[${k}]`)
   })
+}
+
+// Codex hands over a goal, an approved plan or a message from another thread as an output with a name that no call asked for.
+// Other APIs have no such thing. Codex itself used to write it as this user message.
+function contextNote({ name, output }, i) {
+  const blocks = [{ kind: 'text', value: `<external_${name}>` }]
+  for (const part of [...decodeParts(output, i), { value: `</external_${name}>` }]) {
+    if (part.kind === 'image') blocks.push(part)
+    else if (blocks.at(-1).kind === 'text') blocks.at(-1).value += part.value
+    else blocks.push({ kind: 'text', value: part.value })
+  }
+  return { role: 'user', blocks }
+}
+
+function hasOpenCalls(messages) {
+  const open = new Set()
+  for (const { blocks } of messages) for (const { kind, id } of blocks) {
+    if (kind === 'call') open.add(id)
+    else if (kind === 'result') open.delete(id)
+  }
+  return open.size > 0
 }
 
 export function decodeResponsesRequest(body, ctx = {}) {
@@ -62,12 +84,15 @@ export function decodeResponsesRequest(body, ctx = {}) {
   if (typeof body.input === 'string') {
     messages.push({ role: 'user', blocks: [{ kind: 'text', value: body.input }] })
   } else if (Array.isArray(body.input) && body.input.length > 0) {
+    const notes = []
     body.input.forEach((item, i) => {
       if (!isObj(item)) fail('INVALID_INPUT_ITEM', `input[${i}] must be an object`, 400, `input[${i}]`)
       if (item.id != null && !nonEmpty(item.id)) fail('INVALID_INPUT_ITEM')
       if (item.type === 'function_call') {
         if (!nonEmpty(item.call_id) || !nonEmpty(item.name) || typeof item.arguments !== 'string') fail('INVALID_FUNCTION_CALL', `input[${i}] function_call requires call_id, name, arguments`, 400, `input[${i}]`)
         messages.push({ role: 'assistant', blocks: [{ kind: 'call', id: item.call_id, name: groupedName(item.namespace, item.name), value: item.arguments, ...(nonEmpty(item.id) ? { replayRef: item.id } : {}) }] })
+      } else if (item.type === 'function_call_output' && item.call_id == null && nonEmpty(item.name)) {
+        notes.push(contextNote(item, i))
       } else if (item.type === 'function_call_output') {
         if (!nonEmpty(item.call_id) || (typeof item.output !== 'string' && !Array.isArray(item.output))) fail('INVALID_FUNCTION_CALL_OUTPUT', `input[${i}] function_call_output requires call_id and output`, 400, `input[${i}]`)
         if (Array.isArray(item.output)) decodeParts(item.output, i)
@@ -82,7 +107,10 @@ export function decodeResponsesRequest(body, ctx = {}) {
         if (!MSG_ROLES.has(item.role)) fail('INVALID_ROLE', `input[${i}].role is invalid`, 400, `input[${i}].role`)
         messages.push({ role: item.role, blocks: decodeParts(item.content, i) })
       } else fail('UNSUPPORTED_INPUT_ITEM', 'Unsupported Responses input item type', 400, `input[${i}]`)
+      // Nothing may stand between a call and its result.
+      if (notes.length && !hasOpenCalls(messages)) messages.push(...notes.splice(0))
     })
+    messages.push(...notes)
   } else fail('INVALID_INPUT', 'input must be a string or non-empty array', 400, 'input')
   validateToolHistory(messages, fail)
   if (previousId != null) controls.previousResponseId = previousId

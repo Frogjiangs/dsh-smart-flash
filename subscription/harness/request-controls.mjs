@@ -4,6 +4,14 @@ export const isObj = value => value !== null && typeof value === 'object' && !Ar
 export const nonEmpty = value => typeof value === 'string' && value.trim().length > 0
 export const onlyKeys = (object, keys) => isObj(object) && Object.keys(object).every(key => keys.includes(key))
 
+/** What the model reads in place of a picture or a file. Refusing it would end the conversation, because
+ * a tool sends all of it again each time. */
+export const imageNote = '\n[Image left out: the model of this account takes no images.]\n'
+export const imageRefusedNote = '\n[Image left out: the provider refused it. A smaller PNG or JPEG may work.]\n'
+export const imageStoredNote = '\n[Image left out: only the service that stored it can open it. Send the picture itself.]\n'
+export const imageAddressNote = '\n[Image left out: the provider can open only public https addresses. Send the picture itself.]\n'
+export const fileNote = '\n[File left out: PDFs and binary attachments are not sent directly. A command such as pdftotext can extract the text of a PDF.]\n'
+
 export function invalid(code, param) {
   throw Object.assign(new Error(code), { code, status: 400, type: 'invalid_request_error', ...(param && { param }) })
 }
@@ -34,7 +42,16 @@ export function groupedName(group, name) {
 
 function openGroup(tool, fail) {
   if (!onlyKeys(tool, ['type', 'name', 'description', 'tools']) || !nonEmpty(tool.name) || !Array.isArray(tool.tools)) fail('UNSUPPORTED_TOOL_TYPE')
-  return tool.tools.map(fn => isObj(fn) && nonEmpty(fn.name) ? { ...fn, name: groupedName(tool.name, fn.name) } : fn)
+  return tool.tools.map(fn => {
+    if (!isObj(fn) || !nonEmpty(fn.name)) return fn
+    const out = { ...fn, name: groupedName(tool.name, fn.name) }
+    // Codex checks an effort for a sub-agent against its model list. Ours is empty, so it refuses every one and the turn is lost.
+    if (fn.name === 'spawn_agent' && /^multi_agent/.test(tool.name) && isObj(fn.parameters?.properties)) {
+      const { reasoning_effort, ...properties } = fn.parameters.properties
+      out.parameters = { ...fn.parameters, properties }
+    }
+    return out
+  })
 }
 
 function readTools(wire, input = [], fail) {

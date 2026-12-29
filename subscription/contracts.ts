@@ -331,6 +331,10 @@ export type LiveFollowers={readonly total:number;readonly waiting:number;readonl
 export type LiveModelRow={id:string;name:string;on:boolean;groups:string[]}
 export type SavingsRow={provider:string;read:number;saved:number;warm:number;rescued:number}
 export type LiveSavings={month:SavingsRow[];week:SavingsRow[]}
+export type ModelChoice={provider:string;model:string;reasoningEffort?:string}
+/** What new chats start with once this plugin is off: the default stays, the one from before returns, or the user picks.
+ * `paid`: there is one from before, but it may charge, so it is not put back by itself. */
+export type WhenOff={kind:'keep'|'back'|'paid'|'ask';model?:ModelChoice}
 export type LiveView={
   /** Monotonic within this running service, independent of endpointPlan.revision. */
   revision?:number
@@ -383,6 +387,7 @@ export type LiveView={
   /** DSH's saved default model for new conversations and automations (provider/model ids only).
    * Omitted when the setting cannot be read. */
   defaultModel?:{provider:string;model:string}
+  whenOff?:WhenOff
   /** Legacy hosts only. This version leaves stopped goals for manual resumption. */
   goalResume?:{on:boolean;resumed?:number;dueAt?:number;gaveUp?:true}
   /** 0.3.0: unread unexpected upstream / DSH differences. */

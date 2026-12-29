@@ -6,7 +6,38 @@
 这里只写用得到的变化。0.6.13 是第一个公开版本，0.6.14 到 0.8.0 是没有单独发布的开发版本，里面的变化都会进入下一个公开版本。
 
 Only changes you can notice are listed. 0.6.13 was the first public release. 0.6.14 to 0.8.0 were development builds, and everything in them goes into the next public release.
-- License: From this version on, a personal, noncommercial license that also rules out collection by AI crawlers and AI training. Earlier versions stay under the MIT license.
+
+## [0.9.1] - 2026-12-28
+
+### 中文
+
+**接上的编程工具能直接给模型看图片了；Codex 的子代理、目标和提问可用；停用插件后新对话自动换回原订阅模型。**
+
+- 新增：接上的编程工具现在可以直接贴图或让工具读图给支持看图的模型（如 Flash 1214），工具的看图设置会自动写好，没改过的旧连接也会自动更新；单次请求上限提高到 64 MB，服务商拒收单张坏图或不支持的格式时只跳过那一张，对话照常继续。
+- 新增：Codex 接上以后，子代理、目标（`/goal`）和计划模式里的提问都能用了。自带的联网搜索仍然用不了，说明里写了怎么外接一个。没改过的旧设置会自动换成新的。
+- 修复：Claude Code、OpenCode、Gemini CLI 读到 PDF 后不再导致整段对话报错。PDF 会换成一句说明，对话接着聊。
+- 修复：Claude Code 的子代理、Gemini CLI 的压缩和读网页能正常用。
+- 改进：停用、卸载或更新插件后，新对话自动换回你原来的订阅模型，重新启用再换回来。原来的模型可能扣费、未通过核验或已被删掉时不自动换，会告诉你在哪里选。
+- 修复：电脑短时卡顿、休眠或同时打开两个 DSH 时，本机网关会自行恢复，关闭完成后也能正确回到已关闭状态，不再误报读写失败或卡在停止超时。
+- 改进：联网搜索用不了时，工具里直接说明原因和替代办法。
+- 改进：Hermes 里有哪几项设置还走别家，面板会列出来。
+- 修复：外部工具偶尔收到一次“账号刚有变动”。额度读数刷新时不再拦下正要发出的请求。
+- 修复：刚启用插件、还没重启 DSH 时，自动更新装不上。
+
+### English
+
+**Connected coding tools can show pictures to the model. Codex subagents, goals and questions work. New chats keep working after you disable the plugin.**
+
+- Added: Connected coding tools can now paste or read images for models that accept them (such as Flash 1214), with matching tool settings written automatically and untouched older setups upgraded in place. The request limit is now 64 MB, and if a provider refuses a damaged or unsupported image, only that image is skipped so the chat keeps going.
+- Added: Subagents, goals (`/goal`) and Plan mode questions work in a connected Codex. Its built-in web search still does not, and the manual shows how to add one. Settings you have not changed are updated by themselves.
+- Fixed: Reading a PDF in Claude Code, OpenCode or Gemini CLI no longer breaks the rest of the chat. A short note takes its place and the chat goes on.
+- Fixed: Claude Code sub-agents and Gemini CLI's compression and page reading work.
+- Changed: After you disable, uninstall or update the plugin, new chats go back to your previous subscription model, and return to Smart Flash when you enable it again. If that model may charge you, is unverified or no longer exists, it is not switched back and you are told where to pick one.
+- Fixed: The local gateway now recovers across brief system stalls, sleep or two DSH instances starting together, and settles cleanly to off once shutdown finishes instead of staying stuck on a stop timeout or read/write error.
+- Changed: When web search is not available, the tool says why and what to do instead.
+- Changed: The panel lists the Hermes settings that still use another provider.
+- Fixed: External tools sometimes got "the accounts have just changed". A fresh quota reading no longer stops a request on its way out.
+- Fixed: Automatic updates did not install until DSH had been restarted once after you enabled the plugin.
 
 ## [0.9.0] - 2026-12-28
 
@@ -51,7 +82,7 @@ Only changes you can notice are listed. 0.6.13 was the first public release. 0.6
 - 修复：Claude Code 接 Kimi 这类没有思考开关的模型，不再直接报错退出。
 - 修复：你原来就给 Claude Code、OpenCode、Cline、Continue 等工具配过别的服务时，用面板给的命令打开，对话、起标题和压缩前文都只走订阅，不会再悄悄花到你自己的服务上。断开后，工具照旧用回你原来的服务。
 - 安全：Codex 保存终端环境时，不再把本机网关的令牌一起存进文件。
-- 许可：从这一版起改成个人非商用许可，不许 AI 爬虫抓取或拿去训练。以前的版本仍是 MIT。
+- 许可：从这一版起改成个人非商用许可，不许 AI 爬虫抓取或拿去训练。0.6.13 和更早的版本仍是 MIT。
 
 ### English
 
@@ -94,6 +125,7 @@ Only changes you can notice are listed. 0.6.13 was the first public release. 0.6
 - Fixed: Claude Code works with models that have no thinking setting, such as Kimi, instead of quitting with an error.
 - Fixed: If Claude Code, OpenCode, Cline, Continue and others already had another service of yours, the command from the panel now keeps the whole conversation, its title and its summaries on your subscriptions. Nothing is charged to the other service behind your back. After you disconnect, the tool goes back to it.
 - Security: When Codex saves the terminal environment, the local gateway token no longer goes into that file.
+- License: From this version on, a personal, noncommercial license that also rules out collection by AI crawlers and AI training. Versions up to 0.6.13 stay under the MIT license.
 
 ## [0.8.0] - 2026-12-28
 

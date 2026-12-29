@@ -209,7 +209,7 @@ describe('The gateway card', () => {
 
   it('drops it once that time has passed, and keeps the general advice for a reason it does not know', async () => {
     expect(await card(status({ reason: 'limits', at: T0 - 1 }))).toBeUndefined()
-    for (const other of [null, { reason: 'later' }]) expect(await card(status(other))).toContain('订阅账号正忙或被限流')
+    for (const other of [null, { reason: 'later' }]) expect(await card(status(other))).toContain('订阅账号正忙，或者额度用完了')
   })
 
   it('names the switch to turn off on each site', async () => {

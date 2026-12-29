@@ -5,9 +5,11 @@ import { createAccountAvoidance, isAvoidableStatus } from './gateway-avoidance.m
 import { chatEvents } from './gateway-events.ts'
 import { createClientLimiter, type ClientCap } from './gateway-client-caps.mjs'
 import { createGatewayHistory } from './gateway-history.ts'
+import { createPictures, type Pictures } from './gateway-images.ts'
 import type { GatewayLeases } from './gateway-leases.ts'
 import { toChatRequest } from './gateway-request.ts'
 import type { GatewayBinding, GatewayRoutes } from './gateway-routes.ts'
+import { FLASH_PUBLIC } from './profiles/gateway-policy.ts'
 import { stream, type GatewayTransport } from './gateway-transport.ts'
 import type { GatewayEngine, GatewayTurn } from './harness/gateway-server.mjs'
 import type { Event, Usage } from './harness/harness-port.js'
@@ -21,6 +23,8 @@ export interface EngineDeps {
   lines: Lines
   resolveCredential(ref: string): Promise<{ value?: unknown } | null | undefined>
   transport?: GatewayTransport
+  /** Reads which accounts have a model that takes pictures, if that is not known yet or may have changed. */
+  readSight?(model: string | undefined, signal: AbortSignal): Promise<unknown> | undefined
 }
 
 const unavailable = () => Object.assign(Error('UNAVAILABLE'), { status: 503 })
@@ -37,6 +41,8 @@ const meterWaitMs = 20_000
 const expired = () => Object.assign(Error('DEADLINE_EXCEEDED'), { status: 504, code: 'DEADLINE_EXCEEDED' })
 // Match send.ts without loading the DSH send path into the standalone gateway.
 const firstOutputMs = 45_000, idleMs = 90_000
+/** One request with pictures may be refused twice and still go out once more. */
+const maxTries = 3
 /** The connection failed. A stop of our own is an AbortError, and a refusal has a status. */
 const networkFaults = new Set<unknown>(['ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE', 'EPROTO', 'ETIMEDOUT', 'EHOSTUNREACH',
   'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN'])
@@ -44,6 +50,7 @@ const networkFaults = new Set<unknown>(['ECONNRESET', 'ECONNREFUSED', 'ECONNABOR
 export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, leases: GatewayLeases, generation: AbortSignal,
   ready: () => boolean, cancelRequest: (id: string) => void, capFor?: (id: string) => ClientCap | undefined) {
   const history = createGatewayHistory(routes.valid)
+  const pictures = createPictures()
   const avoidance = createAccountAvoidance()
   const caps = createClientLimiter()
   const active = new Map<string, { scope: string; row: GatewayBinding; preempt(): void }>()
@@ -62,6 +69,26 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
     return wait > 0 ? { retryAfterSec: Math.ceil(wait / 1000), reason: 'limits', at, guess } : { retryAfterSec: 1, reason: 'next' }
   }
   async function* run(turn: GatewayTurn, signal: AbortSignal): AsyncGenerator<Event> {
+    const images = pictures(turn)
+    if (images) await waitFor(deps.readSight?.(turn.model === FLASH_PUBLIC ? undefined : turn.model, signal)?.catch(() => {}) ?? Promise.resolve(), { signal, ms: 2000 })
+    for (let no = 1; ; no++) {
+      let begun = false
+      try {
+        for await (const event of attempt(turn, signal, no, images)) {
+          // The first try has already opened the answer.
+          if (no > 1 && event.kind === 'start') continue
+          begun ||= isCommittingEvent(event)
+          yield event
+        }
+        return
+      } catch (error) {
+        // A refused request was not answered. Without the picture it is another one, so this does not send anything twice (INV-04).
+        // Never once an answer has begun, and never more often than this. The last time goes without any picture.
+        if (begun || no === maxTries || signal.aborted || !images?.without(error, no === maxTries - 1)) throw error
+      }
+    }
+  }
+  async function* attempt(turn: GatewayTurn, signal: AbortSignal, no: number, images: Pictures | undefined): AsyncGenerator<Event> {
     const { requestId, deadline, session: { scope } } = turn
     const since = Date.now(), until = Math.min(deadline, since + seatWaitMs)
     const key = turn.affinity?.branch
@@ -99,7 +126,10 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         await change(homeBy)
         continue
       }
-      const nonCooling = new Set(rows.filter(r => !leases.cooling(r.ep.id, r.account)).map(r => r.ep.id))
+      const awake = rows.filter(r => !leases.cooling(r.ep.id, r.account))
+      // Pictures go to an account whose model takes them, as in DSH's own chats. Without one, the others get a sentence instead.
+      const seeing = images ? awake.filter(r => r.sees) : []
+      const nonCooling = new Set((seeing.length ? seeing : awake).map(r => r.ep.id))
       if (!nonCooling.size) throw busy({ code: 'RATE_LIMITED', ...askAgain(scope, previous && prior?.key) })
       const open = new Set([...nonCooling].filter(id => (full.get(id) ?? 0) <= now))
       const ids = avoidance.preferHealthy(open, now)
@@ -114,7 +144,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         const { endpointId } = seat
         row = rows.find(r => r.ep.id === endpointId)
         if (!row) { seat.finish({ state: 'unsent' }); throw unavailable() }
-        try { lease = leases.reserve(seat, row, turn); break } catch (error) {
+        try { lease = leases.reserve(seat, row, turn, no); break } catch (error) {
           // A DSH that crashed may have left requests nobody settled. Another account, or a moment, may do.
           if (asObject(error)?.code !== 'LOCAL_SEATS_BUSY') throw error
           full.set(endpointId, now + ledgerRetryMs)
@@ -177,7 +207,9 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
       try {
         watch()
         if (!available() || !routes.recheck(row, seat)) throw unavailable()
-        const request = toChatRequest(turn, row)
+        images?.to(row)
+        let request: Record<string, unknown> | undefined = toChatRequest(turn, row, images?.note)
+        if (images) expires = Math.min(deadline, expires + images.extraMs)
         const result = await waitFor(deps.resolveCredential(row.ref), { signal: stop })
         const apiKey = typeof result === 'symbol' ? undefined : result?.value
         if (!available() || !isValidCredentialForKind(row.product.credentialKind, apiKey)) throw unavailable()
@@ -189,9 +221,12 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
           ? (turn.affinity.kind === 'session-hint' ? sessionToken(turn) : prior?.session ?? sessionToken(turn))
           : undefined
         iterator = (deps.transport ?? stream)(request, { ...row, apiKey, sessionHeader }, admit, stop)[Symbol.asyncIterator]()
+        // An answer may take minutes. A copy with all pictures must not stay that long.
+        request = undefined
         for await (const event of chatEvents(bytes(), turn.wire, requestId)) {
           if (!available()) throw unavailable()
           if (isCommittingEvent(event)) {
+            if (!committed) images?.answered()
             committed = true
             expires = Math.min(deadline, Date.now() + idleMs)
           }

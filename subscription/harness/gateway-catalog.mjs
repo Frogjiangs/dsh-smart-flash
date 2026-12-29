@@ -33,6 +33,7 @@ function project(row, wires, mounted) {
   const model = { id: row.id, object: 'model', created: positive(row.created) ? row.created : 0, owned_by: 'smart-flash' }
   if (positive(row.contextWindow)) model.context_window = row.contextWindow
   if (positive(row.maxOutputTokens)) model.max_output_tokens = row.maxOutputTokens
+  if (typeof row.images === 'boolean') model.input_modalities = row.images ? ['text', 'image'] : ['text']
   if (row.capabilities) model.capabilities = publicCapabilities(row, wires, mounted)
   return model
 }

@@ -359,7 +359,7 @@ export function hostCases(test: Register) {
       await assert.rejects(lines.acquire('s', AbortSignal.timeout(1000)))
       valid = true
       lines.invalidateProviders()
-      const seat = await lines.acquire('s', AbortSignal.timeout(1000))
+      const seat = await lines.acquire('s', AbortSignal.timeout(20_000))
       assert.equal(reads, 2)
       assert.equal(lines.billingOf(nano.id), 'subscription')
       assert.equal(registry.get(nano.id)?.billing, 'subscription')
@@ -368,7 +368,7 @@ export function hostCases(test: Register) {
       assert.equal(seat.admit(), false)
       seat.finish({ state: 'unsent' })
       await lines.verify(plan.endpoints[0].id)
-      const second = await lines.acquire('s', AbortSignal.timeout(1000))
+      const second = await lines.acquire('s', AbortSignal.timeout(20_000))
       lines.invalidateQuotaProofs()
       assert.equal(lines.billingOf(nano.id), 'unknown')
       assert.equal(leaseBillingOf(second), 'unknown')

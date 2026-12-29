@@ -17,7 +17,8 @@ import { windowsUserEnv, type UserEnv } from './gateway-user-env.ts'
 import type { Gateway } from './harness/gateway-server.mjs'
 import { formerLimits, getHarness, takesContextWindow, takesOutputLimit } from './harness/templates/index.mjs'
 import { entry, removeEntry, removeStart, saveReceipt, upgrade, type Receipt } from './gateway-upgrade.ts'
-import { contentDigest, extraState, installExtra, launcher, removeExtra, written } from './gateway-launch.ts'
+import { hermesElsewhere } from './hermes-elsewhere.ts'
+import { besideState, contentDigest, extraState, installExtra, launcher, removeExtra, written } from './gateway-launch.ts'
 
 export interface ConnectionOptions extends Pick<Dependencies, 'env' | 'homedir' | 'beforePublish'> {
   windows?: boolean
@@ -39,7 +40,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
   const deps = { ...config, panelBackup: true }
   const cli = registry(deps), creating = new Set<string>()
   const rotations = new Map<string, { previous: string; saving?: Promise<unknown> }>()
-  const pending = new Map<string, Preview>(), busy = new Set<string>()
+  const pending = new Map<string, Preview>(), busy = new Set<string>(), upgrading = new Map<string, Promise<void>>()
   // The v1 grant file stays readable by earlier releases. A receipt contains only the public patch parameters.
   const receipts = new Map<string, Receipt>(), session = new Map<string, string>()
   const changed = new Set<string>(), updateFailed = new Set<string>()
@@ -57,9 +58,10 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
         if (positive(r.port) && r.port <= 65535 && typeof r.owned === 'boolean' &&
           (r.target === undefined || typeof r.target === 'string' && r.target.startsWith('~/')) &&
           (r.extra === undefined || typeof r.extra === 'string') &&
-          [r.mainDigest, r.createdDigest, r.extraDigest].every(v => v === undefined || typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) &&
+          [r.mainDigest, r.createdDigest, r.extraDigest, r.besideDigest].every(v => v === undefined || typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) &&
           [r.extraBytes, r.contextWindow].every(v => v === undefined || positive(v)) &&
-          (r.maxOutputTokens === undefined || positive(r.maxOutputTokens))) receipts.set(clientId, r)
+          (r.maxOutputTokens === undefined || positive(r.maxOutputTokens)) &&
+          (r.images === undefined || typeof r.images === 'boolean')) receipts.set(clientId, r)
       } catch { /* A damaged receipt never authorizes a configuration edit. */ }
     }
     for (const id of session.keys()) if (!receipts.has(id)) session.delete(id)
@@ -83,6 +85,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
     const told = former ? formerLimits(id, wire, r.maxOutputTokens) : { window: takesContextWindow(id), output: takesOutputLimit(id, wire) }
     if (r.contextWindow && told.window) flags['context-window'] = String(r.contextWindow)
     if (r.maxOutputTokens && told.output) flags['max-output-tokens'] = String(r.maxOutputTokens)
+    if (r.images && !former) flags.images = true
     const settings = settingsFor(row, flags, 'en')
     return { row, env, flags, settings }
   }
@@ -98,10 +101,17 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       const receipt = receipts.get(c.clientId)
       if (receipt) try {
         const { launch, env } = connection(c, receipt)
-        return { ...c, connection: { launch, env, windows, changed: changed.has(c.clientId), updateFailed: updateFailed.has(c.clientId) } }
+        const elsewhere = c.harnessId === 'hermes' ? named(c.harnessId) : []
+        return { ...c, connection: { launch, env, windows, changed: changed.has(c.clientId), updateFailed: updateFailed.has(c.clientId),
+          ...(elsewhere.length && { elsewhere }) } }
       } catch {}
       return c
     })
+  }
+
+  /** Read anew each time, so the sentence goes once the user takes these settings out. */
+  function named(id: WritableClient) {
+    try { return hermesElsewhere(readFileSync(configTarget(id, deps).file, 'utf8')) } catch { return [] }
   }
 
   const display = (id: string) => {
@@ -114,33 +124,50 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
     return { extra, settings, patch: r.owned ? (await (await cli).plan(row, settings)).patch : undefined }
   }
 
-  async function refresh(grants: GatewayGrants, active: () => boolean) {
+  /** Connected before its model was known to take pictures. Once told, a tool stays told: without such an account the gateway explains. */
+  const blind = (c: GatewayClientSummary, sees: (model: string) => boolean) =>
+    receipts.has(c.clientId) && !receipts.get(c.clientId)!.images && !creating.has(c.clientId) && !busy.has(c.harnessId)
+      && !upgrading.has(c.clientId) && !changed.has(c.clientId) && !updateFailed.has(c.clientId) && sees(c.model)
+
+  async function refresh(grants: GatewayGrants, running: () => boolean, sees: (model: string) => boolean = () => false, only?: ReadonlySet<string>) {
     for (const c of grants.list()) {
       const { clientId, harnessId } = c, r = receipts.get(clientId)
-      if (!active()) return
-      if (!r || creating.has(clientId)) continue
-      try {
-        const { extra, settings, patch } = await rendered(c, r)
-        const id = harnessId as WritableClient
-        const previous = id === 'cline' && r.target !== display(id) ? configTarget(id, deps, true) : undefined
-        if (previous && (!r.owned || r.target !== previous.display)) throw Error('CONFIG_CHANGED')
-        if (r.owned && (!patch || (!previous && r.target !== display(id)))) throw Error('CONFIG_CHANGED')
-        const former = r.owned && !r.mainDigest || extra && !r.extraDigest ? await rendered(c, r, true) : undefined
-        if (!active()) return
-        const main = patch ? { id, settings, target: configTarget(id, deps), patch, previous } : undefined
-        const result = await upgrade(file(clientId), r, main, extra, {
-          async beforePublish() {
-            await deps.beforePublish?.()
-            if (!active()) throw Error('GATEWAY_OFF')
-          },
-        }, former)
-        if (active() && result === 'changed') changed.add(clientId)
-      } catch (e) {
-        if (!active()) return
-        const code = publicCode(e, (e as Error).message)
-        if (['CONFIG_CHANGED', 'CONFIG_INVALID', 'CONFIG_CONFLICT'].includes(code)) changed.add(clientId)
-        else updateFailed.add(clientId)
-      }
+      if (!running()) return
+      if (!r || creating.has(clientId) || upgrading.has(clientId) || (only && !only.has(clientId))) continue
+      const was = r.images, flip = blind(c, sees)
+      const work = (async () => {
+        const active = () => running() && receipts.get(clientId) === r && !busy.has(harnessId)
+        let kept = false
+        if (flip) r.images = true
+        try {
+          const { extra, settings, patch } = await rendered(c, r)
+          const id = harnessId as WritableClient
+          const previous = id === 'cline' && r.target !== display(id) ? configTarget(id, deps, true) : undefined
+          if (previous && (!r.owned || r.target !== previous.display)) throw Error('CONFIG_CHANGED')
+          if (r.owned && (!patch || (!previous && r.target !== display(id)))) throw Error('CONFIG_CHANGED')
+          const former = r.owned && !r.mainDigest || extra && !r.extraDigest ? await rendered(c, r, true) : undefined
+          const priorBeside = extra?.beside && !r.besideDigest
+            ? (was === r.images ? extra.beside : (await rendered(c, { ...r, images: was })).extra?.beside)
+            : undefined
+          if (!active()) return
+          const main = patch ? { id, settings, target: configTarget(id, deps), patch, previous } : undefined
+          const result = await upgrade(file(clientId), r, main, extra, {
+            async beforePublish() {
+              await deps.beforePublish?.()
+              if (!active()) throw Error('GATEWAY_OFF')
+            },
+          }, former, priorBeside)
+          kept = result !== 'changed'
+          if (active() && !kept) changed.add(clientId)
+        } catch (e) {
+          if (!active()) return
+          const code = publicCode(e, (e as Error).message)
+          if (['CONFIG_CHANGED', 'CONFIG_INVALID', 'CONFIG_CONFLICT'].includes(code)) changed.add(clientId)
+          else updateFailed.add(clientId)
+        } finally { if (!kept) r.images = was }
+      })()
+      upgrading.set(clientId, work)
+      try { await work } finally { if (upgrading.get(clientId) === work) upgrading.delete(clientId) }
     }
   }
 
@@ -162,14 +189,15 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
   }
 
   async function preview(scope: GatewaySelection, port: number, models: readonly GatewayModelSummary[], grants: GatewayGrants) {
-    const { contextWindow, maxOutputTokens } = eligible(scope, models)
+    const { contextWindow, maxOutputTokens, images } = eligible(scope, models)
     const id = scope.harnessId
-    const receipt: Receipt = { port, contextWindow, maxOutputTokens, owned: false }
+    const receipt: Receipt = { port, contextWindow, maxOutputTokens, images, owned: false }
     if (busy.has(id) || grants.list().some(c => c.harnessId === id && receipts.has(c.clientId))) return failed('CONNECTED')
     try {
       const { extra } = connection(scope, receipt)
       if (extra) {
         if (extraState(extra) !== 'absent') return { ...failed('CONFIG_CONFLICT'), target: extra.target.display }
+        if (extra.beside && besideState(extra) !== 'absent') return { ...failed('CONFIG_CONFLICT'), target: extra.beside.target.display }
         receipt.extra = extra.target.display
         Object.assign(receipt, written(extra))
       }
@@ -239,7 +267,8 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       if (!active() || !grants.get(made.clientId)) throw Error(reason)
       const { extra } = connection(plan, receipt)
       if (extra) {
-        if (extra.target.display !== receipt.extra || contentDigest(extra.body) !== receipt.extraDigest || extraState(extra) !== 'absent') throw Error(reason)
+        if (extra.target.display !== receipt.extra || contentDigest(extra.body) !== receipt.extraDigest ||
+            extraState(extra) !== 'absent' || (extra.beside && besideState(extra) !== 'absent')) throw Error(reason)
         installExtra(extra)
         installed = extra
       }
@@ -266,7 +295,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       if (!issued) return failed(publicCode(e, reason))
       if (grants.get(issued.clientId) && !revoke(issued.clientId)) return failed('REVOKE_FAILED')
       forget(issued.clientId)
-      const extraLeft = installed && !removeExtra(installed) ? installed.target.display : undefined
+      const extraLeft = installed ? removeExtra(installed) : undefined
       const envLeft = !await clearEnv(env, createHash('sha256').update(issued.token, 'ascii').digest('hex'))
       return { ...failed(reason), envLeft, configLeft: published, ...(extraLeft && { extraLeft }) }
     } finally {
@@ -307,12 +336,14 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
   }
 
   async function check(c: GatewayClientSummary, grants: GatewayGrants, port: number) {
+    await upgrading.get(c.clientId)?.catch(() => {})
     const r = receipts.get(c.clientId)
     if (!r || port !== r.port) return failed('CONFIG_CHANGED')
     try {
       const { row, env, settings } = recipe(c, r)
       const { extra } = connection(c, r)
       if (extra?.target.display !== r.extra || (extra && !['ours', 'grown'].includes(extraState(extra, r))) ||
+          (extra?.beside && besideState(extra, r) === 'changed') ||
           (r.owned && (!r.mainDigest || r.target !== display(row.id)))) {
         changed.add(c.clientId)
         return failed('CONFIG_CHANGED')
@@ -335,18 +366,22 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
   async function disconnect(c: GatewayClientSummary & { digest: string }, revoke: (id: string) => boolean, remove: boolean) {
     const { clientId, harnessId: id } = c, r = receipts.get(clientId)
     if (!r || !revoke(clientId)) return failed('REVOKE_FAILED')
-    const rotation = rotations.get(clientId)
-    forget(clientId)
+    const rotation = rotations.get(clientId), pendingUpgrade = upgrading.get(clientId)
     busy.add(id)
-    let configLeft = false, extraLeft = false, envLeft = false
-    // Revocation is synchronous. A replacement already in flight must finish before we compare and clear it.
+    let configLeft = false, extraLeft: string | undefined, envLeft = false
+    // Revocation is synchronous. Any in-flight rotation or config upgrade must settle before we inspect or remove files.
     await rotation?.saving?.catch(() => {})
+    await pendingUpgrade?.catch(() => {})
+    forget(clientId)
     if (r.extra) {
       try {
         const { extra } = connection(c, r)
         if (extra?.target.display !== r.extra) throw Error('CONFIG_CHANGED')
-        await removeStart(extra!, r, deps)
-      } catch { extraLeft = true }
+        extraLeft = await removeStart(extra!, r, deps)
+      } catch {
+        const beside = r.besideDigest && lstatSync(join(dir, r.extra + '.json'), { throwIfNoEntry: false }) ? r.extra + '.json' : undefined
+        extraLeft = beside ? r.extra + ', ' + beside : r.extra
+      }
     }
     try {
       if (remove && r.owned) {
@@ -360,7 +395,9 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       busy.delete(id)
     }
     return { ok: !configLeft && !envLeft && !extraLeft, revoked: true, configLeft, envLeft,
-      ...(extraLeft && { extraLeft: r.extra }), ...(r.target && { target: r.target }), env: tokenVariable(id) }
+      ...(extraLeft && { extraLeft }), ...(r.target && { target: r.target }), env: tokenVariable(id) }
   }
-  return { tools, list, restore, refresh, cancelPending, preview, connect, check, disconnect, rotate, managed: (id: string) => receipts.has(id) }
+  return { tools, list, restore, refresh, cancelPending,
+    blind: (grants: GatewayGrants, sees: (model: string) => boolean) => new Set(grants.list().filter(c => blind(c, sees)).map(c => c.clientId)),
+    preview, connect, check, disconnect, rotate, managed: (id: string) => receipts.has(id) }
 }

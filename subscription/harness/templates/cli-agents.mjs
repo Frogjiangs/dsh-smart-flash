@@ -22,7 +22,9 @@ function opencode(options) {
   const pkg = { chat: 'openai-compatible', responses: 'openai-compatible/responses', messages: 'anthropic' }[wire]
   // OpenCode takes both numbers together. Without them it assumes 200000 and 32000.
   const limit = knownWindow && { limit: { context: knownWindow, output: maxOutputTokens ?? Math.min(32000, Math.ceil(knownWindow / 2)) } }
-  const value = legacy ? { ...compatibleProvider(options), name: 'Smart Flash (OpenCode v1)', models: { [model]: { name: model, ...limit } } } : {
+  const former = legacy && compatibleProvider(options)
+  // Version 2 sends pictures to every model it does not know.
+  const value = legacy ? { ...former, name: 'Smart Flash (OpenCode v1)', models: { [model]: { ...former.models[model], ...limit } } } : {
     name: 'Smart Flash (OpenCode v2)',
     package: '@opencode/ai/providers/' + pkg, settings: { baseURL: wire === 'messages' ? base + '/v1' : base },
     env: [tokenEnv], models: { [model]: { name: model, ...limit } },
@@ -50,12 +52,15 @@ function pi(options) {
   }
 }
 
+// A list of plain words, as people write it. The parser of the writer reads no quotes in there.
+const yamlValue = v => Array.isArray(v) ? '[' + v.join(', ') + ']' : JSON.stringify(v)
+
 // Both the preview and writer use the client's model shape (an OMP list or a Hermes map).
 export function yamlProvider(name, value, indent = '  ') {
   const { models, ...fields } = value
   const lines = [name + ':', ...Object.entries(fields).map(([k, v]) => '  ' + k + ': ' + JSON.stringify(v)), '  models:']
   if (Array.isArray(models)) {
-    for (const item of models) lines.push(...Object.entries(item).map(([k, v], i) => (i ? '      ' : '    - ') + k + ': ' + JSON.stringify(v)))
+    for (const item of models) lines.push(...Object.entries(item).map(([k, v], i) => (i ? '      ' : '    - ') + k + ': ' + yamlValue(v)))
   } else {
     for (const [model, item] of Object.entries(models)) {
       const rows = Object.entries(item).map(([k, v]) => '      ' + k + ': ' + JSON.stringify(v))
@@ -66,9 +71,9 @@ export function yamlProvider(name, value, indent = '  ') {
 }
 
 function hermes(options) {
-  const { base, model, tokenEnv, knownWindow, maxOutputTokens } = options
+  const { base, model, tokenEnv, knownWindow, maxOutputTokens, images, lang } = options
   const value = { base_url: base, key_env: tokenEnv, transport: 'chat_completions',
-    models: { [model]: knownWindow ? { context_length: knownWindow } : {} } }
+    models: { [model]: { ...(knownWindow && { context_length: knownWindow }), ...(images && { supports_vision: true }) } } }
   // Model selection is a preview for manual setup. The writer owns only the provider.
   const snippet = [
     'providers:', ...yamlProvider('smart_flash', value),
@@ -77,7 +82,10 @@ function hermes(options) {
   // Hermes asks for 65536 output tokens. A chat in the terminal ignores a limit in the provider and reads only this variable.
   const start = launch(options, 'hermes chat --provider custom:smart_flash --model ' + model, undefined,
     maxOutputTokens < 65536 ? { HERMES_MAX_TOKENS: String(maxOutputTokens) } : {})
-  return { snippet, launch: start, ownedPath: 'providers.smart_flash', value }
+  return { snippet, launch: start, ownedPath: 'providers.smart_flash', value,
+    // With --provider it looks up supports_vision at the provider in its settings, not at the one it runs on.
+    ...(images && { instructions: [lang === 'zh' ? '只有把 Smart Flash 设为 Hermes 的默认模型，它才会发图片。'
+      : 'Hermes sends pictures only when Smart Flash is its default model.'] }) }
 }
 
 export function renderCliAgent(options) {

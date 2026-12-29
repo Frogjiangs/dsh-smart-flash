@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -38,11 +39,11 @@ function fixture(t) {
       return github.next ? Response.json(typeof github.next === 'string' ? github.next : { sha256, ...github.next }) : new Response('Not Found', { status: 404 })
     },
   }
-  function load() {
+  function load(more = {}) {
     end?.abort()
     end = new AbortController()
     return createUpdates({ root, version, manager: () => manager, signal: end.signal, fetch: (...args) => github.fetch(...args),
-      busy: () => typeof busy === 'function' ? busy() : busy, now: () => now, changed() {} })
+      busy: () => typeof busy === 'function' ? busy() : busy, now: () => now, changed() {}, ...more })
   }
   t.after(() => { end.abort(); rmSync(root, { recursive: true, force: true }) })
   return { root, load, manager, github, installs, day: () => now += 86400000, later: ms => now += ms, now: () => now, checks: () => checks, busy(v) { busy = v },
@@ -242,6 +243,30 @@ test('an install that fails leaves the running copy alone', async t => {
   assert.deepEqual([f.installs, u.view().notice, f.saved().pending], [[archive('0.9.1')], 'failed', undefined])
 })
 
+test('the default model is moved before DSH is asked to install, and back when this copy stays', async t => {
+  const f = fixture(t), did = []
+  const u = f.load({ leaving: async () => { await null; did.push('leaving') }, stayed: () => did.push('stayed') })
+  f.manager.during = () => { did.push('install') }
+  await u.tick()
+  assert.deepEqual(did, ['stayed'])
+  u.command({ kind: 'installUpdate', version: '0.9.1' })
+  await u.tick()
+  assert.deepEqual(did, ['stayed', 'leaving', 'install', 'stayed'])
+  f.manager.during = () => { did.push('install'); f.swap('0.9.1') }
+  u.command({ kind: 'installUpdate', version: '0.9.1' })
+  await u.tick()
+  assert.deepEqual(did.slice(4), ['leaving', 'install'], 'the new copy moves it back')
+})
+
+test('an automatic install is not taken for a part of the change that enabled the plugin', async t => {
+  const f = fixture(t), change = new AsyncLocalStorage(), free = AsyncLocalStorage.snapshot(), inside = []
+  f.manager.during = () => { inside.push(change.getStore() ?? 'outside') }
+  f.save({ mode: 'auto' })
+  change.run('enabling', () => f.load({ outside: run => free(run) }))
+  for (let i = 0; i < 2000 && !inside.length; i++) await new Promise(r => setTimeout(r, 10))
+  assert.deepEqual(inside, ['outside'])
+})
+
 test('a completed install awaiting restart no longer holds back requests in another DSH', async t => {
   const f = fixture(t), u = f.load()
   await u.tick()
@@ -432,7 +457,7 @@ test('while the new copy is on its way the model stays listed and says so in one
     const stand = standIn(lang, register)
     await new Promise(resolve => setTimeout(resolve, 80))
     routes.delete('live')
-    await new Promise(resolve => setTimeout(resolve, 80))
+    for (let i = 0; i < 2000 && !routes.has('live'); i++) await new Promise(resolve => setTimeout(resolve, 10))
     const { kind, failure } = await say()
     assert.equal(kind, 'error')
     assert.match(failure.message, words)

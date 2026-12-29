@@ -1,12 +1,15 @@
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
+import { Server } from 'node:http'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createSmartFlashOwner } from '../../../../subscription/gateway-owner.ts'
 import { gatewayRefusal } from '../../../../subscription/harness/error-hints.mjs'
 import { lockPathFor } from '../../../../subscription/harness/pool-lock.mjs'
+import { PoolStore } from '../../../../subscription/harness/pool-store.mjs'
+import { stopwatch } from '../../clock.ts'
 import { ownerFixture, peer } from './fixture.ts'
 
 const on = { kind: 'setGatewayEnabled', enabled: true } as const
@@ -84,14 +87,14 @@ describe('cancel and drain', () => {
         + '\r\nAuthorization: Bearer ' + token + '\r\nContent-Length: 9999\r\n\r\n{')
       const pending = f.post(token).catch(() => undefined)
       await started.promise
-      const time = performance.now()
+      const took = stopwatch()
       const first = f.owner.stop()
       expect(f.owner.stop()).toBe(first)
       expect(f.lines.seatsOut()).toBe(0)
       expect(reading?.aborted).toBe(true)
       expect(sending?.aborted).toBe(true)
       await first
-      expect(performance.now() - time).toBeLessThan(1000)
+      expect(took()).toBeLessThan(1000)
       const reply = await pending
       expect(reply?.status).toBe(503)
       expect((await reply!.json()).error).toMatchObject({ code: 'upstream_error', message: gatewayRefusal('closing') })
@@ -121,12 +124,13 @@ describe('cancel and drain', () => {
         const pending = f.post(token).catch(() => undefined)
         await gate.promise
         db.exec('BEGIN IMMEDIATE')
-        const start = performance.now()
+        const took = stopwatch()
         const stopping = f.owner.stop()
         expect(f.lines.seatsOut()).toBe(0)
-        if (!blocked) setTimeout(() => db.exec('ROLLBACK'), 40)
+        // The first try has failed by now. Only another one can settle it.
+        if (!blocked) db.exec('ROLLBACK')
         await stopping
-        expect(performance.now() - start).toBeLessThan(1000)
+        expect(took()).toBeLessThan(1000)
         if (blocked) db.exec('ROLLBACK')
         const state = await f.command({ kind: 'gatewayStatus' })
         if (blocked) expect(state.errorCode).toBe('STORE_ERROR')
@@ -135,6 +139,28 @@ describe('cancel and drain', () => {
         await pending
       } finally { db.close(); release.resolve(); await f.close() }
     }
+  })
+
+  it('is off, not timed out, when the computer slept while it was switching off', async () => {
+    const started = Promise.withResolvers<void>()
+    const f = await ownerFixture({ transport: async function* (_, __, admit, signal) {
+      if (!admit()) return
+      started.resolve()
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      yield Buffer.from('late')
+    } })
+    try {
+      const { token } = await f.issue('hermes', 'openai-chat')
+      const pending = f.post(token).catch(() => undefined)
+      await started.promise
+      const reply = f.command(off)
+      // Nothing of ours runs for longer than the whole time limit.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900)
+      expect(await reply).toMatchObject({ phase: 'off', enabled: false })
+      expect((await f.command({ kind: 'gatewayStatus' })).errorCode).toBeUndefined()
+      await pending
+      expect(await f.command(on)).toMatchObject({ phase: 'running', leases: { held: 0, active: 0, uncertain: 0 } })
+    } finally { await f.close() }
   })
 
   it('leaves pre-existing DSH quota work untouched', async () => {
@@ -149,5 +175,39 @@ describe('cancel and drain', () => {
       stalled.resolve()
       await own
     } finally { stalled.resolve(); await f.close() }
+  })
+
+  it('does not let a stale OFF after late drain overwrite starting or boot a second owner', async () => {
+    const f = await ownerFixture()
+    const closed = Promise.withResolvers<void>(), origClose = Server.prototype.close
+    const closeSpy = vi.spyOn(Server.prototype, 'close').mockImplementation(function (this: Server, done) {
+      return origClose.call(this, () => { void closed.promise.then(() => done?.()) })
+    })
+    try {
+      await f.owner.stop()
+      expect((await f.command({ kind: 'gatewayStatus' })).errorCode).toBe('DRAIN_TIMEOUT')
+      closeSpy.mockRestore()
+      closed.resolve()
+      await new Promise(resolve => setImmediate(resolve))
+      const allowBind = Promise.withResolvers<void>(), origListen = Server.prototype.listen
+      let held = false
+      const listenSpy = vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server, ...args: any[]) {
+        if (!held) { held = true; void allowBind.promise.then(() => (origListen as any).apply(this, args)); return this }
+        return (origListen as any).apply(this, args)
+      })
+      const bootSpy = vi.spyOn(PoolStore.prototype, 'bootOwner')
+      try {
+        const pOff = f.owner.command(off, peer())
+        const pOn1 = f.owner.command(on, peer())
+        await pOff
+        const pOn2 = f.owner.command(on, peer())
+        allowBind.resolve()
+        await Promise.all([pOn1, pOn2])
+        expect(bootSpy).toHaveBeenCalledTimes(1)
+        expect(await f.command({ kind: 'gatewayStatus' })).toMatchObject({ phase: 'running' })
+      } finally { allowBind.resolve(); listenSpy.mockRestore(); bootSpy.mockRestore() }
+      await f.owner.stop()
+      expect(existsSync(lockPathFor(join(f.root, 'gateway', 'pool.sqlite'))!)).toBe(false)
+    } finally { closed.resolve(); closeSpy.mockRestore(); await f.close() }
   })
 })

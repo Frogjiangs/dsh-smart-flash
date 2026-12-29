@@ -22,7 +22,7 @@ export interface HermesProvider {
   readonly base_url: string
   readonly key_env: string
   readonly transport: 'chat_completions'
-  readonly models: Record<string, { context_length?: number }>
+  readonly models: Record<string, { context_length?: number, supports_vision?: true }>
 }
 export interface PiProvider extends ModelProvider {
   readonly name: 'Smart Flash'

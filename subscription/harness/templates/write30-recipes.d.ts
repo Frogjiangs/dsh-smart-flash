@@ -14,6 +14,7 @@ export interface Write30RecipeOptions {
   contextWindow?: number
   maxContextTokens?: number
   maxOutputTokens?: number
+  images?: boolean
 }
 
 export interface NormalizedWrite30Options {
@@ -27,6 +28,7 @@ export interface NormalizedWrite30Options {
   readonly contextWindow: number
   readonly origin: string
   readonly base: string
+  readonly images: boolean
   readonly maxOutputTokens?: number
 }
 
@@ -42,6 +44,7 @@ export interface Write30Recipe {
   snippet: string
   instructions: string[]
   launch?: string
+  beside?: string
 }
 
 export interface Write30Intent {

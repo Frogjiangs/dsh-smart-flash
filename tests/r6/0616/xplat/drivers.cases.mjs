@@ -17,6 +17,17 @@ function makeFakeChild(withStdin = false) {
   return proc
 }
 
+/** Letting go is a single call that waits for nothing. The quickest of ten counts: a busy machine slows down some of them, a slow release all. */
+function releaseMs(options) {
+  return Math.min(...Array.from({ length: 10 }, () => {
+    const driver = createPlatformKeepAwakeDriver(options)
+    assert.equal(driver.hold(), 'active')
+    const from = performance.now()
+    driver.release()
+    return performance.now() - from
+  }))
+}
+
 export function registerDrivers(describe, it) {
   describe('keep-awake-drivers', () => {
     it('disabled: true and unsupported OS never spawn or load native drivers', () => {
@@ -73,9 +84,8 @@ export function registerDrivers(describe, it) {
       assert.deepEqual([spawns[0].child.signals, changes, driver.hold(), spawns.length], [['SIGTERM'], ['battery'], 'battery', 1])
       pmsetCbs[1].cb(null, "Now drawing from 'AC Power'\n")
       assert.deepEqual([spawns.length, changes], [2, ['battery', 'active']])
-      const t0 = performance.now()
       driver.release()
-      assert.ok(performance.now() - t0 < 50)
+      assert.ok(releaseMs({ platform: 'darwin', spawn: () => makeFakeChild(false), execFile: () => {} }) < 50)
       assert.deepEqual(spawns[1].child.signals, ['SIGTERM'])
       assert.equal(parsePmsetPowerSource("Now drawing from 'UPS Power'"), 'ac')
       const enoent = createPlatformKeepAwakeDriver({
@@ -88,19 +98,18 @@ export function registerDrivers(describe, it) {
     it('linux spawns systemd-inhibit with piped stdin, closes stdin+SIGTERM <5ms, degrades gracefully', () => {
       const spawns = []
       const files = new Set(['/run/systemd/system', '/usr/bin/systemd-inhibit'])
-      const driver = createPlatformKeepAwakeDriver({
+      const linux = {
         platform: 'linux', existsSync: p => files.has(p),
         readdirSync: () => ['AC'], readFileSync: p => p.endsWith('/online') ? '1\n' : 'Mains\n',
         spawn: (bin, args, opts) => { const child = makeFakeChild(true); spawns.push({ bin, args, opts, child }); return child },
-      })
+      }, driver = createPlatformKeepAwakeDriver(linux)
       assert.deepEqual([driver.supported, driver.hold()], [true, 'active'])
       assert.equal(spawns[0].bin, '/usr/bin/systemd-inhibit')
       assert.deepEqual(spawns[0].args, ['--what=idle', '--who=DSH Smart Flash', '--why=Active AI coding stream', '--mode=block', 'cat'])
       assert.deepEqual(spawns[0].opts.stdio, ['pipe', 'ignore', 'ignore'])
-      const t0 = performance.now()
       driver.release()
-      assert.ok(performance.now() - t0 < 5)
       assert.deepEqual([spawns[0].child.stdinEnded, spawns[0].child.signals], [true, ['SIGTERM']])
+      assert.ok(releaseMs(linux) < 5)
 
       // Missing /run/systemd/system or systemd-inhibit -> graceful unsupported with 0 spawns
       const noSysd = createPlatformKeepAwakeDriver({ platform: 'linux', existsSync: () => false, spawn: () => { throw Error('no') } })

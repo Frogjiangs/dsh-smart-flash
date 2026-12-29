@@ -70,7 +70,7 @@ export const PROBE_I18N = Object.freeze({
     kimiExtraUsage: KIMI_NOTICE.zh,
     stepfunGlobalUnmetered: '阶跃星辰国际区暂无公开额度查询接口，目前仅建档展示，自动和手动选路都不会使用它。',
     tencentPersonalUnmetered: '腾讯云不提供查余量的接口，余量请到控制台「大模型服务平台 › 通用套餐」看。只支持个人版，因为企业版可以开超额按量付费。到「管理线路和账号」里给账号勾上确认，才会用它。',
-    qianfanNoFlash1214: '百度千帆个人套餐当前仅含旧版快速模型（不含目标版本）且无密钥额度查询接口，自动和手动选路都不会使用它。',
+    qianfanNoFlash1214: '百度千帆个人套餐当前仅含旧版快速模型（不含 Flash 1214）且无密钥额度查询接口，自动和手动选路都不会使用它。',
     codingToolsOnly: '百炼编程套餐仅限在交互式编程工具中使用，请勿用于脚本或批量任务。',
     goTeamsBalance: '团队版默认开着 Use balance（超额扣费），先去关掉。',
     guardSubOnly: '仅订阅（禁扣余额）',

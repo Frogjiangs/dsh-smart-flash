@@ -11,13 +11,13 @@ const conservative = zh => zh ? 'limit.output 是保守值，请改为该模型�
   : 'limit.output is conservative. Change it to the published output limit of the model.'
 const choose = (zh, name) => zh ? '在模型列表中选择 ' + name + '。' : 'Select ' + name + ' in the model picker.'
 
-function goose({ wire, base, endpoint, model, tokenEnv, contextWindow }) {
+function goose({ wire, base, endpoint, model, tokenEnv, contextWindow, images }) {
   const messages = wire === 'messages'
   return {
     ...file({
       name: 'smart_flash', engine: messages ? 'anthropic' : 'openai', display_name: 'Smart Flash',
       description: 'Smart Flash', api_key_env: tokenEnv, base_url: messages ? base : endpoint,
-      models: [{ name: model, context_limit: contextWindow }], supports_streaming: true, requires_auth: true,
+      models: [{ name: model, context_limit: contextWindow, ...(images && { supports_vision: true }) }], supports_streaming: true, requires_auth: true,
     }),
     launch: 'goose session --provider smart_flash --model ' + model,
   }
@@ -78,7 +78,7 @@ function commandCode({ wire, base, model, tokenEnv, contextWindow }, zh) {
   }
 }
 
-function crush({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, zh) {
+function crush({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, images }, zh) {
   const messages = wire === 'messages'
   // Older versions know only these type names. Current versions convert them in memory.
   // The Anthropic SDK appends /v1/messages, so its base must not include /v1.
@@ -87,7 +87,7 @@ function crush({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, 
       name: 'Smart Flash', type: messages ? 'anthropic' : 'openai-compat', base_url: base, api_key: '$' + tokenEnv,
       ...(messages && { extra_headers: { 'anthropic-version': '2023-06-01' } }),
       models: [{
-        id: model, name: model, context_window: contextWindow,
+        id: model, name: model, context_window: contextWindow, ...(images && { supports_attachments: true }),
         ...(messages && maxOutputTokens && { default_max_tokens: maxOutputTokens }),
       }],
     }),
@@ -106,7 +106,7 @@ function crush({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, 
 const QWEN_DEEPSEEK = /(?:^|\/)deepseek-v4/i
 const effortOnly = { reasoning: { profile: 'openai-effort', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' } }
 
-function qwen({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, zh) {
+function qwen({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, images }, zh) {
   const protocol = { chat: 'openai', messages: 'anthropic', gemini: 'gemini' }[wire]
   return {
     ...item('modelProviders.' + protocol, {
@@ -114,6 +114,8 @@ function qwen({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, z
       ...(wire === 'chat' && QWEN_DEEPSEEK.test(model) && { capabilities: effortOnly }),
       generationConfig: {
         contextWindowSize: contextWindow,
+        // It goes by the name of the model otherwise, and counts every DeepSeek but one as text only.
+        ...(images && { modalities: { image: true } }),
         // Qwen Code asks for up to 64000. A model with a lower limit has to say so.
         ...(maxOutputTokens < 64000 && { samplingParams: { max_tokens: maxOutputTokens } }),
         // An explicit Google header stops Qwen Code from adding a second authentication header.
@@ -126,7 +128,7 @@ function qwen({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, z
   }
 }
 
-function droid({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, zh) {
+function droid({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, images }, zh) {
   return {
     ...item('customModels', {
       id: 'custom:smart-flash', model, displayName: 'Smart Flash', baseUrl: base, apiKey: '${' + tokenEnv + '}',
@@ -134,6 +136,7 @@ function droid({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, 
       maxContextLimit: contextWindow,
       // Without it Droid requests 131072, which the gateway refuses for a model with a lower limit.
       ...(maxOutputTokens && { maxOutputTokens }),
+      ...(images && { noImageSupport: false }),
     }),
     launch: 'droid exec --model custom:smart-flash',
     instructions: [choose(zh, 'Smart Flash'), zh ? '在启动命令后加上双引号括起来的任务。'
@@ -142,11 +145,11 @@ function droid({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens }, 
 }
 
 function codebuddy(options, zh) {
-  const { endpoint, model, tokenEnv, contextWindow, maxOutputTokens } = options
+  const { endpoint, model, tokenEnv, contextWindow, maxOutputTokens, images } = options
   return {
     ...item('models', {
       id: model, name: 'Smart Flash', vendor: 'OpenAI', url: endpoint, apiKey: '${' + tokenEnv + '}',
-      maxInputTokens: contextWindow, ...(maxOutputTokens && { maxOutputTokens }), supportsToolCall: true,
+      maxInputTokens: contextWindow, ...(maxOutputTokens && { maxOutputTokens }), supportsToolCall: true, ...(images && { supportsImages: true }),
     }),
     instructions: [zh ? '若内置模型使用相同标识，此条目会替换它。'
       : 'This entry replaces a built-in model with the same ID.'],
@@ -189,11 +192,11 @@ export const EDITOR_SECRET = '${input:chat.lm.secret.smart-flash}'
 
 // Checked with VS Code 1.151.1. Input and output together must not exceed the context window.
 function copilot(options, zh) {
-  const { wire, endpoint, model, contextWindow, tokenEnv } = options, output = outputLimit(options)
+  const { wire, endpoint, model, contextWindow, tokenEnv, images = false } = options, output = outputLimit(options)
   const value = {
     name: 'Smart Flash', vendor: 'customendpoint', apiKey: EDITOR_SECRET, apiType: wire === 'chat' ? 'chat-completions' : wire,
     models: [{
-      id: model, name: 'Smart Flash', url: endpoint, toolCalling: true, vision: false, streaming: true,
+      id: model, name: 'Smart Flash', url: endpoint, toolCalling: true, vision: images, streaming: true,
       ...(wire === 'responses' && { statefulResponses: false }),
       maxInputTokens: contextWindow - output, maxOutputTokens: output,
     }],

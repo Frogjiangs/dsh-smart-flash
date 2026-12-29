@@ -36,6 +36,10 @@ test('badge and website timeline are regenerated idempotently', t => {
   assert.equal(readFileSync(join(root,'docs/index.html'),'utf8'),page)
   assert.equal(readFileSync(join(root,'README.md'),'utf8').match(/shields\.io/g).length,1)
   assert.match(page, /0\.9\.1[^]*说明[^]*Notes[^]*0\.9\.0/)
+  assert(page.includes('原来的默认模型是订阅的话，新对话自动换回去'))
+  assert(page.includes('New chats go back to your old default model if that was a subscription.'))
+  assert(!page.includes('顺序反了，那些对话会报错'))
+  assert(!page.includes('The other way round, those chats will show errors.'))
   assert.match(readFileSync(join(root,'README.md'),'utf8'),/download-v0\.9\.1/)
   for(const f of ['README.md','README.zh-CN.md','docs/INSTALL.md','docs/index.html']) {
     const text=readFileSync(join(root,f),'utf8')
@@ -69,6 +73,13 @@ test('private material stops a public export',()=>{
     assert.throws(()=>checkPublic('README.md',Buffer.from(text)))
   }
   assert.throws(()=>checkPublic('docs/.npmrc',Buffer.from('')))
+})
+test('AI attribution trailers stop a public export while self-checks stay green', () => {
+  const trailer = 'Co-' + 'Authored-By'
+  assert.throws(() => checkPublic('README.md', Buffer.from(trailer + ': Example <example@example.com>\n')))
+  assert.throws(() => checkPublic('subscription/index.ts', Buffer.from('// ' + trailer.toLowerCase() + ': bot\n')))
+  checkPublic('scripts/release-content.mjs', readFileSync(join(repo, 'scripts/release-content.mjs')))
+  checkPublic('tests/release/publish.test.mjs', readFileSync(join(repo, 'tests/release/publish.test.mjs')))
 })
 // The public checks run on the exported files alone. A support file left behind turns every one of them red.
 test('the public export brings along every file that its tests load', () => {

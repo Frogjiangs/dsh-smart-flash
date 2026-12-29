@@ -115,7 +115,7 @@ it.each(['provider', 'script'])('preserves an edited %s on upgrade, test and dis
 
 // What Codex 0.180 left behind after it had been opened once in a folder it was told to trust.
 const notes = "\n[tui]\nscreen_reader_detection_done = true\n\n[projects.'c:\\work\\a [b]']\ntrust_level = \"trusted\"\n"
-const effort = (text: string) => text.replace('\n\n[features]', '\nmodel_reasoning_effort = "high"\n\n[features]')
+const effort = (text: string) => text.replace('\n\n[model_providers', '\nmodel_reasoning_effort = "high"\n\n[model_providers')
 it.each([
   ['its own notes', (text: string) => text + notes, true, false],
   ['a comment on the trust setting', (text: string) => text + notes.trimEnd() + ' # mine\n', true, true],
@@ -124,7 +124,8 @@ it.each([
   ['a new effort and project notes', (text: string) => effort(text) + notes, true, true],
   ['a comment and a table by the user', (text: string) => text + '# mine\n[tui]\ntheme = "zenburn"\n', true, true],
   ['a model picked with /model', (text: string) => effort(text.replace(/^model = .*/m, 'model = "gpt-6"')) + notes, true, true],
-  ['a change to a generated feature', (text: string) => text.replace('goals = false', 'goals = true # mine'), false, true],
+  ['a feature switched in Codex', (text: string) => text + '\n[features]\ngoals = false\n', true, true],
+  ['a change to a generated setting', (text: string) => text.replace('web_search = "disabled"', 'web_search = "live" # mine'), false, true],
 ] as const)('connects Codex again after its profile gained %s', async (_, edit, fine, copy) => {
   version.old = false
   const f = await ownerFixture()
@@ -223,7 +224,7 @@ it.each([codex, claude])('recognizes pre-digest $harnessId output from before th
     writeFileSync(start, read(start).replace(newLines, ''))
     const current = read(path)
     const legacy = cmd === codex ? current + 'request_max_retries = 0\nstream_max_retries = 0\n'
-      : current.replace(/^p=\$PATH:;.*\n/m, '').replace(/^export CLAUDE_CODE_PROVIDER_.*\n/m, '')
+      : current.replace(/^p=\$PATH:;.*\n/m, '').replace(/^(?:export |unset )(?:CLAUDE_CODE_(?:PROVIDER_|SUBAGENT_|AUTO_MODE_|WEB_SEARCH_)|ANTHROPIC_DEFAULT_(?:FABLE_)?MODEL).*\n/gm, '')
     expect(legacy).not.toBe(current)
     writeFileSync(path, legacy)
     const receipt = join(f.root, 'gateway/connection-' + clientId + '.json')

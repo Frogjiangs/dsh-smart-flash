@@ -35,8 +35,12 @@ export function refusal(status: number, body = '') {
   const { message, code, type } = reason(body)
   const sizes = tokenCounts(message)
   const output = /max_(?:completion_|output_|new_)?tokens|completion tokens/i.test(message)
-  const tooLong = status === 413 || code === 'context_length_exceeded' || type === 'context_length_exceeded' || sizes ||
-    ((!output || /your request has [\d,]+ input tokens/i.test(message)) && overflow.some(pattern => pattern.test(message)))
+  const explicit = code === 'context_length_exceeded' || type === 'context_length_exceeded'
+  const matched = overflow.some(pattern => pattern.test(message))
+  const tooLong = status === 413 || explicit || sizes ||
+    ((!output || /your request has [\d,]+ input tokens/i.test(message)) && matched)
   return Object.assign(Error('UPSTREAM_REFUSED'), { refused: true, status: 400,
-    code: tooLong ? 'CONTEXT_TOO_LONG' : 'UNSUPPORTED_PARAMETER', ...(sizes && { sizes }) })
+    code: tooLong ? 'CONTEXT_TOO_LONG' : 'UNSUPPORTED_PARAMETER', ...(sizes && { sizes }),
+    // Only the status says so: it may be the bytes of the pictures and not the length of the chat.
+    ...(status === 413 && !explicit && !sizes && !matched && { bytes: true }) })
 }

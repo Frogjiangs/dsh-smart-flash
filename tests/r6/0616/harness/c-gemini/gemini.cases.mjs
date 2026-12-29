@@ -42,7 +42,8 @@ export function registerDecode(test) {
     }
   })
 
-  test('keeps system parts, source message boundaries and contiguous mixed user and tool runs in order', () => {
+  // Chat APIs want every answer of a tool right after its call, so what the user says next to them comes behind.
+  test('keeps system parts and source message boundaries, and puts the tool results of a message first', () => {
     const systemInstruction = entry('user', text('first'), text('second'))
     const response = { result: { value: 2 }, extra: [1, 'ok'] }
     const turn = decode({ systemInstruction, contents: [
@@ -50,14 +51,15 @@ export function registerDecode(test) {
       entry('user', text('before'), result('b', 'B', response), result('a'), text('after'), result('c')),
       entry('user', text('again')),
     ] })
-    assert.deepEqual(turn.messages.map(m => m.role), ['system', 'user', 'assistant', 'user', 'tool', 'user', 'tool', 'user'])
+    assert.deepEqual(turn.messages.map(m => m.role), ['system', 'user', 'assistant', 'tool', 'user', 'user'])
     assert.deepEqual(turn.messages[0].blocks, [{ kind: 'text', value: 'first' }, { kind: 'text', value: 'second' }])
     assert.deepEqual(turn.messages[2].blocks.map(b => b.kind), ['text', 'call', 'call', 'call'])
-    assert.deepEqual(turn.messages[4].blocks, [
+    assert.deepEqual(turn.messages[3].blocks.slice(0, 2), [
       { kind: 'result', id: 'B', name: 'b', value: response },
       { kind: 'result', id: 'A', name: 'a', value: { output: true } },
     ])
-    assert.deepEqual(turn.messages[6].blocks.map(b => b.id), ['C'])
+    assert.deepEqual(turn.messages[3].blocks.map(b => b.id), ['B', 'A', 'C'])
+    assert.deepEqual(turn.messages[4].blocks.map(b => b.value), ['before', 'after'])
     assert.deepEqual(turn.tools, [])
   })
 

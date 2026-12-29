@@ -9,7 +9,7 @@ import type { LiveMeter, LivePick, LiveRoute, LiveSharePolicy, LiveWaitDetail } 
 import { readState } from './files.ts'
 import { invalidateProviders, meterSource, reach, read, recheckConsent, refresh, saidBack, seen, verify } from './line-health.ts'
 import { acquire, closedErr, leave, serve, tryGatewaySeat, type GatewaySeatRequest } from './lines-queue.ts'
-import { LinesState, WAIT, finite, offIn } from './lines-state.ts'
+import { LinesState, WAIT, finite, offIn, workMeterVerified } from './lines-state.ts'
 import type { AccountBinding, AcquireOptions, Line, LinesDeps, LiveWait, Seat } from './lines-state.ts'
 import {
   disableOfficialInsufficient, parseModes, parseShareSnap, reload, savePlan, setLimitMode, setMonthlyResetDay, setSharePolicy, setTotalLimit, sharePolicy,
@@ -334,6 +334,7 @@ export class Lines {
       return { ep: { ...ep }, limit: state.limit(line), groupCap: state.groupCap(ep.group),
         meter: meter && structuredClone(meter), source: meter && meterSource(meter), restUntil, spent: !!spent, back: saidBack(own), guess: own.guess === true, paused, recheck, silent, readAt,
         reading: !!line.reading || !line.readAt, due: !spent || spent.look <= Date.now(), look: spent?.look,
+        sees: state.d.supportsImage?.(ep, model) === true,
         confirmed: !state.needsConsent(line), needsProof: state.needsProof(line), usable: state.usable(line, model),
         rekeyed: state.replay.seen.get(ep.id)?.rekeyed ?? 0 }
     })
@@ -371,6 +372,18 @@ export class Lines {
       if (!newest || m.checkedAt > newest.checkedAt) newest = m
     }
     return newest
+  }
+  /** Whether an enabled line for `(route, provider, baseURL)` currently holds a live, non-stale, unrekeyed eligible meter. */
+  hasVerifiedMeter(route: LiveRoute, provider: string, baseURL: string): boolean {
+    const state = this.#state
+    for (const line of state.lines.values()) {
+      const m = line.meter
+      if (!line.ep.enabled || line.ep.route !== route || !m || !workMeterVerified(m)) continue
+      const src = meterSource(m)
+      const rekeyed = state.replay.seen.get(line.ep.id)?.rekeyed ?? 0
+      if (src && src.route === route && src.provider === provider && src.baseURL === baseURL && src.rekeyed === rekeyed) return true
+    }
+    return false
   }
   view(sessionId: string, model?: string): LinesView { return view(this.#state, sessionId, model) }
 

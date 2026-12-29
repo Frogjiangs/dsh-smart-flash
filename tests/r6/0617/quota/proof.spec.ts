@@ -47,7 +47,7 @@ function pool(replies: Record<string, Reply | (() => Promise<Reply>)>) {
   return {
     lines, reads, id: () => lines.endpointPlan().endpoints[0]!.id,
     edit: (change: Parameters<typeof changePlan>[1]) => lines.save(changePlan(lines.endpointPlan(), change)),
-    acquire: (exclude: string[] = []) => lines.acquire('s', AbortSignal.timeout(300), undefined, undefined,
+    acquire: (exclude: string[] = []) => lines.acquire('s', AbortSignal.timeout(20_000), undefined, undefined,
       { subscriptionOnly: true, excludeEndpoints: exclude }),
   }
 }

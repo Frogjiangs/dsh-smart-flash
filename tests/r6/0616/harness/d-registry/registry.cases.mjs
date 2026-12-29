@@ -59,7 +59,7 @@ export function registerRegistry(test) {
     assert.deepEqual(Object.keys(PROBE_I18N.en), Object.keys(PROBE_I18N.zh))
     assert.doesNotMatch(JSON.stringify(PROBE_I18N.en), cjk)
     // Product and feature names stay in English.
-    for (const label of Object.values(PROBE_I18N.zh)) assert.doesNotMatch(label.replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance/g, ''), /[A-Za-z]/)
+    for (const label of Object.values(PROBE_I18N.zh)) assert.doesNotMatch(label.replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance|Flash 1214/g, ''), /[A-Za-z]/)
     for (const [category, names] of Object.entries(categories)) {
       for (const lang of ['en', 'zh']) {
         const rows = listHarnesses({ category, lang })

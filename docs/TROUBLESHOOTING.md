@@ -15,6 +15,7 @@ Find what you see below. Messages in the panel usually name the cause already, s
 | "The package does not match SHA256SUMS" | Both files must be from the same version and in the same folder. If they are, download them again |
 | DSH no longer opens | [Remove only this plugin](./INSTALL.md#remove-it-when-dsh-does-not-open). Your chats and settings stay |
 | ⚡ and Flash 1214 are gone after an update | [Install it again](#the-plugin-is-gone-after-an-update). Your accounts and settings are kept |
+| After disabling or uninstalling, a chat says "Select model" or `no adapter registered` | The chat still points at the plugin's model. Click **Select model** at the bottom right of the message box, pick one and carry on |
 | ⚡ is gone after you updated DSH, and the chat asks you to select a model | Your DSH is probably newer than the plugin supports, so it was turned off. Open **Plugins** and choose `dsh-smart-flash`. If it says it is not compatible with this DSH version, paste the address of the latest version once more as in the [install guide](./INSTALL.md#install-inside-dsh). Your accounts and settings are kept |
 
 ### The plugin is gone after an update
@@ -93,6 +94,7 @@ Click **Test connection** in the panel first. It tells you which step is not rea
 | `403` with “Smart Flash only serves …” | The tool switched to a model that is not connected. Switch back with `/model` in the tool, or restart it |
 | `400 INVALID_MAX_TOKENS` | The requested output is too long. Set it to 65536 or less, or to the limit shown in the panel |
 | The chat is too long, such as `prompt is too long` or `context_length_exceeded` | The chat no longer fits the window of this model. Most tools compact it and go on by themselves. In Codex type `/compact`. Gemini CLI has no setting for the window, so start a new chat |
+| `413` with “over 64 MB” | A tool sends the whole chat with its pictures again each time, and that got too big. Start a new chat, or send fewer pictures |
 | `400 INVALID_REASONING` | The thinking switch and the thinking level contradict each other. Keep only one |
 | `400 UNSUPPORTED_REASONING` | This route does not support that thinking level. Xiaomi MiMo can only turn thinking on or off |
 | `429` | Read the sentence after it. If every account has reached its limit, it says when they are back. Otherwise no seat came free within about 2 minutes, or you set a limit for this tool. “A retry goes to another account” needs nothing from you. If OpenCode still counts down after you have fixed or added an account, press Esc to stop. Your message returns to the input box, and Enter sends it again |

@@ -201,7 +201,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}
 <figure><picture><source media="(max-width:620px) and (prefers-color-scheme:dark)" srcset="./assets/zh/connect-phone-dark.webp"><source media="(max-width:620px)" srcset="./assets/zh/connect-phone-light.webp"><source media="(prefers-color-scheme:dark)" srcset="./assets/zh/connect-dark.webp"><img src="./assets/zh/connect-light.webp" loading="lazy" alt="左边是接 Codex 之前的确认，写着要改哪个文件、令牌放在哪。右边是接好以后，有启动命令、测一下和断开"></picture></figure>
 <h3>点一下就能接，35 个 <span>蓝色的四个用真账号跑过</span></h3>
 <ul><li><b>Claude Code</b><li><b>Codex CLI</b><li><b>OpenCode</b><li><b>Pi</b><li>Gemini CLI<li>Copilot CLI<li>VS Code 里的 Copilot<li>Cline CLI<li>Hermes Agent<li>OpenClaw<li>OpenHands<li>Qwen Code<li>Kimi Code CLI<li>CodeBuddy CLI<li>MiMo Code<li>Goose<li>Aider<li>Continue<li>Crush<li>Zed<li>Kilo Code<li>Factory Droid<li>Junie CLI<li>Mistral Vibe<li>Grok Build<li>Command Code CLI<li>Open Interpreter<li>Deep Agents Code<li>Oh My Pi<li>Codewhale<li>Nanocoder<li>nanobot<li>ZeroClaw<li>jcode<li>OpenAI、Anthropic、Gemini 的 SDK</ul>
-<p class="mute small wide">Hermes 有一处例外：你在它的 <code>auxiliary</code> 或 <code>fallback_providers</code> 里指定过别家的话，起标题这类小任务和失败后的重试仍走那家。想全走套餐，先去掉那几项。别的工具各有什么要注意，<span class="nb">看<a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/CLIENTS.zh-CN.md">完整名单</a>。</span></p>
+<p class="mute small wide">Hermes 有一处例外：你在它的 <code>auxiliary</code> 或 <code>fallback_providers</code> 里指定过别家的话，起标题这类小任务和失败后的重试仍走那家。接好以后，面板会列出是哪几项。想全走套餐，就去掉它们。别的工具各有什么要注意，<span class="nb">看<a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/CLIENTS.zh-CN.md">完整名单</a>。</span></p>
 <div class="pair">
 <div><h3>照着步骤自己填，11 个</h3><ul><li>JetBrains AI<li>Trae<li>Warp<li>Cherry Studio<li>ForgeCode<li>Letta Code<li>Avante<li>CodeCompanion<li>gptel<li>PicoClaw<li>NanoClaw</ul></div>
 <div><h3>要另外装 <a href="https://github.com/Frogjiangs/harness-bridge">Harness Bridge</a>，11 个</h3><ul><li>Cursor<li>Windsurf<li>Claude Desktop<li>Kiro<li>Antigravity<li>Amp<li>Augment<li>Amazon Q<li>Rovo Dev<li>T3 Code<li>Qoder</ul></div>
@@ -229,7 +229,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}
 </ol>
 <div class="later">
 <p><b>更新。</b>有新版时，⚡ 面板顶上会提示，点「更新」就换好，一般不用重启，面板会写「已更新到」哪一版。把新版的网址照第 1 步再贴一次也行。0.8.0 和更早的版本用的是另一个名字，要先在「插件」里卸载旧的，保留数据，再装。</p>
-<p><b>卸载。</b>先把用过它的对话换回原来的模型，再到「插件」里卸载。顺序反了，那些对话会报错。</p>
+<p><b>卸载。</b>到「插件」里卸载。原来的默认模型是订阅的话，新对话自动换回去。用过它的旧对话，点「请选择模型」选一个就能接着聊。</p>
 </div>
 </section>
 
@@ -250,7 +250,8 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}
 <dt>Mac</dt><dd>没试过，不敢说能用。</dd>
 <dt>七家没用真账号验过</dt><dd>NanoGPT、小米 MiMo、Synthetic、阶跃星辰、Chutes、MiniMax、腾讯云是照官方文档接的。碰到问题请<a href="https://github.com/Frogjiangs/dsh-smart-flash/issues">告诉我们</a>。</dd>
 <dt>缓存能放多久，只量过 OpenCode Go</dt><dd>别家先按 4 分钟续一次，可能续勤了，也可能不够。</dd>
-<dt>Codex 接上以后会少几样功能</dt><dd>联网搜索、子代理、目标和中途提问，套餐的接口不支持，所以是关着的。</dd>
+<dt>Claude Code、Codex、Gemini CLI 接上以后没有自带的联网搜索</dt><dd>搜索在它们自家的服务器上运行，套餐的接口没有。要搜索，给工具加一个搜索 MCP。</dd>
+<dt>接上的工具看不了 PDF</dt><dd>图片能看。PDF 会换成一句说明，对话照常继续。</dd>
 <dt>还没人在 Zed 里聊过</dt><dd>只核对过它的配置写得对。</dd>
 </dl>
 </section>
@@ -336,7 +337,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}
 <figure><picture><source media="(max-width:620px) and (prefers-color-scheme:dark)" srcset="./assets/en/connect-phone-dark.webp"><source media="(max-width:620px)" srcset="./assets/en/connect-phone-light.webp"><source media="(prefers-color-scheme:dark)" srcset="./assets/en/connect-dark.webp"><img src="./assets/en/connect-light.webp" loading="lazy" alt="Left: the review before connecting Codex, with the files it changes and where the token goes. Right: Codex connected, with its start command, Test connection and Disconnect"></picture></figure>
 <h3>One click, 35 of them <span>The four in blue have run on a real account</span></h3>
 <ul><li><b>Claude Code</b><li><b>Codex CLI</b><li><b>OpenCode</b><li><b>Pi</b><li>Gemini CLI<li>Copilot CLI<li>Copilot in VS Code<li>Cline CLI<li>Hermes Agent<li>OpenClaw<li>OpenHands<li>Qwen Code<li>Kimi Code CLI<li>CodeBuddy CLI<li>MiMo Code<li>Goose<li>Aider<li>Continue<li>Crush<li>Zed<li>Kilo Code<li>Factory Droid<li>Junie CLI<li>Mistral Vibe<li>Grok Build<li>Command Code CLI<li>Open Interpreter<li>Deep Agents Code<li>Oh My Pi<li>Codewhale<li>Nanocoder<li>nanobot<li>ZeroClaw<li>jcode<li>OpenAI, Anthropic and Gemini SDKs</ul>
-<p class="mute small wide">Hermes has one exception. If you named another service under <code>auxiliary</code> or <code>fallback_providers</code>, titles, other small tasks and retries after a failure still go there. Remove those entries if everything should use your plans. The <a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/CLIENTS.md">full list</a> has notes on the others.</p>
+<p class="mute small wide">Hermes has one exception. If you named another service under <code>auxiliary</code> or <code>fallback_providers</code>, titles, other small tasks and retries after a failure still go there. Once connected, the panel lists which ones. Remove them if everything should use your plans. The <a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/CLIENTS.md">full list</a> has notes on the others.</p>
 <div class="pair">
 <div><h3>Fill it in yourself with our steps, 11</h3><ul><li>JetBrains AI<li>Trae<li>Warp<li>Cherry Studio<li>ForgeCode<li>Letta Code<li>Avante<li>CodeCompanion<li>gptel<li>PicoClaw<li>NanoClaw</ul></div>
 <div><h3>Needs <a href="https://github.com/Frogjiangs/harness-bridge">Harness Bridge</a> as well, 11</h3><ul><li>Cursor<li>Windsurf<li>Claude Desktop<li>Kiro<li>Antigravity<li>Amp<li>Augment<li>Amazon Q<li>Rovo Dev<li>T3 Code<li>Qoder</ul></div>
@@ -364,7 +365,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}
 </ol>
 <div class="later">
 <p><b>Updating.</b> When there is a new version, the top of the ⚡ panel says so. Click Update and it switches over, usually without a restart, then says which version you are on. Pasting the new version’s address as in step 1 works too. Versions up to 0.8.0 had a different name, so uninstall those under Plugins first, keep the data, then install.</p>
-<p><b>Uninstalling.</b> First switch the chats that used it back to your old model, then remove it under Plugins. The other way round, those chats will show errors.</p>
+<p><b>Uninstalling.</b> Remove it under Plugins. New chats go back to your old default model if that was a subscription. In older chats that used it, click Select model and pick one to carry on.</p>
 </div>
 </section>
 
@@ -385,7 +386,8 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}
 <dt>Mac</dt><dd>We haven’t tried it, so we can’t say it works.</dd>
 <dt>Seven providers haven’t been checked with a real account</dt><dd>NanoGPT, Xiaomi MiMo, Synthetic, StepFun, Chutes, MiniMax and Tencent Cloud were built from their official docs. Please <a href="https://github.com/Frogjiangs/dsh-smart-flash/issues">tell us</a> if something is off.</dd>
 <dt>Cache lifetime is only measured for OpenCode Go</dt><dd>Everyone else is refreshed every 4 minutes, which may be too often or not often enough.</dd>
-<dt>Codex loses a few features when connected</dt><dd>Web search, subagents, goals and mid-task questions don’t work through plan endpoints, so they are switched off.</dd>
+<dt>Claude Code, Codex and Gemini CLI have no built-in web search when connected</dt><dd>It runs on their makers’ servers, and plan endpoints don’t have it. Add a search MCP server to the tool if you need one.</dd>
+<dt>Connected tools can’t show the model a PDF</dt><dd>Pictures work. A short note takes the place of a PDF and the chat goes on.</dd>
 <dt>Nobody has chatted from Zed yet</dt><dd>We only checked that its settings are written correctly.</dd>
 </dl>
 </section>

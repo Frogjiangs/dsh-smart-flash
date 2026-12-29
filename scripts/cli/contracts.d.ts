@@ -22,6 +22,8 @@ export interface Settings {
   opencodeVersion?: 1 | 2
   contextWindow?: number
   maxOutputTokens?: number
+  /** The model takes pictures. */
+  images?: boolean
 }
 
 export interface Client {

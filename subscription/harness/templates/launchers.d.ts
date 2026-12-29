@@ -10,6 +10,9 @@ export type CodexLaunchOptions = Pick<
 > & {
   model?: string
   knownWindow?: number
+  port?: number
+  /** The address with /v1. It wins over the port. */
+  base?: string
 }
 
 export declare function launch(options: Pick<HttpSettings, 'shell' | 'tokenEnv' | 'lang'>, command: string,
@@ -23,7 +26,8 @@ export declare function powerShellLaunch(text: string, resolve?: (line: string) 
 export declare function previousLaunch(body: string): string
 /** Whether the start command runs one task and quits. */
 export declare function needsTask(id: string): boolean
-export declare function panelLaunch(id: string, guide: { launch?: string; snippet: string }, model: string, env: string, windows: boolean): { command: string; script?: never } | { script: string; command?: never }
+export declare function besideText(id: string, model: string, beside?: string): string | undefined
+export declare function panelLaunch(id: string, guide: { launch?: string; snippet: string; beside?: string }, model: string, env: string, windows: boolean): { command: string; script?: never } | { script: string; command?: never }
 
 /** Only these recipes start a local CLI directly. */
 export type AgentLaunchSettings = HttpSettings & (
@@ -68,6 +72,7 @@ export type CopilotLaunchOptions = Pick<
   base?: string
   model?: string
   knownWindow?: number
+  images?: boolean
 }
 
 /** Generate a zero-disk Copilot CLI BYOK launcher clearing ambient GitHub auth tokens. */

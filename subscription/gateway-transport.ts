@@ -14,12 +14,47 @@ type Physical = GatewayBinding & { apiKey: string; sessionHeader?: string }
 export type GatewayTransport = (request: Record<string, unknown>, binding: Physical, admit: () => boolean,
   signal: AbortSignal) => AsyncIterable<Uint8Array>
 
-function send(options: RequestOptions, body: Buffer) {
+function send(options: RequestOptions, body: readonly Buffer[]) {
   return new Promise<IncomingMessage>((resolve, reject) => {
     const req = post(options, resolve)
     req.once('error', reject)
-    req.end(body)
+    for (const part of body.slice(0, -1)) req.write(part)
+    req.end(body.at(-1))
   })
+}
+
+const large = 1024 * 1024
+/** The same text as JSON.stringify, but each large picture on its own. In one text with Chinese words around it, a picture takes twice its size. */
+export function encodeRequest(request: Record<string, unknown>): Buffer[] {
+  const parts: Buffer[] = []
+  let text = ''
+  const flush = () => { if (text) parts.push(Buffer.from(text)); text = '' }
+  const add = (piece: string) => {
+    if (piece.length > large) flush()
+    text += piece
+    if (text.length > large) flush()
+  }
+  /** Opens up only what holds the messages and their parts. */
+  function write(value: unknown, depth: number) {
+    if (depth && Array.isArray(value)) {
+      add('[')
+      value.forEach((item, i) => { if (i) add(','); write(item, depth - 1) })
+      add(']')
+    } else if (depth && value && typeof value === 'object') {
+      let next = '{'
+      for (const [key, item] of Object.entries(value)) {
+        if (item === undefined) continue
+        add(next + JSON.stringify(key) + ':')
+        write(item, depth - 1)
+        next = ','
+      }
+      add(next === '{' ? '{}' : '}')
+    } else add(JSON.stringify(value) ?? 'null')
+  }
+  // request → messages → message → content → part
+  write(request, 5)
+  flush()
+  return parts
 }
 
 /** Enough of a refusal to tell its kind. One that does not end is cut off. */
@@ -54,24 +89,28 @@ export function createGatewayTransport(io = {
     signal.throwIfAborted()
     if (typeof records === 'symbol' || !records.length || !records.every(r => isPublicAddress(r.address))) throw Error('INVALID_ADDRESS')
     const { address } = records.find(r => isIP(r.address) === 4) ?? records[0]!
-    const body = Buffer.from(JSON.stringify(request))
+    let body: Buffer[] | undefined = encodeRequest(request)
+    // An answer may take minutes. A copy with all pictures must not stay that long.
+    request = {}
     const options: RequestOptions = {
       hostname: address, servername, method: 'POST', path: pathname + '/chat/completions', agent: false,
       rejectUnauthorized: true, signal, headers: {
         host: servername, accept: 'text/event-stream', 'content-type': 'application/json',
-        'content-length': body.length, authorization: 'Bearer ' + apiKey,
+        'content-length': body.reduce((sum, part) => sum + part.length, 0), authorization: 'Bearer ' + apiKey,
         ...(product.sessionHeader ? { [product.sessionHeader]: sessionHeader?.trim() || 'dsh-gw-' + randomUUID() } : {}),
       },
     }
     if (!admit()) throw Object.assign(Error('UNAVAILABLE'), { status: 503 })
-    const response = await io.send(options, body)
+    const sending = io.send(options, body)
+    body = undefined
+    const response = await sending
     const destroy = () => { response.destroy() }
     signal.addEventListener('abort', destroy, { once: true })
     try {
       signal.throwIfAborted()
       const status = response.statusCode
       if (status !== 200) {
-        if (status === 400 || status === 413 || status === 422) {
+        if (status === 400 || status === 413 || status === 415 || status === 422) {
           const reason = await beginning(response)
           signal.throwIfAborted()
           throw refusal(status, reason)

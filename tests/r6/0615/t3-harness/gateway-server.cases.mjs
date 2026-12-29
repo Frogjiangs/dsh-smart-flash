@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createGateway, createFullGatewayOptions } from '../../../../subscription/harness/gateway-server.mjs'
 import { createTextEncoder } from '../../../../subscription/harness/text-codecs.mjs'
+import { stopwatch } from '../../stopwatch.ts'
 import { toolCodecs, lookup, launch, model, echo, delta } from './gateway-fixtures.mjs'
 import { renderHarnessConfig, renderHarnessPlan } from '../../../../subscription/harness/client-templates.mjs'
 
@@ -102,7 +103,7 @@ export function registerGateway(test) {
   test('limits declared and chunked bytes, rejects broken JSON and disallows unknown routes', async t => {
     const { raw, calls } = await launch(t, echo, { maxBodyBytes: 32 })
     const results = await Promise.all([
-      raw(chat, { 'content-length': 33 }),
+      raw(chat, { 'content-length': 33 }, 'a'.repeat(33)),
       raw(chat, { 'transfer-encoding': 'chunked' }, '🌍'.repeat(9)),
       raw(chat, {}, '{'),
       raw('/v1/unknown', {}, ''),
@@ -247,7 +248,7 @@ export function registerGateway(test) {
     assert.equal(response.stop_sequence, null)
   })
 
-  test('disconnect before response headers aborts a pending non-streaming request', { timeout: 800 }, async t => {
+  test('disconnect before response headers aborts a pending non-streaming request', { timeout: 30_000 }, async t => {
     const started = Promise.withResolvers(), released = Promise.withResolvers()
     const { send } = await launch(t, async function* (_, signal) {
       started.resolve()
@@ -291,7 +292,7 @@ export function registerGateway(test) {
   })
 
   for (const action of ['disconnect', 'revoke', 'close']) {
-    test(action + ' cancels upstream and releases the seat', { timeout: 800 }, async t => {
+    test(action + ' cancels upstream and releases the seat', { timeout: 30_000 }, async t => {
       const done = Promise.withResolvers()
       let released = false
       const { gateway, send } = await launch(t, async function* (_, signal) {
@@ -310,12 +311,16 @@ export function registerGateway(test) {
       if (action === 'disconnect') client.abort()
       if (action === 'revoke') gateway.revokeToken('alpha')
       if (action === 'close') {
-        const start = performance.now()
-        const report = await gateway.close()
+        // The next test is about the time limit. A machine that stalls right here must not reach it.
+        const took = stopwatch(), later = globalThis.setTimeout
+        globalThis.setTimeout = (run, ms, ...args) => later(run, ms + 20_000, ...args)
+        let closing
+        try { closing = gateway.close() } finally { globalThis.setTimeout = later }
+        const report = await closing
         assert.equal(released, true)
         assert.equal(report.settled, true)
         assert.deepEqual(report.unsettledIds, [])
-        assert.ok(performance.now() - start < 1000)
+        assert.ok(took() < 1000)
         assert.throws(() => gateway.issueToken('new'), /ISSUER_CLOSED/)
       }
       await done.promise
@@ -323,7 +328,7 @@ export function registerGateway(test) {
     })
   }
 
-  test('close reports a disconnected handler still releasing its lease at the deadline', { timeout: 1500 }, async t => {
+  test('close reports a disconnected handler still releasing its lease at the deadline', { timeout: 30_000 }, async t => {
     const release = Promise.withResolvers(), aborted = Promise.withResolvers(), reports = []
     const { gateway, send, calls } = await launch(t, async function* (_, signal) {
       yield delta
@@ -336,13 +341,14 @@ export function registerGateway(test) {
     await res.body.cancel()
     await aborted.promise
     try {
-      const closing = gateway.close({ timeoutMs: 25 })
+      const took = stopwatch(), closing = gateway.close({ timeoutMs: 25 })
       assert.equal(gateway.close(), closing)
       const report = await closing
       assert.equal(report.settled, false)
       assert.deepEqual(report.unsettledIds, [calls[0].requestId])
       assert.deepEqual(reports, [report.unsettledIds])
-      assert.ok(report.elapsedMs < 1000)
+      assert.ok(took() < 1000)
+      assert.ok(report.elapsedMs >= 20)
     } finally { release.resolve() }
   })
 

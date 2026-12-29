@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **单独装一份。** 想在任何地方敲 `smart-flash`，装到全局：
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
 ```
 
 后两种都需要 Node.js `24.22.3` 以上的 24.x，或 `26.13.1` 以上。`--legacy-peer-deps` 不能省，不然 npm 会去找只有 DSH 里才有的包。这份只有命令行，不会改动 DSH 里的插件。以后插件升级了，这份也要重新装。
@@ -76,7 +76,7 @@ smart-flash doctor pi
 smart-flash init --list [--category cli|ext|ide|framework|mcp]
 smart-flash init <工具> [--wire chat|responses|messages|gemini] [--port 端口] [--model 模型]
   [--token-env 变量名] [--shell sh|pwsh] [--opencode-version 1|2]
-  [--context-window 数字] [--max-output-tokens 数字] [--write [--dry-run]]
+  [--context-window 数字] [--max-output-tokens 数字] [--images] [--write [--dry-run]]
 ```
 
 不加 `--write` 只显示配置和步骤。默认端口 `18432`，模型 `deepseek-v4.1-flash-1214`，变量名 `SMART_FLASH_TOKEN`。
@@ -85,6 +85,7 @@ smart-flash init <工具> [--wire chat|responses|messages|gemini] [--port 端口
 - **写之前**会检查路径。遇到快捷方式一类的链接、有冲突的配置，或者已经存在的 `.bak`，都会停下。面板里点「接好」不受这条限制，它自己留最近 3 份备份。
 - `--context-window` 填模型公布的上下文窗口。面板里点「接好」会自动填入已知的上限，Claude Code 等工具就能提前压缩对话。Codex 的窗口只能调小。Gemini CLI 和 OpenHands 没有窗口设置。
 - `--max-output-tokens` 填模型的输出上限，最多取窗口的一半。支持 Claude Code、OpenCode、Pi、Oh My Pi、Hermes、Continue、Qwen Code、CodeBuddy、Kimi Code、Codewhale、Kilo Code、MiMo Code、Droid、Copilot BYOK、Copilot CLI、Zed、OpenClaw、nanobot、ZeroClaw 和 Aider。Crush 和 Deep Agents 只在 Messages 下支持。运行 `smart-flash init --help` 可查看工具标识。
+- `--images` 告诉工具这个模型能看图片。Flash 1214 能看。面板里点「接好」会自动带上。
 
 ## remove
 

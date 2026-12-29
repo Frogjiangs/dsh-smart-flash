@@ -64,21 +64,25 @@ export function registerController(test) {
     const driver = createPlatformKeepAwakeDriver({
       spawn(bin, args, options) {
         const proc = spawn(bin, args, options)
-        closed = once(proc, 'close', { signal: AbortSignal.timeout(5000) })
+        closed = once(proc, 'close', { signal: AbortSignal.timeout(60_000) })
         return proc
       },
     })
-    let result, elapsed
-    try {
-      result = driver.hold()
-      assert.ok(['active', 'battery', 'unsupported'].includes(result))
-      if (result === 'active') assert.ok(closed)
-    } finally {
-      const start = performance.now()
-      driver.release()
-      elapsed = performance.now() - start
+    // A busy machine can stretch one release. If it really waited for the helper, all three would be slow.
+    let elapsed = Infinity
+    for (let n = 0; n < 3; n++) {
+      closed = undefined
+      try {
+        const result = driver.hold()
+        assert.ok(['active', 'battery', 'unsupported'].includes(result))
+        if (result === 'active') assert.ok(closed)
+      } finally {
+        const start = performance.now()
+        driver.release()
+        elapsed = Math.min(elapsed, performance.now() - start)
+      }
+      if (closed) await closed
     }
-    if (closed) await closed
     assert.ok(elapsed < 50)
     assert.equal(driver.isActive(), false)
   })

@@ -30,7 +30,8 @@ export function gatewayWireHint(url) {
 function route(method, path, query) {
   if (method === 'GET') {
     if (path === '/healthz') return { kind: 'health' }
-    if (path === '/v1/models') return { kind: 'list' }
+    // Codex adds its version when it asks for models in its own format.
+    if (path === '/v1/models') return { kind: /^client_version=[\w.+-]{1,40}$/.test(query) ? 'codex-list' : 'list' }
     if (path.startsWith(detailPrefix)) return { kind: 'detail', model: modelId(path.slice(detailPrefix.length)) }
   }
   if (method === 'POST') {
@@ -54,7 +55,7 @@ export function parseGatewayTarget(method, rawUrl) {
   const at = rawUrl.indexOf('?')
   const query = at < 0 ? undefined : rawUrl.slice(at + 1)
   const target = route(method, at < 0 ? rawUrl : rawUrl.slice(0, at), query)
-  if (query !== undefined && !(target.wire === 'messages' && query === 'beta=true') &&
+  if (query !== undefined && target.kind !== 'codex-list' && !(target.wire === 'messages' && query === 'beta=true') &&
       !(target.framing === 'sse' && query === 'alt=sse')) invalid()
   return target
 }

@@ -27,7 +27,7 @@ export function validateModel(model, lang) {
 export function settingsFor(row, {
   lang = 'en', wire = row.defaultWire, port, model, shell, tokenEnvVar = 'SMART_FLASH_TOKEN',
   tokenEnv = tokenEnvVar, opencodeVersion = 2, maxContextTokens, contextWindow: knownWindow = maxContextTokens,
-  maxOutputTokens,
+  maxOutputTokens, images,
 }) {
   const zh = lang === 'zh', contextWindow = knownWindow ?? 128000
   if (shell !== undefined && !row.shells.includes(shell)) {
@@ -64,6 +64,8 @@ export function settingsFor(row, {
     ...(knownWindow && { knownWindow }),
     // Clients reserve the whole output limit inside the context window. Leave at least half of it for input.
     ...(maxOutputTokens && { maxOutputTokens: Math.min(maxOutputTokens, Math.ceil(contextWindow / 2)) }),
+    // Whether the model can look at pictures. Many clients keep them back unless told so.
+    ...(images === true && { images }),
     endpoint: origin + {
       chat: '/v1/chat/completions', responses: '/v1/responses', messages: '/v1/messages',
       gemini: '/v1beta/models/' + model + ':generateContent',
@@ -72,7 +74,7 @@ export function settingsFor(row, {
 }
 
 // Pi and OpenClaw share API identifiers but use different secret reference syntax.
-export function modelProvider({ wire, base, tokenEnv, model, contextWindow, knownWindow, maxOutputTokens }, pi = false) {
+export function modelProvider({ wire, base, tokenEnv, model, contextWindow, knownWindow, maxOutputTokens, images }, pi = false) {
   const api = {
     chat: 'openai-completions', responses: 'openai-responses',
     messages: 'anthropic-messages', gemini: 'google-generative-ai',
@@ -80,20 +82,23 @@ export function modelProvider({ wire, base, tokenEnv, model, contextWindow, know
   return {
     ...(pi && { name: 'Smart Flash' }), baseUrl: wire === 'gemini' ? base + '/v1beta' : base,
     api, apiKey: pi ? '$' + tokenEnv : '${' + tokenEnv + '}',
-    models: [{ id: model, name: model, ...(!pi ? { contextWindow } : {
+    models: [{ id: model, name: model, ...(images && { input: ['text', 'image'] }), ...(!pi ? { contextWindow } : {
       ...(knownWindow && { contextWindow: knownWindow }), ...(maxOutputTokens && { maxTokens: maxOutputTokens }),
     }) }],
   }
 }
 
-export function compatibleProvider({ wire, base, tokenEnv, model }) {
+/** The two fields OpenCode 1, Kilo Code and MiMo Code look at before they send a picture. */
+const sees = { attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } }
+
+export function compatibleProvider({ wire, base, tokenEnv, model, images }) {
   const messages = wire === 'messages'
   return {
     npm: messages ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible',
     name: 'Smart Flash',
     // The AI SDK appends /messages to this base.
     options: { baseURL: messages ? base + '/v1' : base, apiKey: '{env:' + tokenEnv + '}' },
-    models: { [model]: { name: model } },
+    models: { [model]: { name: model, ...(images && sees) } },
   }
 }
 

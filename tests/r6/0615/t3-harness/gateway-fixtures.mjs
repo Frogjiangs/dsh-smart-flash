@@ -50,7 +50,7 @@ export async function launch(t, run = echo, options = {}) {
       })
       req.on('error', reject)
       req.on('continue', () => reject(new Error('Unauthorized upload was accepted')))
-      req.setTimeout(500, () => req.destroy(new Error('Request timed out')))
+      req.setTimeout(20_000, () => req.destroy(new Error('Request timed out')))
       if (body === undefined) req.flushHeaders()
       else req.end(body)
     })

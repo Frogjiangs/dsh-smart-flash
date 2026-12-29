@@ -183,9 +183,9 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
   }
   function view() {
     const all = rows()
-    const summaries = models(all).map(({ id, capabilities, contextWindow, maxOutputTokens }): GatewayModelSummary => ({
+    const summaries = models(all).map(({ id, capabilities, contextWindow, maxOutputTokens, images }): GatewayModelSummary => ({
       id, wires: GATEWAY_WIRES.filter(w => capabilities?.wires?.includes(wireOf[w])),
-      ...(contextWindow && { contextWindow }), ...(maxOutputTokens && { maxOutputTokens }),
+      ...(contextWindow && { contextWindow }), ...(maxOutputTokens && { maxOutputTokens }), images: images === true,
     }))
     const mixed = [...accounts(all).values()], hasMeteredPool = mixed.length > 0
     const asks = mixed.filter(r => !granted(r) && !waiting.has(digest(r.ep.id))), { groups, endpoints } = asks.length ? d.lines.endpointPlan() : { groups: [], endpoints: [] }

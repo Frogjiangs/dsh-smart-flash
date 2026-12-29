@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -179,15 +179,14 @@ Turn off **Auto-update when idle** first and wait until your chats have stopped.
 
 ## Disable or uninstall
 
-The order matters: change the model first, then uninstall. Chats that used the smart subscription do not switch back on their own and will show an error.
-
 1. If you connected other coding tools, click **Disconnect** for each one in the panel first. Otherwise their settings stay behind.
-2. Wait for running tasks to finish. Start a new chat and pick your previous model.
-3. Switch every older chat that used the smart subscription as well.
-4. Under **Plugins**, find `dsh-smart-flash` and uninstall it. On DSH 0.4, uninstall is in the **…** menu next to the disable button.
-5. Choose **App → Quit** and open DSH again. When ⚡ is gone, you are done.
+2. Wait for running tasks to finish, then open `dsh-smart-flash` under **Plugins**. The page says which model new chats will use afterwards.
+3. Click **Disable** or **Uninstall**. On DSH 0.4, uninstall is in the **…** menu next to the disable button. When ⚡ is gone, you are done.
 
-To pause it for a while, do steps 2 and 3 and then disable the plugin.
+Afterwards:
+
+- **New chats** go back to the default model you had before, if it was a subscription. When you enable the plugin again, they return to the smart subscription. A model that may charge you, such as DeepSeek's own, is not switched back by itself. Click **Select model** at the bottom right of the message box and pick one.
+- **Older chats** that used the smart subscription need the same: click **Select model**, pick one and carry on. A message sent before that shows an error, but nothing in the chat is lost. Once the plugin is enabled again, chats you did not switch work as before.
 
 > [!WARNING]
 > On DSH 0.4, helper models such as titles go back to the DSH default after you disable or uninstall the plugin. That may use the balance of the DeepSeek account you are signed in to. If you do not want that, change **Settings → Models → Auxiliary model** first.

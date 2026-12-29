@@ -18,6 +18,8 @@ export interface HarnessConfig {
   maxContextTokens?: number
   /** Published output limit of the model. At most half of the context window is used. */
   maxOutputTokens?: number
+  /** True if the model can look at pictures. The client is then told so where it has a setting for it. */
+  images?: boolean
 }
 
 export interface HttpSettings {
@@ -34,6 +36,7 @@ export interface HttpSettings {
   /** Absent when the window above is only the default. */
   readonly knownWindow?: number
   readonly maxOutputTokens?: number
+  readonly images?: true
   readonly opencodeVersion: 1 | 2
 }
 export interface HandoffSettings {
@@ -50,13 +53,16 @@ export interface ModelProvider {
   readonly baseUrl: string
   readonly api: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai'
   readonly apiKey: string
-  readonly models: readonly { id: string, name: string, contextWindow?: number, maxTokens?: number }[]
+  readonly models: readonly { id: string, name: string, contextWindow?: number, maxTokens?: number, input?: ('text' | 'image')[] }[]
 }
 export interface CompatibleProvider {
   readonly name: string
   readonly npm: '@ai-sdk/anthropic' | '@ai-sdk/openai-compatible'
   readonly options: { baseURL: string, apiKey: string }
-  readonly models: Record<string, { name: string, limit?: { context: number, output: number } }>
+  readonly models: Record<string, {
+    name: string, limit?: { context: number, output: number }
+    attachment?: true, modalities?: { input: ('text' | 'image')[], output: 'text'[] }
+  }>
 }
 
 export declare function json(value: object): string

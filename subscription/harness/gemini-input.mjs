@@ -1,3 +1,5 @@
+import { fileNote } from './request-controls.mjs'
+
 export class GeminiCodecError extends Error {
   constructor(code, message, status = 400) {
     super(status >= 500 ? code : message)
@@ -78,7 +80,7 @@ function declarations(groups = [], config, controls) {
   if (allowed.length === 1) controls.toolChoice = { type: 'function', name: allowed[0] }
   return tools.filter(t => selected.has(t.name))
 }
-function history(contents, system) {
+function history(contents, system, counting) {
   check(list(contents), 'INVALID_CONTENTS')
   const messages = [], reserved = new Set(), pending = new Map()
   for (const entry of contents) {
@@ -96,6 +98,10 @@ function history(contents, system) {
     check(part?.thoughtSignature === undefined || skipSignature, 'UNSUPPORTED_THOUGHT_SIGNATURE')
     check(object(part) && Object.keys(part).length === (skipSignature ? 2 : 1), 'INVALID_PART')
     if (typeof part.text === 'string' && role !== 'function') return { kind: 'text', value: part.text }
+    const media = part.inlineData ?? part.fileData
+    if (role !== 'system' && object(media) && named(media.mimeType)) {
+      return media.mimeType.startsWith('image/') ? { kind: 'image', value: media } : { kind: 'text', value: fileNote }
+    }
     if (role === 'model' && part.functionCall !== undefined) {
       only(part.functionCall, 'id name args', 'UNSUPPORTED_CALL')
       const { id: explicit, name, args = {} } = part.functionCall
@@ -111,7 +117,8 @@ function history(contents, system) {
     let { id, name, response } = part.functionResponse
     const calls = pending.get(name)
     if (id === undefined && calls?.size === 1) id = calls.values().next().value
-    check(object(response) && calls?.delete(id), 'UNMATCHED_TOOL_RESULT')
+    // Gemini CLI has the answer of a tool counted without the call before it.
+    check(object(response) && (calls?.delete(id) || counting), 'UNMATCHED_TOOL_RESULT')
     return { kind: 'result', id, name, value: response }
   }
   if (system !== undefined) {
@@ -122,6 +129,9 @@ function history(contents, system) {
     if (role === undefined && contents.length === 1 && parts.every(p => typeof p?.text === 'string')) role = 'user'
     check(['model', 'user', 'function'].includes(role), 'INVALID_ROLE')
     let current
+    // Gemini CLI puts a picture right after the answer of the tool that read it. All answers have to come first.
+    const answers = parts.filter(p => p?.functionResponse)
+    if (answers.length) parts = [...answers, ...parts.filter(p => !p?.functionResponse)]
     parts.forEach((part, j) => {
       const block = decode(part, role, i, j)
       const target = role === 'model' ? 'assistant' : block.kind === 'result' ? 'tool' : 'user'
@@ -174,7 +184,7 @@ export function decodeGeminiRequest(body, ctx = {}) {
   const tools = declarations(body.tools, body.toolConfig, controls)
   const session = ctx.session ?? { id: 'gw_anon', scope: 'gateway', generation: 1, source: 'gateway', unattended: false, background: false, subscriptionOnly: true }
   return { requestId: ctx.requestId ?? 'req_gemini', session, step: ctx.step ?? 'step_0', deadline: ctx.deadline ?? 0,
-    model, wire: 'gemini', controls, tools, messages: history(body.contents, body.systemInstruction) }
+    model, wire: 'gemini', controls, tools, messages: history(body.contents, body.systemInstruction, ctx.counting) }
 }
 export function decodeGeminiCountInput(body, ctx = {}) {
   check(object(body) && (body.stream === undefined || body.stream === false), 'INVALID_COUNT_INPUT')
@@ -184,6 +194,6 @@ export function decodeGeminiCountInput(body, ctx = {}) {
     check(object(nested) && nested.stream === undefined && [undefined, model, 'models/' + model].includes(nested.model), 'INVALID_COUNT_INPUT')
     body = { ...nested, model }
   }
-  const { messages, tools } = decodeGeminiRequest(body, ctx)
+  const { messages, tools } = decodeGeminiRequest(body, { ...ctx, counting: true })
   return { messages, tools }
 }

@@ -143,7 +143,7 @@ export function registerGemini(test) {
       assert.equal(res.status, 200)
       assert.equal(res.headers.get('x-smart-flash-token-count'), 'estimate-v1')
       assert.deepEqual(await res.json(), { totalTokens: 9 })
-      assert.deepEqual(decoded.at(-1), { body: { ...input, model, stream: false }, ctx: {} })
+      assert.deepEqual(decoded.at(-1), { body: { ...input, model, stream: false }, ctx: { counting: true } })
     }
     for (const body of [{}, { ...input, generateContentRequest: input }, { ...input, model },
       ...[{ account: 'private' }, { session: 'private' }, { model: 'other' }, { stream: true }]

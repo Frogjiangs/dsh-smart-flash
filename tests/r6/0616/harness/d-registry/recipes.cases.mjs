@@ -70,8 +70,8 @@ export function registerRecipes(test) {
     assert.match(guide.launch, /codex -c 'model_provider="smart_flash"' -m 'flash:1214'/)
     for (const shell of ['sh', 'pwsh']) {
       const cmd = renderCodexLaunch({ ...config, shell })
-      for (const option of ['web_search="disabled"', 'features.multi_agent=false',
-        'features.goals=false', 'tools.experimental_request_user_input.enabled=false']) {
+      assert.doesNotMatch(cmd, /multi_agent|goals|request_user_input/)
+      for (const option of ['web_search="disabled"', 'model_providers.smart_flash.model_catalog_url=' + base + '/v1/models ']) {
         assert.ok(cmd.includes(shell === 'pwsh' ? option.replaceAll('"', "''") : option))
         assert.ok(!guide.snippet.includes(option))
       }
@@ -227,7 +227,7 @@ export function registerRecipes(test) {
       const claude = plan('claude', { shell, tokenEnv: 'ANTHROPIC_API_KEY' }).guide.snippet
       assert.match(claude, /CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS\s*=\s*'1'/)
       assert.match(claude, /DISABLE_INTERLEAVED_THINKING\s*=\s*'1'/)
-      assert.equal(claude.match(/ANTHROPIC_\w*MODEL\b/g).length, 5)
+      assert.equal(claude.match(/ANTHROPIC_\w*MODEL\b/g).length, 7)
       const clear = shell === 'sh' ? 'unset ANTHROPIC_API_KEY' : '$env:ANTHROPIC_API_KEY = $null'
       assert.ok(claude.indexOf('ANTHROPIC_AUTH_TOKEN') < claude.indexOf(clear))
       assert.ok(!claude.includes(base + '/v1'))

@@ -66,6 +66,7 @@ export interface ModelDescriptor {
   readonly created?: number
   readonly contextWindow?: number
   readonly maxOutputTokens?: number
+  readonly images?: boolean
   readonly capabilities?: ModelCapabilities
   readonly policy?: ModelPolicy
 }
@@ -88,8 +89,12 @@ export interface GatewayOptions {
   onDenied?: (clientId: string, wire: GatewayWire, status: number, code: string) => void
   /** 0 lets the OS select a port. The bind address is always 127.0.0.1. */
   port?: number
-  /** Defaults to 16 MiB. */
+  /** Defaults to 64 MiB. */
   maxBodyBytes?: number
+  /** All large requests together, from reading one until its answer begins. Defaults to twice the limit of one. */
+  maxHeldBytes?: number
+  /** How long a large request may wait for the others before it is told to ask again. */
+  heldWaitMs?: number
   /** Also authorizes POST model selection. Omission gives an empty allowlist. */
   listModels?: (clientScope: string) => ModelList | Promise<ModelList>
   /** 'full' requires all three codecs. 'text-only' forbids external codecs.

@@ -72,6 +72,8 @@ export interface HarnessGuide extends FormattedHarnessGuide {
   readonly wire: HarnessWire | null
   /** Qualification of the selected wire. */
   readonly status: 'guide' | 'fixture'
+  /** Settings the start file writes beside itself. */
+  readonly beside?: string
 }
 
 export interface HarnessPlan {

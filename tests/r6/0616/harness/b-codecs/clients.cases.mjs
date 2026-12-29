@@ -52,6 +52,22 @@ export function registerClients(test) {
     denied(() => decodeResponsesRequest({ ...request, tools: [{ type: 'namespace', name: 'a', tools: [{ type: 'web_search' }] }] }), 'UNSUPPORTED_TOOL_TYPE')
   })
 
+  // Codex CLI 0.180.0 hands over a goal, an approved plan and messages from other threads as an output that no call asked for.
+  test('Codex context without a call becomes a user message after the open tool results', () => {
+    const note = (name, output) => ({ type: 'function_call_output', id: 'fco_1', name, namespace: 'agent', output })
+    const call = id => ({ type: 'function_call', call_id: id, name: 'lookup', arguments: '{}' })
+    const done = id => ({ type: 'function_call_output', call_id: id, output: id + ' done' })
+    const read = (...input) => decodeResponsesRequest({ model, input: [{ role: 'user', content: 'hi' }, ...input] }).messages
+      .slice(1).flatMap(m => m.blocks.map(b => [m.role, b.kind === 'text' ? b.value : b.id]))
+    const goal = ['user', '<external_goal_objective>Ship it</external_goal_objective>']
+    assert.deepEqual(read(call('a'), done('a'), note('goal_objective', 'Ship it')), [['assistant', 'a'], ['tool', 'a'], goal])
+    assert.deepEqual(read(call('a'), call('b'), done('a'), note('goal_objective', [{ type: 'input_text', text: 'Ship it' }]), done('b'),
+      { role: 'user', content: 'next' }), [['assistant', 'a'], ['assistant', 'b'], ['tool', 'a'], ['tool', 'b'], goal, ['user', 'next']])
+    assert.deepEqual(read(note('goal_objective', 'Ship it')), [goal])
+    denied(() => read({ type: 'function_call_output', output: 'x' }), 'INVALID_FUNCTION_CALL_OUTPUT')
+    denied(() => read(note('goal_objective', [{ type: 'encrypted_content', encrypted_content: 'x' }])), 'UNSUPPORTED_CONTENT_PART')
+  })
+
   test('Oh My Pi sends the interleaved header even with thinking off', () => {
     const flag = 'interleaved-thinking-2025-05-14'
     const check = (betas, thinking, allowedBetas) => checkModelControls(decodeMessagesRequest({

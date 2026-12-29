@@ -55,10 +55,11 @@ export function usage(command, lang, ids = LEGACY_IDS) {
       '  smart-flash init --list [--category cli|ext|ide|framework|mcp]',
       '  smart-flash init <harness> [--port PORT] [--model ID] [--token-env NAME]',
       '    [--opencode-version 1|2] [--context-window TOKENS] [--shell sh|pwsh]',
-      '    [--max-output-tokens TOKENS] [--wire chat|responses|messages|gemini] [--write [--dry-run]]',
+      '    [--max-output-tokens TOKENS] [--images] [--wire chat|responses|messages|gemini] [--write [--dry-run]]',
       zh ? '按模型公布的数值填写。输出上限最多取窗口的一半。' : 'Use the limits published for the model. At most half the window is reserved for output.',
       '--context-window' + d.colon + HARNESS_IDS.filter(takesContextWindow).join(d.sep),
       '--max-output-tokens' + d.colon + output.join(d.sep) + (zh ? '。crush 和 deepagents 仅支持 messages。' : '. For crush and deepagents, use messages only.'),
+      '--images' + d.colon + (zh ? '模型能看图片时加上，工具才会把图片发过来。' : 'for a model that takes pictures, so that the client sends them.'),
       (zh ? '支持 --write 的客户端' : 'Clients that support --write') + d.colon + Object.keys(formats).join(d.sep),
       zh ? '写入前请先关闭编辑器，妥善保管可能含密钥的 .bak 备份。'
         : 'Close editors before writing. Keep .bak files private as they may contain keys.',
@@ -77,7 +78,7 @@ export function usage(command, lang, ids = LEGACY_IDS) {
       (zh ? '支持的客户端' : 'Supported clients') + d.colon + Object.keys(formats).join(d.sep),
       zh ? '仅 zed、openclaw、nanobot、zeroclaw 和 aider 支持以下选项。请重复使用 init 时指定的值。'
         : 'Only zed, openclaw, nanobot, zeroclaw and aider accept these options. Repeat any overrides used with init.',
-      '    --wire --model --port --token-env --context-window --max-output-tokens',
+      '    --wire --model --port --token-env --context-window --max-output-tokens --images',
     ],
     doctor: [
       '  smart-flash doctor [harness] [--offline] [--port PORT] [--token-env NAME]',

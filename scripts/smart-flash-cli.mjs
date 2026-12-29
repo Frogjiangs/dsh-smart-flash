@@ -20,7 +20,7 @@ const RESERVED_MODELS = new Set(['__proto__', 'prototype', 'constructor', 'true'
 const options = {
   help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, lang: { type: 'string' },
   'probe-wires': { type: 'boolean' }, all: { type: 'boolean' },
-  list: { type: 'boolean' }, write: { type: 'boolean' }, offline: { type: 'boolean' },
+  images: { type: 'boolean' }, list: { type: 'boolean' }, write: { type: 'boolean' }, offline: { type: 'boolean' },
   'dry-run': { type: 'boolean' }, 'format-sample': { type: 'boolean' },
 }
 const flags = {
@@ -32,7 +32,7 @@ const flags = {
   caps: ['max-concurrent', 'max-per-window', 'all'],
   completion: [],
   doctor: ['wire', 'port', 'model', 'token-env', 'offline'],
-  init: ['list', 'category', 'write', 'dry-run', 'wire', 'shell', 'port', 'model', 'token-env', 'opencode-version', 'context-window', 'max-output-tokens'],
+  init: ['list', 'category', 'write', 'dry-run', 'wire', 'shell', 'port', 'model', 'token-env', 'opencode-version', 'context-window', 'max-output-tokens', 'images'],
   remove: ['dry-run', ...recipeFlags],
   serve: ['port', 'token-env', 'pool-db', 'dry-run'],
   probe: ['adapter', 'model', 'key-env', 'timeout-ms', 'format-sample'],

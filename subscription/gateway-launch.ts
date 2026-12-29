@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, rmSync, unlinkSync } from 'node:fs'
+import { chmodSync, unlinkSync } from 'node:fs'
 import { basename, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual as same } from 'node:util'
 import type { ConfigTarget, Dependencies, Settings } from '../scripts/cli/contracts.js'
@@ -8,14 +8,15 @@ import { checkDirectories, configTarget, snapshot } from '../scripts/cli/config-
 import { windowsCommand } from '../scripts/cli/scan-cmd.mjs'
 import { writeDurableFile } from './files.ts'
 import { renderHarnessPlan, type HarnessRow } from './harness/templates/index.mjs'
-import { panelLaunch, shPath } from './harness/templates/launchers.mjs'
+import { besideText, panelLaunch, shPath } from './harness/templates/launchers.mjs'
 
 export const contentDigest = (body: Buffer | string) => createHash('sha256').update(body).digest('hex')
 /** `grows`: the program keeps notes of its own in this file, so more may be in it than we wrote. */
 /** `was`: the start file with another name that earlier builds made in its place. */
-export type Extra = { target: ConfigTarget; body: string; executable: boolean; grows?: boolean; was?: Extra }
+export type Beside = { target: ConfigTarget; body: string }
+export type Extra = { target: ConfigTarget; body: string; executable: boolean; grows?: boolean; was?: Extra; beside?: Beside }
 /** What the receipt says was written: the digest and, since the template may change, how many bytes it covered. */
-export type Written = { extraDigest?: string; extraBytes?: number }
+export type Written = { extraDigest?: string; extraBytes?: number; besideDigest?: string }
 
 const quotePath = (file: string, windows: boolean) =>
   "'" + (windows ? file.replace(/['‘’‚‛]/g, ch => ch + ch) : file.replaceAll("'", "'\\''")) + "'"
@@ -45,12 +46,9 @@ function profile(settings: Settings) {
     ...(settings.contextWindow ? ['model_context_window = ' + settings.contextWindow] : []),
     'web_search = "disabled"',
     '',
-    '[features]',
-    'multi_agent = false',
-    'goals = false',
-    '',
-    '[tools.experimental_request_user_input]',
-    'enabled = false',
+    // Otherwise Codex lists its GPT models, and the full screen then turns goals off. The rest of this entry is in config.toml.
+    '[model_providers.smart_flash]',
+    'model_catalog_url = "http://127.0.0.1:' + settings.port + '/v1/models"',
     '',
     '[shell_environment_policy.set]',
     settings.tokenEnvVar + ' = ""',
@@ -71,11 +69,16 @@ export function launcher(dir: string, deps: Dependencies, windows: boolean, row:
     target: inside('codex-cli', 'smart-flash.config.toml'), body: profile(settings), executable: false, grows: true,
   } }
   if (!script) return { launch: direct(command!, deps, windows) }
-  const start = (ending: string, body: string, executable: boolean): Extra => {
+  const beside = besideText(row.id, settings.model, guide.beside)
+  const start = (ending: string, body: string, executable: boolean, companion?: string): Extra => {
     const file = join(dir, 'sf-' + row.id.replace(/-(?:cli|code)$/, '') + ending)
-    return { target: { directories: [dir], directory: dir, file, display: basename(file), competing: [] }, body, executable }
+    const target: ConfigTarget = { directories: [dir], directory: dir, file, display: basename(file), competing: [] }
+    return { target, body, executable, ...(companion && { beside: {
+      target: { directories: [dir], directory: dir, file: file + '.json', display: basename(file) + '.json', competing: [] },
+      body: companion + (windows ? '\r\n' : '\n'),
+    } }) }
   }
-  const extra = start(windows ? '.cmd' : '', script, !windows)
+  const extra = start(windows ? '.cmd' : '', script, !windows, beside)
   if (row.id === 'nanobot') {
     // Its config.json beats every variable, and once saved it names a preset, if only null. With a file of its own ours is the only one.
     // That file has to be in the same folder, where the chats are. The full screen shares one background process with the user's own.
@@ -90,8 +93,10 @@ export function launcher(dir: string, deps: Dependencies, windows: boolean, row:
   return { launch: direct('cn --config ' + quotePath(own.target.file, windows), deps, windows), extra: own }
 }
 
-export const written = ({ body }: Pick<Extra, 'body'>): Required<Written> =>
-  ({ extraDigest: contentDigest(body), extraBytes: Buffer.byteLength(body) })
+export const written = ({ body, beside }: Pick<Extra, 'body' | 'beside'>): Written => ({
+  extraDigest: contentDigest(body), extraBytes: Buffer.byteLength(body),
+  ...(beside && { besideDigest: contentDigest(beside.body) }),
+})
 
 // Picking a model with /model replaces ours in the profile and adds its effort. The start command names our model anyway.
 export function picked(extra: Extra, bytes: Buffer) {
@@ -145,9 +150,16 @@ export function extraState(extra: Extra, receipt?: Written, { stat, bytes } = sn
   return matchesProfile(extra, bytes) ? 'grown' : 'changed'
 }
 
+export function besideState(extra: Extra, receipt?: Written, { bytes } = extra.beside ? snapshot(extra.beside.target) : {}) {
+  if (!extra.beside || !bytes) return 'absent' as const
+  const digest = receipt?.besideDigest ?? contentDigest(extra.beside.body)
+  return contentDigest(bytes) === digest ? 'ours' as const : 'changed' as const
+}
+
 export function installExtra(extra: Extra) {
   const { target, body, executable } = extra
   checkDirectories(target, true)
+  if (extra.beside && besideState(extra) !== 'absent') throw Error('CONFIG_CONFLICT')
   writeDurableFile(target.file, body)
   try {
     if (executable) chmodSync(target.file, 0o700)
@@ -158,11 +170,19 @@ export function installExtra(extra: Extra) {
   }
 }
 
-export function removeExtra(extra: Extra) {
+export function removeExtra(extra: Extra): string | undefined {
+  const left: string[] = []
   try {
     const state = extraState(extra)
     if (state === 'ours') unlinkSync(extra.target.file)
-    if (!extra.grows) rmSync(extra.target.file + '.json', { force: true })
-    return state !== 'changed'
-  } catch { return false }
+    else if (state === 'changed') left.push(extra.target.display)
+  } catch { left.push(extra.target.display) }
+  if (extra.beside) {
+    try {
+      const state = besideState(extra)
+      if (state === 'ours') unlinkSync(extra.beside.target.file)
+      else if (state === 'changed') left.push(extra.beside.target.display)
+    } catch { left.push(extra.beside.target.display) }
+  }
+  return left.length ? left.join(', ') : undefined
 }

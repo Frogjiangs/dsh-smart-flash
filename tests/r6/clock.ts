@@ -1,14 +1,15 @@
-/** 两只共用的钟：给假时钟的题用的走法，给真时钟的题用的秒表。
+/** 两只共用的钟：给假时钟的题用的走法，给真时钟的题用的秒表（stopwatch.ts）。
  *
  * 假时钟只有这一种走法：走到下一个定时器，停下来等真的读写文件做完，再走下一个。
  * 不等的话，电脑一忙，等文件的几十毫秒会被当成过了几分钟：恢复时间写晚，看门狗先响。
  * vitest.config.ts 给每份题先载入它，`vi.advanceTimersByTimeAsync` 就按这个走；台子自己推时钟的用 `until`。 */
 import { afterEach, vi } from 'vitest'
+import { beats, stopwatch } from './stopwatch.ts'
 
 type Fake = { setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; next(): unknown }
 // 在题目换上假时钟之前就拿住真的。
 const immediate = globalThis.setImmediate, real = process.hrtime.bigint.bind(process.hrtime)
-const every = globalThis.setInterval, still = globalThis.clearInterval, later = globalThis.setTimeout, wall = performance.now.bind(performance)
+const still = globalThis.clearInterval, later = globalThis.setTimeout
 const byTime = vi.advanceTimersByTimeAsync.bind(vi)
 /** 装着的假时钟；题目可能只换了其中几样。 */
 const fake = () => [setTimeout, setInterval, Date].map(f => (f as unknown as { clock?: Fake }).clock).find(c => c !== undefined)
@@ -50,22 +51,23 @@ vi.advanceTimersByTimeAsync = async ms => {
   return vi
 }
 
-const beats = new Set<ReturnType<typeof setInterval>>()
 afterEach(() => { for (const b of beats) still(b); beats.clear() })
-/** 真的秒表，只量产品自己花的时间：电脑忙得轮不到我们的那一段不算。返回的函数随时可读。
- * 每 10 毫秒一拍（Windows 上约 16）；拍子来晚了，说明这段时间没轮到我们，只算 10 毫秒；这个线程真用掉的处理器时间另外加上。
- * 不会比墙上的钟多。产品真的干等或真的在算，照样量得到。量不到的只有一样：同步读写卡在磁盘上，它和没轮到我们分不开。 */
-export function stopwatch(): () => number {
-  const from = wall(), cpu = process.threadCpuUsage()
-  let last = from, waited = 0
-  const beat = () => { const t = wall(), gap = t - last; waited += gap > 20 ? 10 : gap; last = t }
-  const timer = every(beat, 10)
-  timer.unref()
-  beats.add(timer)
-  return () => {
-    beat()
-    const { user, system } = process.threadCpuUsage(cpu)
-    return Math.min(last - from, waited + (user + system) / 1_000)
+export { stopwatch }
+
+/** 等一件事发生。没写限时的最多等 20 秒，写了的照写的算；算的都是产品自己花的时间，电脑忙得轮不到我们的那一段不算。
+ * vitest 自己的 `vi.waitFor` 只等墙上的 1 秒，发版的机器一卡就红。装着假时钟时还用它自己的走法，只是等得久一点。 */
+const byWall = vi.waitFor
+vi.waitFor = async (check, options) => {
+  const { timeout = 20_000, interval = 50 } = typeof options === 'number' ? { timeout: options } : options ?? {}
+  if (vi.isFakeTimers()) return byWall(check, { timeout, interval })
+  const took = stopwatch()
+  for (;;) {
+    try {
+      const value = await check()
+      if (took() > timeout) throw new Error('Timed out in waitFor.')
+      return value
+    } catch (error) { if (took() > timeout) throw error }
+    await new Promise<void>(resolve => { later(resolve, interval) })
   }
 }
 

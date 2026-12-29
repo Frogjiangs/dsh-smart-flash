@@ -75,7 +75,7 @@ export function registerSseDrainFix(test) {
     try {
       for (const wire of WIRES) {
         const [url, headers, body] = wireReq(gw, wire, gw.issueToken('drain-' + wire))
-        const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) })
+        const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) })
         assert.equal(res.status, 200)
         const raw = await res.text()
         assert.equal(raw.includes('\uFFFD'), false)

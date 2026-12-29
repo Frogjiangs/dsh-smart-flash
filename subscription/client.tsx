@@ -40,6 +40,7 @@ import {PendingDock,QuotaWaitLine} from './client-pending.tsx'
 import {chipWord,ownAccount,quotaLines,quotaSpeech,stripLines} from './client-quota.ts'
 import {SettingsInfo,composerRow,usePopoverBehavior,type ActiveDock,type SettingsHub} from './client-settings.tsx'
 import {isEn,t,tr,useLocale} from './client-i18n.ts'
+import {connectOff} from './client-off.tsx'
 export {SettingsInfo,type SettingsHub} from './client-settings.tsx'
 
 declare const __SMART_CSS__:string
@@ -492,4 +493,5 @@ export function apply(ctx:Context):void {
   ctx.slots.inject('settings.section',()=>ctx.slots.register({
     name:'settings.section',id:'smart-flash-live',order:45,label:()=>t('Flash 1214 · 订阅线路','Flash 1214 · Subscription Routes'),inject:()=>({hub}),
   },SettingsInfo))
+  connectOff(ctx,simulationPackage,()=>hub.call('',{kind:'read'}))
 }

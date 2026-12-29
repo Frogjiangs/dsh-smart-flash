@@ -8,6 +8,7 @@ import { createSmartFlashOwner } from '../../../../subscription/gateway-owner.ts
 import { digest } from '../../../../subscription/gateway-state.ts'
 import { Lines } from '../../../../subscription/lines.ts'
 import { getCatalogProfile } from '../../../../subscription/profiles/catalog-0615.mjs'
+import { stopwatch } from '../../clock.ts'
 import { done, frame, meter, ownerFixture, peer } from './fixture.ts'
 
 type Fixture = Awaited<ReturnType<typeof ownerFixture>>
@@ -206,17 +207,17 @@ describe('consent per account', () => {
       const add = p.add('b')
       p.f.lines.accountsChanged('TEST_b')
       p.f.lines.invalidateProviders()
-      const started = performance.now()
+      const took = stopwatch()
       expect((await p.read()).models).toHaveLength(1)
       expect(await Promise.all(Array.from({ length: 3 }, async () => (await p.ask()).status))).toEqual([200, 200, 200])
-      expect(performance.now() - started).toBeLessThan(1000)
+      expect(took()).toBeLessThan(1000)
       await add
       // An account that cannot be read is not waited for longer than a reading takes.
       p.f.meters.a = { ...meter(), readFailed: true }
       p.f.lines.invalidateProviders()
-      const again = performance.now()
+      const again = stopwatch()
       expect((await p.ask()).status).toBe(503)
-      expect(performance.now() - again).toBeLessThan(1000)
+      expect(again()).toBeLessThan(1000)
       expect(p.touched('b')).toBe(0)
     } finally { await p.f.close() }
   })
@@ -328,10 +329,10 @@ describe('consent per account', () => {
     const p = await pool('a'), resolve = p.f.deps.resolveCredential
     try {
       await p.add('b', 'c')
-      const go = Promise.withResolvers<void>()
-      p.f.deps.resolveCredential = async ref => { await go.promise; return resolve(ref) }
+      const go = Promise.withResolvers<void>(), reading = vi.fn()
+      p.f.deps.resolveCredential = async ref => { reading(); await go.promise; return resolve(ref) }
       const pending = p.f.command({ ...allow, accounts: ['b', 'c'] })
-      await sleep(10)
+      await vi.waitFor(() => expect(reading).toHaveBeenCalled())
       await p.turn('b', false)
       await p.turn('b', true)
       p.f.lines.accountsChanged('TEST_c')
@@ -343,9 +344,10 @@ describe('consent per account', () => {
       expect(saved(p.f)).not.toContain(digest('c'))
       // All off takes everything back, also what is still being read.
       const slow = Promise.withResolvers<void>()
-      p.f.deps.resolveCredential = async ref => { await slow.promise; return resolve(ref) }
+      reading.mockClear()
+      p.f.deps.resolveCredential = async ref => { reading(); await slow.promise; return resolve(ref) }
       const late = p.f.command({ ...allow, accounts: ['c'] })
-      await sleep(10)
+      await vi.waitFor(() => expect(reading).toHaveBeenCalled())
       await p.f.command({ ...allow, allow: false })
       slow.resolve()
       p.f.deps.resolveCredential = resolve

@@ -23,6 +23,11 @@ interface Options {
   busy(): boolean; changed(): void; now?: () => number; fetch?: typeof fetch
   /** The update has ended and this copy was unloaded. */
   ended?(): void
+  /** Just before DSH takes this copy down, and after a try that left it running. */
+  leaving?(): Promise<unknown> | undefined
+  stayed?(): void
+  /** Timers made while DSH enables the plugin count as part of that change for good, and DSH refuses an install from inside one. */
+  outside?<T>(run: () => T): T
 }
 
 /** The installed copy. Profiles share the state folder but not this. */
@@ -157,7 +162,8 @@ export function createUpdates(d: Options) {
   function schedule(ms: number) {
     clearTimeout(timer)
     if (d.signal.aborted) return
-    timer = setTimeout(() => void tick(), ms)
+    const later = () => setTimeout(() => void tick(), ms)
+    timer = d.outside ? d.outside(later) : later()
     timer.unref()
   }
   d.signal.addEventListener('abort', () => { clearTimeout(timer); checking?.abort(); share(false) }, { once: true })
@@ -290,6 +296,7 @@ export function createUpdates(d: Options) {
     requested = undefined
     state.notice = 'installing'
     d.changed()
+    await d.leaving?.()
     // With HMR this copy is unloaded inside the call, and its replacement consumes `pending` above.
     // Only a copy that still runs may write after it.
     let back = false
@@ -323,6 +330,7 @@ export function createUpdates(d: Options) {
       checking = undefined
       active = undefined
       if (d.signal.aborted) return
+      d.stayed?.()
       if (before !== JSON.stringify(view())) d.changed()
       if (state.notice === 'waiting') schedule(5000)
       else if (state.notice !== 'restart' && state.mode !== 'off') {

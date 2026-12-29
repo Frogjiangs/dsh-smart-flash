@@ -4,13 +4,17 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSmartFlashOwner } from '../../../../subscription/gateway-owner.ts'
+import { stopwatch } from '../../clock.ts'
 import { done, frame, meter, nanoMeter, ownerFixture, peer } from './fixture.ts'
 
 type Fixture = Awaited<ReturnType<typeof ownerFixture>>
 const real = Date.now
-let ahead = 0
-Date.now = () => real() + ahead
-afterEach(() => { ahead = 0 })
+let ahead = 0, held: number | undefined
+Date.now = () => (held ?? real()) + ahead
+/** The clock stands still, so what a slow machine takes on its way does not count. `go` lets it run on from there. */
+const hold = () => { held ??= real() }
+const go = () => { if (held !== undefined) ahead -= real() - held; held = undefined }
+afterEach(() => { ahead = 0; held = undefined })
 
 async function only(f: Fixture, ...ids: string[]) {
   const plan = f.lines.endpointPlan()
@@ -42,6 +46,7 @@ it('leaves a seat the desktop took back alone until the desktop has been away fo
   const f = await ownerFixture({ limit: 1 })
   try {
     await only(f, 'nanoPlan')
+    hold()
     const first = outside(f, 'nanoPlan')
     ;(await step(f))()
     expect(first.preempt).toHaveBeenCalledOnce()
@@ -167,10 +172,10 @@ it('still keeps a seat where another recent chat has its own account', async () 
 
 it('stops an outside tool once, not at every desktop step, and then lets it finish', async () => {
   let sent = 0
-  const f = await ownerFixture({ limit: 1, transport: async function* (_, __, admit) {
+  const f = await ownerFixture({ limit: 1, transport: async function* (_, __, admit, signal) {
     if (!admit()) return
-    sent++
-    await sleep(150)
+    // The first one would run for long. Only being stopped ends it.
+    if (!sent++) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
     yield Buffer.from(frame({ content: 'ok' }) + done)
   } })
   try {
@@ -179,6 +184,7 @@ it('stops an outside tool once, not at every desktop step, and then lets it fini
     const tool = (async () => { while (!replies.includes(200)) { const r = await f.post(token); await r.text(); replies.push(r.status) } })()
     await vi.waitFor(() => expect(sent).toBe(1))
     for (let n = 0; n < 6; n++) { const end = await step(f); await sleep(30); end(); await sleep(30) }
+    await vi.waitFor(() => expect(replies).toHaveLength(1))
     expect({ sent, replies }).toEqual({ sent: 1, replies: [503] })
     await later(f, 12_100, 'nanoPlan')
     f.lines.checkLinesChanged()
@@ -267,19 +273,22 @@ it.each(['the same account', 'another account'])('waits for seats a crashed DSH 
     expect((await f.post(token)).status).toBe(200)
     const home = f.resolved.at(-1)!.slice(5)
     await f.owner.stop()
+    // Starting up takes nothing from the second and a half.
+    hold()
     crashed(f, home, 2, 1500)
     const owner = createSmartFlashOwner(f.deps)
     try {
       let now: any
       await vi.waitFor(async () => expect(now = await owner.command({ kind: 'gatewayStatus' }, peer())).toMatchObject({ phase: 'running', allowMeteredPools: which === 'another account' }))
       expect(now.leases.uncertain).toBe(2)
-      const started = performance.now()
+      go()
+      const started = performance.now(), took = stopwatch()
       const reply = await fetch('http://127.0.0.1:' + now.port + '/v1/chat/completions', { method: 'POST',
         headers: { authorization: 'Bearer ' + token }, body: JSON.stringify({ model: f.model, messages: [{ role: 'user', content: 'question' }] }) })
       expect(reply.status).toBe(200)
       if (which === 'another account') {
         expect(f.resolved.at(-1)).not.toBe('TEST_' + home)
-        expect(performance.now() - started).toBeLessThan(900)
+        expect(took()).toBeLessThan(900)
       } else expect(performance.now() - started).toBeGreaterThan(900)
     } finally { await owner.stop() }
   } finally { await f.close() }

@@ -47,7 +47,7 @@ function planFor(row:HarnessRow,{lang,port,model,wire,shell}:Choice):HarnessPlan
     if(row.transport!=='http')return renderHarnessPlan(row.id as HandoffId,{lang})
     if(port===undefined||!model||!wire)return
     return renderHarnessPlan(row.id,{lang,port,model:model.id,wire,tokenEnv:TOKEN_ENV,
-      ...(shell&&{shell}),...(model.contextWindow&&{contextWindow:model.contextWindow}),...(model.maxOutputTokens&&{maxOutputTokens:model.maxOutputTokens})})
+      ...(shell&&{shell}),...(model.contextWindow&&{contextWindow:model.contextWindow}),...(model.maxOutputTokens&&{maxOutputTokens:model.maxOutputTokens}),...(model.images&&{images:true})})
   }catch{return}
 }
 
@@ -59,7 +59,7 @@ export function writeCommand(row:HarnessRow,{port,model,wire,shell}:Omit<Choice,
   return ['init',row.id,'--write',
     ...(port===CLI_PORT?[]:['--port '+port]),...(model.id===CLI_MODEL?[]:['--model '+model.id]),
     ...(wire===row.defaultWire?[]:['--wire '+wire]),...(context?['--context-window '+context]:[]),
-    ...(output?['--max-output-tokens '+output]:[]),...(shell==='pwsh'?['--shell pwsh']:[])].join(' ')
+    ...(output?['--max-output-tokens '+output]:[]),...(model.images?['--images']:[]),...(shell==='pwsh'?['--shell pwsh']:[])].join(' ')
 }
 
 function Field({label,children}:{label:string;children:(id:string)=>ReactNode}):JSX.Element {

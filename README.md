@@ -4,19 +4,19 @@
   <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
   <h3>Use all your coding plans as one, inside DSH</h3>
   <p>
-    <a href="https://github.com/Frogjiangs/dsh-smart-flash/releases/latest"><img src="https://img.shields.io/badge/download-v0.9.0-2563eb?style=flat-square" alt="Latest release" /></a>
+    <a href="https://github.com/Frogjiangs/dsh-smart-flash/releases/latest"><img src="https://img.shields.io/badge/download-v0.9.1-2563eb?style=flat-square" alt="Latest release" /></a>
     <a href="./docs/INSTALL.md"><img src="https://img.shields.io/badge/DSH-0.3_%7C_0.4-0ea5e9?style=flat-square" alt="Works with DSH 0.3 and 0.4" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-noncommercial-64748b?style=flat-square" alt="Personal, noncommercial license" /></a>
   </p>
   <p><a href="#install">Install</a> · <a href="#which-plans-work">Plans</a> · <a href="#which-coding-tools-connect">Coding tools</a> · <a href="#can-it-cost-me-extra">Cost</a> · <a href="#what-doesnt-work-yet">What doesn’t work yet</a></p>
 </div>
 
-DeepSeek Harness (DSH) is a desktop coding tool, and this is a free plugin for it, with its source in the open. You add the monthly plans you already have. The plugin picks one for each chat and carries on with the next when that runs out. While you are away it keeps the provider’s saved copy of your chat alive, so coming back doesn’t mean rereading everything. Claude Code, Codex and other tools can use the same plans.
+DeepSeek Harness (DSH) is a desktop coding tool, and this is a free, noncommercial plugin for it, with its source in the open. You add the monthly plans you already have. The plugin picks one for each chat and carries on with the next when that runs out. While you are away it keeps the provider’s saved copy of your chat alive, so coming back doesn’t mean rereading everything. Claude Code, Codex and other tools can use the same plans.
 
 You need DSH 0.3 or 0.4 for Windows and at least one plan. In DSH, open **Plugins → Add plugin** and paste this:
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
 ```
 
 ## What changes once it is installed
@@ -143,7 +143,7 @@ Halfway through we switched the DSH side off for 10 seconds. All four picked up 
 1. In DSH, click **Plugins** on the left, then **Add plugin** at the top right. Paste this address and click **Install**:
 
    ```text
-   https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.0/dsh-smart-flash-0.9.0.tgz
+   https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
    ```
 
    <picture>
@@ -156,7 +156,7 @@ Halfway through we switched the DSH side off for 10 seconds. All four picked up 
 4. Click **Select** and send a message. Open ⚡ again and scroll down. **This chat** shows which account answered.
 
 - **Update:** when there is a new version, the top of the ⚡ panel says so. Click **Update** and it switches over, usually without a restart, then says which version you are on. Pasting the new version’s address as in step 1 works too. Versions up to 0.8.0 had a different name, so uninstall those first, keep the data, then install.
-- **Uninstall:** first switch the chats that used it back to your old model, then remove it under **Plugins**. The other way round, those chats will show errors. [Removing every trace](./docs/INSTALL.md#disable-or-uninstall)
+- **Uninstall:** remove it under **Plugins**. New chats go back to your old default model if that was a subscription. In older chats that used it, click **Select model** and pick one to carry on. [Removing every trace](./docs/INSTALL.md#disable-or-uninstall)
 
 ## Can it cost me extra?
 
@@ -183,14 +183,16 @@ The plugin can’t see or turn off overage and automatic top-ups on the provider
 - We haven’t tried it on a Mac.
 - NanoGPT, Xiaomi MiMo, Synthetic, StepFun, Chutes, MiniMax and Tencent Cloud haven’t been checked with a real account.
 - Cache lifetime is only measured for OpenCode Go.
-- When Codex is connected, web search, subagents, goals and mid-task questions are off. Plan endpoints don’t support them.
-- If you named another service inside Hermes, titles, other small tasks and retries after a failure still go there. [How to change that](./docs/CLIENTS.md#30-tools-whose-settings-are-written-in-one-click)
+- Claude Code, Codex and Gemini CLI lose their built-in web search when connected. It runs on their makers’ servers, and plan endpoints don’t have it. Add a search MCP server to the tool if you need one.
+- Connected tools can show the model pictures, but not PDFs. A short note takes the place of a PDF and the chat goes on.
+- If you named another service inside Hermes, titles, other small tasks and retries after a failure still go there. Once connected, the panel lists which ones. [How to change that](./docs/CLIENTS.md#30-tools-whose-settings-are-written-in-one-click)
 - For Zed we only checked the settings. Nobody has chatted from it yet.
 
 ## Releases
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.9.1** | Dec&nbsp;28 | Connected tools can show pictures to the model; Codex subagents, goals and questions work; disabling safely restores your previous subscription model |
 | **0.9.0** | Dec&nbsp;28 | One click connects other coding tools, and they stay connected after DSH restarts. StepFun, Chutes, MiniMax and Tencent Cloud added |
 | **0.8.0** | Dec&nbsp;28 | Retried requests from other tools go to a healthy account that has just become free |
 | **0.6.19** | Dec&nbsp;28 | One command connects any of 25 tools |

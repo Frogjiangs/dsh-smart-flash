@@ -2,6 +2,7 @@ import type { ExtensionClientId } from './catalog.mjs'
 import type { HttpSettings, Snippet } from './providers.mjs'
 
 interface ContinueBase {
+  readonly capabilities?: readonly ['tool_use', 'image_input']
   readonly defaultCompletionOptions?: { contextLength?: number, maxTokens?: number }
   readonly name: 'Smart Flash'
   readonly model: string

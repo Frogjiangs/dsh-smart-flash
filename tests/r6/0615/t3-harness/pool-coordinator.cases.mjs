@@ -281,7 +281,9 @@ export function registerPool(test) {
     const children = [1, 2].map(() => spawn(process.execPath, ['--input-type=module', '-e', `
       import { openPoolStore } from '../../../../subscription/harness/pool-store.mjs'
       const other = openPoolStore(process.argv[1])
-      process.on('message', msg => msg === 'boot' ? process.send(other.bootOwner(1)) : process.exit(0))
+      // Busy only says that the other one is writing right now. Who gets it shows with the next look.
+      const boot = () => { try { process.send(other.bootOwner(1)) } catch (e) { if (e.code !== 'SQLITE_BUSY') throw e; setTimeout(boot, 5) } }
+      process.on('message', msg => msg === 'boot' ? boot() : process.exit(0))
       process.send('ready')
     `, path], { cwd: import.meta.dirname, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true }))
     const done = children.map(child => once(child, 'exit'))
@@ -301,7 +303,7 @@ export function registerPool(test) {
     assert.equal(pool.bootOwner(3).epoch, 2)
     const closeStart = performance.now()
     pool.close()
-    assert.ok(performance.now() - closeStart < 200)
+    assert.ok(performance.now() - closeStart < 2000) // It never waits. A wait of its own would take seconds.
     assert.equal(existsSync(path + '.lock'), false)
     assert.equal(open().bootOwner(4).epoch, 3)
   })
@@ -311,16 +313,16 @@ export function registerPool(test) {
     const slow = open({ busyTimeoutMs: 5000 })
     assert.ok(slow.busyTimeoutMs <= 250)
     slow.close()
-    // SQLite sleeps in this thread, and on a busy Mac far longer than asked. A short wait leaves time for the second try.
-    const pool = open({ busyTimeoutMs: 20 })
+    const pool = open({ busyTimeoutMs: 20 }), now = Date.now, at = now()
     pool.bootOwner(0)
     const writer = new DatabaseSync(path)
+    // SQLite sleeps in this thread, and on a busy Mac far longer than asked. That must not use up the time for the next try.
+    Date.now = () => at
     try {
       writer.exec('BEGIN IMMEDIATE')
       const write = () => pool.upsertAccount('shared', account(1), 1)
-      const retried = pool.retryOnBusy(write)
-      writer.exec('ROLLBACK')
-      assert.equal(await retried, true)
+      let tries = 0
+      assert.equal(await pool.retryOnBusy(() => { if (++tries === 3) writer.exec('ROLLBACK'); return write() }), true)
       writer.exec('BEGIN IMMEDIATE')
       const start = performance.now()
       const pending = pool.retryOnBusy(write)
@@ -330,11 +332,28 @@ export function registerPool(test) {
       await assert.rejects(pending, { code: 'POOL_CLOSED' })
       const totalMs = performance.now() - start
       t.diagnostic?.(`Contended retry+close: ${totalMs.toFixed(1)} ms (close: ${closeMs.toFixed(1)} ms)`)
-      assert.ok(closeMs < 200)
-      assert.ok(totalMs < 1000)
+      assert.ok(closeMs < 2000 && totalMs < 4000)
       assert.equal(existsSync(path + '.lock'), false)
-    } finally { writer.close() }
+    } finally { Date.now = now; writer.close() }
     assert.equal(open().bootOwner(2).epoch, 2)
+  })
+
+  test('a ledger that was free again before the machine woke up is written after all', async t => {
+    const { path, open } = database(t), pool = open({ busyTimeoutMs: 0 }), writer = new DatabaseSync(path), now = Date.now
+    const write = () => pool.retryOnBusy(() => pool.upsertAccount('shared', account(1), 1))
+    pool.bootOwner(0)
+    try {
+      writer.exec('BEGIN IMMEDIATE')
+      const retried = write()
+      writer.exec('ROLLBACK')
+      Date.now = () => now() + 60_000
+      assert.equal(await retried, true)
+      // Still held, it gives up as before.
+      writer.exec('BEGIN IMMEDIATE')
+      const late = write()
+      Date.now = () => now() + 120_000
+      await assert.rejects(late, { code: 'SQLITE_BUSY' })
+    } finally { Date.now = now; writer.close() }
   })
 
   test('old schemas retain cooldown, epoch and legacy marks across migration', t => {

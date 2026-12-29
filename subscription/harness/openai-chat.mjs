@@ -1,6 +1,6 @@
 import { formatSseEvent } from './sse.mjs'
 import { aggregateStream, createCodecStream, totalInput } from './codec-shared.mjs'
-import { isObj, nonEmpty, onlyKeys, readControls, validateToolHistory } from './request-controls.mjs'
+import { fileNote, isObj, nonEmpty, onlyKeys, readControls, validateToolHistory } from './request-controls.mjs'
 
 const ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool'])
 const FINISH_MAP = { stop: 'stop', length: 'length', tool: 'tool_calls', filter: 'content_filter', pause: 'stop', refusal: 'content_filter' }
@@ -28,6 +28,7 @@ function decodeParts(content, role, idx) {
     const cache = part.cache_control !== undefined ? { cache: part.cache_control } : {}
     if (part.type === 'text' && typeof part.text === 'string') return { kind: 'text', value: part.text, ...cache }
     if (part.type === 'image_url' && isObj(part.image_url) && nonEmpty(part.image_url.url)) return { kind: 'image', value: part.image_url, ...cache }
+    if (part.type === 'file' && isObj(part.file)) return { kind: 'text', value: fileNote, ...cache }
     if (part.type === 'refusal' && typeof part.refusal === 'string' && role === 'assistant') return { kind: 'refusal', value: part.refusal, ...cache }
     fail('UNSUPPORTED_CONTENT_PART', 'Unsupported content part type', 400, `messages[${idx}].content[${p}]`)
   })
@@ -50,7 +51,7 @@ export function decodeChatRequest(body, ctx = {}) {
     }
     if (msg.role === 'tool') {
       if (!nonEmpty(msg.tool_call_id)) fail('INVALID_TOOL_MESSAGE', `messages[${i}].tool_call_id is required`, 400, `messages[${i}].tool_call_id`)
-      const value = typeof msg.content === 'string' ? msg.content : decodeParts(msg.content, 'tool', i).map(b => b.value)
+      const value = typeof msg.content === 'string' ? msg.content : decodeParts(msg.content, 'tool', i).map(b => b.kind === 'image' ? { type: 'image_url', image_url: b.value } : b.value)
       return { role: 'tool', blocks: [{ kind: 'result', id: msg.tool_call_id, ...(nonEmpty(msg.name) ? { name: msg.name } : {}), value }] }
     }
     const blocks = decodeParts(msg.content, msg.role, i)

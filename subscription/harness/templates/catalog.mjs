@@ -100,8 +100,8 @@ const clients = [
 const notes = {
   'claude-code': ['Use a local session without a saved API key or a key helper.',
     '使用没有已保存密钥或密钥助手的本机会话。'],
-  'codex-cli': ['Add the provider table to $CODEX_HOME/config.toml (default ~/.codex/config.toml). The launch command turns off web search, subagents, goals and interactive questions for this run only.',
-    '将提供商表写入 $CODEX_HOME/config.toml（默认 ~/.codex/config.toml）。启动命令仅为本次运行关闭网页搜索、子智能体、目标和交互提问。'],
+  'codex-cli': ['Add the provider table to $CODEX_HOME/config.toml (default ~/.codex/config.toml). The launch command turns off the built-in web search for this run only.',
+    '将提供商表写入 $CODEX_HOME/config.toml（默认 ~/.codex/config.toml）。启动命令仅为本次运行关闭自带的联网搜索。'],
   'gemini-cli': ['Use API-key mode with Gemini v1beta enabled. Check that auxiliary requests also stay local. Skip OAuth and Vertex.',
     '在网关启用 Gemini v1beta 后使用 API 密钥模式，确认辅助请求也留在本机。请勿用 OAuth 或 Vertex 模式。'],
   opencode: ['Merge into ~/.config/opencode/opencode.json. For legacy Chat use --opencode-version 1.',

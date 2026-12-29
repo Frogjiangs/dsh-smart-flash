@@ -37,6 +37,12 @@ export function registerIngress(test) {
     for (const id of ['deepseek/model+v:1214', 'deepseek%2Fmodel+v:1214', 'deepseek%2fmodel%2Bv%3A1214']) {
       assert.deepEqual(parse('GET', '/v1/models/' + id), { kind: 'detail', model: 'deepseek/model+v:1214' })
     }
+    // Codex CLI 0.180.0 asks for models in a format of its own.
+    assert.deepEqual(parse('GET', '/v1/models?client_version=0.181.0-alpha.34'), { kind: 'codex-list' })
+    for (const query of ['', 'client_version=', 'client_version=1&x=2', 'client_version=%31', 'x=1']) {
+      assert.throws(() => parse('GET', '/v1/models?' + query), { code: 'INVALID_TARGET' })
+    }
+    assert.throws(() => parse('POST', chat + '?client_version=1'), { code: 'INVALID_TARGET' })
     assert.equal(parse('GET', chat).kind, 'unknown')
     assert.equal(parse('POST', '/healthz').kind, 'unknown')
     assert.equal(parse('POST', generate + 'Extra').kind, 'unknown')

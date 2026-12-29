@@ -21,7 +21,7 @@ export function checkPublic(path, bytes) {
   const text = bytes.toString('utf8')
   const blocked = [
     /(?:[a-z]:[\\/]+Users[\\/]+|\/scratch\/|\/Users\/|\/home\/)[^\s\\/]+/i,
-    /(?:主控简报|派工单|内部资料|学校集群|tmp[\\/]\d{4}[\\/]|sf-gate\.mjs)/i,
+    /(?:主控简报|派工单|内部资料|学校集群|tmp[\\/]\d{4}[\\/]|sf-gate\.mjs|\bco-authored-by\b)/i,
     /(?:^|[^\w])(?:npm_(?!config_)|gh[pousr]_|github_pat_|glpat-|xox[baprs]-)[\w-]{20,}/,
     /(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
     /[\w.+-]+@(?:gmail|outlook|hotmail|qq|163|icloud|northeastern)\.\w+/i,

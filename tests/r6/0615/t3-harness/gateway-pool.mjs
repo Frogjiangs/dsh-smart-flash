@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { stopwatch } from '../../stopwatch.ts'
 import {
   createBridgeV1Facade, createFullGatewayOptions, createGateway, createPoolStore, createSseParser,
   decodeChatRequest, decodeMessagesRequest, decodeResponsesRequest,
@@ -156,10 +157,10 @@ export async function runGatewayPoolSmoke() {
     assert.doesNotMatch(JSON.stringify(calls), /Bearer|local-hint/)
     const totals = { count: 6, input: 18, output: 12, cacheRead: 24, cacheWrite: 0, costUnits: 0 }
     assert.deepEqual(pool.getUsageTotals(), totals)
-    const start = performance.now()
+    const took = stopwatch()
     const report = await gateway.close()
     pool.close()
-    const shutdownMs = performance.now() - start
+    const shutdownMs = took()
     assert.ok(report.settled)
     assert.deepEqual(report.unsettledIds, [])
     assert.ok(shutdownMs < 100, 'gateway and pool shutdown took ' + shutdownMs + ' ms')

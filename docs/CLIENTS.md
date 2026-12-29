@@ -32,9 +32,13 @@ Claude Code, Codex, OpenCode and others can use the same subscriptions as DSH. Y
 If you would rather not have it saved, choose **Just give me a token** and place it yourself.
 
 > [!NOTE]
-> Codex uses a separate profile. Copy the command from the panel. On Windows with an npm installation it starts with `codex.cmd`, so PowerShell can run it without changing your script policy. Your default profile stays the same. If you switch models with `/model` in Codex, the same command still opens the model you chose in the panel next time.
+> Codex uses a separate profile. Copy the command from the panel. On Windows with an npm installation it starts with `codex.cmd`, so PowerShell can run it without changing your script policy. Your default profile stays the same. `/model` in Codex lists no other models. To switch, disconnect in the panel and connect again with another model.
 >
-> The Smart Flash profile disables web search, subagents, goals and mid-task questions because the subscription endpoints do not support them. It hides the gateway token from commands Codex runs and keeps it out of terminal snapshots.
+> Subagents, goals (`/goal`) and MCP servers work as usual. Codex asks you questions in Plan mode (`Shift+Tab`). To let it ask in the normal mode too, run `codex features enable default_mode_request_user_input`. Codex still marks that switch as under development.
+>
+> The built-in web search is off. It runs on OpenAI's servers, and the subscription endpoints do not have it. To search from Codex, add a search MCP server: `codex mcp add <name> --url <address>`, or `codex mcp add <name> -- <command>` for a local one.
+>
+> The Smart Flash profile hides the gateway token from commands Codex and its subagents run and keeps it out of terminal snapshots.
 
 ### After a plugin update
 
@@ -77,6 +81,18 @@ On December 28, 2026, four tools each did three coding tasks on Windows with one
 
 We also switched the gateway off for 10 seconds in the middle of the work, and all four picked up again and finished. If it is off for longer, Pi stops retrying after about 14 seconds and needs you to say "continue". [Test conditions](./TESTING.md#other-coding-tools)
 
+## Do the tools' own features still work
+
+On December 28, 2026, we tried Claude Code, Codex, OpenCode, Pi, Gemini CLI, Qwen Code and Cline on Linux, with the official programs and simulated replies. Reading files, sub-agents, MCP, shortening a chat, going back to an earlier chat and asking again after an interruption all work, wherever the tool has them.
+
+You can paste a picture into the chat or have the tool read one, and Flash 1214 sees it. If the provider refuses a picture, such as an SVG or a damaged file, only that one is left out and the chat goes on. A tool sends the whole chat with its pictures again each time, up to 64 MB per request.
+
+Three things differ:
+
+- **No PDFs.** When a tool opens a PDF, the model gets a short note instead and the chat goes on. Ask it to extract the text with a command such as `pdftotext`.
+- **No built-in web search in Claude Code, Codex and Gemini CLI.** It runs on their makers' servers, and plan endpoints don't have it. Add a search MCP server to the tool if you need one. Claude Code and Gemini CLI can still open an address you give them.
+- **Sub-agents use the same model as the main chat.** If you named another model in a Claude Code agent file or in a variable of your terminal, it has no effect when you start with the command from the panel. Claude Code started the usual way is not affected.
+
 ## 30 tools whose settings are written in one click
 
 "Tested" means the official program really connected to the gateway. A ⭐ means it also ran on a real OpenCode Go account. The others received simulated replies. Except for Zed, the start commands in the panel were also run with the official programs on Linux: they start and pick Flash.
@@ -87,7 +103,7 @@ We also switched the gateway off for 10 seconds in the middle of the work, and a
 | OpenCode | Chat, Responses, Messages | 2.6.7 ⭐, 1.19.6 | The start command is for 2.x and lists only the Smart Flash models. For 1.x follow the steps, its settings differ |
 | Pi | All four | 1.12.0 ⭐ | |
 | Oh My Pi | All four | 19.8.15 | With default tool settings, 5 of 8 file reads returned no result |
-| Hermes Agent | Chat | 1.1.1, 0.19.0 | If you named another service under `auxiliary` or `fallback_providers`, titles, other small tasks and retries after a failure still go there. Remove those entries if everything should use your subscriptions |
+| Hermes Agent | Chat | 1.1.1, 0.19.0 | If you named another service under `auxiliary` or `fallback_providers`, titles, other small tasks and retries after a failure still go there. Once connected, the panel lists which ones. Remove them if everything should use your subscriptions |
 | Continue | Chat, Messages | 1.5.47 | Tested with the `cn` command line. The panel starts it with a file that holds only this model, so MCP servers and rules from your own config.yaml are not loaded there |
 | Crush | Chat, Messages | 1.2.1 | Runs one task, written after the command. Sometimes sends an extra request for a title |
 | Goose | Chat, Messages | 1.64.0 | Sometimes sends an extra request for a title |

@@ -16,13 +16,13 @@ function tables(value) {
   return { snippet, ownedPath: Object.keys(value)[0], value }
 }
 
-function vibe({ base, model, tokenEnv, contextWindow, lang }) {
+function vibe({ base, model, tokenEnv, contextWindow, images, lang }) {
   const value = [
     table('[[providers]]', {
       name: 'smart-flash', api_base: base, api_key_env_var: tokenEnv, api_style: 'openai', backend: 'generic',
     }),
     table('[[models]]', {
-      name: model, provider: 'smart-flash', alias: 'smart-flash', max_context_length: contextWindow,
+      name: model, provider: 'smart-flash', alias: 'smart-flash', max_context_length: contextWindow, ...(images && { supports_images: true }),
     }),
   ].join('\n\n')
   return {
@@ -34,12 +34,13 @@ function vibe({ base, model, tokenEnv, contextWindow, lang }) {
 }
 
 function kimi(options) {
-  const { base, model, tokenEnv, contextWindow, maxOutputTokens, lang } = options
+  const { base, model, tokenEnv, contextWindow, maxOutputTokens, images, lang } = options
   return {
     ...tables({
       'providers.smart-flash': { type: 'openai', base_url: base, api_key_env: tokenEnv },
       'models.smart-flash': {
         provider: 'smart-flash', model, max_context_size: contextWindow, ...(maxOutputTokens && { max_output_size: maxOutputTokens }),
+        ...(images && { capabilities: ['image_in'] }),
       },
     }),
     instructions: [lang === 'zh'

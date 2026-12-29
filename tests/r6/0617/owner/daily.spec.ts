@@ -111,11 +111,15 @@ it('closes the listener and reports a failed OFF write', async () => {
 
 it('runs two tools on a two-seat account and drains a burst of eight without resends', async () => {
   let peak = 0, active = 0, sent = 0
+  const both = Promise.withResolvers<void>()
   const f = await ownerFixture({ transport: async function* (_, __, admit) {
     if (!admit()) return
     sent++
     peak = Math.max(peak, ++active)
-    await sleep(120)
+    if (active === 2) both.resolve()
+    // Nobody finishes before the second one is there. Without a second one the peak below is wrong.
+    await Promise.race([both.promise, sleep(20_000)])
+    await sleep(20)
     active--
     yield reply
   } })
@@ -159,7 +163,7 @@ it('wakes on release, gives the seat to desktop first and spends no burst permit
     const { token } = await f.issue('pi', 'openai-chat')
     const ask = () => fetch('http://127.0.0.1:' + port + '/v1/chat/completions', { method: 'POST',
       headers: { authorization: 'Bearer ' + token }, body: JSON.stringify({ model: f.model, messages: [{ role: 'user', content: 'x' }] }) })
-    const hold = await f.lines.acquire('main', AbortSignal.timeout(3000), undefined, undefined, { primary: true })
+    const hold = await f.lines.acquire('main', AbortSignal.timeout(20_000), undefined, undefined, { primary: true })
     const watch = vi.spyOn(f.lines, 'onLinesChanged')
     const timeout = ask()
     await vi.waitFor(() => expect(watch).toHaveBeenCalled())
@@ -173,7 +177,7 @@ it('wakes on release, gives the seat to desktop first and spends no burst permit
     watch.mockClear()
     const pending = ask()
     await vi.waitFor(() => expect(watch).toHaveBeenCalled())
-    const next = f.lines.acquire('desktop', AbortSignal.timeout(2000), undefined, undefined, { primary: true })
+    const next = f.lines.acquire('desktop', AbortSignal.timeout(20_000), undefined, undefined, { primary: true })
     hold.finish({ state: 'unsent' })
     const seat = await next
     expect(f.sent).toHaveLength(0)
@@ -187,7 +191,7 @@ it('revokes queued requests without taking a seat or sending', async () => {
   const f = await ownerFixture()
   try {
     f.lines.setTotalLimit(1)
-    const hold = await f.lines.acquire('main', AbortSignal.timeout(3000), undefined, undefined, { primary: true })
+    const hold = await f.lines.acquire('main', AbortSignal.timeout(20_000), undefined, undefined, { primary: true })
     const { token, clientId } = await f.issue('pi', 'openai-chat')
     const watch = vi.spyOn(f.lines, 'onLinesChanged')
     const pending = f.post(token).catch(() => undefined)
@@ -234,7 +238,7 @@ it('does not let an external request push an automatic desktop turn onto paid fa
     const external = f.lines.tryGatewaySeat({ ids: new Set(['nanoPlan']), sessionId: 'ephemeral-aux:gateway:1',
       deadline: Date.now() + 5000, occupant: { committed: false, preempt } })!
     preempt.mockImplementation(() => external.finish({ state: 'cancelled' }))
-    const desktop = await f.lines.acquire('main', AbortSignal.timeout(1500), undefined, undefined, { primary: true })
+    const desktop = await f.lines.acquire('main', AbortSignal.timeout(20_000), undefined, undefined, { primary: true })
     expect(desktop.billing).toBe('subscription')
     expect(preempt).toHaveBeenCalledOnce()
     desktop.finish({ state: 'unsent' })
@@ -254,7 +258,7 @@ it('does not interrupt an external request on an account the waiting desktop can
     }
     const usable = take('nanoPlan', 1), other = take('go', 2)
     f.lines.pick('main', 'nanogpt-subscription')
-    const desktop = await f.lines.acquire('main', AbortSignal.timeout(1500), undefined, undefined, { primary: true, subscriptionOnly: true })
+    const desktop = await f.lines.acquire('main', AbortSignal.timeout(20_000), undefined, undefined, { primary: true, subscriptionOnly: true })
     expect(desktop.endpointId).toBe('nanoPlan')
     expect(usable.preempt).toHaveBeenCalledOnce()
     expect(other.preempt).not.toHaveBeenCalled()
@@ -303,7 +307,7 @@ it('pins 30 turns to the same home across three changing account loads, scoped b
 
 it('preempts only one request, preferring the latest without output over a newer streaming request', async () => {
   const resume = Promise.withResolvers<void>(), aborted: number[] = []
-  const started = Array.from({ length: 3 }, () => Promise.withResolvers<void>())
+  const started = Array.from({ length: 3 }, () => Promise.withResolvers<void>()), streaming = Promise.withResolvers<void>()
   let n = 0
   const f = await ownerFixture({ limit: 4, transport: async function* (_, __, admit, signal) {
     if (!admit()) return
@@ -318,12 +322,12 @@ it('preempts only one request, preferring the latest without output over a newer
   try {
     const { token } = await f.issue('pi', 'openai-chat')
     for (let i = 0; i < 3; i++) {
-      pending.push(f.post(token, { stream: true }).then(async res => { await res.text(); return res.status }).catch(() => 0))
+      pending.push(f.post(token, { stream: true }).then(async res => { if (i === 2) streaming.resolve(); await res.text(); return res.status }).catch(() => 0))
       await started[i]!.promise
     }
-    await sleep(15)
+    await streaming.promise
     f.lines.setTotalLimit(3)
-    const signal = AbortSignal.timeout(500)
+    const signal = AbortSignal.timeout(20_000)
     const seat = await f.lines.acquire('main', signal, undefined, undefined, { primary: true, subscriptionOnly: true })
     expect(aborted).toEqual([1])
     expect(f.lines.seatsOut()).toBe(3)

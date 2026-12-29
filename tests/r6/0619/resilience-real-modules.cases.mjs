@@ -60,7 +60,7 @@ async function withRig(fn) {
     resolve: async () => { if (s.dns) throw s.dns; return [{ address: '93.184.216.34', family: 4 }] },
     send: ({ servername, ...options }, body) => new Promise((done, reject) => {
       const to = s.mode[options.headers.authorization.slice(-1)] === 'refuse' ? 1 : upstream.address().port
-      httpRequest({ ...options, hostname: '127.0.0.1', port: to }, done).once('error', reject).end(body)
+      httpRequest({ ...options, hostname: '127.0.0.1', port: to }, done).once('error', reject).end(Buffer.concat(body))
     }),
   })
   const target = { route: 'go', ref: product.id, model: product.supportedModelIds[0], baseURL: product.exactBases[0] }

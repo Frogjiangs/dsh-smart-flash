@@ -41,7 +41,8 @@ export function asGatewayStatus(v:unknown):GatewayStatus|undefined {
     &&rec(v.leases)&&nat(v.leases.held)&&nat(v.leases.active)&&nat(v.leases.uncertain)
     &&every(v.models,m=>str(m.id)&&Array.isArray(m.wires)&&m.wires.every(isWire)&&opt(m.contextWindow,nat)&&opt(m.maxOutputTokens,nat))
     &&every(v.clients,c=>str(c.clientId)&&str(c.harnessId)&&str(c.model)&&isWire(c.wire)&&str(c.maskedPrefix,16)
-      &&opt(c.connection,a=>rec(a)&&str(a.env,80)&&flag(a.windows)&&str(a.launch,4096)&&opt(a.changed,flag)&&opt(a.updateFailed,flag)))
+      &&opt(c.connection,a=>rec(a)&&str(a.env,80)&&flag(a.windows)&&str(a.launch,4096)&&opt(a.changed,flag)&&opt(a.updateFailed,flag)
+        &&opt(a.elsewhere,l=>Array.isArray(l)&&l.length>0&&l.every(n=>str(n,60)))))
     &&opt(v.reopens,flag)&&opt(v.unsaved,oneOf(['off','consent']))&&opt(v.errorCode,oneOf(GATEWAY_ERROR_CODES))&&opt(v.telemetry,isGatewayTelemetrySnapshot)
     &&opt(v.capStore,c=>rec(c)&&flag(c.unreadable)&&nat(c.rejected))
   return ok?v as unknown as GatewayStatus:undefined
@@ -321,6 +322,7 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
         {c.connection.updateFailed&&<p role="status" className="sfl-warn-text">{gt('connectionUpdateFailed')}</p>}
         <p>{gt(c.connection.windows?'launchWin':'launchSh')}</p>
         <pre data-sfl="gateway-launch" tabIndex={0} className="sfl-mono">{c.connection.launch}</pre>
+        {c.connection.elsewhere&&<p className="sfl-warn-text" data-sfl="gateway-elsewhere">{gt('elsewhere',{names:c.connection.elsewhere.join(isEn()?', ':'、')})}</p>}
         {c.harnessId==='claude-code'&&<p className="sfl-note">{gt('claudeHint')}</p>}
         {c.harnessId==='nanobot'&&<p>{gt('nanobotHint')}</p>}
         {needsTask(c.harnessId)&&<p>{gt('taskHint',{name:label(c.harnessId)})}</p>}

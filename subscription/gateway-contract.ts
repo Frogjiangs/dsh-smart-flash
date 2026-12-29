@@ -50,6 +50,8 @@ export interface GatewayModelSummary {
   readonly wires: readonly GatewayWire[]
   readonly contextWindow?: number
   readonly maxOutputTokens?: number
+  /** Whether an account that can answer has a model that takes pictures. */
+  readonly images?: boolean
 }
 
 export interface GatewayClientSummary {
@@ -58,7 +60,8 @@ export interface GatewayClientSummary {
   readonly model: string
   readonly wire: GatewayWire
   readonly maskedPrefix: string
-  readonly connection?: { readonly env: string; readonly launch: string; readonly windows: boolean; readonly changed?: boolean; readonly updateFailed?: boolean }
+  readonly connection?: { readonly env: string; readonly launch: string; readonly windows: boolean; readonly changed?: boolean; readonly updateFailed?: boolean
+    /** Names of the user's own settings that still send some requests to another service. */ readonly elsewhere?: readonly string[] }
 }
 
 export interface GatewayAccount { readonly id: string; readonly route: string; readonly group: string; readonly label: string }

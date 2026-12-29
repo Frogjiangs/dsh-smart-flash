@@ -3,16 +3,19 @@ import { manualProfile } from './providers.mjs'
 /** The rows of one model, which starts a list item. The preview and the writer print the same. */
 export function continueRows(value) {
   return Object.entries(value).flatMap(([key, v]) => {
+    if (Array.isArray(v)) return ['  ' + key + ':', ...v.map(name => '    - ' + name)]
     if (typeof v === 'object') return ['  ' + key + ':', ...Object.entries(v).map(([name, n]) => '    ' + name + ': ' + n)]
     return [(key === 'name' ? '- ' : '  ') + key + ': ' + (key === 'model' || key === 'apiBase' ? JSON.stringify(v) : v)]
   })
 }
 
-function continueCli({ wire, model, base, tokenEnv, knownWindow, maxOutputTokens }) {
+function continueCli({ wire, model, base, tokenEnv, knownWindow, maxOutputTokens, images }) {
   const apiBase = wire === 'messages' ? base + '/v1' : base
   const value = {
     name: 'Smart Flash', provider: wire === 'chat' ? 'openai' : 'anthropic', model, apiBase,
     apiKey: '${{ secrets.' + tokenEnv + ' }}', ...(wire === 'chat' && { useResponsesApi: false }),
+    // A list without tool_use would switch the tools off.
+    ...(images && { capabilities: ['tool_use', 'image_input'] }),
     ...((knownWindow || maxOutputTokens) && { defaultCompletionOptions: {
       ...(knownWindow && { contextLength: knownWindow }), ...(maxOutputTokens && { maxTokens: maxOutputTokens }),
     } }),
@@ -46,12 +49,13 @@ function codeCompanion({ wire, base, model, tokenEnv }) {
   ].join('\n')
 }
 
-function gptel({ wire, endpoint, model, origin, tokenEnv }) {
+function gptel({ wire, endpoint, model, origin, tokenEnv, images }) {
+  const entry = images ? '(' + model + ' :capabilities (media tool-use)\n             :mime-types ("image/jpeg" "image/png" "image/gif" "image/webp"))' : '"' + model + '"'
   const name = wire === 'chat' ? 'openai' : 'anthropic'
   return [
     '(gptel-make-' + name + ' "SmartFlash"', '  :host "' + origin.slice('http://'.length) + '"',
     '  :protocol "http"', '  :endpoint "' + endpoint.slice(origin.length) + '"',
-    '  :key (lambda () (getenv "' + tokenEnv + '"))', '  :stream t', '  :models \'("' + model + '"))',
+    '  :key (lambda () (getenv "' + tokenEnv + '"))', '  :stream t', '  :models \'(' + entry + '))',
   ].join('\n')
 }
 

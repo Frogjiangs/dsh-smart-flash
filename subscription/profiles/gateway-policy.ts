@@ -55,6 +55,7 @@ export function modelLimits(product: CatalogProfile, profile: Profile, target: T
 }
 
 export type ModelRow = ReturnType<typeof modelLimits> & {
+  sees?: boolean
   product: CatalogProfile
   model?: string
   target?: Pick<Target, 'model'>
@@ -103,6 +104,8 @@ export function describeModel(id: string, rows: ModelRow[], wires: GatewayWire[]
   }
   return {
     id, ...(contextWindow && { contextWindow }), ...(maxOutputTokens && { maxOutputTokens }),
+    // Requests with pictures go to the accounts that take them, so one is enough.
+    images: rows.some(r => r.sees),
     capabilities: { wires, toolWires: wires, streaming: true, reasoning, json_object: true,
       json_schema: jsonSchema, parallel_tool_calls: true },
     policy: Object.fromEntries(wires.map(wire => [wire, wire === 'gemini' ? { ...policy, thinkingModes: [] } : policy])),

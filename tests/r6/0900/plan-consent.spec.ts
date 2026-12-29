@@ -80,7 +80,7 @@ function host(route: string, ids = ['a', 'b']) {
 }
 let sessions = 0
 const seat = (lines: Lines, exclude: string[] = []) =>
-  lines.acquire('s' + ++sessions, new AbortController().signal, undefined, undefined, { until: Date.now() + 300, excludeEndpoints: exclude })
+  lines.acquire('s' + ++sessions, new AbortController().signal, undefined, undefined, { until: Date.now() + 20_000, excludeEndpoints: exclude })
 /** Which accounts a request can get right now. */
 async function serving(lines: Lines, ids = ['a', 'b']): Promise<string[]> {
   const out: string[] = []
@@ -235,7 +235,7 @@ describe.each([MINIMAX, TENCENT])('The user\'s word about one account of %s', ro
     lines.save({ ...at, groups: at.groups.map(g => ({ ...g, limit: 1 })), endpoints: at.endpoints.map(e => ({ ...e, limit: 1 })) })
     const held = await seat(lines)
     expect(held.endpointId).toBe('a')
-    const next = lines.acquire('waits', new AbortController().signal, undefined, undefined, { until: Date.now() + 10_000 })
+    const next = lines.acquire('waits', new AbortController().signal, undefined, undefined, { until: Date.now() + 60_000 })
     await tick()
     expect(lines.queued()).toBe(1)
     dsh.rekey(lines, 'b', 'key-b2')

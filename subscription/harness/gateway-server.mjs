@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createTokenIssuer, authenticateGatewayRequest } from './loopback-security.mjs'
-import { validateGatewayHop } from './anti-loop.mjs'
+import { createRoom, dropBody, readBody, usual } from './gateway-body.mjs'
 import { createSessionAffinity } from './session-affinity.mjs'
 import { gatewayWireHint } from './gateway-target.mjs'
 import { createGatewayCatalog } from './gateway-catalog.mjs'
@@ -19,22 +19,6 @@ const codes = new Map([
   ['UNAUTHORIZED', 401], ['BRIDGE_LOOP', 409], ['INVALID_TARGET', 400],
   ['INVALID_HEADERS', 400], ['INVALID_HOP', 400], ['INVALID_TRACE', 400],
 ])
-
-async function readRequest(req, limit) {
-  const chunks = []
-  let bytes = 0
-  // Preserve the socket long enough to return 413 on a chunked upload.
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length
-    if (bytes > limit) return
-    chunks.push(chunk)
-  }
-  if (req.rawTrailers.length) {
-    validateGatewayHop([...req.rawHeaders, ...req.rawTrailers])
-    throw new Error('Unexpected trailers')
-  }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes)))
-}
 
 function checkedObject(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) invalid('INVALID_BODY')
@@ -66,8 +50,15 @@ function normalizeBody(body, target) {
   return { ...body, model, stream: framing !== 'json' }
 }
 
+// Gemini CLI shortens a chat, reads pages and runs its built-in sub-agents with Gemini models it names itself, whatever model the chat is on.
+// Such a request asks for the answer in one piece or brings the tool that ends a sub-agent. The chat does neither, so a Gemini model
+// picked with /model is still refused, never answered by another one. The thinking set for that Gemini model goes with its name.
+const ownHelper = ({ framing }, { tools }) => framing === 'json' ||
+  Array.isArray(tools) && tools.some(t => t?.functionDeclarations?.some?.(f => f?.name === 'complete_task'))
+
 export async function createGateway(engine, {
-  port = 0, maxBodyBytes = 16 * 1024 * 1024, listModels = () => [], codecs = {}, mode, onShutdownUnsettled,
+  port = 0, maxBodyBytes = 64 * 1024 * 1024, maxHeldBytes = 2 * maxBodyBytes, heldWaitMs = 30_000,
+  listModels = () => [], codecs = {}, mode, onShutdownUnsettled,
   poolSecret = randomBytes(32), ownerId = 'local', grantId = 'gateway',
   issuer = createTokenIssuer(), history, signal: startup, allows, harnessFor, explain, onDenied,
 } = {}) {
@@ -75,12 +66,12 @@ export async function createGateway(engine, {
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) throw new RangeError('Invalid body limit')
   const { protocols, capabilities } = mountCodecs(codecs, mode)
   startup?.throwIfAborted()
-  const affinity = createSessionAffinity(poolSecret)
+  const affinity = createSessionAffinity(poolSecret), room = createRoom(maxHeldBytes, heldWaitMs)
   // The last chat that was too long, by client.
   const activeResponses = new Set(), activeHandles = new Map(), refused = new Map()
   let closing, drained = false
   function words(entry, status, model, error) {
-    if (![403, 429, 503].includes(status)) return
+    if (![403, 413, 429, 503].includes(status) && error?.reason !== 'search') return
     try { return explain?.(entry.clientId, model, status, error) } catch { /* The code alone will do. */ }
   }
 
@@ -98,12 +89,16 @@ export async function createGateway(engine, {
       return fail(res, entry.wire, codes.get(code), code)
     }
     const { kind, wire } = target
-    if (Number(req.headers['content-length']) > maxBodyBytes) return fail(res, wire, 413, 'request_too_large')
+    const tooBig = () => fail(res, wire, 413, 'request_too_large', undefined, words(entry, 413)), size = Number(req.headers['content-length'] ?? maxBodyBytes)
+    if (req.headers.expect && size > maxBodyBytes) return tooBig()
     if (req.headers.expect && req.headers.expect.toLowerCase() !== '100-continue') {
       return fail(res, wire, 417, 'invalid_expectation')
     }
     if (kind === 'health') return json(res, 200, { ok: true, mode: 'loopback', capabilities })
     const codec = protocols[wire]
+    // An entry would have to bring Codex's own system prompt. With an empty list Codex treats our model as it did before,
+    // but no longer offers its GPT models. With one of those in the list, the full screen turns goals off.
+    if (kind === 'codex-list') return json(res, 200, { models: [] })
     if (kind === 'unknown' || (wire && !codec)) return fail(res, entry.wire, 404, 'not_found')
     const rows = await listModels(entry.clientId)
     signal.throwIfAborted()
@@ -118,34 +113,53 @@ export async function createGateway(engine, {
     }
     const selected = catalog.get(target.model)
     if (kind === 'detail') return selected ? json(res, 200, selected.model) : fail(res, wire, 404, 'not_found')
-    if (target.model && !selected?.wires.includes(wire)) return denied(target.model)
+    const helpers = !selected && target.model?.startsWith('gemini-') && harnessFor?.(entry.clientId) === 'gemini-cli'
+    if (target.model && !selected?.wires.includes(wire) && !helpers) return denied(target.model)
 
+    // One that is over the limit is not kept, so it needs no room.
+    entry.free = await room(size > maxBodyBytes ? 0 : size, signal)
+    if (signal.aborted || res.destroyed) {
+      entry.free?.()
+      if (!res.destroyed && !entry.told) res.destroy()
+      return
+    }
+    if (!entry.free) {
+      if (!req.headers.expect) await dropBody(req, maxBodyBytes)
+      res.setHeader('Retry-After', '2')
+      return fail(res, wire, 429, 'RATE_LIMITED', undefined, words(entry, 429, target.model, { reason: 'crowded' }))
+    }
     if (req.headers.expect) res.writeContinue()
-    let body, model
+    let body, model, large
     try {
-      const data = await readRequest(req, maxBodyBytes)
+      const read = await readBody(req, maxBodyBytes)
       signal.throwIfAborted()
-      if (data === undefined) return fail(res, wire, 413, 'request_too_large')
-      body = normalizeBody(data, target)
+      if (!read) return tooBig()
+      entry.free(read.bytes)
+      large = read.bytes >= usual
+      body = normalizeBody(read.data, target)
       model = selected ?? catalog.get(body.model)
+      if (helpers && catalog.size && ownHelper(target, body)) {
+        [model] = catalog.values()
+        body = { ...body, model: model.model.id, ...(body.generationConfig && { generationConfig: { ...body.generationConfig, thinkingConfig: undefined } }) }
+      }
       if (!model?.wires.includes(wire)) return denied(body.model)
       if (kind === 'count') {
         const { metadata, ...input } = body
         const result = wire === 'messages'
           ? { input_tokens: countMessagesTokens(input, { headers: decodeHeaders(wire, req.headers) }) }
-          : { totalTokens: estimateMessagesTokens(codec.decode(input, {})) }
+          : { totalTokens: estimateMessagesTokens(codec.decode(input, { counting: true })) }
         res.setHeader('X-Smart-Flash-Token-Count', 'estimate-v1')
         return json(res, 200, result)
       }
     } catch (error) {
-      if (signal.aborted) return
+      if (signal.aborted) { entry.free?.(); return }
       if (error?.code === 'BRIDGE_LOOP') return fail(res, wire, 409, 'BRIDGE_LOOP')
       return badRequest(res, wire, error)
     }
     const framing = target.framing ?? (body.stream ? 'sse' : 'json')
     const scope = { ownerId, grantId, clientId: entry.clientId }
     await runInference(engine, { body, codec, wire, framing, row: model.row, requestId: entry.requestId,
-      scope, affinity, history, refused, harness: harnessFor?.(entry.clientId), incoming: req.headers,
+      scope, affinity, history, free: large ? entry.free : undefined, refused, harness: harnessFor?.(entry.clientId), incoming: req.headers,
       words: (...why) => words(entry, ...why) }, res, signal)
   }
 
@@ -159,6 +173,7 @@ export async function createGateway(engine, {
     res.on('close', () => {
       if (!res.writableFinished) controller.abort()
       activeResponses.delete(entry)
+      entry.free?.()
     })
     const done = Promise.resolve().then(() => handle(req, res, entry)).catch(() => {
       if (controller.signal.aborted || res.headersSent) { if (!entry.told) res.destroy() }

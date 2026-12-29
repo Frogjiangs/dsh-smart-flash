@@ -1,10 +1,10 @@
 import { json, manualProfile, modelProvider } from './providers.mjs'
 import { renderSdkLaunch } from './launchers.mjs'
 
-function zed({ wire, model, contextWindow, base, tokenEnv, lang }) {
+function zed({ wire, model, contextWindow, base, tokenEnv, images = false, lang }) {
   const provider = {
     api_url: base,
-    available_models: [{ name: model, max_tokens: contextWindow, capabilities: { tools: true, images: false } }],
+    available_models: [{ name: model, max_tokens: contextWindow, capabilities: { tools: true, images } }],
   }
   const chat = wire === 'chat'
   const key = chat ? 'SMART_FLASH_API_KEY' : 'ANTHROPIC_API_KEY'
@@ -57,15 +57,18 @@ export function renderIdeOrFramework(options) {
   switch (id) {
     case 'zed': return zed(options)
     case 'void':
+    case 'warp': return { snippet: manualProfile(options) }
+    // Both have a switch for it in the settings of the model, which is off for a name they do not know.
     case 'trae':
-    case 'warp':
-    case 'cherry-studio': return { snippet: manualProfile(options) }
+    case 'cherry-studio': return { snippet: manualProfile(options) +
+      (options.images ? options.lang === 'zh' ? '\n图片输入 = 开启' : '\nImage input = on' : '') }
     case 'generic': return { snippet: renderSdkLaunch(options) }
     case 'openclaw':
       return { snippet: json({ models: { mode: 'merge', providers: { 'smart-flash': modelProvider(options) } } }) }
     case 'nanoclaw':
       return { snippet: [
         'OPENCODE_PROVIDER=openai', 'OPENCODE_BASE_URL=' + base, 'OPENCODE_MODEL=openai/' + model,
+        ...(options.images ? ['OPENCODE_MODEL_INPUT_MODALITIES=image'] : []),
       ].join('\n'), instructions: [manualKey(options)] }
     case 'zeroclaw':
       return { snippet: [

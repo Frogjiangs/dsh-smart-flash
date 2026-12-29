@@ -41,7 +41,7 @@ const REST_AFTER_MS = homeTtlMs + 2 * REFRESH_MS
 
 export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
   const dir = join(d.root, 'gateway'), connections = createConnections(dir, d.connection)
-  let phase: GatewayPhase = 'off', errorCode: GatewayErrorCode | undefined
+  let phase: GatewayPhase = 'off', errorCode: GatewayErrorCode | undefined, stopError: GatewayErrorCode | undefined
   let revision = 0, switchSeq = 0, usedAt = 0, lastTick = 0
   let consentSeq = 0
   let generation: AbortController | undefined, timer: ReturnType<typeof setInterval> | undefined
@@ -52,10 +52,14 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
   let capStore: ClientCapsStore | undefined, rejectedCaps = 0
   let telemetry: GatewayTelemetry | undefined
   let cleanupVerified: (() => boolean) | undefined
+  /** Immediate and late drain share one rule: unsaved writes or store faults keep the error phase. */
+  function settleStop() {
+    errorCode = stopError ?? (state.unsaved ? 'STORE_ERROR' : cleanupVerified ? 'DRAIN_TIMEOUT' : undefined)
+    phase = errorCode ? 'error' : 'off'
+  }
   const state = openGatewayState(dir, () => {
     if (state.unsaved !== undefined || phase !== 'error' || errorCode !== 'STORE_ERROR' || state.reopens) return
-    phase = 'off'
-    errorCode = undefined
+    settleStop()
   })
   const current = () => !d.endSignal.aborted && d.current()
   const running = () => phase === 'running' && current()
@@ -90,6 +94,9 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       telemetry?.refuse(clientId, { reason: why, ...(about.at !== undefined && { at: about.at }), ...(about.guess && { guess: true }) })
       return gatewayRefusal(why, { lang, ...about })
     }
+    if (reason === 'search') return gatewayRefusal('search', { lang })
+    if (status === 413) return gatewayRefusal('large', { lang })
+    if (reason === 'crowded') return gatewayRefusal('crowded', { lang })
     if (!running()) return say(phase === 'starting' ? 'moment' : 'closing')
     if (status === 403) {
       const granted = grants!.get(clientId)?.model
@@ -106,6 +113,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
   /** Do not stay `running` while refusing every request. The error phase lets the user retry. */
   function storeFailed() {
     errorCode = 'STORE_ERROR'
+    if (!state.unsaved) stopError = 'STORE_ERROR'
     void stop()
   }
 
@@ -143,38 +151,53 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     clearInterval(timer)
     unwatch?.()
     leases?.stopping(until)
-    let listener = gateway, bindingDone = !opening || !!listener
-    try { if (gateway) connections.cancelPending(gateway) } catch { errorCode = 'STORE_ERROR' }
+    let listener = gateway, bindingDone = !opening || !!listener, drainTimedOut = false, active = true
+    try { if (gateway) connections.cancelPending(gateway) } catch { stopError = 'STORE_ERROR' }
     const closing = gateway?.close({ timeoutMs: left() })
     generation?.abort()
     engine?.interrupt()
     engine?.caps.reset()
     grants?.issuer.close()
+    let run: Promise<void> | undefined
     const finish = async () => {
       try {
-        const drain = closing ?? opening?.then(late => {
-          listener = late
-          bindingDone = true
-          return late.close({ timeoutMs: left() })
-        }, () => { bindingDone = true; return undefined })
-        if (drain) {
-          const report = await waitFor(drain, { ms: left() })
-          if (report === TIMEOUT || (typeof report !== 'symbol' && report && !report.settled)) errorCode = 'DRAIN_TIMEOUT'
+        try {
+          const drain = closing ?? opening?.then(late => {
+            listener = late
+            bindingDone = true
+            return late.close({ timeoutMs: left() })
+          }, () => { bindingDone = true; return undefined })
+          if (drain) {
+            const report = await waitFor(drain, { ms: left() })
+            if (report === TIMEOUT || (typeof report !== 'symbol' && report && !report.settled)) drainTimedOut = true
+          }
+          if (leases && !await leases.drain()) stopError = 'STORE_ERROR'
+        } catch { stopError = 'STORE_ERROR' }
+        try { pool?.beginShutdown() } catch { stopError = 'STORE_ERROR' }
+        try { pool?.close() } catch { stopError = 'STORE_ERROR' }
+        if (drainTimedOut) {
+          const db = pool, over = () => bindingDone && (!listener || listener.drained) && (!db || db.isClosed)
+          // The computer may have slept through the time limit. What ends in the first turns after that did not take too long.
+          for (let turn = 0; turn < 5 && !over(); turn++) await new Promise<void>(resolve => { setImmediate(resolve) })
+          if (!over()) cleanupVerified = over
         }
-        if (leases && !await leases.drain()) errorCode = 'STORE_ERROR'
-      } catch { errorCode = 'STORE_ERROR' }
-      try { pool?.beginShutdown() } catch { errorCode = 'STORE_ERROR' }
-      try { pool?.close() } catch { errorCode = 'STORE_ERROR' }
-      if (Date.now() > until && !errorCode) errorCode = 'DRAIN_TIMEOUT'
-      if (errorCode === 'DRAIN_TIMEOUT') {
-        const db = pool
-        cleanupVerified = () => bindingDone && (!listener || listener.drained) && (!db || db.isClosed)
+      } finally {
+        telemetry?.reset()
+        generation = gateway = opening = engine = capStore = telemetry = routes = pool = grants = leases = unwatch = timer = undefined
+        settleStop()
+        active = false
+        if (run && stopping === run) stopping = undefined
       }
-      telemetry?.reset()
-      generation = gateway = opening = engine = capStore = telemetry = routes = pool = grants = leases = unwatch = timer = undefined
-      phase = errorCode ? 'error' : 'off'
     }
-    return stopping = finish()
+    run = finish()
+    if (active) stopping = run
+    return run
+  }
+  /** What was still open after the time limit may have ended since. */
+  function lateEnd() {
+    if (!cleanupVerified?.()) return
+    cleanupVerified = undefined
+    settleStop()
   }
   function close() {
     clearTimeout(bootTimer)
@@ -226,10 +249,10 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       const saved = readGatewayState(dir)
       if (!saved.enabled) {
         // The other DSH turned it off in the meantime.
-        if (phase === 'error') { phase = 'off'; errorCode = undefined }
+        if (phase === 'error') { phase = 'off'; errorCode = stopError = undefined }
       } else if (errorCode === 'OWNER_LOCKED' && isLockHeld(lock)) again()
       else void start(d.endSignal, saved.consent ?? {}).then(again)
-    } catch { phase = 'error'; errorCode = 'STORE_ERROR' }
+    } catch { phase = 'error'; errorCode = stopError = 'STORE_ERROR' }
   }
 
   async function start(caller: AbortSignal, savedConsent?: Consent) {
@@ -238,7 +261,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     stopping = undefined
     phase = 'starting'
     lastTick = usedAt = Date.now()
-    errorCode = undefined
+    errorCode = stopError = undefined
     const life = generation = new AbortController(), { signal } = life
     const abort = () => { if (generation === life) void stop() }
     caller.addEventListener('abort', abort, { once: true })
@@ -252,7 +275,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         if (savedConsent) return await stop()
       }
       const boot = pool.bootOwner(Date.now())
-      if ('ok' in boot) { errorCode = 'OWNER_LOCKED'; return await stop() }
+      if ('ok' in boot) { stopError = errorCode = 'OWNER_LOCKED'; return await stop() }
       grants = openGrants(dir)
       connections.restore(grants)
       let stale = !savedConsent
@@ -284,7 +307,11 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       const bound = await opening
       if (signal.aborted || generation !== life) return
       gateway = bound
-      await connections.refresh(grants, () => !signal.aborted && generation === life && !caller.aborted && current())
+      const here = () => !signal.aborted && generation === life && !caller.aborted && current()
+      const sees = (id: string) => paths.rows().some(r => r.id === id && r.sees)
+      const look = () => Promise.all([...new Set(paths.rows().map(r => r.model))].map(m => d.readSight?.(m, signal)?.catch(() => {})))
+      await waitFor(look(), { signal, ms: 2000 })
+      await connections.refresh(grants, here, sees)
       if (signal.aborted || generation !== life) return
       if (caller.aborted || !current()) return await stop()
       if (savedConsent && !stillOn()) return await stopping
@@ -302,6 +329,11 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       const sync = () => {
         if (!running() || signal.aborted) return
         void restore()
+        // At the start DSH may not have read its models yet. The settings of the tools follow as soon as it has.
+        void look().then(() => {
+          const late = here() && running() ? connections.blind(grants!, sees) : undefined
+          if (late?.size) return connections.refresh(grants!, here, sees, late)
+        }).catch(() => {})
         if (gateway?.busy) usedAt = Date.now()
         if (!resting()) paths.refresh(signal)
         write(() => ledger.sync())
@@ -321,7 +353,10 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       timer.unref()
     } catch (error) {
       if (signal.aborted || generation !== life) return
-      errorCode = (error as NodeJS.ErrnoException)?.code === 'EADDRINUSE' ? 'PORT_IN_USE' : 'STORE_ERROR'
+      const code = (error as NodeJS.ErrnoException)?.code
+      // Two DSH that start together meet at the ledger. Nothing is broken then, so it is tried again like a lock.
+      errorCode = code === 'EADDRINUSE' ? 'PORT_IN_USE' : code === 'SQLITE_BUSY' ? 'OWNER_LOCKED' : 'STORE_ERROR'
+      if (errorCode !== 'STORE_ERROR' || !state.unsaved) stopError = errorCode
       await stop()
     } finally { caller.removeEventListener('abort', abort) }
   }
@@ -333,6 +368,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     check()
     const cmd = parseGatewayCommand(raw)
     if (cmd.kind === 'gatewayStatus') {
+      lateEnd()
       if (running() && !stillOn()) await stopping
       use()
       return status()
@@ -347,16 +383,22 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         check()
         if (sequence !== switchSeq) return status()
       }
+      lateEnd()
       if (cleanupVerified) {
-        if (!cleanupVerified()) return status()
-        cleanupVerified = errorCode = stopping = undefined
-        phase = 'off'
+        if (!cmd.enabled) {
+          if (!saved && !state.unsaved) stopError = 'STORE_ERROR'
+          settleStop()
+        }
+        return status()
       }
       if (cmd.enabled) { use(); await start(peer.signal) }
       else {
-        errorCode = saved ? undefined : 'STORE_ERROR'
+        if (!stopping) stopError = saved || state.unsaved ? undefined : 'STORE_ERROR'
+        else if (!saved && !state.unsaved) stopError = 'STORE_ERROR'
+        else if (stopError === 'PORT_IN_USE' || stopError === 'OWNER_LOCKED') stopError = undefined
         await stop()
-        if (phase !== 'stopping') phase = errorCode ? 'error' : 'off'
+        check()
+        if (sequence !== switchSeq) return status()
       }
       check()
       return status()
@@ -378,7 +420,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       if (running()) {
         try { leases!.sync() } catch (error) {
           // Safe to skip while busy: every reservation and send syncs and checks the account again.
-          if ((error as NodeJS.ErrnoException)?.code !== 'SQLITE_BUSY') { errorCode = 'STORE_ERROR'; await stop() }
+          if ((error as NodeJS.ErrnoException)?.code !== 'SQLITE_BUSY') { stopError = errorCode = 'STORE_ERROR'; await stop() }
         }
       }
       if (stopping) await stopping

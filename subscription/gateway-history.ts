@@ -2,7 +2,8 @@ import type { GatewayHistory, GatewayTurn } from './harness/gateway-server.mjs'
 import type { Block, TurnMessage } from './harness/harness-port.js'
 import { groupedName } from './harness/request-controls.mjs'
 
-const maxBytes = 4 * 1024 * 1024
+// A few screenshots alone pass 4 MB. The oldest answers go first.
+const maxBytes = 32 * 1024 * 1024
 type Entry = { clientId: string; model: string; key: string; session?: string; expires: number; data: string; bytes: number }
 type Output = {
   type: string; id: string; namespace?: string; name: string; call_id: string; arguments: string

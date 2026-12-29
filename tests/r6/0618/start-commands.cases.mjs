@@ -87,7 +87,7 @@ export function registerStartCommands(test) {
       for (const [id, lines] of Object.entries(old)) assert.equal(previousLaunch(launcher(id, win).script), file(lines), id)
       for (const id of ['pi', 'crush', 'cline', 'goose']) assert.equal(previousLaunch(launcher(id, win).script), script(id))
       for (const id of ['claude-code', 'aider']) assert.equal(previousLaunch(launcher(id, win).script),
-        script(id).replace(/.*CLAUDE_CODE_PROVIDER.*\r?\n/, '').replaceAll('AIDER_OPENAI', 'OPENAI').replace(/ --editor-model.*?\/v1/, ''))
+        script(id).replace(/.*(?:CLAUDE_CODE_(?:PROVIDER|(?:SUBAGENT|AUTO_MODE|WEB_SEARCH)_MODEL)|ANTHROPIC_DEFAULT_(?:FABLE_)?MODEL).*\r?\n/g, '').replaceAll('AIDER_OPENAI', 'OPENAI').replace(/ --editor-model.*?\/v1/, ''))
       for (const id of ['grok-build', 'codewhale']) assert.doesNotMatch(previousLaunch(launcher(id, win).script), /GROK_\w+_MODEL|(?:CODEWHALE|DEEPSEEK)_(?:BASE_URL|MODEL)/)
       assert.ok(previousLaunch(launcher('grok-build', win).script).endsWith(head + 'grok --model smart-flash' + tail + nl))
     }

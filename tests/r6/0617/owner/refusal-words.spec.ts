@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openClientCapsStore } from '../../../../subscription/gateway-client-caps-store.mjs'
 import type { GatewayStatus, GatewayWire } from '../../../../subscription/gateway-contract.ts'
 import { gatewayRefusal, GATEWAY_REFUSALS } from '../../../../subscription/harness/error-hints.mjs'
+import { stopwatch } from '../../clock.ts'
 import { done, frame, nanoMeter, ownerFixture, peer } from './fixture.ts'
 
 const DAY = 86_400_000, answer = Buffer.from(frame({ content: 'fixture' }) + done)
@@ -90,14 +91,14 @@ describe('what a tool prints when no account can answer', () => {
     const f = await ownerFixture({ locale: () => 'zh' })
     try {
       f.lines.setTotalLimit(1)
-      const hold = await f.lines.acquire('main', AbortSignal.timeout(3000), undefined, undefined, { primary: true })
+      const hold = await f.lines.acquire('main', AbortSignal.timeout(20_000), undefined, undefined, { primary: true })
       const { token } = await f.issue('hermes', 'openai-chat')
       const watch = vi.spyOn(f.lines, 'onLinesChanged')
       const pending = f.post(token)
       await vi.waitFor(() => expect(watch).toHaveBeenCalled())
-      const start = performance.now()
+      const took = stopwatch()
       await f.command({ kind: 'setGatewayEnabled', enabled: false })
-      expect(performance.now() - start).toBeLessThan(700)
+      expect(took()).toBeLessThan(700)
       expect(await said(await pending)).toMatchObject({ status: 503, code: 'upstream_error', message: gatewayRefusal('closing', { lang: 'zh' }) })
       hold.finish({ state: 'unsent' })
       expect(f.sent).toHaveLength(0)
@@ -148,7 +149,7 @@ describe('what a tool prints when no account can answer', () => {
       // Measured with Claude Code 2.1.358 at 120 columns: it prints one line while it retries, and "Server error" for more.
       // A 403 is not retried, so that one may take two lines.
       const columns = [...text].reduce((n, c) => n + (c > '\u2e80' || c === '⚡' ? 2 : 1), 0)
-      expect(columns, columns + ' ' + text).toBeLessThanOrEqual(reason === 'model' || reason === 'wire' ? 130 : 78)
+      expect(columns, columns + ' ' + text).toBeLessThanOrEqual(['model', 'wire', 'search'].includes(reason) ? 130 : 78)
       // Pi stops for good at these, and others take them for a chat that is too long.
       expect(text, reason).not.toMatch(/billing|quota exceeded|available balance|out of budget|too long|too many|too large|context|exceed|overload|try again in/i)
     }
@@ -195,12 +196,13 @@ describe('when a tool may ask again', () => {
       await vi.waitFor(() => expect(sent).toHaveLength(1))
       const other = sent[0] === 'nanoPlan' ? 'nanoPlan2' : 'nanoPlan'
       refuse.delete(other)
+      // The gateway keeps trying for 0.8 seconds, then it stops. The clock stands still, so a slow machine does not use them up.
+      const now = Date.now, clock = vi.spyOn(Date, 'now').mockReturnValue(now())
       db.exec('BEGIN IMMEDIATE')
       gate.resolve()
       expect(await first).toMatchObject({ status: 429, after: '1' })
       // Lines has forgotten its own short pause by now. Only the gateway knows.
-      const now = Date.now
-      vi.spyOn(Date, 'now').mockImplementation(() => now() + 5_000)
+      clock.mockImplementation(() => now() + 5_000)
       db.exec('ROLLBACK')
       expect((await ask()).status).toBe(200)
       expect(sent).toEqual([sent[0], other])

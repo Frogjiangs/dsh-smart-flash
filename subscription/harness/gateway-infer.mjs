@@ -87,13 +87,17 @@ export function fail(res, wire, status, code, param, message = code.replaceAll('
   json(res, status, wire === 'messages' ? { type: 'error', error } : { error })
 }
 
-export function badRequest(res, wire, error) {
+// Claude Code and Gemini CLI search the web through the service of the model, in a request of its own. The plans have none.
+const searches = ({ tools }) => Array.isArray(tools) && tools.some(t => /^web_search/.test(t?.type) || t?.googleSearch || t?.google_search)
+
+export function badRequest(res, wire, error, message) {
   const code = error?.code
+  if (message) return fail(res, wire, 400, 'UNSUPPORTED_TOOL_TYPE', 'tools', message)
   if (requestCodes.has(code)) return fail(res, wire, 400, code, error.param)
   return fail(res, wire, 400, 'invalid_request')
 }
 
-export async function runInference(engine, { body, codec, wire, framing, row, requestId, scope, affinity, incoming, history, refused, harness, words }, res, signal) {
+export async function runInference(engine, { body, codec, wire, framing, row, requestId, scope, affinity, incoming, history, refused, harness, words, free }, res, signal) {
   const session = Object.freeze({ id: randomUUID(), scope: scope.clientId, generation: 1, source: 'gateway',
     subscriptionOnly: true, background: false, unattended: false })
   const ctx = { requestId, session, step: requestId, deadline: Date.now() + 30 * 60_000 }
@@ -109,7 +113,10 @@ export async function runInference(engine, { body, codec, wire, framing, row, re
     }
     const { headers, ...decoded } = codec.decode(input, decode)
     checked = checkModelControls({ ...decoded, ...ctx, model: body.model, wire }, row)
-  } catch (error) { return badRequest(res, wire, error) }
+  } catch (error) {
+    const search = /^UNSUPPORTED_TOOL(_TYPE)?$/.test(error?.code) && searches(body)
+    return badRequest(res, wire, error, search ? words?.(400, body.model, { reason: 'search' }) : undefined)
+  }
   signal.throwIfAborted()
   const headers = {}
   for (const key of affinityHeaders) {
@@ -122,8 +129,14 @@ export async function runInference(engine, { body, codec, wire, framing, row, re
     options.reasoningField = checked.reasoningField
   }
   if (wire === 'responses' && body.tools) options.tools = body.tools
-  const encoder = codec.encode(options)
-  if (history && wire === 'responses' && body.store !== false) {
+  const encoder = codec.encode(options), remembers = history && wire === 'responses' && body.store !== false
+  // Once its answer has begun a request does not go out again. An answer may take minutes, so a large one goes from memory now.
+  const begun = () => {
+    if (!free || remembers) return
+    for (const list of [turn.messages, body.messages, body.input, body.contents]) if (Array.isArray(list)) list.length = 0
+    free()
+  }
+  if (remembers) {
     res.once('finish', () => {
       if (!signal.aborted && res.statusCode === 200 && encoder.finalResponse?.status === 'completed') {
         history.remember(turn, encoder.finalResponse, typeof body.instructions === 'string' ? priorLength : undefined)
@@ -132,15 +145,17 @@ export async function runInference(engine, { body, codec, wire, framing, row, re
   }
   await infer(engine, turn, encoder, framing, res, signal, affinity.outbound, sizes => {
     // MiMo Code sends the same request again at once, twenty times a second, for as long as it reads that a chat is too long.
-    const digest = createHash('sha256').update(JSON.stringify([wire, turn.model, turn.messages])).digest('hex')
+    const hash = createHash('sha256').update(JSON.stringify([wire, turn.model]))
+    for (const message of turn.messages) hash.update(JSON.stringify(message))
+    const digest = hash.digest('hex')
     const again = refused?.get(scope.clientId) === digest
     refused?.set(scope.clientId, digest)
     if (again) fail(res, wire, 400, 'CONTEXT_TOO_LONG')
     else tooLong(res, wire, row.contextWindow, sizes, wire === 'responses' && framing === 'sse' && harness === 'open-interpreter' ? encoder : undefined)
-  }, words)
+  }, words, begun)
 }
 
-async function infer(engine, turn, encoder, framing, res, signal, outbound, refuseLong, words) {
+async function infer(engine, turn, encoder, framing, res, signal, outbound, refuseLong, words, begun) {
   const stream = framing !== 'json'
   const type = framing === 'sse' ? 'text/event-stream' : 'application/json'
   const { wire } = turn
@@ -149,8 +164,9 @@ async function infer(engine, turn, encoder, framing, res, signal, outbound, refu
     for await (const event of engine.run(turn, signal, outbound)) {
       signal.throwIfAborted()
       if (event.kind === 'error') throw event
-      const { events } = buffer.push(event)
+      const { events, justCommitted } = buffer.push(event)
       if (!events.length) continue
+      if (justCommitted) begun()
       let data = ''
       for (const next of events) {
         const frames = encoder.push(next)

@@ -62,4 +62,4 @@ Install only from the address in the [install guide](./docs/INSTALL.md#install-i
 - 工具自己拿着服务商密钥直接连云端。
 - 同一个系统用户下的其他程序能读到你的环境变量，在 Windows 上也包括已接好的工具的本机令牌。这个令牌只在这台电脑上有效，断开后立刻作废。
 
-**核对下载。** 只用[安装说明](./docs/INSTALL.zh-CN.md#在-dsh-里安装)里的网址，或者只从本仓库的发布页下载。本项目不在 npm 上，那里要是有同名的包，不是我们的。安装包没有代码签名，请[核对 SHA256SUMS](./docs/INSTALL.zh-CN.md#用-powershell-核对并安装)。
+**核对下载。** 只用[安装说明](./docs/INSTALL.zh-CN.md#在-dsh-里安装)里的网址，或者只从本仓库的发布页下载。本项目不在 npm 上，那里要是有同名的包，不是我们的。安装包没有代码签名，请[核对 SHA256SUMS](./docs/INSTALL.zh-CN.md#用-powershell-核对并安装)。遇到要求允许安装脚本的提示请拒绝，本插件没有安装脚本。
