@@ -1,36 +1,26 @@
-// Run with `node --test`. SF_ROOT=<repo> tests an unfixed checkout (Red -> Green).
+// Run with `node --test`. SF_ROOT=<repo> tests another checkout.
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
-import { registerHooks, syncBuiltinESMExports } from 'node:module'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { syncBuiltinESMExports } from 'node:module'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-const here = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const norm = p => (process.platform === 'win32' ? p.toLowerCase() : p)
-const sfRoot = process.env.SF_ROOT ? resolve(process.env.SF_ROOT) : undefined
-const inRepo = !sfRoot && existsSync(join(here, 'subscription/harness/gateway-server.mjs'))
-const roots = sfRoot ? [sfRoot] : inRepo ? [here] : [here, resolve(here, '../../repo/base/dsh-smart-flash')]
-const locate = rel => roots.map(r => join(r, rel)).find(existsSync)
-if (!inRepo) registerHooks({
-  resolve(specifier, context, next) {
-    if (/^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file:')) {
-      const parent = resolve(fileURLToPath(context.parentURL))
-      const base = roots.find(r => norm(parent).startsWith(norm(r + sep)))
-      const hit = base && locate(join(dirname(relative(base, parent)), specifier))
-      if (hit) return { url: pathToFileURL(hit).href, shortCircuit: true }
-    }
-    return next(specifier, context)
-  },
-})
-const load = rel => import(pathToFileURL(locate(rel)).href)
+const sfRoot = process.env.SF_ROOT ? pathToFileURL(resolve(process.env.SF_ROOT) + '/') : undefined
+const load = rel => import(new URL(rel, sfRoot).href)
 
 const [{ authenticateGatewayRequest, createTokenIssuer }, { createGateway, createFullGatewayOptions },
   { renderHarnessPlan }, { toChatRequest }, { createGatewayHistory }, { decodeChatRequest },
   { decodeResponsesRequest }, { decodeMessagesRequest }, { decodeGeminiRequest },
-  { CATALOG_PROFILES_0615, getCatalogProfile }] = inRepo
+  { CATALOG_PROFILES_0615, getCatalogProfile }] = sfRoot
   ? await Promise.all([
+    'subscription/harness/loopback-security.mjs', 'subscription/harness/gateway-server.mjs',
+    'subscription/harness/templates/index.mjs', 'subscription/gateway-request.ts',
+    'subscription/gateway-history.ts', 'subscription/harness/openai-chat.mjs',
+    'subscription/harness/openai-responses.mjs', 'subscription/harness/anthropic-messages.mjs',
+    'subscription/harness/gemini-generate.mjs', 'subscription/profiles/catalog-0615.mjs',
+  ].map(load))
+  : await Promise.all([
     import('../../../subscription/harness/loopback-security.mjs'),
     import('../../../subscription/harness/gateway-server.mjs'),
     import('../../../subscription/harness/templates/index.mjs'),
@@ -42,13 +32,6 @@ const [{ authenticateGatewayRequest, createTokenIssuer }, { createGateway, creat
     import('../../../subscription/harness/gemini-generate.mjs'),
     import('../../../subscription/profiles/catalog-0615.mjs'),
   ])
-  : await Promise.all([
-    'subscription/harness/loopback-security.mjs', 'subscription/harness/gateway-server.mjs',
-    'subscription/harness/templates/index.mjs', 'subscription/gateway-request.ts',
-    'subscription/gateway-history.ts', 'subscription/harness/openai-chat.mjs',
-    'subscription/harness/openai-responses.mjs', 'subscription/harness/anthropic-messages.mjs',
-    'subscription/harness/gemini-generate.mjs', 'subscription/profiles/catalog-0615.mjs',
-  ].map(load))
 
 const MODEL = 'deepseek-v4.1-flash-1214'
 const CJK = /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/u

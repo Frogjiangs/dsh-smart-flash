@@ -23,7 +23,6 @@ export interface DefaultModelHost {
 export interface SubscriptionCheck {
   registry: ChannelRegistry
   effectiveProfiles: (strict?: boolean) => ReadonlyMap<string, StoredProviderProfile> | undefined
-  refreshProfiles?: () => unknown
   hasVerifiedMeter: (route: string, provider: string, baseURL: string) => boolean
   bareModels?: (provider: string) => ReadonlySet<string> | undefined
   host: DefaultModelHost
@@ -34,11 +33,11 @@ export interface SubscriptionCheck {
 export function isRestorableSubscription(choice: ModelChoice, d: SubscriptionCheck): boolean {
   const id = choice.provider, model = choice.model.trim()
   if (!providerNamed(id) || !model || choice.model !== model) return false
-  d.refreshProfiles?.()
   const row = d.effectiveProfiles(true)?.get(id)
   if (!row || typeof row !== 'object') return false
   const ch = d.registry.matchProvider(id, row)
-  if (!ch || ch.custom || ch.billing !== 'subscription') return false
+  if (!ch || ch.custom || ch.strictMeter || ch.catalog?.strictMeter || ch.billing !== 'subscription') return false
+  if (ch.catalog?.billingBoundary === 'requires-proof' || ch.catalog?.overageConsent) return false
   if (!keyNamed(row.apiKeyEnv)) return false
   if (row.models != null && !Array.isArray(row.models)) return false
   const has = readProfile(id, row, ch)
@@ -83,6 +82,8 @@ interface Options {
   signal: AbortSignal
   /** Known to be a subscription, and set up in DSH with this model. */
   subscription(choice: ModelChoice, bareModels?: (provider: string) => ReadonlySet<string> | undefined): boolean
+  /** Optional final check right before writing back the default model (e.g. live key kind & effective config). */
+  verifyRestore?(choice: ModelChoice): Promise<boolean>
 }
 interface Saved { before?: ModelChoice; lent?: { from: ModelChoice; to: ModelChoice } }
 
@@ -93,7 +94,8 @@ function choice(value: unknown): ModelChoice | undefined {
   if (typeof o?.provider !== 'string' || !o.provider || typeof o.model !== 'string' || !o.model) return undefined
   return { provider: o.provider, model: o.model, ...typeof o.reasoningEffort === 'string' ? { reasoningEffort: o.reasoningEffort } : {} }
 }
-const same = (a: ModelChoice | undefined, b: ModelChoice | undefined) => a?.provider === b?.provider && a?.model === b?.model
+const same = (a: ModelChoice | undefined, b: ModelChoice | undefined) =>
+  a?.provider === b?.provider && a?.model === b?.model && a?.reasoningEffort === b?.reasoningEffort
 
 export function createDefaultModel(d: Options) {
   const service = () => d.host.get('agentDefaultModel') as DefaultModelService | undefined
@@ -157,6 +159,8 @@ export function createDefaultModel(d: Options) {
           if (!Array.isArray(models) || !models.some(m => String(m.id) === to.model)) return false
         } catch { return false }
       }
+      try { if (!d.subscription(to, bareModels)) return false } catch { return false }
+      if (d.verifyRestore && !await d.verifyRestore(to).catch(() => false)) return false
       if (!same(current(), from)) return false
       // On record first: a copy that starts in the middle knows what to undo.
       if (!write({ ...read(), lent: { from, to } })) return false
@@ -174,7 +178,7 @@ export function createDefaultModel(d: Options) {
     const stop = d.host.on('plugin-manager/operation', ({ phase }) => {
       if (phase === 'started') return
       stop()
-      if (!d.host.llm.listProviders().some(p => p.id === d.live)) void go()
+      try { if (!d.host.llm.listProviders().some(p => p.id === d.live)) void go() } catch { return }
     })
   }
   /** The plugin is here again. A default the user has changed since then stays.

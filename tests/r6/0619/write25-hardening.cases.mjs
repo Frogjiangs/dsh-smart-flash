@@ -40,8 +40,8 @@ export function registerWrite25Hardening(test) {
     assert.throws(() => planWrite25Remove(bytes, id), { code })
     assert.equal(bytes.toString(), src)
   })
-  isolated('CLI routes all 30 writable IDs and rejects unsupported clients', async ({ remove }) => {
-    assert.equal(removable.length, 30)
+  isolated('CLI routes all 35 writable IDs and rejects unsupported clients', async ({ remove }) => {
+    assert.equal(removable.length, 35)
     assert.deepEqual(removable.toSorted(), Object.keys(formats).sort())
     for (const id of removable) assert.equal((await remove(id)).write?.status, 'absent', id)
     assert.equal((await remove('warp')).error, 'WRITE_UNSUPPORTED')

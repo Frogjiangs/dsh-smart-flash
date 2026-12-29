@@ -29,8 +29,8 @@ it('bundles the card from an exact list of browser-safe files',async()=>{
   expect(inputs).toEqual([
     'subscription/client-gateway-i18n.ts','subscription/client-gateway-picker.tsx','subscription/client-gateway-telemetry.tsx','subscription/client-gateway.tsx',
     'subscription/client-i18n-map.ts','subscription/client-i18n-phrases.ts','subscription/client-i18n-terms.ts','subscription/client-i18n.ts',
-    'subscription/client-ui.tsx','subscription/gateway-contract.ts','subscription/gateway-telemetry.mjs','subscription/harness/error-hints.mjs',
-    ...['catalog','cli-agents','community-json','community-plan','community-toml','community','ide-extensions','ides-and-frameworks','index','launchers','providers','write30-recipes'].map(name=>`subscription/harness/templates/${name}.mjs`),
+    'subscription/client-tool-usage.tsx','subscription/client-ui.tsx','subscription/gateway-contract.ts','subscription/gateway-telemetry.mjs','subscription/harness/error-hints.mjs',
+    ...['catalog','cli-agents','community-json','community-next','community-plan','community-toml','community','ide-extensions','ides-and-frameworks','index','launchers','providers','write30-recipes'].map(name=>`subscription/harness/templates/${name}.mjs`),
     'subscription/probe-format-i18n.mjs','subscription/profiles/glm-kimi-profiles.mjs',
   ])
   expect(code).not.toMatch(/require\("node:|createGateway|openPoolStore|bootOwner/)
@@ -43,7 +43,7 @@ it('keeps Node built-ins out of the whole client bundle',async()=>{
 })
 
 it('leaves the token no way into storage, logs or markup',()=>{
-  for(const file of ['client-gateway.tsx','client-gateway-picker.tsx','client-gateway-i18n.ts','client-gateway-telemetry.tsx','gateway-telemetry.mjs'])
+  for(const file of ['client-gateway.tsx','client-gateway-picker.tsx','client-gateway-i18n.ts','client-gateway-telemetry.tsx','client-tool-usage.tsx','gateway-telemetry.mjs'])
     expect(read('subscription/'+file),file).not.toMatch(/console\.|localStorage|sessionStorage|indexedDB|document\.cookie|dangerouslySetInnerHTML|innerHTML/)
 })
 

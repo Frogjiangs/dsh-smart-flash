@@ -6,7 +6,7 @@ From download to first message takes about 3 minutes.
 
 ## Before you start
 
-- DSH for Windows, `0.3.0-rc.2` or later, or `0.4.0-rc.1` or later. The version is under **App → About DeepSeek Harness**.
+- On Windows, use DSH 0.3 starting with 0.3.0-rc.2 or 0.4 starting with 0.4.0-rc.1. We tested 0.4.0-rc.1 on Apple silicon. Intel Macs and DSH 0.3 on Mac have not been tested. Find the version under **App → About DeepSeek Harness**.
 - At least one subscription. OpenCode Go and Ollama Cloud are the easiest. See [supported subscriptions](./PROVIDERS.md) for the rest.
 - Note which model you use now. You will need it if you ever want to go back.
 
@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -69,24 +69,27 @@ It finds your DSH folder, compares the package with the checksums and installs o
 
 ## Add your first account
 
+> [!TIP]
+> On a new OpenCode Go account, select `Global` under `Settings › Privacy › Regions` in the OpenCode console before you add it. Flash 1214 does not work without it. If the account is already added, click **Refresh usage** at the top right of the panel afterwards.
+
 1. Click ⚡ → **Add account**, choose your plan, paste the API key and click **Add**. It checks the key and quota right away.
-   - Ten providers are listed: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo CN Personal, StepFun Step Plan CN, Chutes, MiniMax M Plan and Tencent Cloud Personal.
+   - Fourteen providers are listed: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo Personal, StepFun Step Plan CN, Chutes, Venice.ai, MiniMax M Plan, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder.
    - Create keys on the provider's site: `opencode.ai/console` for OpenCode Go, `ollama.com/settings/keys` for Ollama Cloud.
 2. Click **Select**. The model menu switches to **Flash 1214 · Smart Subscription**, and new chats will use it too.
 3. Check the bottom left of the panel. **Official Balance** should say **Off, no charges**.
 4. Send a short message, click ⚡ again and scroll to **This chat** to see which account answered.
 
-> [!TIP]
-> New OpenCode Go accounts must select `Global` under `Settings › Privacy › Regions` in the OpenCode console before they can use Flash 1214. Then click **Refresh usage** at the top right of the panel.
+### These five need one more step
 
-### MiniMax and Tencent Cloud need one more step
-
-These two are not used right after you add them. Open ⚡ → **Manage routes and accounts** and tick the confirmation on that account's card:
+MiniMax, Tencent Cloud, Bailian, Baidu Qianfan and ZenMux are not used right after you add them. Open ⚡ → **Manage routes and accounts** and tick the confirmation on that account's card:
 
 - **MiniMax:** turn off automatic credit-pack deduction in MiniMax settings first. Once the plan is used up, MiniMax takes from your paid credit packs by default, and the plugin cannot see whether that is off.
 - **Tencent Cloud:** confirm that you have the Personal plan. Enterprise plans can bill for overage, and the address and key look the same.
+- **Bailian / Qwen:** confirm that you have the Personal plan. Team plans use the same address. If you bought an add-on pack, it is used after the plan, and there is no switch for that.
+- **Baidu Qianfan:** confirm that you have the Personal plan. If you bought an add-on pack, it is used after the plan.
+- **ZenMux:** turn off Extra Usage at `zenmux.ai/platform/subscription` first. While it is on, ZenMux bills by use once the plan runs out.
 
-You confirm once. It covers DSH chats and other coding tools and is kept after a restart. A new key or provider needs a new confirmation. Untick it and the account is no longer used, right away.
+You confirm once. It covers DSH chats and other coding tools and is kept after a restart. A new key or provider needs a new confirmation. An account you turned off and on again needs a new confirmation too. Untick it and the account is no longer used, right away.
 
 ### Add another account
 
@@ -119,6 +122,7 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 | First token 0.8s | About 0.8 seconds from sending a request to the first token |
 | Per stream 190 tok/s | Each reply writes about 190 tokens per second |
 | Cache 98% | 98% of the context came from cache. Higher means less quota used |
+| 120M cached tokens this month | Once other tools are connected, open this line. **Used this month, by tool** shows the tokens each one used today and this month. Dollar amounts are estimates, not charges |
 | Yellow **Official Balance** | This step used DeepSeek balance and costs money |
 | Refused | The provider did not accept the request. The reason is shown below it |
 | Unknown result | Check what the chat and its tools already did before you try again |

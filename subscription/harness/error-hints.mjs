@@ -10,6 +10,7 @@ const LIMITED = {
   'kilo-code': [], 'mimo-code': [], droid: [], crush: ['--wire messages'],
   zed: [], openclaw: [], nanobot: [], zeroclaw: [], aider: [], 'copilot-byok': [], deepagents: ['--wire messages'],
   opencode: [], pi: [], 'oh-my-pi': [], hermes: [], continue: [], 'qwen-code': [], codebuddy: [], 'kimi-cli': [], codewhale: [],
+  'gajae-code': [], 'docker-agent': [], 'mini-swe-agent': [],
 }
 
 // [English, Chinese, command]. No command means that no CLI step fixes the problem.
@@ -150,8 +151,8 @@ export function formatGatewayErrorHint(code, context) {
       hint += zh ? '请在客户端改为不超过 ' + cap + '。' : ' Set it to ' + cap + ' or less in the client.'
       if (!client) hint += zh ? '此命令只适用于 ' + Object.keys(LIMITED).join('、') + '。' : ' This command works for ' + Object.keys(LIMITED).join(', ') + ' only.'
       if (takes) hint += zh ? '如果提示配置冲突，请直接修改已有配置。' : ' If it reports a conflict, edit the existing entry instead.'
-      // These two take the limit from their launch command. There is no file to write.
-      if (['copilot-cli', 'claude-code'].includes(client)) flags.push('--max-output-tokens ' + cap)
+      // These take the limit from their launch command. There is no file to write.
+      if (['copilot-cli', 'claude-code', 'openclaude'].includes(client)) flags.push('--max-output-tokens ' + cap)
       if (takes || !client) flags.push('--max-output-tokens ' + cap, '--write', ...(LIMITED[client] ?? []))
     }
   } else if (known === 'INVALID_THINKING_BUDGET' && cap) {

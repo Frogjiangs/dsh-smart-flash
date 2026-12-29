@@ -5,6 +5,14 @@ export const CHUTES_MODELS = Object.freeze([
 export const CHUTES_FLASH_1214_IDS = Object.freeze(['deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE'])
 
 const EMPTY = Object.freeze([])
+const CHUTES_MODEL_SPECS = Object.freeze({
+  'deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE': Object.freeze({
+    input: Object.freeze(['text', 'image']), contextWindow: 1_048_576, maxTokens: 393_216,
+  }),
+  'deepseek-ai/DeepSeek-V3.2-TEE': Object.freeze({
+    input: Object.freeze(['text']),
+  }),
+})
 
 export const CHUTES_SUBSCRIPTION = Object.freeze({
   id: 'chutes-subscription',
@@ -22,6 +30,7 @@ export const CHUTES_SUBSCRIPTION = Object.freeze({
   providerIds: Object.freeze(['chutes-subscription']),
   supportedModelIds: CHUTES_MODELS,
   flash1214Ids: CHUTES_FLASH_1214_IDS,
+  modelSpecs: CHUTES_MODEL_SPECS,
   meterMode: 'http',
   quota: 'chutes',
   billingBoundary: 'requires-proof',

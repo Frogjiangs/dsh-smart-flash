@@ -5,6 +5,7 @@ import { kimiAdapter } from './glm-kimi.mjs'
 import { minimaxAdapter } from './minimax.mjs'
 import { nanoGPTAdapter } from './nanogpt.mjs'
 import { stepfunAdapter } from './stepfun.mjs'
+import { veniceAdapter } from './venice.mjs'
 export { readingToMeterReasonCode } from './window.mjs'
 import commandCodeAdapter from './command-code.mjs'
 import deepseekAdapter from './deepseek.mjs'
@@ -32,6 +33,7 @@ export const QUOTA_ADAPTERS = Object.freeze(Object.assign(Object.create(null), {
   minimax: minimaxAdapter,
   stepfun: stepfunAdapter,
   chutes: chutesAdapter,
+  venice: veniceAdapter,
 }))
 
 /**

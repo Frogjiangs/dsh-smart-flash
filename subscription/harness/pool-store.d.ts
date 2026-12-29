@@ -77,6 +77,13 @@ export type Usage = Readonly<{
 export type UsageTotals = Readonly<{
   count: number, input: number, output: number, cacheRead: number, cacheWrite: number, costUnits: number
 }>
+export type ModelCooldown = Readonly<{
+  stamp: string
+  model: string
+  until: number
+  at?: number
+  guess?: boolean
+}>
 export type Settlement = Readonly<{
   outcome?: string
   usage?: Usage
@@ -86,6 +93,7 @@ export type Settlement = Readonly<{
   quotaRev?: number
   sampledAt?: number
   windowsJson?: string | null
+  modelCooldown?: ModelCooldown
 }>
 
 export declare function openPoolStore(path: string, options?: PoolOptions): PoolStore

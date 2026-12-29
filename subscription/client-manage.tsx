@@ -151,17 +151,19 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.1',notes:[
-  '接上的 Codex 能用子代理、目标（/goal）和计划模式里的提问了。',
-  '接上的工具能给模型看图片了（Flash 1214 等支持的模型）；读到 PDF 也会换成说明，不再毁掉整段对话。',
-  'Claude Code 的子代理、Gemini CLI 的压缩和读网页能正常用。',
-  '停用或卸载插件后，新对话自动换回你原来的订阅模型。',
+export const RELEASE={version:'0.9.2',notes:[
+  '同时使用多个 DSH 时，更新后全部退出再重开，让它们共用新的防重复扣费记录。',
+  '用 OpenCode Go 时，Claude Code 和 Codex 的交互式长对话也能保温。',
+  '点「本月命中缓存」，分别查看每个工具的用量、缓存命中率和账号。',
+  '面板能接 41 款工具，另有通用 SDK 模板。',
+  '新增 Venice.ai、百炼和千帆个人版、ZenMux Builder Plan 和两个 MiMo 地区。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'A connected Codex can use subagents, goals (/goal) and Plan mode questions.',
-  'Connected tools can now show pictures to models that accept them (such as Flash 1214); PDFs become a short note instead of breaking the chat.',
-  'Claude Code sub-agents and Gemini CLI’s compression and page reading work.',
-  'After you disable or uninstall the plugin, new chats go back to your previous subscription model.',
+  'If you run multiple DSH instances, update and restart all of them to use the shared billing lock.',
+  'Long interactive Claude Code and Codex chats on OpenCode Go can now stay warm.',
+  'Open the monthly cache total for token use, cache hits and accounts by tool.',
+  'Connect 41 tools from the panel, or use the SDK template for scripts.',
+  'New plans include Venice.ai, personal Bailian and Qianfan plans, ZenMux Builder and two more MiMo regions.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)
@@ -319,16 +321,16 @@ const WARM_SKIPS:readonly (readonly [keyof NonNullable<LiveKeepWarm['skipped']>,
 
 /** 一行说一件事（样式里照着换行显示）。 */
 function keepWarmNote(kw:LiveKeepWarm):JSX.Element {
-  const en=isEn()
+  const en=isEn(),{sessions:chats=0,warms:pings=0}=kw.tools??{}
   const skips=WARM_SKIPS.flatMap(([k,zh,enWord])=>{const n=kw.skipped?.[k]??0;return n>0?[en?`${enWord} ×${n}`:`${zh} ${n} 次`]:[]})
   const lines=[!kw.on?t('已关闭，不发任何保温请求。','Off. No keep-warm requests are sent.')
     :!kw.measured?t('已开启，但还没测出缓存能留多久，测出来以前不发任何保温请求。','On, waiting to measure cache TTL before sending keep-warm requests.')
-    :kw.sessions?t(`当前保温 ${kw.sessions} 个会话（${kw.here?'含本会话':'不含本会话'}）`,`Warming ${kw.sessions} ${kw.sessions===1?'session':'sessions'} (${kw.here?'including this one':'excluding this one'}).`)
+    :kw.sessions?t(`当前保温 ${kw.sessions} 个会话（${kw.here?'含本会话':'不含本会话'}${chats?`，工具里 ${chats} 个`:''}）`,`Warming ${kw.sessions} ${kw.sessions===1?'session':'sessions'} (${kw.here?'including this one':'excluding this one'}${chats?`, ${chats} in tools`:''}).`)
     :t('已开启，正在等待符合条件的活跃会话。重开 DSH 后，要在原来的对话里再说一句，才接着保温。','On, waiting for eligible active sessions. After you reopen DSH, a chat is kept warm again once you write in it.')]
   if(kw.on&&kw.measured)lines.push(t('长对话空闲时会定时保温，看各家缓存能留多久，每 4 到 30 分钟一次，最长 3 小时。','Idle long chats get a keep-warm ping every 4 to 30 min, depending on how long the provider keeps its cache, for up to 3 hours.'))
   if(kw.warms)lines.push(en
-    ?`${kw.warms} keep-warm ${kw.warms===1?'ping':'pings'} since launch`+(finite(kw.lastHit)?` · Last cache hit ${Math.round(kw.lastHit*100)}%`:'')
-    :`本次启动后累计保温 ${kw.warms} 次`+(finite(kw.lastHit)?` · 最近命中缓存 ${Math.round(kw.lastHit*100)}%`:''))
+    ?`${kw.warms} keep-warm ${kw.warms===1?'ping':'pings'} since launch${pings?` (${pings} in tools)`:''}`+(finite(kw.lastHit)?` · Last cache hit ${Math.round(kw.lastHit*100)}%`:'')
+    :`本次启动后累计保温 ${kw.warms} 次${pings?`（工具里 ${pings} 次）`:''}`+(finite(kw.lastHit)?` · 最近命中缓存 ${Math.round(kw.lastHit*100)}%`:''))
   const u=kw.usage
   if(u?.samples)lines.push(
     t(`${u.samples} 次有用量，共输入 ${tokens(u.input)}，输出 ${tokens(u.output)} token`,`${u.samples} metered · ${tokens(u.input)} in, ${tokens(u.output)} out tokens`),

@@ -5,20 +5,23 @@ export type CliClientId =
   | 'oh-my-pi' | 'kimi-cli' | 'forgecode' | 'letta-code' | 'codebuddy' | 'iflow'
   | 'junie-cli' | 'command-code' | 'mimo-code' | 'grok-build' | 'codewhale' | 'nanocoder'
   | 'copilot-cli' | 'cline' | 'open-interpreter' | 'deepagents' | 'jcode'
+  | 'openclaude' | 'gajae-code' | 'docker-agent' | 'octofriend' | 'mini-swe-agent'
 /** Clients rendered by community-plan.mjs. */
 export type CommunityClientId =
   | 'goose' | 'mistral-vibe' | 'junie-cli' | 'kilo-code' | 'command-code' | 'crush' | 'mimo-code' | 'kimi-cli'
   | 'grok-build' | 'codewhale' | 'qwen-code' | 'droid' | 'codebuddy' | 'nanocoder'
   | 'cline' | 'copilot-byok' | 'open-interpreter' | 'deepagents' | 'jcode'
+  | 'gajae-code' | 'docker-agent' | 'octofriend' | 'mini-swe-agent' | 'nullclaw'
 /** Clients rendered by write30-recipes.mjs. */
 export type { Write30Id as Write30ClientId } from './write30-recipes.mjs'
 export type ExtensionClientId =
-  | 'roo-code' | 'kilo-code' | 'continue' | 'copilot-byok' | 'jetbrains-ai'
+  | 'roo-code' | 'zoo-code' | 'kilo-code' | 'continue' | 'copilot-byok' | 'jetbrains-ai'
   | 'avante-nvim' | 'codecompanion-nvim' | 'gptel'
-export type AcpClientId = 't3-code' | 'qoder'
+export type AcpClientId = 't3-code' | 'qoder' | 'toad'
 export type IdeClientId = 'zed' | 'void' | 'trae' | 'warp' | AcpClientId
 export type FrameworkClientId =
   | 'openclaw' | 'generic' | 'nanoclaw' | 'zeroclaw' | 'cherry-studio' | 'nanobot' | 'picoclaw'
+  | 'ironclaw' | 'nullclaw' | 'qwenpaw' | 'workbuddy'
 export type DispatchClientId =
   | 'amp' | 'augment' | 'cursor' | 'windsurf' | 'kiro' | 'antigravity'
   | 'rovo-dev' | 'amazon-q' | 'claude-desktop'
@@ -26,15 +29,16 @@ export type DirectClientId =
   | CliClientId | ExtensionClientId | Exclude<IdeClientId, AcpClientId> | FrameworkClientId
 export type HarnessId = DirectClientId | DispatchClientId | AcpClientId
 export type HandoffAlias =
-  | 't3' | 'qoder-cli' | 'qoder-ide' | 'sourcegraph-amp' | 'auggie' | 'augment-cli' | 'augment-code'
-  | 'kiro-cli' | 'agy' | 'rovodev' | 'atlassian-rovo' | 'q-cli' | 'amazon-q-cli'
+  | 't3' | 'qoder-cli' | 'qoder-ide' | 'toad-acp' | 'sourcegraph-amp' | 'auggie' | 'augment-cli' | 'augment-code'
+  | 'kiro-cli' | 'agy' | 'antigravity-ide' | 'antigravity-cli' | 'antigravity-app' | 'rovodev' | 'atlassian-rovo' | 'q-cli' | 'amazon-q-cli'
 export type HarnessAlias =
   | HandoffAlias | 'claude' | 'codex' | 'gemini' | 'charm-crush' | 'block-goose' | 'qwen' | 'factory-droid'
   | 'pi-coding-agent' | 'pi-mono' | 'vibe' | 'hermes-agent' | 'nous-hermes' | '赫尔墨斯' | 'omp'
-  | 'kimi' | 'kimi-code' | 'forge' | 'letta' | 'codebuddy-cli' | 'iflow-cli' | 'junie' | 'roo' | 'kilo'
+  | 'kimi' | 'kimi-code' | 'forge' | 'letta' | 'codebuddy-cli' | 'iflow-cli' | 'junie' | 'roo' | 'zoo' | 'zoocode' | 'kilo'
   | 'vscode-copilot' | 'copilot' | 'vscode' | 'jetbrains' | 'avante' | 'mcphub-nvim'
   | 'neovim' | 'nvim' | 'codecompanion' | 'emacs-gptel' | 'void-editor' | 'warp-ai' | 'warp-terminal'
   | 'cherrystudio' | 'cherry' | 'hkuds-nanobot' | 'github-copilot-cli' | 'cline-cli' | 'interpreter' | 'dcode' | 'deepagents-code'
+  | 'open-claude' | 'gjc' | 'gajae' | 'cagent' | 'octo' | 'mini' | 'mswea' | 'near-ironclaw' | 'copaw'
 
 export type HarnessCategory = 'cli' | 'ext' | 'ide' | 'framework' | 'mcp'
 export type HarnessWire = 'chat' | 'responses' | 'messages' | 'gemini'

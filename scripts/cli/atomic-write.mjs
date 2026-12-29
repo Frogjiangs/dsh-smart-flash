@@ -6,6 +6,7 @@ import { basename, join } from 'node:path'
 import { configTarget, checkDirectories, inspect, sameFile, snapshot } from './config-targets.mjs'
 import { planPatch, ownedPath } from './config-patch.mjs'
 import { publicCode, requireOption } from './usage.mjs'
+import { planVscodeByokEnable, vscodeSettingsTarget } from './vscode-settings.mjs'
 
 const windows = process.platform === 'win32'
 const winRoot = process.env.SystemRoot
@@ -161,22 +162,88 @@ export async function publish(target, original, bytes, write, deps, verify, suff
   }
 }
 
+async function rollbackMain(target, expectedBytes, original) {
+  const current = snapshot(target)
+  if (!current.bytes?.equals(expectedBytes)) return false
+  if (!original.bytes) {
+    unlinkSync(target.file)
+    syncDirectory(target.directory)
+    return true
+  }
+  const temp = join(target.directory, '.smart-flash-' + randomUUID())
+  let tempStat
+  try {
+    tempStat = await save(temp, original.bytes)
+    await replace(temp, target.file, () => verifySnapshot(target, current))
+    removeOwned(temp, tempStat)
+    syncDirectory(target.directory)
+    return true
+  } finally { removeOwned(temp, tempStat) }
+}
+
 export async function writeConfig(id, patch, settings, dryRun, deps) {
   const target = configTarget(id, deps)
   const write = { status: 'failed', target: target.display, paths: [ownedPath(id, settings)].flat() }
+  let mainPublished = false
   try {
     const original = snapshot(target)
     const plan = planPatch(original.bytes, id, patch, settings)
-    if (plan.status === 'unchanged') return { ok: true, write: { ...write, status: 'unchanged' } }
-    if (!deps.panelBackup) requireOption(!inspect(target.file + '.bak'), 'BACKUP_EXISTS')
-    if (original.stat) requireOption(original.stat.mode & 0o200n, 'CONFIG_UNSAFE')
-    if (dryRun) return { ok: true, write: { ...write, status: 'dry-run', action: plan.status } }
-    deps.onPlannedWrite?.(plan.bytes)
+    let vsTarget, vsOriginal, vsPlan
+    if (id === 'copilot-byok') {
+      vsTarget = vscodeSettingsTarget(target, deps.platform)
+      vsOriginal = snapshot(vsTarget)
+      vsPlan = planVscodeByokEnable(vsOriginal.bytes)
+    }
+    const vsChanged = vsPlan && vsPlan.status !== 'unchanged'
+    if (plan.status === 'unchanged' && !vsChanged) return { ok: true, write: { ...write, status: 'unchanged' } }
+    if (!deps.panelBackup && plan.status !== 'unchanged') requireOption(!inspect(target.file + '.bak'), 'BACKUP_EXISTS')
+    if (original.stat && plan.status !== 'unchanged') requireOption(original.stat.mode & 0o200n, 'CONFIG_UNSAFE')
+    if (vsChanged) {
+      if (!deps.panelBackup && inspect(vsTarget.file + '.bak')) {
+        write.target = vsTarget.display
+        requireOption(false, 'BACKUP_EXISTS')
+      }
+      if (vsOriginal.stat && !(vsOriginal.stat.mode & 0o200n)) {
+        write.target = vsTarget.display
+        requireOption(false, 'CONFIG_UNSAFE')
+      }
+    }
+    const action = plan.status !== 'unchanged' ? plan.status : vsPlan.status
+    if (dryRun) return { ok: true, write: { ...write, status: 'dry-run', action } }
+    deps.onPlannedWrite?.(plan.bytes, vsChanged ? { byokSetting: vsPlan.status } : undefined)
     write.published = false
-    await publish(target, original, plan.bytes, write, deps, final => {
-      requireOption(plan.bytes.equals(final) && planPatch(final, id, patch, settings).status === 'unchanged', 'CONFIG_CHANGED')
-    })
-    write.status = plan.status
+    if (plan.status !== 'unchanged') {
+      await publish(target, original, plan.bytes, write, deps, final => {
+        requireOption(plan.bytes.equals(final) && planPatch(final, id, patch, settings).status === 'unchanged', 'CONFIG_CHANGED')
+      })
+      mainPublished = true
+    }
+    if (vsChanged) {
+      const vsWrite = {}
+      try {
+        await publish(vsTarget, vsOriginal, vsPlan.bytes, vsWrite, deps, final => {
+          requireOption(vsPlan.bytes.equals(final) && planVscodeByokEnable(final).status === 'unchanged', 'CONFIG_CHANGED')
+        })
+        if (vsWrite.backup) write.extraBackup = vsWrite.backup
+        write.published = true
+      } catch (vsErr) {
+        if (mainPublished) {
+          try {
+            if (await rollbackMain(target, plan.bytes, original)) {
+              if (write.backup) {
+                const bak = deps.panelBackup ? join(target.directory, basename(write.backup)) : target.file + '.bak'
+                try { unlinkSync(bak); delete write.backup } catch { /* ignore */ }
+              }
+              write.published = false
+            }
+          } catch { /* Keep write.published true if rollback failed. */ }
+        }
+        if (vsWrite.published) write.published = true
+        if (!write.published) write.target = vsTarget.display
+        throw vsErr
+      }
+    }
+    write.status = action
     return { ok: true, write }
   } catch (error) {
     const fallback = error.code === 'EEXIST' ? 'CONFIG_CHANGED' : 'WRITE_FAILED'

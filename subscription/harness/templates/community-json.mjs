@@ -198,17 +198,17 @@ function copilot(options, zh) {
     models: [{
       id: model, name: 'Smart Flash', url: endpoint, toolCalling: true, vision: images, streaming: true,
       ...(wire === 'responses' && { statefulResponses: false }),
-      maxInputTokens: contextWindow - output, maxOutputTokens: output,
+      contextWindow, maxInputTokens: contextWindow - output, maxOutputTokens: output,
     }],
   }
   return {
     snippet: json([value]), ownedPath: '$root', value,
     instructions: zh ? [
       '在 VS Code 中运行 Chat: Manage Language Models，右键 Smart Flash，选 Update API Key，粘贴 ' + tokenEnv + ' 的值。只需一次，换令牌后再粘贴。',
-      '在聊天框下方把 Copilot 改为 Local，再选择 Smart Flash 模型。',
+      '保持默认的 Copilot 模式，确认 VS Code settings.json 已启用 "chat.agentHost.byokModels.enabled": true（一键写入会自动合并），再选择 Smart Flash 模型。',
     ] : [
       'In VS Code run Chat: Manage Language Models, right-click Smart Flash, choose Update API Key and paste the value of ' + tokenEnv + '. Do this once, and again after rotating the token.',
-      'Below the chat box change Copilot to Local, then select the Smart Flash model.',
+      'Keep the default Copilot harness, confirm "chat.agentHost.byokModels.enabled": true in VS Code settings.json (merged automatically by --write), then select the Smart Flash model.',
     ],
   }
 }

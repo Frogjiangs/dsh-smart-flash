@@ -6,17 +6,17 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 
 <p align="center">
   <picture>
-    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./assets/zh/connect-phone-dark.webp" />
-    <source media="(max-width: 600px)" srcset="./assets/zh/connect-phone-light.webp" />
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/zh/connect-dark.webp" />
-    <img src="./assets/zh/connect-light.webp" width="100%" alt="左边是接好 Codex 之前的确认：要改哪个文件、令牌放在哪；右边是接好以后：启动命令、测一下、断开，以及谁在用" />
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./assets/zh/gateway-phone-dark.webp" />
+    <source media="(max-width: 600px)" srcset="./assets/zh/gateway-phone-light.webp" />
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/zh/gateway-dark.webp" />
+    <img src="./assets/zh/gateway-light.webp" width="100%" alt="左边是接好 Codex 之前的确认：要改哪个文件、令牌放在哪；右边是接好以后：启动命令、测一下、断开，以及谁在用" />
   </picture>
 </p>
 
 ## 接一个工具
 
 1. **打开本机网关。** 在 DSH「设置 → Flash 1214 · 订阅线路」里找到「给其他编程工具用」，打开「本机网关」。它只接受这台电脑的连接，平时是关着的。
-2. **允许用哪些账号。** 用的是 OpenCode Go 或 Ollama Cloud 时，先到服务商网站关掉超额扣费，再回来打开那一项确认。OpenCode Go 的开关叫 `Use balance`，Ollama Cloud 看[这里](./PROVIDERS.zh-CN.md#ollama-cloud)。MiniMax 和腾讯云在自己的账号卡片里确认过，就不用再来一遍。
+2. **允许用哪些账号。** 用的是 OpenCode Go 或 Ollama Cloud 时，先到服务商网站关掉超额扣费，再回来打开那一项确认。OpenCode Go 的开关叫 `Use balance`，Ollama Cloud 看[这里](./PROVIDERS.zh-CN.md#ollama-cloud)。MiniMax、腾讯云、百炼、百度千帆和 ZenMux 在自己的账号卡片里确认过，就不用再来一遍。
 3. **选工具，点「接好」。** 这台电脑上已经装了的排在前面。它先列出要改哪个文件、令牌放在哪。看清楚了，点「确认接好」。
 4. **新开一个终端，** 运行面板给出的那一行命令。Windows 上要用 PowerShell。旧终端读不到新设置，一定要新开。
 
@@ -53,7 +53,7 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 - **重开 DSH，不用重接。** 网关会自己恢复，之前的同意也还在。你手动关掉的，就一直关着，在旧版本里关掉的也一样。
 - **谁先用空位。** DSH 里的对话先拿空位。真没空位，外部工具让出一个请求。DSH 已经占着座位时，剩下的空位给外部工具。DSH 5 分钟没人说话，外部可以用满。
 - **满了会先等。** 外部工具的请求会排队等空位，最多约 2 分钟，等不到才返回「太忙」（`429`）。
-- **同一段对话留在同一个账号，** 这样缓存不会断。
+- **长对话尽量沿用同一个账号。** 开着「缓存保温」时，符合条件的 Claude Code 和 Codex 交互对话会用 OpenCode Go 订阅在空闲约 30、60 和 90 分钟时各续一次。[哪些对话算](./HOW-IT-WORKS.zh-CN.md#缓存保温)
 - **同意按账号算。** 停用谁只停谁，其他账号照常。新加、重新启用或换过密钥的账号，要在面板里点「已关闭超额扣费，允许使用」，确认前外部工具不会用它。
 
 <p align="center">
@@ -64,8 +64,9 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 </p>
 
 - **在哪看用了没有。** 外部工具的请求显示在网关那一页的「谁在用」里，不会出现在 ⚡ 的「本会话」里。
+- **这个月谁用了多少。** 在「谁在用」下面，或者点开 ⚡ 面板里的「本月命中缓存」。每个工具一行，写着今天和本月的 token、缓存命中率、约合多少钱，点开能看到走了哪些账号。DSH 里的对话和已断开的工具也各占一行。钱是按 DeepSeek Flash 官方非高峰价折算的，不是花费。
 - **只用订阅。** 外部工具永远用不到 DeepSeek 官方余额。
-- **哪些订阅能用**：OpenCode Go、Ollama Cloud、NanoGPT 订阅、小米 MiMo 中国区个人版、阶跃星辰中国区、Chutes、MiniMax M 和腾讯云个人版。原因见[计费规则](./PROVIDERS.zh-CN.md)。
+- **哪些订阅能用**：OpenCode Go、Ollama Cloud、NanoGPT 订阅、小米 MiMo 个人版、阶跃星辰中国区、Chutes、Venice.ai、MiniMax M、腾讯云个人版、百炼 / 千问个人版、百度千帆个人版和 ZenMux Builder，一共 12 家。原因见[计费规则](./PROVIDERS.zh-CN.md)。
 - **一次提问可能不止一个请求。** 有些工具会另外起标题、做小总结，这些也算额度。
 
 ## 真用起来怎么样
@@ -93,17 +94,21 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 - **Claude Code、Codex、Gemini CLI 自带的联网搜索用不了。** 搜索在它们自家的服务器上运行，套餐的接口没有。要搜索，给工具加一个搜索 MCP。Claude Code 和 Gemini CLI 照样能打开你给的网址。
 - **子代理和主对话用同一个模型。** 你在 Claude Code 的子代理文件或终端变量里指定过别的模型的话，用面板的命令启动时不生效。平时直接打开的 Claude Code 不受影响。
 
-## 点一下就写好配置的 30 个
+<a id="点一下就写好配置的-30-个"></a>
 
-「测过的版本」是拿官方程序实际连过网关的版本。标了 ⭐ 的，还用真实的 OpenCode Go 账号跑通过，其他的回答是模拟的。除了 Zed，面板给的启动命令都在 Linux 上用官方程序真的跑过，能启动，选中的也是 Flash。
+<a name="点一下就写好配置的-30-个"></a>
+
+## 点一下就写好配置的 35 个
+
+「测过的版本」是拿官方程序实际连过网关的版本。标了 ⭐ 的，还用真实的 OpenCode Go 账号跑通过，其他的回答是模拟的。标了「仅核对文档/源码」的，对照了官方文档或源码，还没有拿真程序连过。除了 Zed 和新加的仅核对文档/源码项，面板给的启动命令都在 Linux 上用官方程序真的跑过，能启动，选中的也是 Flash。
 
 | 工具 | 接口 | 测过的版本 | 要注意什么 |
 | --- | --- | --- | --- |
-| Codex CLI | Responses | 0.180.0 ⭐ | 你自己加的 MCP 工具照样能用 |
-| OpenCode | Chat、Responses、Messages | 2.6.7 ⭐、1.19.6 | 启动命令只适用 2.x，打开后只列出 Smart Flash 的模型。1.x 的配置不一样，看步骤 |
-| Pi | 四种都行 | 1.12.0 ⭐ | |
+| Codex CLI | Responses | 0.180.0 ⭐ | `agents.default_subagent_model` 需要 Codex 0.145+。你自己加的 MCP 工具照样能用。已写 `capabilities.remote_compaction = "unsupported"`、关闭独立联网搜索，并按模型是否看图切换 `features.view_image` |
+| OpenCode | Chat、Responses、Messages | 2.6.7 ⭐、1.19.6 | 启动命令只适用 2.x，显式声明 `capabilities`（`input` / `output`），打开后只列出 Smart Flash 的模型。装了 Oh My OpenAgent 插件时，也要把它的角色模型改成 `smart_flash/<model>`。1.x 的配置不一样，看步骤 |
+| Pi | 四种都行 | 1.12.0 ⭐ | 对应 `@earendil-works/pi-coding-agent`（`~/.pi/agent/models.json`） |
 | Oh My Pi | 四种都行 | 19.8.15 | 默认工具设置下，8 次读文件有 5 次没拿到结果 |
-| Hermes Agent | Chat | 1.1.1、0.19.0 | 你在它的 `auxiliary` 或 `fallback_providers` 里指定过别家的话，起标题这类小任务和失败后的重试仍走那家。接好以后，面板会列出是哪几项。想全走订阅，就去掉它们 |
+| Hermes Agent | Chat、Responses、Messages | 1.1.1、0.19.0（Chat） | 改用 `api_mode`（支持 `chat_completions`、`codex_responses`、`anthropic_messages`；后两条线仅核对文档/源码）。你在 `auxiliary` 或 `fallback_providers` 里指定过别家的话，小任务和重试仍走那家，面板会列出以便去掉。要看图片，得把 Smart Flash 设为 Hermes 的默认模型 |
 | Continue | Chat、Messages | 1.5.47 | 测的是命令行版 `cn`。面板的命令让它读一份只含这个模型的文件，所以你自己 config.yaml 里的 MCP 服务和规则在这里不会加载 |
 | Crush | Chat、Messages | 1.2.1 | 一次做一件事，任务写在命令后面。有时会多发一次请求来起标题 |
 | Goose | Chat、Messages | 1.64.0 | 有时会多发一次请求来起标题 |
@@ -122,49 +127,63 @@ Claude Code、Codex、OpenCode 这些工具，可以和 DSH 用同一批订阅�
 | OpenClaw | 四种都行 | 2026.12.22 | 一次做一件事，任务写在命令后面。先清掉用不到的云端密钥，免得它去联网搜索 |
 | nanobot | Chat | 0.5.1 | 面板的命令让它读单独一份设置，所以你自己 config.json 里的 MCP 服务在这里不会加载 |
 | ZeroClaw | Chat | 0.9.1 | 启动命令自带一个临时智能体，不动你已有的。你自己的 ZeroClaw 正开着时，它不让再开一个 |
-| Aider | Chat | 0.86.2 | |
-| VS Code 里的 Copilot | Chat、Responses、Messages | 1.151.1 | 令牌要粘贴一次，见下 |
+| Aider | Chat | 0.86.2 | 用面板给的命令启动就能看图片。自己另外启动的话，要在 `~/.aider.model.metadata.json` 里加一行，内容见 `smart-flash init aider --images` |
+| VS Code 里的 Copilot | Chat、Responses、Messages | 1.151.1 | 会自动合并开启 `chat.agentHost.byokModels.enabled`，不动你的其他设置。令牌粘贴一次，见下 |
 | Cline CLI | Chat | 3.0.77 | 单独用一份设置，不动你原来的 Cline。编辑器里的 Cline 扩展会明文存密钥，不替你设 |
 | Open Interpreter | Chat、Responses | 0.0.71 | |
 | Deep Agents Code | Chat、Messages | 0.2.30 | |
 | jcode | Chat | 1.12.0 | |
-| Zed | Chat、Messages | 还没测过对话 | 图形编辑器，只验证过配置写得对 |
+| Zed | Chat、Responses、Messages | 还没测过对话 | 图形编辑器，只验证过配置写得对。Responses 线使用 `capabilities.chat_completions: false`（仅核对文档/源码） |
+| Gajae-Code（`gjc`） | 四种都行 | 仅核对文档/源码 | 写入 `~/.gjc/agent/models.yml`，只写环境变量名不落盘密钥，按模型是否看图写 `input` |
+| Docker Agent | 四种都行 | 仅核对文档/源码 | 各平台均写入 `~/.config/cagent/config.yaml`，仅写 `token_key` 变量名。建议在智能体 YAML 里把 `compaction_model` 也指向本地 |
+| Octofriend（`octo`） | Chat、Responses、Messages | 仅核对文档/源码 | 追加到 `~/.config/octofriend/octofriend.json5`，用 `auth.type: "env"`，按看图开关设置 `modalities.image.enabled` |
+| mini-SWE-agent（`mini`） | 四种都行 | 仅核对文档/源码 | 在 `~/.config/mini-swe-agent/smart-flash.yaml` 写入无密钥配置（Responses 线用 `litellm_response`，设 `cost_tracking: "ignore_errors"`），以 `mini -c mini.yaml -c ...` 叠加内置模板并设 `MSWEA_CONFIGURED=true` 跳过首次向导，密钥只走启动环境 |
+| NullClaw | Messages | 仅核对文档/源码 | 在 `~/.nullclaw/config.json` 的 `models.providers.anthropic` 中只写回环 `base_url`，启动时传入 `ANTHROPIC_API_KEY` |
 
 **VS Code 里的 Copilot 怎么接**
 
-1. 点「接好」，再运行面板给的命令。VS Code 会打开，令牌已经在剪贴板里。
-2. 按 `Ctrl+Shift+P`，运行 `Chat: Manage Language Models`。
-3. 右键 **Smart Flash**，选 **Update API Key**，粘贴。
-4. 把聊天框下方的 Copilot 改成 **Local**，再选 Smart Flash 的模型。
+1. 在面板里点「接好」（或运行 `smart-flash init copilot-byok --write`）。它会在 `Code/User/chatLanguageModels.json` 写入 Smart Flash，并自动把 `"chat.agentHost.byokModels.enabled": true` 合并进 `Code/User/settings.json`，不改你的其他设置。
+2. 运行面板给的命令。VS Code 会打开，令牌已经在剪贴板里。
+3. 按 `Ctrl+Shift+P`，运行 `Chat: Manage Language Models`。
+4. 右键 **Smart Flash**，选 **Update API Key**，粘贴。
+5. 保持默认的 **Copilot** 模式（微软计划在 2027 年 2 月移除旧版 **Local** 模式），直接选 Smart Flash 的模型即可。
 
-令牌由 VS Code 加密保存。换过令牌后，第 3 步要再做一次。微软说 Local 这种方式会在 2027 年 2 月去掉，到时候我们再换接法。
+令牌由 VS Code 加密保存。换过令牌后，第 4 步要再做一次。在面板里点断开会移除 Smart Flash，并只清理面板自己写入的 `chat.agentHost.byokModels.enabled`，保留你的其他设置和注释；命令行运行 `smart-flash remove copilot-byok` 时只移除 `chatLanguageModels.json` 里的条目，保留 `settings.json` 不动并给出提示。
 
-## 点一下、用启动文件接的 5 个
+## 点一下、用启动文件接的 7 个
 
-Claude Code（2.1.358 ⭐）、Gemini CLI（0.74.1 测过）、Copilot CLI（1.0.129 测过）、OpenHands（1.16.0 测过），以及各种 OpenAI、Anthropic、Gemini SDK。它们只认启动时的设置，所以不改它们的配置，只放一个启动文件。
+这七个入口包括六款工具和一个通用 SDK 模板。
 
-## 给步骤的 11 个
+Claude Code（2.1.358 ⭐；启动命令启用 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`，会从钩子和 MCP 子进程中清除形如密钥的变量如 `NPM_TOKEN`，且 Linux 上 Bash 里的 `ps`/`kill` 看不到宿主进程）、Gemini CLI（0.74.1 测过）、Copilot CLI（1.0.129 测过）、OpenHands（1.16.0 测过）、OpenClaude（仅核对文档/源码，`@twigpine/openclaude`，四种接口都支持且与 `~/.claude` 隔离）、IronClaw（仅核对文档/源码，支持 Chat 和 Messages，需先备好本机数据库），以及各种 OpenAI、Anthropic、Gemini SDK。它们只认启动时的设置，所以不改它们的配置，只放一个启动文件。
 
-这些工具要么只能在自己的界面里设置，要么会把密钥明文写进文件，所以我们不替你改它们的配置。
+## 给步骤的 14 个
+
+其中 13 款可以按步骤直连本机网关。Warp 不接受本机地址，下面单独说明。
+
+这些工具要么只能在自己的界面里设置、需要自行核对占位符展开，要么会把密钥明文写进文件，所以我们不替你改它们的配置。
 
 - **命令行**：ForgeCode（2.14.0 测过，见下）、Letta Code（0.34.127 测过，它会把令牌明文存在本机）
-- **编辑器和终端**：JetBrains AI（只能在它的设置界面里填）、Avante、CodeCompanion、gptel、Trae、Warp（不接受这台电脑的地址）
-- **其他**：Cherry Studio（会把令牌明文存在本机）、PicoClaw（0.3.1 测过）、NanoClaw
+- **编辑器和终端**：Zoo Code（仅核对文档/源码，Roo Code 的社区继任者，在侧边栏粘贴令牌以存入 VS Code 加密存储，切勿用明文自动导入 JSON）、JetBrains AI（只能在它的设置界面里填）、Avante、CodeCompanion、gptel（保留清晰配置片段，不改你的 `init.lua`/`init.el`）、Trae、Warp（不接受这台电脑的地址）
+- **其他**：QwenPaw / 原 CoPaw（仅核对文档/源码，自定义提供商密钥明文存在 `~/.qwenpaw.secret`，也支持走 ACP / Bridge MCP）、WorkBuddy（仅核对文档/源码，`~/.workbuddy/models.json`，请先在桌面版核对 `${SMART_FLASH_TOKEN}` 展开）、Cherry Studio（会把令牌明文存在本机）、PicoClaw（0.3.1 测过）、NanoClaw（已更新至 `nanocoai/nanoclaw` v2，用宿主机 OneCLI / Iron Vault 配合 Claude 和 OpenCode 后端）
 
 ForgeCode 能用 Chat 和 Responses，但答完以后常常卡几秒到半分钟，然后异常退出，这是它自己的问题。它的 Messages 接口连不上。
 
 ## 已停用的 4 个
 
-iFlow（2026 年 4 月停止服务）、Roo Code（2026 年 5 月归档）、Plandex（云端服务已停）、旧版 Void。面板里平时不显示，搜名字或者电脑上装了才出现，步骤还能看。
+iFlow（2026 年 4 月停止服务）、Roo Code（2026 年 5 月归档，建议改用 Zoo Code）、Plandex（云端服务已停）、旧版 Void。面板里平时不显示，搜名字或者电脑上装了才出现，步骤还能看。
 
-## 走 ACP 或 Harness Bridge 的 11 个
+## 走 ACP 或 Harness Bridge 的 12 个
 
 这些工具不直接用我们的模型接口，而是把任务交给 DSH，要另外装 [Harness Bridge](https://github.com/Frogjiangs/harness-bridge)。
 
-- **ACP**：T3 Code、Qoder
+- **ACP**：T3 Code、Qoder、Toad（仅核对文档/源码）
 - **MCP**：Cursor、Windsurf、Claude Desktop、Amp、Augment、Kiro、Antigravity、Rovo Dev、Amazon Q
 
 ACP 和 MCP 都是让编程工具互相调用的通用接口。Smart Flash 和 Harness Bridge 改的是配置文件里不同的段落，可以一起用。
+
+同一个工具可能两边都有，比如 Factory Droid 和 Zoo Code。在 Smart Flash 里接，是让它用你的订阅模型。在 Harness Bridge 里接，是让它把任务交给 DSH。可以只接一边，也可以都接。
+
+Bridge 支持的工具比这里列的多，比如 LM Studio，以它自己的名单为准。两边命令行认的工具短名也不完全一样。
 
 ## 没列出来的工具
 

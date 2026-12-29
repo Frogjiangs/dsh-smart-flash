@@ -21,6 +21,9 @@ const both = ['text', 'image'], sees = { attachment: true, modalities: { input: 
 // Where each tool keeps the answer, and what it has to say there.
 const files = {
   pi: [v => first(v).input, both], 'oh-my-pi': [v => first(v).input, both], openclaw: [v => first(v).input, both],
+  'gajae-code': [v => first(v).input, both],
+  opencode: [v => entry(v).capabilities, { input: both, output: ['text'] }],
+  octofriend: [v => v.modalities.image.enabled, true],
   'qwen-code': [v => v.generationConfig.modalities, { image: true }],
   'kilo-code': [v => ({ attachment: entry(v).attachment, modalities: entry(v).modalities }), sees],
   'mimo-code': [v => ({ attachment: entry(v).attachment, modalities: entry(v).modalities }), sees],
@@ -33,14 +36,21 @@ const files = {
   continue: [v => v.capabilities, ['tool_use', 'image_input']],
 }
 // These have it in the command or in the text to copy.
-const texts = { 'copilot-cli': /COPILOT_PROVIDER_VISION='true'/, gptel: /:capabilities \(media tool-use\)\n +:mime-types \("image\/jpeg" /, aider: /"supports_vision":true/,
-  trae: /^Image input = on$/m, 'cherry-studio': /^Image input = on$/m, nanoclaw: /^OPENCODE_MODEL_INPUT_MODALITIES=image$/m }
+const texts = {
+  'codex-cli': /features\.view_image=true/, 'copilot-cli': /COPILOT_PROVIDER_VISION='true'/,
+  gptel: /:capabilities \(media tool-use\)\n +:mime-types \("image\/jpeg" /, aider: /"supports_vision":true/,
+  trae: /^Image input = on$/m, 'cherry-studio': /^Image input = on$/m, nanoclaw: /^OPENCODE_MODEL_INPUT_MODALITIES=image$/m,
+  'zoo-code': /^Image Support = on$/m, workbuddy: /"supportsImages": true/,
+}
+// NanoClaw's OpenCode backend (chat) declares OPENCODE_MODEL_INPUT_MODALITIES; its Claude backend (messages) does not.
+const wireOnly = { nanoclaw: ['chat'] }
+const hasImageSetting = (id, wire) => (id in files || id in texts) && (!wireOnly[id] || wireOnly[id].includes(wire))
 
 test('every tool with a setting for pictures is told that the model can look at them', () => {
   for (const [id, [read, want]] of Object.entries(files)) for (const wire of getHarness(id).wires) {
     assert.deepEqual(read(plan(id, { wire, images: true }).patch.value), want, id + ' ' + wire)
   }
-  for (const [id, text] of Object.entries(texts)) for (const wire of getHarness(id).wires) {
+  for (const [id, text] of Object.entries(texts)) for (const wire of wireOnly[id] ?? getHarness(id).wires) {
     assert.match(plan(id, { wire, images: true }).guide.text, text, id + ' ' + wire)
   }
   const former = plan('opencode', { wire: 'chat', opencodeVersion: 1, images: true, contextWindow: 131072 }).patch.value
@@ -53,7 +63,7 @@ test('without the option every tool gets exactly the settings of before', () => 
     for (const images of [undefined, false]) assert.equal(JSON.stringify(plan(id, { wire, images })), before, id)
     // Anything but true is no promise that the model can.
     assert.equal(JSON.stringify(plan(id, { wire, images: 'false' })), before, id)
-    assert.equal(JSON.stringify(plan(id, { wire, images: true })) !== before, id in files || id in texts, id + ' ' + wire)
+    assert.equal(JSON.stringify(plan(id, { wire, images: true })) !== before, hasImageSetting(id, wire), id + ' ' + wire)
   }
 })
 

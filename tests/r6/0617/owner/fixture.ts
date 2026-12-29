@@ -35,7 +35,7 @@ type Options = {
   connection?: SmartFlashOwnerDeps['connection']
   onSettlement?: LinesDeps['onSettlement']
   transport?: GatewayTransport; port?: number; limit?: number; off?: boolean; sibling?: boolean
-  locale?: SmartFlashOwnerDeps['locale']
+  locale?: SmartFlashOwnerDeps['locale']; usage?: SmartFlashOwnerDeps['usage']
   /** The accounts whose model takes pictures, read anew for each request. */ sees?: Set<string>; readSight?: SmartFlashOwnerDeps['readSight']
   resolveCredential?: SmartFlashOwnerDeps['resolveCredential']; checks?: Record<string, NonNullable<LinesDeps['check']>>
 }
@@ -75,7 +75,11 @@ export async function ownerFixture(options: Options = {}) {
   }
   const reads: string[] = [], sent: Record<string, unknown>[] = [], resolved: string[] = []
   const lines = new Lines({
-    store, registry, onSettlement: options.onSettlement, supportsImage: ep => options.sees?.has(ep.id) === true,
+    identifyCredential: value => Object.keys(profiles).find(id => {
+      const ref = profiles[id]!.apiKeyEnv
+      return (keys[ref] ?? 'offline-key-' + ref) === value
+    }),
+    store, registry, onSettlement: options.onSettlement, yieldWarm: () => { owner.yieldWarm() }, supportsImage: ep => options.sees?.has(ep.id) === true,
     target(ep, m) { const { ref, ...target } = profileOf(ep, m).target; return { ...target, provider: ref } },
     keyStamp: async ep => {
       const profile = profiles[ep.id]!, ref = profile?.apiKeyEnv
@@ -94,7 +98,7 @@ export async function ownerFixture(options: Options = {}) {
   })))
   const config = { seq: 0, current: true, models: [] as { id: string; output?: number }[] }
   const deps: SmartFlashOwnerDeps = {
-    connection: { homedir: root, env: {}, windows: false, ...options.connection }, locale: options.locale, readSight: options.readSight,
+    connection: { homedir: root, env: {}, windows: false, ...options.connection }, locale: options.locale, usage: options.usage, readSight: options.readSight,
     root, lines, registry, store, profileOf, otherModels: () => config.models, getProviderSeq: () => config.seq,
     endSignal: end.signal, current: () => config.current, port: options.port ?? 0,
     resolveCredential: options.resolveCredential ?? (async ref => { resolved.push(ref); return { value: keys[ref] ?? 'offline-key-' + ref } }),

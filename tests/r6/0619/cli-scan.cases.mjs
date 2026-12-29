@@ -77,17 +77,17 @@ export function registerCliScan(test) {
     assert.equal(scan.harnesses.find(h => h.id === 'aider').status, 'detected-unconfigured')
   })
 
-  test('catalog covers all 61 canonical harnesses with 0 missing or orphan IDs', () => {
+  test('catalog covers all 72 canonical harnesses with 0 missing or orphan IDs', () => {
     const catalog = buildScanCatalog({ home: '/home/tester', platform: 'linux', env: {} })
-    assert.equal(HARNESS_IDS.length, 61)
+    assert.equal(HARNESS_IDS.length, 72)
     assert.deepEqual(catalog.map(item => item.id), [...HARNESS_IDS])
-    assert.equal(new Set(catalog.map(item => item.id)).size, 61)
+    assert.equal(new Set(catalog.map(item => item.id)).size, 72)
     const byMode = mode => catalog.filter(item => item.mode === mode)
-    assert.equal(byMode('write-25').length, 30)
+    assert.equal(byMode('write-25').length, 35)
     assert.equal(byMode('bridge-mcp').length, 9)
-    assert.equal(byMode('acp').length, 2)
+    assert.equal(byMode('acp').length, 3)
     assert.equal(byMode('eol-legacy').length, 4)
-    assert.equal(byMode('env-launcher').length, 16)
+    assert.equal(byMode('env-launcher').length, 21)
     for (const id of WRITE30_PROMOTED) assert.equal(getScanProbe(id, { home: '/home/tester', platform: 'linux' })?.mode, 'write-25')
     for (const id of EOL_IDS) assert.equal(getScanProbe(id, { home: '/home/tester', platform: 'linux' })?.mode, 'eol-legacy')
     for (const item of catalog) {
@@ -175,7 +175,7 @@ export function registerCliScan(test) {
     assert.deepEqual(JSON.parse(JSON.stringify(data)), data)
     assert.equal(data.ok, true)
     assert.equal(data.readOnly, true)
-    assert.equal(data.summary.total, 61)
+    assert.equal(data.summary.total, 72)
     assert.equal(data.summary.detected, 8)
     assert.equal(data.summary.configured, 3)
     assert.equal(data.summary.unconfigured, 2)
@@ -183,7 +183,7 @@ export function registerCliScan(test) {
     assert.equal(data.summary.eol, 1)
     assert.equal(data.summary.bridgeCoexistence, 2)
     assert.equal(data.harnesses.length, 8)
-    assert.equal(full.harnesses.length, 61)
+    assert.equal(full.harnesses.length, 72)
 
     const byId = Object.fromEntries(data.harnesses.map(h => [h.id, h]))
     assert.deepEqual([byId['codex-cli'].status, byId['codex-cli'].bridgeDetected, byId['codex-cli'].nextCommand], ['configured', true, 'smart-flash doctor codex-cli --offline'])

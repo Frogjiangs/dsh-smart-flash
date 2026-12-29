@@ -46,9 +46,11 @@ function parse(data, observedAt, diff) {
   return Object.freeze({ ...reading, state: 'measured', spendPolicy: 'balance-denied' })
 }
 
+const MIMO_VARIANTS = new Set(['cn-personal', 'sgp-personal', 'ams-personal'])
+
 /** @type {import('./types.mjs').QuotaAdapter<'mimo'>} */
 export const mimoAdapter = Object.freeze({
   id: 'mimo',
-  read: ctx => readMeter(ctx, 'cn-personal', 'token-plan', parse),
+  read: ctx => readMeter(ctx, MIMO_VARIANTS.has(ctx?.variant) ? ctx.variant : 'cn-personal', 'token-plan', parse),
 })
 export default mimoAdapter

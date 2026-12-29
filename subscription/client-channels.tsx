@@ -311,8 +311,8 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
       ??root.current?.querySelector<HTMLElement>('[data-sfl="remove-endpoint"]:not(:disabled),[data-sfl="join-provider"]:not(:disabled),[data-sfl="add-provider"]:not(:disabled)')
     target?.focus()
   },[unbound,landing])
-  // 旧版保存过的按量账号不在订阅编辑器里，也要让人看到停用原因。
-  const extra=items.filter(d=>d.bound?d.billing==='payg'&&d.status==='excluded'&&(d.route!==undefined||removals.has(d.providerId))
+  // 同一线路还有其他订阅时，换址的账号可能既没有线路编号也没有移除按钮，仍要显示停用原因。
+  const extra=items.filter(d=>d.bound?d.billing==='payg'&&d.status==='excluded'
     :d.status!=='auto-enrolled'||!isCoreBuiltinRoute(d.route??''))
   if(extra.length===0)return null
   return <section ref={root} className="sfl-parent" aria-labelledby={headingId} data-sfl="discovered-channels">

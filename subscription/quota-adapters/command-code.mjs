@@ -22,7 +22,7 @@ export function commandUsageWindow(key, used, cap, resetAt, exceeded) {
 
 export function parseCommandPlan(data, now = Date.now()) {
   // The live reply wraps one plan: { success, data: { status, currentPeriodStart, currentPeriodEnd } }.
-  const body = data?.success === false ? undefined : data?.data ?? data
+  const body = data?.success === false || data?.ok === false || data?.error != null ? undefined : data?.data ?? data
   const rows = body?.subscriptions ?? body?.subscription ?? body
   const plans = (Array.isArray(rows) ? rows : [rows]).filter(isRecord)
   const current = p => Date.parse(normalizeResetIso(p.currentPeriodEnd)) > now
@@ -46,11 +46,14 @@ export function commandAllowance(credits, summary, start) {
   return { direct, inferred: Number.isFinite(allowance) ? allowance : undefined }
 }
 
-/** Parses Command Code `credits` plus optional `subscriptions` and `summary`. Keeps the 0.6.14 rules for
- * `cashOnly`, inactive-plan lockout, negative overdraft and `payAsYouGoCredits`. */
+// Every supplied top-up field must independently say zero. Summary only estimates usage;
+// subscriptions must positively identify an active plan even when credits reports money left.
 export function parseCommandCode(data, subscriptions, summary, now = Date.now()) {
-  const { credits, windowLimits, payAsYouGoCredits } = isRecord(data) ? data : {}
-  const purchased = credit(credits?.purchasedCredits) ?? credit(credits?.payAsYouGoCredits) ?? credit(payAsYouGoCredits)
+  const { credits, windowLimits } = isRecord(data) ? data : {}
+  const balances = [credits, data].flatMap(row => isRecord(row)
+    ? ['purchasedCredits', 'payAsYouGoCredits'].filter(k => Object.hasOwn(row, k)).map(k => row[k]) : [])
+  const unsafe = balances.some(v => v !== 0 && !(typeof v === 'string' && /^0+(?:\.0+)?$/.test(v.trim())))
+  const purchased = balances.map(credit).find(n => n > 0) ?? balances.map(credit).find(n => n === 0)
   const { inactive, active, start, end } = parseCommandPlan(subscriptions, now)
   const windows = []
   for (const [key, w] of [['rolling', windowLimits?.fiveHour], ['weekly', windowLimits?.weekly]]) {
@@ -67,8 +70,8 @@ export function parseCommandCode(data, subscriptions, summary, now = Date.now())
   const includedUsd = cashOnly ? 0 : monthly
   const { direct, inferred } = commandAllowance(credits, summary, start)
   const allowanceUsd = direct ?? inferred
-  const unproven = purchased > 0 || (monthly === undefined && free !== undefined)
-    || (!active && !windows.length && !direct && inferred !== undefined)
+  const unproven = unsafe || !active || (monthly === undefined && free !== undefined)
+    || data?.error != null || data?.success === false || data?.ok === false
   const below = credits?.belowThreshold === true
   if (allowanceUsd && includedUsd !== undefined)
     windows.push(commandUsageWindow('monthly', Math.max(0, allowanceUsd - includedUsd), allowanceUsd, end, below))

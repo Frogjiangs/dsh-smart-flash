@@ -9,7 +9,8 @@ import type { LlmFailure } from '@deepseek-ai/dsh-llm'
 import {
   ACCOUNT_HOST, GATE_REFUSED_VALUE, GATE_STOP, MESSAGES_PROVIDERS, type MessagesHeaderRequest, type MessagesPrepareRequest,
 } from './account-line.ts'
-import { customBaseURL, isAllowedChannel, isOfficialBalanceRoute } from './channels.ts'
+import { customBaseURL, isAllowedChannel, isOfficialBalanceRoute, needsPlanKey, type ChannelDescriptor } from './channels.ts'
+import type { LiveLease, SendAuthorization } from './contracts.ts'
 import { LIVE_CODES } from './failures.ts'
 import type { FinishChunk } from './history.ts'
 import type { Live, LiveAttempt } from './live-state.ts'
@@ -28,6 +29,15 @@ export function sessionToken(sessionId: string): string {
 
 export function gateKey(provider: string, model: string, sessionId: string): string {
   return JSON.stringify([provider, model, sessionId])
+}
+
+// DSH supplies apiKey separately from profile headers. Pin the verified Bearer value on this
+// request only (pi-ai passes request headers after SDK auth); reject conflicting host headers.
+export function authorizeSend(ticket: { lease: LiveLease; authorize?: SendAuthorization }, headers: Headers, channel: ChannelDescriptor | undefined): boolean {
+  if (!ticket.lease.verifyPlanKey) return !needsPlanKey(channel)
+  const check = ticket.authorize
+  delete ticket.authorize
+  try { return check?.(headers, ticket.lease) === true } catch { return false }
 }
 
 export interface SendGate {
@@ -172,6 +182,7 @@ export function installSendGate(live: Live): SendGate {
       throw refuse(LIVE_CODES.UNLICENSED, `${attempt.lease.provider}: the send names another session`)
     }
     const headers = next()
+    if (!authorizeSend(attempt, headers, channel)) throw refuse(LIVE_CODES.UNVERIFIED, 'The subscription credential could not be verified.')
     const sessionHeader = channel?.sessionHeader
     if (sessionHeader) headers.set(sessionHeader, sessionToken(attempt.sessionId))
     else headers.delete(SESSION_HEADER)

@@ -124,9 +124,19 @@ export function isUsefulChunk(chunk: StreamChunk): boolean {
 export const endedState = (a: LiveAttempt, code: string | undefined): LeaseState =>
   !a.approved || (a.headerCalls === 1 && code === 'REQUEST_HEADERS') ? 'unsent' : a.signal.aborted ? 'cancelled' : 'unknown'
 
-export function judge(live: Live, attempt: LiveAttempt, failure: LlmFailure, outputCommitted: boolean, billedUsage: boolean, paid: boolean): {
+/** Attach route-scoped classification flags (official, 402 quota exemption, plan hints) onto a failure copy. */
+export function tagRouteFailure(live: Pick<Live, 'registry'>, attempt: Pick<LiveAttempt, 'lease'>, failure: LlmFailure, paid: boolean): LlmFailure {
+  const ch = live.registry.get(attempt.lease.route), cat = ch?.catalog
+  const planCodes = !paid ? cat?.quotaErrorCodes : undefined
+  const planErrorHints = !paid && Boolean(ch?.planErrorHints || cat?.planErrorHints)
+  if (!paid && !planCodes && !planErrorHints) return failure
+  return tell({ ...failure }, { ...paid && { official: true as const }, ...planCodes && { planCodes }, ...planErrorHints && { planErrorHints: true as const } })
+}
+
+export function judge(live: Live, attempt: LiveAttempt, rawFailure: LlmFailure, outputCommitted: boolean, billedUsage: boolean, paid: boolean): {
   state: LeaseState; reason?: LiveRefusalReason; retryMs?: number; again: boolean; exclude?: boolean; elsewhere?: boolean; paused?: boolean; silent?: boolean; ofModel?: true
 } {
+  const failure = tagRouteFailure(live, attempt, rawFailure, paid)
   const { code, status } = failure, retryMs = positive(failure.providerRetryAfterMs), wait = retryMs === undefined ? {} : { retryMs }
   const auth = code === 'MISSING_CREDENTIAL' || code === 'INVALID_CREDENTIAL' || code === 'ACCOUNT_SIGN_IN_REQUIRED'
   const model = NO_MODEL_CODES.has(code)
@@ -148,6 +158,7 @@ export function judge(live: Live, attempt: LiveAttempt, failure: LlmFailure, out
   }
   if (outputCommitted) return { state: 'unknown', again: false }
   const planRest = paid ? undefined : planQuotaRest(live, attempt, failure)
+  if (planRest?.ofModel && status === 404) return { state: 'refused', reason: 'model', ...planRest, again: true, paused: true }
   if (planRest) return { state: 'refused', reason: 'quota', ...planRest, again: true, exclude: true }
   if (mustPay(failure)) return { state: 'refused', reason: 'billing', again: true, exclude: true }
   if (status !== undefined) {

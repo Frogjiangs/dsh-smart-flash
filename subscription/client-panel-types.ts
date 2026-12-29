@@ -19,6 +19,7 @@ export interface HomePosition {
 export type Note = { tone: 'ok' | 'error'; text: string } | null
 
 export interface PanelProps {
+  sessionOnly?: boolean
   view: LiveViewExt | undefined
   viewAt: number
   error: string

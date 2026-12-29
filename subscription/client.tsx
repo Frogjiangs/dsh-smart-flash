@@ -49,7 +49,7 @@ export const name=simulationPackage+'/client'
 export const inject=['slots','remote','sessions','modelDirectories']
 
 export type DraftHost={ready:()=>boolean;open:(prompt:string)=>Promise<boolean>}
-type Seat={id:string;channel:Channel;gateway?:SettingsHub['gateway'];update?:(command:import('./update-contract.ts').UpdateAction)=>Promise<unknown>;directory?:ModelDirectory|undefined;readOnly:boolean;registerDock?:SettingsHub['registerDock'];draftHost?:DraftHost}
+type Seat=MenuSeat&{channel:Channel;gateway?:SettingsHub['gateway'];update?:(command:import('./update-contract.ts').UpdateAction)=>Promise<unknown>;sessionOnly?:boolean;registerDock?:SettingsHub['registerDock'];draftHost?:DraftHost}
 type MenuSeat={id:string;directory?:ModelDirectory|undefined;readOnly:boolean}
 type Kit={useDocumentPortal?:(()=>FC<{children?:ReactNode}>)|undefined}
 
@@ -130,7 +130,7 @@ function SessionDock({useSession,...seat}:Seat&Kit&{useSession:SessionStandardPr
   return <LiveDock {...seat} turnKnown turnRunning={running} turnSubmitting={submitting} turnAttempted={attempted}/>
 }
 
-function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registerDock,draftHost,turnKnown=false,turnRunning=false,turnSubmitting=false,turnAttempted=false}:Seat&Kit&{
+function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPortal,registerDock,draftHost,turnKnown=false,turnRunning=false,turnSubmitting=false,turnAttempted=false}:Seat&Kit&{
   turnKnown?:boolean;turnRunning?:boolean;turnSubmitting?:boolean;turnAttempted?:boolean
 }):JSX.Element {
   const locale=useLocale()
@@ -180,7 +180,7 @@ function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registe
 
   const onPick=async(pick:LivePick)=>{
     if(!view||live.busy!==null||!model.selected)return
-    if(pick===view.pick){close(true);return}
+    if(pick===view.pick&&(!sessionOnly||view.picked)){close(true);return}
     const result=await live.run({kind:'pick',value:pick})
     if(result.ok)close(true)
   }
@@ -240,7 +240,7 @@ function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registe
   const pickIssue=view&&cap&&diags?activePickIssue(view,diags,cap,now):undefined
   // What the page lists: its lines, its accounts, and the settings this Host has. Readings, requests, folds and switches
   // are left out, so none of them can move the popover. Undefined: a page that keeps its own height.
-  const structure=!view||!diags||updated||noneAdded(diags,view)?undefined:JSON.stringify([
+  const structure=sessionOnly||!view||!diags||updated||noneAdded(diags,view)?undefined:JSON.stringify([
     view.endpointPlan.groups.map(g=>[g.route,g.id]),view.endpointPlan.endpoints.map(e=>e.id),
     [view.keepWarm,view.keepAwake,view.compaction,view.models,view.discovered].map(x=>x!==undefined),
   ])
@@ -249,7 +249,7 @@ function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registe
   const waitingSuppressed=turnKnown&&!turnRunning&&!turnSubmitting
   const waiting=model.selected&&!inFlight&&!waitingSuppressed?view?.projection?.waiting:undefined
   const waitDetail=waiting?view?.projection?.waitDetail:undefined
-  const quotaWait=view&&quotaWaitText(waiting,view,now)
+  const quotaWait=view&&quotaWaitText(waiting,view,now,sessionOnly)
   useEffect(()=>{publishQuotaWait(id,quotaWait)},[id,quotaWait])
   useEffect(()=>()=>publishQuotaWait(id,undefined),[id])
   const strip=model.selected&&view?stripLines(quotaLines(view,now,cap),view.pick):[]
@@ -298,7 +298,7 @@ function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registe
         ...(live.error?[cutOffText(live.viewAt)]:[]),
         ...(strip.length?[quotaSpeech(strip)]:[]),
         isEn()?`Next: ${pName}${chipText?` (${chipText})`:''}`:'下次用 '+pName+(chipText?'（'+chipText+'）':''),
-        inFlight?(isEn()?`Using ${pickName(inFlight.route,view)}${inFlightOfficial?', billed':''}`:'正在用 '+pickName(inFlight.route,view)+(inFlightOfficial?'，会扣费':'')):waiting?formatWaitingText(waiting,waitDetail,view,now):t('当前空闲','Idle'),
+        inFlight?(isEn()?`Using ${pickName(inFlight.route,view)}${inFlightOfficial?', billed':''}`:'正在用 '+pickName(inFlight.route,view)+(inFlightOfficial?'，会扣费':'')):waiting?formatWaitingText(waiting,waitDetail,view,now,sessionOnly):t('当前空闲','Idle'),
         ...(lastUsed?[isEn()?`Last used ${pickName(lastUsed.route,view)}`:'上次用的是 '+pickName(lastUsed.route,view)]:[]),
       ].join(t('；','; '))
     }
@@ -321,7 +321,7 @@ function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registe
     else if(!unset&&hasScopeBadFault)dot='bad'
     else if(lastUsed?.state&&stateTone(lastUsed.state)==='warn')dot='warn'
   }
-  const diffN=view?.differences?.length??0,hasDiff=diffN>0
+  const diffN=sessionOnly?0:view?.differences?.length??0,hasDiff=diffN>0
   const labelParts=[summary,hasDiff?t(`有 ${diffN} 处变化待查看`,`${diffN} change${diffN===1?'':'s'} to review`):''].filter(Boolean)
   const lineName=(model.other??'Flash 1214')+t(' 订阅线路',' Subscription Routes')
   const label=lineName+(labelParts.length?t('：',': ')+labelParts.join(t('；','; ')):'')
@@ -329,7 +329,7 @@ function LiveDock({id,channel,update,gateway,directory,useDocumentPortal,registe
   const node=open?<div ref={setPanel} id={panelId} className="sfl sfl-panel" role="dialog" tabIndex={-1}
     aria-label={lineName} data-sfl="panel" data-sfl-page={page} onKeyDown={onPanelKey}>
     {updated?<p className="sfl-body" role="status" data-sfl="updated">{t(UPDATED,'Smart Flash was just updated. Please restart DSH.')}</p>:<PanelContent update={update} gateway={gateway} view={view} viewAt={live.viewAt} error={live.error} busy={live.busy} refreshing={live.refreshing}
-      pendingPick={live.pendingPick} failure={live.failure} model={model} page={page} setPage={setPage}
+      sessionOnly={sessionOnly} pendingPick={live.pendingPick} failure={live.failure} model={model} page={page} setPage={setPage}
       saves={saves} note={page==='main'&&diffs.error&&hasDiff?{tone:'error',text:mutationError('markDifferencesSeen',diffs.error)}:note} setNote={changeNote} limitNote={limitNote}
       onPick={pick=>void onPick(pick)} onRefresh={onRefresh} onUseModel={onUseModel} onRetry={live.reread} settling={live.settling}
       onRebuild={()=>void send({kind:'rebuildEndpoints'},rebuilt=>rebuilt.endpointsLocked
@@ -418,9 +418,10 @@ function directoryOf(ctx:Context,sessionId:Parameters<Context['modelDirectories'
   try{return ctx.modelDirectories.directoryFor(sessionId)}catch{return undefined}
 }
 
-function isSubagent(ctx:Context,sessionId:unknown):boolean {
-  const sessions=ctx.sessions as {subagentAddress?:(id:unknown)=>unknown}|undefined
-  return sessions?.subagentAddress?.(sessionId)!==undefined
+function sessionAccess(ctx:Context,sessionId:Parameters<Context['modelDirectories']['directoryFor']>[0]) {
+  const address=ctx.sessions?.subagentAddress?.(sessionId)
+  const sessionOnly=address?.mode==='continuable'
+  return {id:String(sessionId),readOnly:address!==undefined&&!sessionOnly,sessionOnly}
 }
 
 export function createDraftHost(ctx:Context,sessionId:string):DraftHost {
@@ -466,25 +467,27 @@ export function apply(ctx:Context):void {
   },'smart-flash-live: styles')
   ctx.slots.inject('conversation.input.right',()=>ctx.slots.register({
     name:'conversation.input.right',id:'sf-live-route',order:95,
-    inject:sessionId=>({
-      id:String(sessionId),directory:directoryOf(ctx,sessionId),readOnly:isSubagent(ctx,sessionId),
-      update:command=>request(ctx,'',command),
-      channel:async(command:LiveCommand)=>asLiveView(await request(ctx,String(sessionId),command)),
-      gateway:hub.gateway,registerDock:hub.registerDock,draftHost:createDraftHost(ctx,String(sessionId)),
-    } satisfies Seat),
+    inject:sessionId=>{
+      const access=sessionAccess(ctx,sessionId)
+      return {...access,directory:directoryOf(ctx,sessionId),
+        channel:async(command:LiveCommand)=>asLiveView(await request(ctx,access.id,command)),
+        ...access.readOnly||access.sessionOnly?{}:{update:command=>request(ctx,'',command),gateway:hub.gateway,
+          registerDock:hub.registerDock,draftHost:createDraftHost(ctx,access.id)},
+      } satisfies Seat
+    },
   },Dock))
   ctx.slots.inject('conversation.input.model.options',()=>ctx.slots.register({
     name:'conversation.input.model.options',id:'sf-live-menu',
-    inject:sessionId=>({id:String(sessionId),directory:directoryOf(ctx,sessionId),readOnly:isSubagent(ctx,sessionId)} satisfies MenuSeat),
+    inject:sessionId=>({...sessionAccess(ctx,sessionId),directory:directoryOf(ctx,sessionId)} satisfies MenuSeat),
   },MenuEntry))
   ctx.slots.inject('conversation.input.dock',()=>ctx.slots.register({
     name:'conversation.input.dock',id:'sf-quota-wait',order:90,
-    inject:sessionId=>({id:String(sessionId),readOnly:isSubagent(ctx,sessionId)}),
+    inject:sessionId=>sessionAccess(ctx,sessionId),
   },QuotaWaitLine))
   ctx.slots.inject('conversation.composer.dock',()=>ctx.slots.register({
     name:'conversation.composer.dock',id:'sf-pending-notice',
     inject:sessionId=>({
-      id:String(sessionId),directory:directoryOf(ctx,sessionId),readOnly:isSubagent(ctx,sessionId),
+      ...sessionAccess(ctx,sessionId),directory:directoryOf(ctx,sessionId),
       resumeQueue:queueResumeAvailable(ctx),
       connection:(ctx.get?.('connection') as ConnectionHandle|undefined)?.state,
     }),

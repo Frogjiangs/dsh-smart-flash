@@ -12,6 +12,8 @@ import {
   CATALOG_SUBSCRIPTION_PLANS,CORE_SUBSCRIPTION_ROUTES,SUBSCRIPTION_PLANS,
   catalogSubscriptionPlanOf,catalogSubscriptionRank,coreSubscriptionOf,matchCustomHost,type CoreSubscriptionRoute,
 } from './profiles/builtin.ts'
+import {optInProduct} from './profiles/resolve.ts'
+import {getCatalogProfile,isValidCredentialForKind} from './profiles/catalog-0615.mjs'
 import {typedKey} from './secret-shape.ts'
 
 export const PI_AI_NS='llm-pi-ai'
@@ -163,6 +165,8 @@ export type AccountPlan={
   profile:{displayName:string;api:string;baseURL:string;apiKeyEnv:string;models:Record<string,unknown>[]}
   /** Models of the source the new route cannot carry, because one route speaks one protocol. */
   dropped:string[]
+  /** Credential policy follows the source even when joining the pool still needs opt-in. */
+  keyPlan?:string
   subscription?:AccountRoute
   first?:true
   optIn?:true
@@ -219,7 +223,7 @@ export function planAccount(source:AccountSource,input:{name:string;route:string
   let api=str(p.api),baseURL=str(p.baseURL),models:Record<string,unknown>[]=[],dropped:string[]=[]
   if(catPlan){
     api=catPlan.api;baseURL=catPlan.baseURL
-    models=catPlan.models.map(m=>({...m}))
+    models=catPlan.models.map(m=>({...m,...m.input?{input:[...m.input]}:{},...m.compat?{compat:{...m.compat}}:{}}))
   }else if(!sub&&api&&baseURL&&ownModels?.length){
     models=ownModels.map(m=>({...m}))
   }else{
@@ -239,8 +243,12 @@ export function planAccount(source:AccountSource,input:{name:string;route:string
   const name=input.name.trim()
   if(!name||[...name].length>40||/\p{C}/u.test(name))throw Error('BAD_NAME')
   if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(input.route))throw Error('BAD_ROUTE')
+  const product=optInProduct(source.route,{api,baseURL,models})
+  if(product?.overageConsent&&product.supportsDeveloperRole===false)models=models.map(m=>({
+    ...m,compat:{...record(m.compat)?m.compat:{},supportsDeveloperRole:false},
+  }))
   const ref=keyRefOf(input.route)
-  return {route:input.route,ref,displayName:name,api,baseURL,dropped,
+  return {route:input.route,ref,displayName:name,api,baseURL,dropped,...product?{keyPlan:product.id}:{},
     profile:{displayName:name,api,baseURL,apiKeyEnv:ref,models},
     ...source.subscription?{subscription:source.subscription}:{},...source.first?{first:true}:{},...source.optIn?{optIn:true}:{}}
 }
@@ -248,12 +256,22 @@ export function planAccount(source:AccountSource,input:{name:string;route:string
 /** The single fenced edit: add the route, never touch another one. DSH ships OpenCode Go itself: as on its own Models
  * page only the key's name is written, so the address and all of its models stay DSH's. */
 export const settingsOps=(plan:AccountPlan)=>[{op:'set' as const,path:['providers',plan.route],
-  value:plan.first&&(DEFAULT_REGISTRY.get(plan.subscription!)?.match.allowBuiltinBare||catalogSubscriptionPlanOf(plan.subscription)?.allowBuiltinBare)?{apiKeyEnv:plan.ref}:plan.profile}]
+  value:plan.first&&!plan.optIn&&(DEFAULT_REGISTRY.get(plan.subscription!)?.match.allowBuiltinBare||catalogSubscriptionPlanOf(plan.subscription)?.allowBuiltinBare)?{apiKeyEnv:plan.ref}:plan.profile}]
 
-/** Same rules as the Models page key box: no blank, quoted, VAR=value or non-printable input. */
-export function keyProblem(draft:string):string|undefined {
+const KEY_PREFIX_HINT:Readonly<Record<string,string>>={
+  'bearer-tp':'tp-','bearer-sk-sp':'sk-sp-','bearer-sk-tp':'sk-tp-',
+  'bearer-sk-cp':'sk-cp-','bearer-sk-kimi':'sk-kimi-','bearer-sk-ss-v1':'sk-ss-v1-',
+}
+
+/** Same rules as the Models page key box, plus strict plan key prefix validation when a catalog plan requires one. */
+export function keyProblem(draft:string,subscription?:string):string|undefined {
   const v=draft.trim()
   if(!v)return '请填写 API 密钥'
   if(/^[A-Z][A-Z0-9_]*=[^=]/.test(v)||/^(["'`]).*\1$/.test(v)||!/^[\x21-\x7E]+$/.test(v))return '密钥里有空格、引号或其他不能用的字符'
+  const kind=subscription?getCatalogProfile(subscription)?.credentialKind:undefined
+  if(kind&&!isValidCredentialForKind(kind,v)){
+    const prefix=KEY_PREFIX_HINT[kind]
+    return prefix?`这个套餐要用 ${prefix} 开头的专用密钥`:'这个密钥不是该套餐支持的格式'
+  }
   return undefined
 }

@@ -12,7 +12,7 @@ If there is no date, it is not decided yet. If you need something, or something 
 ## After 1.0
 
 - **More subscriptions.** Once an API can show whether a plan may charge extra, plans that are quota-only or unused today can join.
-- **More systems.** Run everything on macOS before listing it as supported.
+- **More systems.** Apple Silicon macOS (DSH 0.4) has passed an end-to-end check with simulated replies; Intel Macs and real-account testing are next.
 - **More tools tested for real.** Real chats from Zed and other graphical editors.
 - **Cheaper warming.** Adjust how often and how long it runs to how long each provider really keeps a cache.
 

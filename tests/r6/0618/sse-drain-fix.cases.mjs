@@ -1,31 +1,17 @@
-// Run with `node --test`. SF_ROOT=<repo> tests an unfixed checkout (Red -> Green).
+// Run with `node --test`. SF_ROOT=<repo> tests another checkout.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { registerHooks } from 'node:module'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-const here = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const norm = p => (process.platform === 'win32' ? p.toLowerCase() : p)
-const sfRoot = process.env.SF_ROOT ? resolve(process.env.SF_ROOT) : undefined
-const inRepo = !sfRoot && existsSync(join(here, 'subscription/harness/gateway-server.mjs'))
-const roots = sfRoot ? [sfRoot] : inRepo ? [here]
-  : [here, resolve(here, '../../repo/integrate-0618/dsh-smart-flash'), resolve(here, '../../repo/base/dsh-smart-flash')]
-const locate = rel => roots.map(r => join(r, rel)).find(existsSync)
-if (!inRepo) registerHooks({
-  resolve(specifier, context, next) {
-    if (/^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file:')) {
-      const parent = resolve(fileURLToPath(context.parentURL))
-      const base = roots.find(r => norm(parent).startsWith(norm(r + sep)))
-      const hit = base && locate(join(dirname(relative(base, parent)), specifier))
-      if (hit) return { url: pathToFileURL(hit).href, shortCircuit: true }
-    }
-    return next(specifier, context)
-  },
-})
-const load = rel => import(pathToFileURL(locate(rel)).href)
-const [chat, responses, messages, gemini, { createSseParser }, { createGateway, createFullGatewayOptions }, { chatEvents }] = inRepo
+const sfRoot = process.env.SF_ROOT ? pathToFileURL(resolve(process.env.SF_ROOT) + '/') : undefined
+const load = rel => import(new URL(rel, sfRoot).href)
+const [chat, responses, messages, gemini, { createSseParser }, { createGateway, createFullGatewayOptions }, { chatEvents }] = sfRoot
   ? await Promise.all([
+    'subscription/harness/openai-chat.mjs', 'subscription/harness/openai-responses.mjs',
+    'subscription/harness/anthropic-messages.mjs', 'subscription/harness/gemini-generate.mjs',
+    'subscription/harness/sse.mjs', 'subscription/harness/gateway-server.mjs', 'subscription/gateway-events.ts',
+  ].map(load))
+  : await Promise.all([
     import('../../../subscription/harness/openai-chat.mjs'),
     import('../../../subscription/harness/openai-responses.mjs'),
     import('../../../subscription/harness/anthropic-messages.mjs'),
@@ -34,11 +20,6 @@ const [chat, responses, messages, gemini, { createSseParser }, { createGateway, 
     import('../../../subscription/harness/gateway-server.mjs'),
     import('../../../subscription/gateway-events.ts'),
   ])
-  : await Promise.all([
-    'subscription/harness/openai-chat.mjs', 'subscription/harness/openai-responses.mjs',
-    'subscription/harness/anthropic-messages.mjs', 'subscription/harness/gemini-generate.mjs',
-    'subscription/harness/sse.mjs', 'subscription/harness/gateway-server.mjs', 'subscription/gateway-events.ts',
-  ].map(load))
 
 const MODEL = 'deepseek-v4.1-flash-1214', WIRES = ['chat', 'responses', 'messages', 'gemini']
 const sse = (delta, finish = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\r\n\r\n`

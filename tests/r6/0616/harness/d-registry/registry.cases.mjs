@@ -8,10 +8,10 @@ import { PROBE_I18N, formatHarnessInitGuide } from '../../../../../subscription/
 const categories = {
   cli: 'claude-code codex-cli gemini-cli opencode crush goose aider qwen-code droid pi openhands plandex mistral-vibe ' +
     'hermes oh-my-pi kimi-cli forgecode letta-code codebuddy iflow junie-cli command-code mimo-code grok-build codewhale nanocoder ' +
-    'copilot-cli cline open-interpreter deepagents jcode',
-  ext: 'roo-code kilo-code continue copilot-byok jetbrains-ai avante-nvim codecompanion-nvim gptel',
-  ide: 'zed void trae t3-code qoder warp',
-  framework: 'openclaw generic nanoclaw zeroclaw cherry-studio nanobot picoclaw',
+    'copilot-cli cline open-interpreter deepagents jcode openclaude gajae-code docker-agent octofriend mini-swe-agent',
+  ext: 'roo-code zoo-code kilo-code continue copilot-byok jetbrains-ai avante-nvim codecompanion-nvim gptel',
+  ide: 'zed void trae t3-code qoder toad warp',
+  framework: 'openclaw generic nanoclaw zeroclaw cherry-studio nanobot picoclaw ironclaw nullclaw qwenpaw workbuddy',
   mcp: 'amp augment cursor windsurf kiro antigravity rovo-dev amazon-q claude-desktop',
 }
 
@@ -20,37 +20,41 @@ const aliases = {
   'claude-code': 'claude', 'codex-cli': 'codex', 'gemini-cli': 'gemini', crush: 'charm-crush', goose: 'block-goose',
   'qwen-code': 'qwen', droid: 'factory-droid', pi: 'pi-mono pi-coding-agent', 'mistral-vibe': 'vibe',
   hermes: 'hermes-agent nous-hermes 赫尔墨斯', 'oh-my-pi': 'omp', 'kimi-cli': 'kimi kimi-code', forgecode: 'forge',
-  'letta-code': 'letta', codebuddy: 'codebuddy-cli', iflow: 'iflow-cli', 'junie-cli': 'junie', 'roo-code': 'roo', 'kilo-code': 'kilo',
+  'letta-code': 'letta', codebuddy: 'codebuddy-cli', iflow: 'iflow-cli', 'junie-cli': 'junie', 'roo-code': 'roo', 'zoo-code': 'zoo zoocode', 'kilo-code': 'kilo',
   'copilot-byok': 'vscode-copilot copilot vscode', 'jetbrains-ai': 'jetbrains', 'avante-nvim': 'avante mcphub-nvim neovim nvim',
   'codecompanion-nvim': 'codecompanion', gptel: 'emacs-gptel', void: 'void-editor', 't3-code': 't3',
-  qoder: 'qoder-cli qoder-ide', warp: 'warp-ai warp-terminal', 'cherry-studio': 'cherrystudio cherry', amp: 'sourcegraph-amp',
-  augment: 'auggie augment-cli augment-code', kiro: 'kiro-cli', antigravity: 'agy', 'rovo-dev': 'rovodev atlassian-rovo', 'amazon-q': 'q-cli amazon-q-cli',
+  qoder: 'qoder-cli qoder-ide', toad: 'toad-acp', warp: 'warp-ai warp-terminal', 'cherry-studio': 'cherrystudio cherry', amp: 'sourcegraph-amp',
+  augment: 'auggie augment-cli augment-code', kiro: 'kiro-cli', antigravity: 'agy antigravity-ide antigravity-cli antigravity-app', 'rovo-dev': 'rovodev atlassian-rovo', 'amazon-q': 'q-cli amazon-q-cli',
+  openclaude: 'open-claude', 'gajae-code': 'gjc gajae', 'docker-agent': 'cagent', octofriend: 'octo', 'mini-swe-agent': 'mini mswea',
+  ironclaw: 'near-ironclaw', qwenpaw: 'copaw',
 }
 
 const wires = ['chat', 'responses', 'messages', 'gemini']
 const expected = {
-  c: 'aider cline jcode plandex mistral-vibe hermes kimi-cli forgecode letta-code codebuddy iflow jetbrains-ai void warp nanoclaw zeroclaw nanobot picoclaw grok-build nanocoder openhands',
-  cr: 'junie-cli command-code open-interpreter', m: 'claude-code', r: 'codex-cli', g: 'gemini-cli',
-  cm: 'crush goose deepagents roo-code kilo-code continue zed trae avante-nvim codecompanion-nvim gptel mimo-code',
-  crm: 'opencode droid copilot-byok codewhale copilot-cli', cmg: 'qwen-code cherry-studio', crmg: 'pi oh-my-pi openclaw generic',
-  '': 't3-code qoder ' + categories.mcp,
+  c: 'aider cline jcode plandex mistral-vibe kimi-cli forgecode letta-code codebuddy iflow jetbrains-ai void warp zeroclaw nanobot picoclaw grok-build nanocoder openhands workbuddy',
+  cr: 'junie-cli command-code open-interpreter', m: 'claude-code nullclaw', r: 'codex-cli', g: 'gemini-cli',
+  cm: 'crush goose deepagents roo-code zoo-code kilo-code continue trae avante-nvim codecompanion-nvim gptel mimo-code nanoclaw ironclaw',
+  crm: 'opencode hermes zed droid copilot-byok codewhale copilot-cli octofriend qwenpaw', cmg: 'qwen-code cherry-studio',
+  crmg: 'pi oh-my-pi openclaw generic openclaude gajae-code docker-agent mini-swe-agent',
+  '': 't3-code qoder toad ' + categories.mcp,
 }
 const fixtures = {
   c: 'hermes kimi-cli cline openclaw nanobot zeroclaw continue copilot-byok',
   cm: 'pi oh-my-pi roo-code kilo-code avante-nvim codecompanion-nvim',
   crm: 'opencode', r: 'codex-cli', m: 'claude-code', g: 'gemini-cli',
 }
-// Open Interpreter is a fork of Codex and prefers Responses.
-const first = { 'open-interpreter': 'responses' }
+// Open Interpreter prefers Responses; OpenClaude prefers Messages.
+const first = { 'open-interpreter': 'responses', openclaude: 'messages' }
 const options = { port: 19001, model: 'flash-1214', tokenEnv: 'CUSTOM_TOKEN' }
 const cjk = /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/u
 const writable = ['opencode', 'codex-cli', 'continue', 'pi', 'oh-my-pi', 'hermes', 'goose', 'mistral-vibe', 'junie-cli', 'kilo-code',
   'command-code', 'crush', 'mimo-code', 'kimi-cli', 'grok-build', 'codewhale', 'qwen-code', 'droid', 'codebuddy', 'nanocoder',
-  'zed', 'openclaw', 'nanobot', 'zeroclaw', 'aider', 'cline', 'copilot-byok', 'open-interpreter', 'deepagents', 'jcode']
+  'zed', 'openclaw', 'nanobot', 'zeroclaw', 'aider', 'cline', 'copilot-byok', 'open-interpreter', 'deepagents', 'jcode',
+  'gajae-code', 'docker-agent', 'octofriend', 'mini-swe-agent', 'nullclaw']
 
 export function registerRegistry(test) {
-  test('61 unique, immutable rows in stable category order', () => {
-    assert.equal(new Set(HARNESS_IDS).size, 61)
+  test('72 unique, immutable rows in stable category order', () => {
+    assert.equal(new Set(HARNESS_IDS).size, 72)
     assert.deepEqual(HARNESS_ROWS.filter(row => row.retired).map(row => row.id), ['plandex', 'iflow', 'roo-code', 'void'])
     assert.deepEqual(HARNESS_IDS, Object.values(categories).join(' ').split(' '))
     assert.equal(HARNESS_IDS, legacy.HARNESS_IDS)

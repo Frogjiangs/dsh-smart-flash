@@ -22,11 +22,23 @@ function checkedPath(dir: string) {
   return { path, stat }
 }
 
+/** A different format cannot be treated as a temporary read failure or repaired by a v1 writer. */
+export class UnsupportedGatewayState extends Error {}
+
+function readRecord(file: NonNullable<ReturnType<typeof checkedPath>>) {
+  if (!file.stat) return
+  if (file.stat.size > 1024 * 1024) throw new UnsupportedGatewayState('STORE_ERROR')
+  const text = readFileSync(file.path, 'utf8')
+  let row: Record<string, unknown> | undefined
+  try { row = asObject(JSON.parse(text)) } catch { return }
+  if (row?.version !== undefined && row.version !== 1) throw new UnsupportedGatewayState('STORE_ERROR')
+  return row
+}
+
 export function readGatewayState(dir: string): GatewayState {
   const file = checkedPath(dir)
   if (!file?.stat) return { enabled: false }
-  if (file.stat.size > 1024 * 1024) throw Error('STORE_ERROR')
-  const row = asObject(JSON.parse(readFileSync(file.path, 'utf8')))
+  const row = readRecord(file)
   const consent = asObject(row?.consent)
   const valid = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
   if (!row || row.version !== 1 || typeof row.enabled !== 'boolean'
@@ -43,6 +55,7 @@ function writeGatewayState(dir: string, { enabled, consent }: GatewayState, less
   const file = checkedPath(dir)
   if (!enabled && !file?.stat) return
   if (!file) throw Error('STORE_ERROR')
+  readRecord(file)
   const temp = join(dir, randomUUID() + '.tmp'), data = JSON.stringify({ version: 1, enabled, consent })
   try {
     writeDurableFile(temp, data)
@@ -50,6 +63,9 @@ function writeGatewayState(dir: string, { enabled, consent }: GatewayState, less
     catch (error) { try { unlinkSync(temp) } catch {} throw error }
   } catch (error) {
     if (!less || !file.stat) throw error
+    const previous = checkedPath(dir)
+    if (!previous?.stat) throw error
+    readRecord(previous)
     // Another program may hold the old file so that it cannot be replaced, or the disk may be full. What it still
     // permits must go now. A write cut short leaves a file that never opens the gateway, and no file means off.
     try { return writeFileSync(file.path, data, { flush: true }) } catch {}
@@ -67,7 +83,7 @@ export function openGatewayState(dir: string, onSaved: () => void) {
     try {
       const now = readGatewayState(dir)
       return want.enabled ? Object.entries(now.consent ?? {}).some(([id, value]) => want.consent?.[id] !== value) : now.enabled
-    } catch (error) { return (error as NodeJS.ErrnoException)?.code !== undefined }
+    } catch (error) { return error instanceof UnsupportedGatewayState || (error as NodeJS.ErrnoException)?.code !== undefined }
   }
   // Another DSH may already have turned the gateway off or withdrawn more accounts, especially on retry.
   function withdraw(want: GatewayState) {

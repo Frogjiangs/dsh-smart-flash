@@ -13,21 +13,22 @@ import type { EndpointConfig, EndpointStore } from '../src/endpoints.ts'
 import { ACCOUNT_PROVIDER, MESSAGES_PROVIDERS, type AccountLine } from './account-line.ts'
 import { catalogOf, completeAccounts, type CatalogModel, type ProfileHost } from './accounts.ts'
 import {
-  discoverChannels, isOfficialBalanceRoute, keyNamed, modelKey, otherModels, unsafeHeaders,
+  discoverChannels, isOfficialBalanceRoute, isSubscriptionChannel, keyNamed, modelKey, otherModels, unsafeHeaders,
   type AccountModel, type ChannelRegistry, type DiscoveredChannel, type StoredProviderProfile,
 } from './channels.ts'
 import { LIVE_CONTEXT_WINDOW, LIVE_DEFAULT_MAX_TOKENS } from './compaction.ts'
-import { LIVE_MODEL, LIVE_PROVIDER, type LiveBinding, type LiveModelRow, type LiveView } from './contracts.ts'
+import { LIVE_MODEL, LIVE_PROVIDER, type LiveBinding, type LiveModelRow, type LiveView, type ModelChoice, type SendAuthorization } from './contracts.ts'
+import { isRestorableSubscription, type DefaultModelHost } from './default-model.ts'
 import { describeShape, type NoteDifference } from './differences.ts'
 import { asObject, readJsonFile, writeJsonFile } from './files.ts'
 import { lineLevels } from './flash-model.ts'
 import { localeFromSections, type HostLocale } from './host-locale.ts'
 import {
-  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, routeProfile, withTimeoutSignal,
+  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, effectiveProfileMatches, readLiveSnapshot, routeProfile, withTimeoutSignal,
   type DefaultModel, type EffectiveProfiles, type ImageLine, type Providers, type Windows,
 } from './host-providers-helpers.ts'
 import type { Lines } from './lines.ts'
-import { createSubscriptionReader, type Profile, type Target } from './native.mjs'
+import { bindAuthorization, createSubscriptionReader, type Profile, type Target } from './native.mjs'
 import { BUILTIN_PROFILE_DEFS, DEEPSEEK_PROVIDER, GO_PROVIDER, OFFICIAL_BALANCE_ROUTE, OLLAMA_PROVIDER } from './profiles/builtin.ts'
 import { isValidCredentialForKind } from './profiles/catalog-0615.mjs'
 import { planKey } from './plan-consent.ts'
@@ -52,8 +53,7 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
   captureCompaction?: (sections: readonly { ns: unknown; value?: unknown }[]) => void): {
   providers: Providers; defaultModel: DefaultModel; savedLocale: () => HostLocale | undefined; stored: () => ReturnType<ProfileHost['read']>
   warmProfiles: (fresh?: boolean) => WarmProfiles | undefined
-  /** `strict`: never from a reading older than DSH's last word that something changed. Every request with an answer of
-   * another account in its history asks, so it must not cost a settings read each time. */
+  /** A strict read includes independent overrides even before DSH notifies us. */
   effectiveProfiles: (strict?: boolean) => EffectiveProfiles | undefined
   isProviderNs: (ns: unknown) => boolean
   hasSnapshot: () => boolean
@@ -67,9 +67,8 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
   // The root context stays alive after this plugin is disposed (used by default-model's post-dispose check).
   const root = (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')] ?? ctx
   let projecting = false
-  let kept: (Reading & { until: number }) | undefined, freshTurn: Reading | undefined, freshToken = 0
+  let kept: (Reading & { until: number }) | undefined
   const hasSnapshot = () => !!kept && performance.now() < kept.until
-  const dropFresh = () => { freshTurn = undefined; freshToken++ }
   // Flash also announces its own adapter. Only a new settings source invalidates the reading.
   const sources = (): Source[] => {
     const raw = root.llm.listConfigurableProviders()
@@ -89,23 +88,18 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
   const isProviderNs = (ns: unknown): boolean => {
     try { return seenNs.has(String(ns)) || sources().some(d => d.settingsNs === String(ns)) } catch { return true }
   }
-  /** DSH 说过配置有变动，之后还没重读过。那一行可能是原地改的（名单看不出来），所以严格核对时要重读一次。 */
-  let doubted = false, warmDoubted = false
+  let warmDoubted = false
   // 原地改的只通知那个插件自己，不加 global 听不到。
-  ctx.on('loader/volatile-update' as never, (() => { dropFresh(); kept = undefined; doubted = true; warmDoubted = true }) as never, { global: true })
+  ctx.on('loader/volatile-update' as never, (() => { kept = undefined; warmDoubted = true }) as never, { global: true })
   ctx.on('settings/document-updated', ns => {
-    dropFresh()
     if (isProviderNs(ns) || String(ns) === DEFAULT_MODEL_NS || String(ns) === 'locale') kept = undefined
   })
   ctx.on('llm/adapters-updated', () => {
-    dropFresh()
-    doubted = true
     if (!kept) { warmDoubted = true; return }
     try { if (!isDeepStrictEqual(directory, sources())) { kept = undefined; warmDoubted = true } }
     catch { kept = undefined; warmDoubted = true }
   })
   const read = (fresh = false): Reading | undefined => {
-    if (freshTurn) return freshTurn
     if (!fresh && hasSnapshot()) return kept
     if (projecting) return undefined
     try {
@@ -153,10 +147,6 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
       // share its short-lived empty result across the remaining accounts.
       kept = { ...reading, until: performance.now() + (directoryOk && reading.rows ? SETTINGS_KEPT_MS : 1000) }
       warmDoubted = !directoryOk && !fresh
-      if (directoryOk) {
-        doubted = false
-        if (fresh) { freshTurn = reading; const token = ++freshToken; queueMicrotask(() => { if (freshToken === token) freshTurn = undefined }) }
-      } else { doubted = true; dropFresh() }
       return reading
     } catch (e) {
       if (e instanceof TypeError) onDiff?.('host_api_changed', 'dsh', 'ctx.settings.describe', 'TypeError')
@@ -171,7 +161,7 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
       try { return fn() } finally { projecting = previous }
     },
     providers: () => read()?.rows, defaultModel: () => read()?.defaultModel, savedLocale: () => read()?.locale, stored: () => read()?.stored,
-    warmProfiles: fresh => read(fresh || warmDoubted)?.warm, effectiveProfiles: strict => read(warmDoubted || (strict && doubted))?.effective, isProviderNs,
+    warmProfiles: fresh => read(fresh || warmDoubted)?.warm, effectiveProfiles: strict => read(strict || warmDoubted)?.effective, isProviderNs,
   }
 }
 
@@ -189,6 +179,7 @@ export interface HostProvidersDeps {
 
 export function createHostProviders(deps: HostProvidersDeps) {
   const { ctx, root, store, registry, providers, stored, account, officialLocks, endSignal, noteDiff, setBindings, effectiveProfiles } = deps
+  const rootCtx = (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')] ?? ctx
   officialLocks.attach?.(join(root, 'official-locks.json'))
   registry.attachPins?.(customPinStore(join(root, 'subscription-bindings.json')))
   const reader = createSubscriptionReader(ctx, registry, noteDiff)
@@ -357,12 +348,12 @@ export function createHostProviders(deps: HostProvidersDeps) {
     return discovered
   }
 
-  const meterProfile = (ep: EndpointConfig) => {
-    try { return profileOf(ep) } catch (err) {
-      if (!(err instanceof Error) || err.message !== 'MODEL_NOT_CONFIGURED' || registry.get(ep.route)?.billing !== 'subscription') throw err
+  const meterProfile = (ep: EndpointConfig, strict = false) => {
+    try { return profileOf(ep, LIVE_MODEL, strict) } catch (err) {
+      if (!(err instanceof Error) || err.message !== 'MODEL_NOT_CONFIGURED' || !isSubscriptionChannel(registry.get(ep.route))) throw err
       const rows = providers(), ref = actualRef(ep, registry), profile = ref && rows?.[ref]
       if (!ref || !profile) throw err
-      const effective = effectiveProfiles ? { profiles: effectiveProfiles(false) } : undefined
+      const effective = effectiveProfiles ? { profiles: effectiveProfiles(strict), ...(strict ? { strict: true } : {}) } : undefined
       let last: unknown = err
       for (const candidate of othersIn(profile, ref).values()) {
         try { return routeProfile(() => rows, ep, registry, account, () => candidate, undefined, effective) }
@@ -386,11 +377,46 @@ export function createHostProviders(deps: HostProvidersDeps) {
   }
 
   const keyStamp = async (ep: EndpointConfig): Promise<string | undefined> => {
-    const { profile, target } = meterProfile(ep), ref = profile?.apiKeyEnv, kind = registry.get(ep.route)?.catalog?.credentialKind
+    const { profile, target } = meterProfile(ep, true), ref = profile?.apiKeyEnv, kind = registry.get(ep.route)?.catalog?.credentialKind
     if (!ref || !keyNamed(ref) || !kind) return undefined
     const key = await waitFor(ctx.credentials.resolve(ref as Parameters<typeof ctx.credentials.resolve>[0]), { ms: 8000, signal: endSignal })
     const value = typeof key === 'symbol' ? undefined : key?.value
     return isValidCredentialForKind(kind, value) ? planKey(target, ref, value) : undefined
+  }
+  const credentialCheck = async (ep: EndpointConfig) => {
+    const { profile, target } = meterProfile(ep, true)
+    const ch = registry.get(ep.route), ref = profile?.apiKeyEnv, kind = ch?.catalog?.credentialKind ?? 'bearer'
+    if (!ref || !keyNamed(ref)) return { valid: false }
+    const key = await waitFor(ctx.credentials.resolve(ref as Parameters<typeof ctx.credentials.resolve>[0]), { ms: 8000, signal: endSignal })
+    const raw = typeof key === 'symbol' ? undefined : key?.value
+    const token = typeof raw === 'string' ? (ch?.catalog ? raw : raw.trim()) : ''
+    if (!isValidCredentialForKind(kind, token)) return { valid: false }
+    const authorize: SendAuthorization = (headers, lease) => {
+      const live = effectiveProfiles?.(true)?.get(lease.provider)
+      if (!live || live.apiKeyEnv !== ref || target.ref !== lease.provider || target.baseURL !== lease.baseURL
+        || !effectiveProfileMatches({ ...target, model: lease.model }, live, registry)) return false
+      return bindAuthorization(headers, token)
+    }
+    return { valid: true, account: reader.identify(token), authorize, stamp: () => planKey(target, ref, token) }
+  }
+  const canRestoreDefault = (choice: ModelChoice, bareModels?: (provider: string) => ReadonlySet<string> | undefined,
+    profiles = effectiveProfiles?.(true), token?: string): boolean => isRestorableSubscription(choice, {
+    registry, host: rootCtx as unknown as DefaultModelHost, bareModels, effectiveProfiles: () => profiles,
+    hasVerifiedMeter: (route, provider, baseURL) => linesRef?.hasVerifiedMeter(route, provider, baseURL, token) === true,
+  })
+  const verifyRestoreDefault = async (choice: ModelChoice): Promise<boolean> => {
+    // An update can run while this plugin is live. Removal can finish after it is gone.
+    const current = () => readLiveSnapshot(rootCtx as never)?.effective
+    const before = current(), row = before?.get(choice.provider)
+    if (!row || !canRestoreDefault(choice, undefined, before)) return false
+    const saved = structuredClone(row)
+    const kind = registry.matchProvider(choice.provider, saved)?.catalog?.credentialKind ?? 'bearer'
+    const ref = saved.apiKeyEnv as Parameters<typeof ctx.credentials.resolve>[0]
+    const key = await waitFor(rootCtx.credentials.resolve(ref), { ms: 2000 })
+    const value = typeof key === 'symbol' ? undefined : key?.value
+    if (!isValidCredentialForKind(kind, value)) return false
+    const after = current()
+    return !!after && isDeepStrictEqual(after.get(choice.provider), saved) && canRestoreDefault(choice, undefined, after, value)
   }
 
   let askFill = new Set<string>(), profilesRead = false, completing = Promise.resolve()
@@ -412,7 +438,8 @@ export function createHostProviders(deps: HostProvidersDeps) {
 
   return {
     attachLines(lines: Lines) { linesRef = lines; attachWarmLines(ctx, lines) },
-    check, keyStamp, profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, invalidateDiscovery, completeProfiles, completeQuietly,
+    check, keyStamp, credentialCheck, identifyCredential: (v: string) => reader.identify(v), canRestoreDefault, verifyRestoreDefault,
+    profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, invalidateDiscovery, completeProfiles, completeQuietly,
     resetModelsCache() { modelsIn = new WeakMap() },
     getProviderSeq: () => providerSeq,
     isDiscoveryDirty: () => discoveryDirty,

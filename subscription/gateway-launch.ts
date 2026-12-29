@@ -45,6 +45,8 @@ function profile(settings: Settings) {
     // Codex assumes 272000 for a name it does not know. It cannot be told more than that, only less.
     ...(settings.contextWindow ? ['model_context_window = ' + settings.contextWindow] : []),
     'web_search = "disabled"',
+    'features.view_image = ' + (settings.images ? 'true' : 'false'),
+    'agents.default_subagent_model = ' + JSON.stringify(settings.model),
     '',
     // Otherwise Codex lists its GPT models, and the full screen then turns goals off. The rest of this entry is in config.toml.
     '[model_providers.smart_flash]',

@@ -162,6 +162,7 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
   const granted = (row: Route) => row.mixed ? approved.has(row.account) : row.confirmed
   function matchesCredential(row: Route, value: string) {
     if (row.product.overageConsent) return d.lines.matchesPlanKey(row.ep.id, planKey(row.target, row.ref, value))
+    if (row.product.billingBoundary === 'requires-proof') return d.lines.matchesProofKey(row.ep.id, value, row.source?.account)
     if (!row.mixed || approved.get(row.account)?.value === digest([row.account, value])) return true
     if (approved.delete(row.account)) withdrawn()
     return false
@@ -209,13 +210,13 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
     && rows().some(r => r.soon && r.id === model && (!home || (r.ep.id === home.id && r.target.ref === home.provider && r.target.model === home.model)))
   /** Why this client gets no answer now: the earliest time an account can give one, or what the user has to do first.
    * `restOf` holds the refusals that only the gateway saw. `key` is the one account that knows an earlier answer. */
-  function outlook(clientId: string, restOf: (id: string, account: string) => Rest | undefined, key?: string): Outlook {
+  function outlook(clientId: string, restOf: (id: string, account: string, model?: string) => Rest | undefined, key?: string): Outlook {
     const grant = grants.get(clientId), now = Date.now()
     const all = rows().filter(r => r.id === grant?.model && (!key || grant.generation + ':' + r.key === key))
     const known = (r: Route) => granted(r) || waiting.has(digest(r.ep.id))
     const times = all.flatMap((r): Rest[] => {
       if (!granted(r)) return []
-      const rest = restOf(r.ep.id, r.account)
+      const rest = restOf(r.ep.id, r.account, r.target.model)
       if (r.eligible || r.soon) return [rest ?? { at: now, guess: false }]
       if (r.paused || (!r.spent && r.restUntil <= now)) return []
       // Both limits must have lifted. A reset already past is no promise of a usable account.
@@ -232,6 +233,12 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
     const grant = grants.get(clientId)
     return grant?.model === model && rows().some(r => r.eligible && r.id === model && grant.generation + ':' + r.key === key)
   }
+  /** Tells which bindings are still the same account under the same grant, whether or not they can answer now. */
+  function holding() {
+    const all = rows()
+    return ({ scope, generation, account, id }: ReturnType<typeof candidates>[number]) => grants.get(scope)?.generation === generation
+      && grants.get(scope)?.model === id && all.some(r => r.account === account && granted(r))
+  }
   function recheck(binding: ReturnType<typeof candidates>[number], seat: Seat) {
     const { target, ep, scope, id, key } = binding
     return stillOn() && seat.billing === 'subscription' && !seat.paidApproved && seat.endpointId === ep.id && seat.route === target.route
@@ -246,7 +253,7 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
       void d.lines.refreshGatewayMeter(ep.id, model, signal).catch(() => {})
     }
   }
-  return { rows, view, allows, listModels: (clientId: string) => models(rows(), clientId), candidates, renewing, outlook, valid, recheck, refresh, retain,
+  return { rows, view, allows, listModels: (clientId: string) => models(rows(), clientId), candidates, renewing, outlook, valid, holding, recheck, refresh, retain,
     restore, confirm, consent, granted, matchesCredential, revokeMetered, get metered() { return approved.size > 0 && readable } }
 }
 export type GatewayRoutes = ReturnType<typeof createGatewayRoutes>

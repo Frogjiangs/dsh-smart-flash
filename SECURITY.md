@@ -19,7 +19,7 @@ Only the latest public release gets security fixes. Please update before you rep
 A way around any of these counts as a security problem:
 
 - **No surprise spending.** When subscription quota runs out, requests wait or are refused. They never move to pay-as-you-go on their own. DeepSeek Official Balance is off by default. External tools, Harness Bridge, tasks from T3, titles and cache warming can never use it.
-- **Unclear plans stay unused.** If a provider's API cannot show whether extra charges are off, the plan is not used for chats. MiniMax and Tencent Cloud are the exception: each account is used only after you confirm on its card that nothing extra is billed. A new key needs a new confirmation, and unticking it stops the account at once.
+- **Unclear plans stay unused.** If a provider's API cannot show whether extra charges are off, the plan is not used for chats. Plans that ask for your confirmation on the account card are the exception. Each account is used only after you confirm what the card says about extra charges. A new key, or turning the account off and on again, needs a new confirmation, and unticking it stops the account at once.
 - **Only this computer.** The local gateway is off by default and listens on `127.0.0.1` only. Requests from web pages and other machines are refused.
 - **The gateway does not store readable tokens.** It keeps a fingerprint and a short prefix. When you connect a tool on Windows, the token goes straight into a user environment variable and is not shown. A token you ask for yourself is shown once.
 - **Config files stay yours.** Tools are configured without writing secrets into their files. Existing files are backed up first, links are refused, and only our own section is changed or removed.
@@ -48,7 +48,7 @@ Install only from the address in the [install guide](./docs/INSTALL.md#install-i
 **插件保证的事：**
 
 - 订阅额度用完就等待或拒绝，不会自动转成按量付费。官方余额默认关闭，外部工具、Harness Bridge、T3 派来的任务、起标题和保温永远用不到它。
-- 查不清会不会另外扣费的套餐，不拿来跑对话。MiniMax 和腾讯云例外：每个账号都要你先在它的卡片里确认不会另外扣费才用，换密钥要重新确认，取消打勾马上停用。
+- 查不清会不会另外扣费的套餐，不拿来跑对话。要你在账号卡片里确认的套餐例外：每个账号都要你看过卡片上的扣费说明、打勾确认才用。换了密钥，或者停用后再打开，要重新确认。取消打勾马上停用。
 - 本机网关默认关闭，只接受这台电脑的连接，拒绝网页和其他机器。
 - 网关只存令牌的指纹和开头几位。在 Windows 上点「接好」时，令牌直接存进用户环境变量，不显示出来；你自己要的令牌只显示一次。
 - 给其他工具写配置时，不把密钥写进文件。改之前先备份，不碰链接文件，只动自己那一段。

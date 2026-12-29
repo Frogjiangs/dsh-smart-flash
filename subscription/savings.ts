@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { setImmediate as idle } from 'node:timers/promises'
 import type { LiveSavings, SavingsRow } from './contracts.ts'
 import { asObject, readState, writeState } from './files.ts'
+import { savedTools } from './gateway-grants.ts'
 import type { Result } from './lines-types.ts'
 import { FLASH_PRICE, providerId, providerName } from './profiles/savings.ts'
 import { LOG_DIR, LOG_KEEP_DAYS, LOG_MAX_LINE_BYTES, localDay, logFileOf } from './run-log.ts'
+import { DSH, UNNAMED, accountTag, isTransientLedgerError, pastRequests, tag, usageByTool, type Account, type UsageRow } from './tool-usage.ts'
 
 const KEEP = 62
 const valid = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
@@ -16,14 +18,17 @@ function dayOf(at: number, offset = 0): number {
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + offset) / 86_400_000
 }
 
-type Bucket = {
-  day: number; provider: number; read: number; rescued: number
-  warmRead: number; warmMiss: number; warmOutput: number
-}
+// Versions before 0.9.2 read these rows too. They skip what they do not know and add up the rows of a day and a provider.
+type Bucket = UsageRow & { rescued: number; warmRead: number; warmMiss: number; warmOutput: number }
 type Totals = Map<string, Bucket>
+const parts = ['read', 'warmRead', 'warmMiss', 'warmOutput'] as const
 function add(totals: Totals, row: Bucket) {
-  const key = row.day + '/' + row.provider, prior = totals.get(key)
+  const key = [row.day, row.provider, row.who, row.acct].join('/'), prior = totals.get(key)
   if (!prior) { totals.set(key, row); return row }
+  if (row.who !== undefined) {
+    prior.miss = (prior.miss ?? 0) + (row.miss ?? 0)
+    prior.output = (prior.output ?? 0) + (row.output ?? 0)
+  }
   prior.read += row.read
   prior.rescued += row.rescued
   prior.warmRead += row.warmRead
@@ -35,10 +40,11 @@ function add(totals: Totals, row: Bucket) {
 function restore(rows: unknown, day: number): Totals {
   const totals: Totals = new Map()
   if (Array.isArray(rows)) for (const raw of rows) {
-    const { day: d, provider, read, rescued, warmRead, warmMiss, warmOutput } = asObject(raw) ?? {}
+    const { day: d, provider, read, rescued, warmRead, warmMiss, warmOutput, miss, output, who, acct } = asObject(raw) ?? {}
     if (valid(d) && d <= day && d > day - KEEP && valid(provider) && providerName(provider) &&
       valid(read) && valid(rescued) && valid(warmRead) && valid(warmMiss) && valid(warmOutput)) {
-      add(totals, { day: d, provider, read, rescued, warmRead, warmMiss, warmOutput })
+      const split = valid(who) && valid(acct) && valid(miss) && valid(output)
+      add(totals, { day: d, provider, read, rescued, warmRead, warmMiss, warmOutput, ...split && { miss, output, who, acct } })
     }
   }
   return totals
@@ -61,23 +67,60 @@ function period(totals: Totals, from: number, today: number): SavingsRow[] {
   return [...byProvider.values()].sort((a, b) => b.read - a.read)
 }
 
+/** Months that are over are never shown by tool, so their rows become one per day and provider again. */
+function fold(totals: Totals, first: number) {
+  for (const [key, row] of totals) if (row.day < first && row.who !== undefined) {
+    const { miss, output, who, acct, ...rest } = row
+    totals.delete(key)
+    add(totals, rest)
+  }
+}
+
+/** Gives days counted before 0.9.2 to the tools their requests came from. What no request explains stays as it is, so the
+ * total never changes. A day for which more is found than was counted is left alone. */
+function split(totals: Totals, found: Totals, first: number) {
+  for (const [key, old] of totals) {
+    if (old.who !== undefined || old.day < first) continue
+    const rows = [...found.values()].filter(r => r.day === old.day && r.provider === old.provider)
+    const sum = (part: typeof parts[number]) => rows.reduce((n, r) => n + r[part], 0)
+    if (!rows.length || parts.some(part => sum(part) > old[part])) continue
+    for (const part of parts) old[part] -= sum(part)
+    // Only DSH's own steps change accounts. How many did was counted when it happened, not guessed from the log.
+    for (const row of rows) row.rescued = 0
+    const own = rows.find(r => r.who === DSH)
+    if (own) { own.rescued = old.rescued; old.rescued = 0 }
+    if (!old.rescued && parts.every(part => !old[part])) totals.delete(key)
+    for (const row of rows) add(totals, row)
+  }
+}
+
 export function createSavings(root: string, quota?: (route: string) => string | undefined,
-  account?: (ep: string) => string | undefined) {
+  bindings: () => readonly Account[] = () => [], readLedger: typeof pastRequests = pastRequests) {
   const file = join(root, 'savings.v1.json'), started = Date.now()
   const { ours } = readState(file, { maxWaitMs: 0 })
   const totals = restore(ours?.rows, dayOf(started))
   // Persist the original cut-off even on a quick exit. Only merge a completed import.
   let before = valid(ours?.before) ? ours.before : started
+  /** Rows without a tool end here. 0: they have been looked into. An older version leaves this out, and then it is done again. */
+  let told = valid(ours?.told) ? ours.told : ours ? started : 0
   const firstFailure = new WeakMap<object, string>()
   let closed = false, dirty = false, timer: ReturnType<typeof setTimeout> | undefined
-  let cached: { day: number; value: { savings?: LiveSavings } } | undefined
+  let retryTimer: ReturnType<typeof setTimeout> | undefined, retryDelay = 5_000, retries = 0
+  let cached: { day: number; tools: string; accounts: readonly Account[]; value: { savings?: LiveSavings } } | undefined
+  const monthStart = (now: number) => dayOf(now) - new Date(now).getDate() + 1
+  const bound = (id: string) => bindings().find(ep => ep.id === id)
+  const attr = (ep: string | undefined, at: number) => {
+    const account = ep ? bound(ep) : undefined
+    return account && (!account.rekeyed || at >= account.rekeyed) ? accountTag(account) : tag('')
+  }
 
   function flush() {
     timer = undefined
     if (!dirty) return
-    const today = dayOf(Date.now())
+    const now = Date.now(), today = dayOf(now)
     for (const [key, row] of totals) if (row.day <= today - KEEP) totals.delete(key)
-    if (writeState(file, { version: 1, before, rows: [...totals.values()] }, undefined, { maxWaitMs: 0 })) dirty = false
+    fold(totals, monthStart(now))
+    if (writeState(file, { version: 1, before, told, rows: [...totals.values()] }, undefined, { maxWaitMs: 0 })) dirty = false
   }
   function changed() {
     dirty = true
@@ -89,38 +132,52 @@ export function createSavings(root: string, quota?: (route: string) => string | 
   }
 
   function record(into: Totals, at: number, route: string, warm: boolean, rescued: boolean,
-    read: number, miss: number, output: number) {
-    const provider = providerId(route) || providerId(route, quota?.(route))
+    read: number, miss: number, output: number, who: number, acct = tag(''), providerOverride?: number) {
+    const provider = providerOverride ?? (providerId(route) || providerId(route, quota?.(route)))
     return add(into, {
       day: dayOf(at), provider, read: warm ? 0 : read, rescued: rescued ? 1 : 0,
       warmRead: warm ? read : 0, warmMiss: warm ? miss : 0, warmOutput: warm ? output : 0,
+      miss: warm ? 0 : miss, output: warm ? 0 : output, who, acct,
     })
   }
-  function settle(route: string, group: string, result: Result, warm: boolean, step?: object) {
+  function settle(route: string, group: string, result: Result, warm: boolean, step?: object, endpointId?: string) {
     if (closed) return
     if (step && !firstFailure.has(step) && (result.state === 'refused' || result.state === 'unknown')) {
       firstFailure.set(step, group)
     }
-    if (result.state !== 'ok' || !result.usage) return
-    const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens = 0 } = result.usage
+    if ((result.state !== 'ok' && !(warm && result.state !== 'unsent')) || !result.usage) return
+    // DSH leaves a cache counter out when it is 0.
+    const { inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0 } = result.usage
     if (!valid(inputTokens) || !valid(outputTokens) || !valid(cacheReadTokens) || !valid(cacheWriteTokens)) return
     const first = step && firstFailure.get(step)
+    const account = endpointId ? bound(endpointId) : bindings().find(ep => ep.group === group)
     record(totals, Date.now(), route, warm, !warm && first !== undefined && first !== group,
-      cacheReadTokens, inputTokens + cacheWriteTokens, outputTokens)
+      cacheReadTokens, inputTokens + cacheWriteTokens, outputTokens,
+      result.client === undefined ? DSH : result.client ? tag(result.client) : UNNAMED,
+      account ? accountTag(account) : tag(group))
     changed()
   }
 
+  function scheduleRetry() {
+    if (closed || retries >= 5 || retryTimer) return
+    retries++
+    retryTimer = setTimeout(() => { retryTimer = undefined; if (!closed) void backfill().catch(() => {}) }, retryDelay)
+    retryDelay = Math.min(60_000, retryDelay * 2)
+    retryTimer.unref?.()
+  }
+
   async function backfill() {
-    if (!before) return
+    const first = monthStart(started), fresh = before > 0, until = before || told
+    if (!before && !told) return
     await idle()
     if (closed) return
-    const imported: Totals = new Map()
+    const imported: Totals = new Map(), cold: Totals = new Map()
     const dir = join(root, LOG_DIR), day = new Date(started)
     const oldest = dayOf(started, 1 - LOG_KEEP_DAYS)
     day.setDate(day.getDate() + 1 - LOG_KEEP_DAYS)
-    const first = logFileOf(localDay(day.getTime())), last = logFileOf(localDay(started))
+    const oldestLog = logFileOf(localDay(day.getTime())), last = logFileOf(localDay(started))
     const files = (await readdir(dir, { withFileTypes: true }).catch(() => []))
-      .filter(e => e.isFile() && /^run-\d{4}-\d{2}-\d{2}\.jsonl$/.test(e.name) && e.name >= first && e.name <= last)
+      .filter(e => e.isFile() && /^run-\d{4}-\d{2}-\d{2}\.jsonl$/.test(e.name) && e.name >= oldestLog && e.name <= last)
       .map(e => e.name).sort().slice(-LOG_KEEP_DAYS)
     // The log holds failures for a minute. They can follow the answer on disk.
     type Attempt = { ep: string; route: string; at: number; answer?: Bucket }
@@ -130,7 +187,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
       const [failed, ok] = next.answer ? [other, next] : [next, other]
       if (failed && !failed.answer && ok?.answer && failed.at <= ok.at) {
         pending.delete(s)
-        const a = account?.(failed.ep), b = account?.(ok.ep)
+        const a = bound(failed.ep)?.group, b = bound(ok.ep)?.group
         if (failed.ep !== ok.ep && (failed.route !== ok.route || (a && b && a !== b))) ok.answer.rescued++
       } else {
         pending.set(s, next)
@@ -142,10 +199,15 @@ export function createSavings(root: string, quota?: (route: string) => string | 
       const row = asObject(JSON.parse(line))
       if (!row || row.k !== 'req' || typeof row.t !== 'string' || typeof row.route !== 'string' || !row.route) return
       const at = Date.parse(row.t)
-      if (!Number.isFinite(at) || at >= before || dayOf(at) < oldest) return
-      const { s, ep, route, res, cr, out, in: input } = row
-      const answer = res === 'ok' && valid(cr) && valid(input) && valid(out) && cr <= input
-        ? record(imported, at, route, row.purpose === 'cache-warm', false, cr, input - cr, out) : undefined
+      if (!Number.isFinite(at) || at >= until || dayOf(at) < oldest) return
+      const { s, ep, route, res, cr = 0, out, in: input } = row, warm = row.purpose === 'cache-warm'
+      // Older versions left out zero-cache turns and zero-hit warming. Recover this month's zero-hit chats apart from split.
+      const metered = res === 'ok' || (warm && (res === 'unknown' || res === 'cancel' || res === 'fail') && !row.n)
+      const ok = metered && (fresh || !warm || row.cr !== undefined) && valid(cr) && valid(input) && valid(out) && cr <= input
+      const into = fresh ? imported : !warm && cr === 0 ? (dayOf(at) >= first ? cold : undefined) : imported
+      const answer = ok && into
+        ? record(into, at, route, warm, false, cr, input - cr, out, DSH, attr(typeof ep === 'string' ? ep : undefined, at))
+        : undefined
       if (row.aux || typeof s !== 'string' || typeof ep !== 'string') return
       if (answer && valid(row.hop) && row.hop > 0) pair(s, { ep, route, at, answer })
       else if ((res === 'fail' || res === 'unknown') && !row.hop && !row.n) pair(s, { ep, route, at })
@@ -166,27 +228,45 @@ export function createSavings(root: string, quota?: (route: string) => string | 
         if (tail) consume(tail)
       } catch { /* A missing or unreadable log does not invalidate other days. */ }
     }
+    try {
+      const dir = join(root, 'gateway'), tools = savedTools(dir)
+      for await (const { at, client, ep, read, miss, output, provider, acct } of readLedger(join(dir, 'pool.sqlite'), day.setHours(0, 0, 0, 0), until)) {
+        if (closed) return
+        const account = bound(ep), tool = tools.get(client), route = account?.route ?? ep.replace(/-\d+$/, '')
+        const into = fresh ? imported : read === 0 ? (dayOf(at) >= first ? cold : undefined) : imported
+        if (into) record(into, at, route, false, false, read, miss, output, tool ? tag(tool) : UNNAMED, acct ?? attr(ep, at), provider)
+      }
+    } catch (error) {
+      // A locked ledger may clear in a moment; keep the original cut-off and do not partially commit page 1.
+      if (isTransientLedgerError(error)) { scheduleRetry(); return }
+    }
     if (closed) return
-    for (const row of imported.values()) add(totals, row)
-    before = 0
-    if (files.length || ours) changed()
+    if (fresh) for (const row of imported.values()) add(totals, row)
+    else {
+      split(totals, imported, first)
+      for (const row of cold.values()) add(totals, row)
+    }
+    before = told = 0
+    if (files.length || imported.size || cold.size || ours) changed()
   }
   const ready = backfill().catch(() => {})
   if (ours && Array.isArray(ours.rows) && totals.size !== ours.rows.length) changed()
   return {
     settle, ready,
-    view(): { savings?: LiveSavings } {
-      const now = Date.now(), day = dayOf(now)
-      if (cached?.day === day) return cached.value
-      const month = period(totals, day - new Date(now).getDate() + 1, day)
-      const week = period(totals, day - 6, day)
-      const value = month.length || week.length ? { savings: { month, week } } : {}
-      cached = { day, value }
+    /** `connected`: the tools that hold a token now. */
+    view(connected: readonly string[] = []): { savings?: LiveSavings } {
+      const now = Date.now(), day = dayOf(now), tools = connected.join(), accounts = bindings()
+      if (cached?.day === day && cached.tools === tools && cached.accounts === accounts) return cached.value
+      const first = monthStart(now), month = period(totals, first, day), week = period(totals, day - 6, day)
+      const value = month.length || week.length
+        ? { savings: { month, week, tools: usageByTool(totals.values(), first, day, connected, accounts) } } : {}
+      cached = { day, tools, accounts, value }
       return value
     },
     dispose() {
       closed = true
       clearTimeout(timer)
+      clearTimeout(retryTimer)
       flush()
     },
   }

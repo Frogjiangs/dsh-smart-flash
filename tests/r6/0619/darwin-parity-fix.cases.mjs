@@ -25,14 +25,14 @@ function scan(id, home, env = {}) {
 }
 
 export function registerDarwinParityFix(test) {
-  test('redirected HOME cannot move any of the 30 writable probes off the account root', () => {
+  test('redirected HOME cannot move any of the 35 writable probes off the account root', () => {
     const account = userInfo().homedir, env = { HOME: join(account, 'redirected') }
     for (const platform of ['darwin', 'linux', 'win32']) {
       assert.equal(resolveScanHome({ platform, env }), account)
     }
     const files = opts => buildScanCatalog(opts).filter(r => r.mode === 'write-25').map(r => [r.id, r.files[0]])
     const expected = files({ home: account, env: {} })
-    assert.equal(expected.length, 30)
+    assert.equal(expected.length, 35)
     assert.deepEqual(files({ env }), expected)
   })
 

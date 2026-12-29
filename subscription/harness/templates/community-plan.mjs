@@ -7,13 +7,17 @@ export const COMMUNITY_FORMATS = Object.freeze({
   crush: 'json', 'mimo-code': 'json', 'kimi-cli': 'toml', 'grok-build': 'toml', codewhale: 'toml',
   'qwen-code': 'json', droid: 'json', codebuddy: 'json', nanocoder: 'json',
   cline: 'json', 'copilot-byok': 'json', 'open-interpreter': 'toml', deepagents: 'toml', jcode: 'toml',
+  'gajae-code': 'yaml', 'docker-agent': 'yaml', octofriend: 'json', 'mini-swe-agent': 'yaml', nullclaw: 'json',
 })
-const appended = ['qwen-code', 'droid', 'codebuddy', 'nanocoder', 'copilot-byok']
+const appended = ['qwen-code', 'droid', 'codebuddy', 'nanocoder', 'copilot-byok', 'octofriend']
 
 export const isCommunity = id => Object.hasOwn(COMMUNITY_FORMATS, id)
 const limited = ['kilo-code', 'mimo-code', 'droid', 'copilot-byok', 'copilot-cli']
-/** Told since 0.9.0. The upgrade renders their older files without it. */
-const limitedLater = ['claude-code', 'opencode', 'pi', 'oh-my-pi', 'hermes', 'continue', 'qwen-code', 'codebuddy', 'kimi-cli', 'codewhale']
+/** Told since 0.9.0 / 0.9.2. The upgrade renders older files without it. */
+const limitedLater = [
+  'claude-code', 'opencode', 'pi', 'oh-my-pi', 'hermes', 'continue', 'qwen-code', 'codebuddy', 'kimi-cli', 'codewhale',
+  'openclaude', 'gajae-code', 'docker-agent', 'mini-swe-agent',
+]
 /** Crush and Deep Agents Code send no limit over Chat. */
 export const tookOutputLimit = (id, wire) => limited.includes(id) || (['crush', 'deepagents'].includes(id) && wire === 'messages')
 export const takesOutputLimit = (id, wire) => limitedLater.includes(id) || tookOutputLimit(id, wire)

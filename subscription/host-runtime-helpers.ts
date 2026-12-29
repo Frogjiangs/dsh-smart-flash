@@ -3,7 +3,7 @@
  * work-routes restriction reader, activation recorder, keep-warm persistence,
  * and session/observer lifecycle tracker.
  */
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, rmdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LiveRoute } from './contracts.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
@@ -45,18 +45,59 @@ export function createActivationRecorder(root: string, buildVersion: string): (p
   }
 }
 
-export function createKeepWarmConfig(root: string, stateDir: string): { initialEnabled: boolean | undefined; saveKeepWarm: (on: boolean) => void } {
+export function createKeepWarmConfig(root: string, stateDir: string): {
+  initialEnabled: boolean | undefined; saveKeepWarm: (on: boolean) => void
+  keepWarmFile: string; keepWarmOffFile: string
+  readKeepWarm: () => boolean | undefined; readKeepWarmState: () => { on: boolean | undefined; offEpoch: number }
+} {
   // Do not create v2 files or take a second instance lock on a read-only startup.
   const { root: warmRoot, configFile: warmFile } = resolveV2Paths(stateDir)
-  const v2WarmOn = readV2Config(warmFile)?.keepWarm?.on
-  const legacyWarmRaw = readJsonFile(join(root, 'keep-warm.json'))
-  const legacyWarmOn = typeof (legacyWarmRaw as { on?: unknown } | undefined)?.on === 'boolean'
-    ? (legacyWarmRaw as { on: boolean }).on : undefined
+  const offFile = join(warmRoot, 'keep-warm-off.json')
+  const pending = offFile + '.pending'
+  const legacyFile = join(root, 'keep-warm.json')
+  const readLegacy = () => {
+    const raw = readJsonFile(legacyFile)
+    return typeof (raw as { on?: unknown } | undefined)?.on === 'boolean' ? (raw as { on: boolean }).on : undefined
+  }
+  const readOffEpoch = (): number => {
+    // The backup can be the exact generation another gateway still holds.
+    try {
+      const file = lstatSync(offFile, { throwIfNoEntry: false })
+      if (!file) return lstatSync(offFile + '.bak', { throwIfNoEntry: false }) ? -1 : 0
+      if (!file.isFile()) return -1
+      const epoch = JSON.parse(readFileSync(offFile, 'utf8'))?.offEpoch
+      return Number.isSafeInteger(epoch) && epoch > 0 ? epoch : -1
+    } catch { return -1 }
+  }
+  const readKeepWarmState = (): { on: boolean | undefined; offEpoch: number } => {
+    const offEpoch = readOffEpoch()
+    if (offEpoch < 0 || existsSync(pending)) return { on: false, offEpoch: -1 }
+    if (existsSync(warmFile) || existsSync(warmFile + '.bak')) {
+      const doc = readV2Config(warmFile)
+      if (!doc) return { on: false, offEpoch: -1 }
+      if (doc.keepWarm !== undefined) return { on: doc.keepWarm.on, offEpoch }
+    }
+    return { on: readLegacy(), offEpoch }
+  }
+  const readKeepWarm = () => readKeepWarmState().on
   const saveKeepWarm = (on: boolean) => {
     if (process.platform !== 'win32') ensurePrivateDirectory(warmRoot)
-    writeKeepWarm(warmFile, on)
+    // Cover the gap between the two durable writes, including a restart or ON from a different DSH.
+    if (!on) {
+      ensurePrivateDirectory(pending)
+      writeKeepWarm(warmFile, false)
+    }
+    const epoch = readOffEpoch()
+    if (epoch < 0) throw Error('保温设置没存上，关闭记录读不了。')
+    if (!on || existsSync(pending)) {
+      if (!Number.isSafeInteger(epoch + 1) || !writeJsonFile(offFile, { offEpoch: epoch + 1 }, 2)) {
+        throw Error('保温设置没存上，关闭记录写不进去。')
+      }
+      rmdirSync(pending)
+    }
+    if (on) writeKeepWarm(warmFile, true)
   }
-  return { initialEnabled: v2WarmOn ?? legacyWarmOn, saveKeepWarm }
+  return { initialEnabled: readKeepWarm(), saveKeepWarm, keepWarmFile: warmFile, keepWarmOffFile: offFile, readKeepWarm, readKeepWarmState }
 }
 
 export interface SessionTrackerDeps {

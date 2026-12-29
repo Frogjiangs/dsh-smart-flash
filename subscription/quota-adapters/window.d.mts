@@ -31,7 +31,8 @@ export declare function normalizeWindow(input: Pick<Window, 'key' | 'kind' | 'un
 export declare function blockingExpiry(windows: readonly Window[]): string | undefined
 
 export declare class MeterFailure {
-  constructor(state: Reading['state'], reason: PublicReason, retryAfterMs?: number)
+  constructor(state: Reading['state'], reason: PublicReason, retryAfterMs?: number, status?: number)
+  readonly status?: number
   readonly state: Reading['state']
   readonly reason: PublicReason
   readonly retryAfterMs?: number

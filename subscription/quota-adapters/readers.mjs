@@ -11,7 +11,7 @@ import { describeShape } from '../differences.ts'
 import { GO_ORIGIN, parseGoUsage, verifyGoCatalog, runSnapshotPreflight } from './go.mjs'
 import { OLLAMA_BALANCE_URL, parseOllamaBalance } from './ollama.mjs'
 import { parseDeepSeekBalance, classifyDeepSeekLegacyError } from './deepseek.mjs'
-import { EXTRA_GRACE_MS, commandAllowance, commandUsageWindow, parseCommandPlan } from './command-code.mjs'
+import { EXTRA_GRACE_MS, parseCommandCode } from './command-code.mjs'
 import { parseSyntheticQuotas } from './synthetic.mjs'
 import { isWindowExpired as expired } from './reset.mjs'
 import { createQuotaGet } from './http.mjs'
@@ -20,12 +20,8 @@ export { runSnapshotPreflight }
 
 const TRANSIENT_HTTP_STATUSES = new Set([429, 500, 502, 503, 504])
 
-const validNumber = x => Number.isFinite(x) && x >= 0
-const record = v => v !== null && typeof v === 'object' && !Array.isArray(v)
-
 /** A window whose reset time has passed describes a period that is over: the reading is stale. */
 export const isWindowExpired = w => expired(w)
-const windowAvailable = w => w.status === 'ok' && w.percent < 100 && !isWindowExpired(w)
 
 async function serviceJson(
   url,
@@ -57,51 +53,6 @@ export async function confirmGoCatalog(signal, onDiff) {
   if (!verifyGoCatalog(catalog)) {
     onDiff?.('schema_changed', 'go', 'data[].{id,canonical_id}', describeShape(catalog))
     throw Error('FLASH_1214_NOT_CONFIRMED')
-  }
-}
-
-const num = v => (typeof v === 'string' && v.trim() ? Number(v) : v)
-const amount = v => { const n = num(v); return validNumber(n) ? n : undefined }
-const credit = v => { const n = num(v); return Number.isFinite(n) ? Math.max(0, n) : undefined }
-
-// The old report counts included free credits. Keep this projection separate from
-// the stricter registry reader, which never treats those credits as spend proof.
-function commandMeter({ credits, windowLimits, payAsYouGoCredits }, subscriptions, summary) {
-  const purchased = credit(credits?.purchasedCredits) ?? credit(credits?.payAsYouGoCredits) ?? credit(payAsYouGoCredits)
-  if (!record(credits) && !record(windowLimits) && purchased === undefined) return
-  const { inactive, start, end } = parseCommandPlan(subscriptions)
-  const windows = []
-  for (const [key, w] of [['rolling', windowLimits?.fiveHour], ['weekly', windowLimits?.weekly]]) {
-    const window = commandUsageWindow(key, w?.used, w?.cap, w?.resetAt, w?.exceeded)
-    if (window?.status === 'ok' && isWindowExpired(window)) delete window.resetsAt
-    if (window) windows.push(window)
-  }
-  const monthly = credit(credits?.monthlyCredits)
-  const free = credit(credits?.freeCredits)
-  // A deactivated plan can still report leftover credits alongside a spendable top-up.
-  const cashOnly = purchased !== undefined && (inactive || (monthly === undefined && !(free > 0)))
-  const includedUsd = cashOnly ? 0 : monthly === undefined ? free : amount(monthly + (free ?? 0))
-  const { direct, inferred } = commandAllowance(credits, summary, start)
-  const allowanceUsd = direct ?? inferred
-  const below = credits?.belowThreshold === true
-  if (allowanceUsd && includedUsd !== undefined) {
-    windows.push(commandUsageWindow('monthly', Math.max(0, allowanceUsd - includedUsd), allowanceUsd, end, below))
-  }
-  // Exclude purchased credits so neither an exhausted plan nor a cash-only account can stay eligible.
-  const balances = [monthly, free].filter(validNumber)
-  const exceeded = windowLimits?.exceeded
-  const exhausted = below || inactive || cashOnly || exceeded === true || (typeof exceeded === 'string' && exceeded.length > 0)
-    || (balances.length > 0 && balances.every(n => n === 0))
-  const eligible = !exhausted && windows.every(windowAvailable)
-  return {
-    eligible,
-    ...(windows.length ? { windows } : {}),
-    ...(cashOnly ? { cashOnly: true } : {}),
-    ...(end && !allowanceUsd && monthly !== undefined ? { resetsAt: end } : {}),
-    ...(includedUsd !== undefined ? { includedUsd } : {}),
-    ...(allowanceUsd ? { allowanceUsd } : {}),
-    ...(exhausted ? { reason: 'INSUFFICIENT_CREDITS' } : {}),
-    ...(eligible && !windows.length && includedUsd === undefined && !allowanceUsd ? { quotaUnknown: true } : {}),
   }
 }
 
@@ -148,13 +99,14 @@ async function readCustomQuota({ binding, token, signal, onDiff }, isCommandCode
     if (TRANSIENT_HTTP_STATUSES.has(status) || (status === undefined && !(error instanceof SyntaxError))) {
       return { eligible: false, quotaUnknown: true, transientError: true, reason }
     }
+    if (isCommandCode) return { eligible: false, transientError: true, reason }
     // HTTP 403/404/3xx or non-JSON 200 keep `{ eligible: true, quotaUnknown: true }` so restricted custom quota
     // endpoints remain usable on fresh lines while `line-health.ts` preserves any existing `line.spent` (INV-05.3).
     return unknown
   } finally {
     extras?.abort()
   }
-  const meter = isCommandCode ? commandMeter(data ?? {}, subscriptions, summary) : parseSyntheticQuotas(data)
+  const meter = isCommandCode ? parseCommandCode(data ?? {}, subscriptions, summary) : parseSyntheticQuotas(data)
   if (meter) return meter
   // Even field names in an unrecognized reply can echo the credential. Record only the type.
   onDiff?.(
@@ -163,7 +115,7 @@ async function readCustomQuota({ binding, token, signal, onDiff }, isCommandCode
     isCommandCode ? 'billing.{credits,windowLimits}' : 'planWeeklyLimit|weeklyTokenLimit|rollingFiveHourLimit|subscription',
     describeShape(data, 2),
   )
-  return unknown
+  return isCommandCode ? { eligible: false, transientError: true, reason: 'SUBSCRIPTION_UNPROVEN' } : unknown
 }
 
 async function readOpenCodeGo({ binding, token, signal, onDiff }) {
@@ -203,14 +155,22 @@ async function readPlan({ binding, token, signal, catalog }) {
   const get = createQuotaGet({ adapterId: quota, variant, baseURL: binding.baseURL, token, signal })
   const reading = await dispatchQuotaRead(quota, { variant, model: binding.model, now: Date.now(), get, signal })
   signal.throwIfAborted()
-  const { state, reason, windows, proof } = reading
+  const { state, reason, windows, proof, includedUsd, allowanceUsd, resetsAt } = reading
   if (state === 'auth') throw Error('INVALID_CREDENTIAL')
   if (state !== 'measured' && state !== 'exhausted') throw Error(reason ?? 'METER_UNAVAILABLE')
   const spendAllowed = reading.spendPolicy === 'balance-denied'
     || (catalog.billingBoundary === 'mixed' && Boolean(catalog.overageConsent) && reading.spendPolicy === 'unknown')
   const eligible = state === 'measured' && spendAllowed
     && (catalog.billingBoundary !== 'requires-proof' || (proof?.state === 'active' && proof.spendPolicy === 'subscription-only'))
-  return { eligible, windows, ...(proof ? { proof } : {}), ...(reason ? { reason } : {}) }
+  return {
+    eligible,
+    ...(windows ? { windows } : {}),
+    ...(proof ? { proof } : {}),
+    ...(includedUsd !== undefined ? { includedUsd } : {}),
+    ...(allowanceUsd !== undefined ? { allowanceUsd } : {}),
+    ...(resetsAt !== undefined ? { resetsAt } : {}),
+    ...(reason ? { reason } : {}),
+  }
 }
 
 async function readNone() {
@@ -228,6 +188,7 @@ export const QUOTA_READERS = Object.freeze(Object.assign(Object.create(null), {
   mimo: readPlan,
   stepfun: readPlan,
   chutes: readPlan,
+  venice: readPlan,
   // Shows the windows. Kimi stays ineligible; MiniMax requires explicit user overageConsent in LinesState.
   kimi: readPlan,
   minimax: readPlan,

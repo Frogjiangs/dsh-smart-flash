@@ -61,7 +61,8 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
           [r.mainDigest, r.createdDigest, r.extraDigest, r.besideDigest].every(v => v === undefined || typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) &&
           [r.extraBytes, r.contextWindow].every(v => v === undefined || positive(v)) &&
           (r.maxOutputTokens === undefined || positive(r.maxOutputTokens)) &&
-          (r.images === undefined || typeof r.images === 'boolean')) receipts.set(clientId, r)
+          (r.images === undefined || typeof r.images === 'boolean') &&
+          (r.byokSetting === undefined || r.byokSetting === 'created' || r.byokSetting === 'updated')) receipts.set(clientId, r)
       } catch { /* A damaged receipt never authorizes a configuration edit. */ }
     }
     for (const id of session.keys()) if (!receipts.has(id)) session.delete(id)
@@ -276,9 +277,10 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
         reason = 'WRITE_FAILED'
         const { flags, settings } = recipe(plan, receipt)
         const result = await init(id, { ...flags, write: true }, 'en', { ...deps,
-          onPlannedWrite(bytes) {
+          onPlannedWrite(bytes, extra) {
             receipt.mainDigest = entry(id as WritableClient, settings, bytes).digest
             if (receipt.created) receipt.createdDigest = contentDigest(bytes)
+            if (extra?.byokSetting) receipt.byokSetting = extra.byokSetting
             saveReceipt(file(made.clientId), receipt)
           },
           async beforePublish() {
@@ -383,19 +385,23 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
         extraLeft = beside ? r.extra + ', ' + beside : r.extra
       }
     }
+    let leftTarget = r.target
     try {
       if (remove && r.owned) {
         if (display(id) !== r.target) throw Error('CONFIG_CHANGED')
         const target = configTarget(id as WritableClient, deps)
         await removeEntry(id as WritableClient, recipe(c, r).settings, target, r, deps)
       }
-    } catch { configLeft = true }
+    } catch (err) {
+      configLeft = true
+      if (err && typeof err === 'object' && 'target' in err && typeof err.target === 'string') leftTarget = err.target
+    }
     finally {
       envLeft = !await clearEnv(tokenVariable(id), c.digest, rotation?.previous)
       busy.delete(id)
     }
     return { ok: !configLeft && !envLeft && !extraLeft, revoked: true, configLeft, envLeft,
-      ...(extraLeft && { extraLeft }), ...(r.target && { target: r.target }), env: tokenVariable(id) }
+      ...(extraLeft && { extraLeft }), ...(leftTarget && { target: leftTarget }), env: tokenVariable(id) }
   }
   return { tools, list, restore, refresh, cancelPending,
     blind: (grants: GatewayGrants, sees: (model: string) => boolean) => new Set(grants.list().filter(c => blind(c, sees)).map(c => c.clientId)),

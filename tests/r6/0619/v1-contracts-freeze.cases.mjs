@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { assertDiagClean } from '../../../scripts/cli/diag-redact.mjs'
+import { openOwnerGateway, runCli } from '../../../scripts/smart-flash-cli.mjs'
 import { LocalEndpointStore } from '../../../src/endpoint-store.ts'
 import { openClientCapsStore } from '../../../subscription/gateway-client-caps-store.mjs'
 import * as chat from '../../../subscription/harness/openai-chat.mjs'
@@ -31,8 +32,151 @@ function execCli(args, env) {
   })
 }
 
+function envelope(json, command, lang, ok, error) {
+  assert.deepEqual([json.command, json.lang, json.ok, json.error], [command, lang, ok, error])
+  assert.equal(typeof json.text, 'string')
+  assert.ok(json.text.length > 0)
+}
+
+function formattedProbe(json) {
+  for (const key of ['title', 'readOnlyNote', 'statusLabel', 'billingGuardLabel', 'summaryLine', 'diagnosticLine']) {
+    assert.equal(typeof json[key], 'string', key)
+  }
+  assert.ok(['subscription-only', 'warn-hybrid'].includes(json.billingGuard))
+  assert.ok(Array.isArray(json.lines) && json.lines.every(line => typeof line === 'string'))
+  assert.ok(Array.isArray(json.windows))
+  for (const window of json.windows) {
+    for (const key of ['key', 'label', 'statusLabel', 'summary']) assert.equal(typeof window[key], 'string', key)
+  }
+  assert.equal('accountName' in json || 'rawSummary' in json, false)
+}
+
 export function registerV1ContractsFreeze(test) {
-  test('v1 freeze: all 7 CLI commands --json keys, exit codes, and zero-secret/PII invariants', async () => {
+  const commandCase = (name, check) => test('v1 freeze: ' + name + ' --json', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'sf-v1-' + name + '-'))
+    const token = 'fixture-token-never-print'
+    const env = {
+      ...process.env, HOME: home, USERPROFILE: home, DSH_HOME: join(home, 'custom-host'),
+      APPDATA: join(home, 'roaming'), XDG_CONFIG_HOME: join(home, 'xdg'),
+      SMART_FLASH_API_KEY: '', PROBE_KEY: FAKE_SK, SMART_FLASH_TOKEN: token, LOCAL_TOKEN: token,
+    }
+    const run = async (args = [], { command = name, lang = 'en', error, ok = !error } = {}) => {
+      const result = await execCli([...args, '--lang', lang, '--json'], env)
+      const { json, status, stdout, stderr } = result
+      assert.equal(status, ok ? 0 : 1)
+      envelope(json, command, lang, ok, error)
+      for (const secret of [token, FAKE_SK]) {
+        assert.ok(!stdout.includes(secret) && !stderr.includes(secret), 'credential in CLI output')
+      }
+      assert.ok(!stderr.includes(home))
+      if (!ok || (name !== 'paths' && !args.includes('--pool-db'))) {
+        assert.ok(!JSON.stringify(json).includes(JSON.stringify(home).slice(1, -1)))
+      }
+      return json
+    }
+    try { await check(run, home, env) }
+    finally { rmSync(home, { recursive: true, force: true }) }
+  })
+
+  commandCase('help', async run => {
+    assert.equal((await run()).text, (await run(['help'])).text)
+    const target = { command: 'status', lang: 'zh' }
+    const help = await run(['help', 'status'], target)
+    assert.equal(help.text, (await run(['status', '--help'], target)).text)
+    assert.ok(!('checks' in help))
+    await run(['help', 'bogus'], { error: 'args' })
+  })
+
+  commandCase('paths', async (run, home, env) => {
+    const { configDir, dshHome, stateDir, logsDir } = await run(['paths'])
+    const config = process.platform === 'win32' ? join(env.APPDATA, 'Smart Flash')
+      : process.platform === 'darwin' ? join(home, 'Library', 'Application Support', 'Smart Flash') : join(env.XDG_CONFIG_HOME, 'smart-flash')
+    assert.equal(configDir, config)
+    assert.equal(dshHome, env.DSH_HOME)
+    assert.equal(stateDir, join(dshHome, 'state', 'smart-flash-subscriptions'))
+    assert.equal(logsDir, join(stateDir, 'logs'))
+    await run(['paths', join(home, 'extra')], { error: 'args' })
+  })
+
+  commandCase('completion', async run => {
+    for (const [shell, signature] of Object.entries({
+      bash: 'complete -F', zsh: '#compdef smart-flash', pwsh: 'Register-ArgumentCompleter', fish: 'complete -c smart-flash',
+    })) {
+      const args = ['completion', shell]
+      const { text } = await run(args)
+      assert.match(text, /^[\x00-\x7f]+$/)
+      assert.ok(text.includes(signature))
+      assert.equal((await run(args, { lang: 'zh' })).text, text)
+    }
+    await run(['completion'], { error: 'UNKNOWN_SHELL' })
+    await run(['completion', 'unsupported'], { error: 'UNKNOWN_SHELL' })
+    await run(['completion', 'bash', 'extra'], { error: 'args' })
+  })
+
+  commandCase('serve', async (run, home) => {
+    const defaults = await run(['serve'])
+    assert.deepEqual([defaults.host, defaults.port, defaults.tokenEnvVar, defaults.running, defaults.dryRun, 'poolDb' in defaults],
+      ['127.0.0.1', 18432, 'SMART_FLASH_TOKEN', false, false, false])
+    const path = join(home, 'pool.sqlite')
+    const dry = await run(['serve', '--dry-run', '--pool-db', path, '--port', '65535', '--token-env', 'LOCAL_TOKEN'])
+    assert.deepEqual([dry.host, dry.port, dry.tokenEnvVar, dry.running, dry.dryRun, dry.poolDb],
+      ['127.0.0.1', 65535, 'LOCAL_TOKEN', false, true, path])
+    for (const args of [['--port', '0'], ['--port', '65536'], ['--token-env', 'bad-name'], ['--pool-db', ' ']]) {
+      await run(['serve', ...args], { error: 'args' })
+    }
+    let opened
+    const owner = { engine: { run: assert.fail }, listModels: () => [], onGateway: gateway => { opened = gateway } }
+    const spare = await openOwnerGateway(owner, 0)
+    const port = spare.port
+    try {
+      // A dry run must work even while the requested port is already in use.
+      const preview = await runCli(['serve', '--dry-run', '--json', '--port', String(port)], { owner })
+      envelope(preview, 'serve', 'en', true)
+      assert.deepEqual([preview.port, preview.running, preview.dryRun], [port, false, true])
+      assert.equal(opened, undefined)
+    } finally { await spare.close() }
+    try {
+      const live = await runCli(['serve', '--json', '--port', String(port)], { owner })
+      envelope(live, 'serve', 'en', true)
+      assert.deepEqual([live.host, live.port, live.running, live.dryRun], ['127.0.0.1', opened.port, true, false])
+    } finally { await opened?.close() }
+  })
+
+  commandCase('probe', async (run, home, env) => {
+    const help = await run(['probe'])
+    assert.ok(!('windows' in help || 'sample' in help))
+    const sample = await run(['probe', '--format-sample'], { lang: 'zh' })
+    formattedProbe(sample)
+    assert.deepEqual([sample.sample, sample.billingGuard], [true, 'subscription-only'])
+    assert.deepEqual(sample.windows.map(w => [w.key, w.percentUsed, w.percentRemaining]), [['daily', 25, 75], ['weekly', 40, 60]])
+    await run(['probe', 'none'], { error: 'key' })
+    await run(['probe', 'none', '--format-sample'], { error: 'args' })
+    const args = ['probe', 'none', '--key-env', 'PROBE_KEY']
+    const unsupported = await run(args, { ok: false })
+    formattedProbe(unsupported)
+    assert.equal(unsupported.reasonCode, 'UNSUPPORTED_QUOTA_KIND')
+    const inject = runQuotaReadProbe => runCli([...args, '--json'], { env, runQuotaReadProbe })
+    const hidden = 'fixture-private-detail'
+    const failed = await inject(() => ({
+      ok: false, reasonCode: 'METER_UNAVAILABLE', detailReason: 'RATE_LIMITED', retryAfterMs: 750,
+      accountName: hidden, rawSummary: FAKE_SK, redactedEndpoint: 'https://example.invalid/read?q=' + hidden,
+      windows: [{ key: 'daily', status: 'rate-limited', resetsAt: '2030-01-01T00:00:00Z' }],
+    }))
+    envelope(failed, 'probe', 'en', false)
+    formattedProbe(failed)
+    assert.deepEqual([failed.reasonCode, typeof failed.reasonLabel, failed.detailReason, failed.retryAfterMs, failed.billingGuard],
+      ['METER_UNAVAILABLE', 'string', 'RATE_LIMITED', 750, 'warn-hybrid'])
+    assert.equal(failed.endpoint, 'https://example.invalid/read')
+    assert.equal(failed.windows[0].resetsAt, '2030-01-01T00:00:00Z')
+    const unknown = await inject(() => ({ ok: false, reasonCode: hidden, detailReason: hidden, retryAfterMs: 2 ** 31 }))
+    assert.ok(!('reasonCode' in unknown || 'detailReason' in unknown || 'retryAfterMs' in unknown))
+    const thrown = await inject(() => { throw Error(FAKE_SK) })
+    envelope(thrown, 'probe', 'en', false, 'failed')
+    const output = JSON.stringify([failed, unknown, thrown])
+    for (const text of [hidden, FAKE_SK, home]) assert.ok(!output.includes(text))
+  })
+
+  test('v1 freeze: scan, init, doctor, remove, status, caps and diag --json keys, exit codes and privacy', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sf-v1-cli-'))
     const engine = { async *run() { yield { kind: 'start', id: 'noop' }; yield { kind: 'finish', reason: 'stop' } } }
     const gw = await createGateway(engine, createFullGatewayOptions({ chat, responses, messages, gemini },
@@ -40,7 +184,7 @@ export function registerV1ContractsFreeze(test) {
     try {
       const tok = gw.issueToken('v1-freeze')
       const env = {
-        ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'),
+        ...process.env, HOME: home, USERPROFILE: home, DSH_HOME: join(home, '.dsh'), APPDATA: join(home, 'AppData', 'Roaming'),
         LOCALAPPDATA: join(home, 'AppData', 'Local'), XDG_CONFIG_HOME: join(home, '.config'),
         SMART_FLASH_TOKEN: tok, OPENAI_API_KEY: FAKE_SK,
       }
@@ -55,12 +199,12 @@ export function registerV1ContractsFreeze(test) {
       const scan = await execCli(['scan', '--json'], env)
       assert.equal(scan.status, 0); clean(scan, 'scan')
       assert.deepEqual(keys(scan.json), ['all', 'command', 'harnesses', 'lang', 'ok', 'platform', 'readOnly', 'summary'])
-      assert.deepEqual([scan.json.ok, scan.json.readOnly, scan.json.summary.total], [true, true, 61])
+      assert.deepEqual([scan.json.ok, scan.json.readOnly, scan.json.summary.total], [true, true, 72])
       assert.deepEqual(keys(scan.json.summary), ['bridgeCoexistence', 'configured', 'detected', 'eol', 'total', 'unconfigured', 'unsafeLinks'])
       // 2. init (--list, --write, error exit 1)
       const list = await execCli(['init', '--list', '--json'], env)
       assert.equal(list.status, 0); clean(list, 'init --list')
-      assert.deepEqual([list.json.ok, list.json.harnesses.length], [true, 61])
+      assert.deepEqual([list.json.ok, list.json.harnesses.length], [true, 72])
       const initOk = await execCli(['init', 'zed', '--write', '--port', String(gw.port), '--json'], env)
       assert.equal(initOk.status, 0); clean(initOk, 'init --write')
       assert.deepEqual([initOk.json.ok, initOk.json.clientId, initOk.json.write.status], [true, 'zed', 'created'])

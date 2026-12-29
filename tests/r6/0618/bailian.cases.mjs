@@ -68,7 +68,7 @@ export function registerBailian(test) {
     }
   })
 
-  test('Token Plan Individual CN/Global admit Flash 1214 with requires-proof and paid-addon-pack warning, never auto-admit to gateway', () => {
+  test('Token Plan Individual CN/Global admit Flash 1214 as 4-tier mixed with per-account consent, never auto-admit to gateway', () => {
     assert.deepEqual([...BAILIAN_EXCLUDED_REINSTATED_IDS], ['qwen-token-plan-individual', 'qwen-token-plan-individual-cn'])
     assert.equal(BAILIAN_TOKEN_INDIVIDUAL_MODELS[0], FLASH_1214)
     const cases = [
@@ -89,21 +89,21 @@ export function registerBailian(test) {
       const p = getBailianProfile(id)
       assert.ok(p && Object.isFrozen(p))
       assert.deepEqual(
-        [p.tier, p.credentialKind, p.quota, p.meterMode, p.supportsDeveloperRole, p.billingBoundary, p.overageWarning, p.allowBuiltinBare, p.scope, p.paidAddonPacks],
-        ['B', 'bearer-sk-sp', 'none', 'none', false, 'requires-proof', 'paid-addon-packs-auto-deducted', true, 'account', true],
+        [p.tier, p.credentialKind, p.quota, p.meterMode, p.supportsDeveloperRole, p.billingBoundary, p.overageConsent, p.overageWarning, p.allowBuiltinBare, p.scope, p.paidAddonPacks],
+        ['B', 'bearer-sk-sp', 'none', 'none', false, 'mixed', 'bailian-personal-plan', 'bailian-personal-unmetered', true, 'account', true],
       )
       assert.deepEqual([...p.flash1214Ids], [FLASH_1214])
       assert.ok(p.supportedModelIds.includes(FLASH_1214))
 
-      // Built-in bare DSH config defaults to Flash 1214 and stays unverified.
+      // Built-in bare DSH config defaults to Flash 1214 and stays mixed (consent required).
       const bare = resolveBailianBinding({ providerId: id, token: 'sk-sp-indiv-key' })
-      assert.deepEqual([bare.ok, bare.bare, bare.baseURL, bare.model, bare.isFlash1214, bare.classification], [true, true, maasBase, FLASH_1214, true, 'unverified'])
+      assert.deepEqual([bare.ok, bare.bare, bare.baseURL, bare.model, bare.isFlash1214, bare.classification], [true, true, maasBase, FLASH_1214, true, 'mixed'])
 
       // Both verified regional bases resolve cleanly with explicit Flash 1214 requirement.
       for (const baseURL of [maasBase, aliasBase]) {
         assert.equal(getBailianProfilesByBase(baseURL)[0].id, id)
         const ok = resolveBailianBinding({ providerId: id, baseURL, api: 'openai-completions', token: 'sk-sp-indiv-key', model: FLASH_1214, requireFlash1214: true })
-        assert.deepEqual([ok.ok, ok.profile.id, ok.model, ok.isFlash1214, ok.classification], [true, id, FLASH_1214, true, 'unverified'])
+        assert.deepEqual([ok.ok, ok.profile.id, ok.model, ok.isFlash1214, ok.classification], [true, id, FLASH_1214, true, 'mixed'])
       }
       const prioritized = resolveBailianBinding({ providerId: id, token: 'sk-sp-indiv-key', models: [{ id: 'qwen4-max' }, { id: FLASH_1214 }] })
       assert.deepEqual([prioritized.ok, prioritized.model, prioritized.isFlash1214], [true, FLASH_1214, true])
@@ -116,7 +116,7 @@ export function registerBailian(test) {
         assert.equal(resolveBailianBinding({ providerId: id, baseURL: maasBase, api: 'openai-completions', token: 'sk-sp-indiv-key', model: teamOnly }).reason, 'MODEL_NOT_ALLOWED')
       }
 
-      // INV-05: strictly blocked from gateway without proof (and even with synthetic proof while unmetered/interactive-only).
+      // INV-05: unmetered plan never auto-admits to gateway via proof alone (requires explicit per-account consent).
       assert.equal(canAdmitBailianToGateway(p, undefined, T0), false)
       assert.equal(canAdmitBailianToGateway(p, { state: 'active', spendPolicy: 'unknown', validUntil: T0 + 60_000 }, T0), false)
       assert.equal(canAdmitBailianToGateway(p, VALID_PROOF, T0), false)

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { listHarnesses, renderHarnessPlan } from '../../../../subscription/harness/templates/index.mjs'
 
 const models = ['deepseek-v4.1-flash-1214', 'flash:1214']
 const pairs = listHarnesses().filter(row => row.shells.includes('pwsh'))
   .flatMap(row => row.wires.map(wire => [row.id, wire]))
+const pwshHome = process.platform === 'win32' ? homedir() : (process.env.HOME || homedir())
 
 function expectedArgs(id, wire, model) {
   const openai = 'from openai import OpenAI; client = OpenAI()'
@@ -19,7 +22,8 @@ function expectedArgs(id, wire, model) {
     'claude-code': ['claude'],
     'codex-cli': ['codex', '-c', "model_provider='smart_flash'", '-m', model, '-c', "web_search='disabled'",
       '-c', 'model_providers.smart_flash.model_catalog_url=http://127.0.0.1:18432/v1/models',
-      '-c', 'shell_environment_policy.set.SMART_FLASH_TOKEN='],
+      '-c', 'shell_environment_policy.set.SMART_FLASH_TOKEN=',
+      '-c', 'features.view_image=false', '-c', "agents.default_subagent_model='" + model + "'"],
     'gemini-cli': ['gemini', '--model', model],
     hermes: ['hermes', 'chat', '--provider', 'custom:smart_flash', '--model', model],
     codebuddy: ['codebuddy', '--model', model],
@@ -32,6 +36,10 @@ function expectedArgs(id, wire, model) {
     'copilot-cli': ['copilot'],
     cline: ['cline', '--provider', 'openai-compatible', '--model', model],
     openhands: ['openhands', '--override-with-envs'],
+    openclaude: ['openclaude'],
+    'mini-swe-agent': ['mini', '-c', 'mini.yaml', '-c', join(pwshHome, '.config', 'mini-swe-agent', 'smart-flash.yaml')],
+    ironclaw: ['ironclaw'],
+    nullclaw: ['nullclaw', 'agent'],
     generic: ['python', '-i', '-c', `${init}; model = '${model}'; generate = client.${method}`],
   }[id]
 }
@@ -42,12 +50,18 @@ function launch(id, wire, model, shell) {
 }
 
 test('PowerShell doubles literal apostrophes and sh keeps its original double quotes', () => {
-  assert.equal(pairs.length, 23)
+  assert.equal(pairs.length, 37)
   for (const model of models) for (const [id, wire] of pairs) {
     const pwsh = launch(id, wire, model, 'pwsh')
     const sh = launch(id, wire, model, 'sh').split('\n').at(-2).trim()
     assert.doesNotMatch(pwsh, /"/)
-    assert.equal(pwsh.split('\n').at(-3).replaceAll("''", '"'), sh)
+    if (id === 'mini-swe-agent') {
+      assert.equal(pwsh.split('\n').at(-3), "mini -c mini.yaml -c (Join-Path $HOME '.config/mini-swe-agent/smart-flash.yaml')")
+      assert.equal(sh, 'mini -c mini.yaml -c "$HOME/.config/mini-swe-agent/smart-flash.yaml"')
+      assert.doesNotMatch(expectedArgs(id, wire, model)[4], /~/)
+    } else {
+      assert.equal(pwsh.split('\n').at(-3).replaceAll("''", '"'), sh)
+    }
     if (id === 'generic') assert.equal(sh, "python -i -c '" + expectedArgs(id, wire, model)[3].replaceAll("'", '"') + "'")
     if (id === 'codex-cli') {
       assert.ok(sh.includes(`-c 'model_provider="smart_flash"' -m '${model}' -c 'web_search="disabled"'`))

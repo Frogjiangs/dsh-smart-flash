@@ -6,7 +6,7 @@
 
 ## 装之前
 
-- Windows 桌面版 DSH `0.3.0-rc.2` 或更新，或 `0.4.0-rc.1` 或更新。版本号在「应用 → 关于 DeepSeek Harness」里。
+- Windows 支持 DSH 0.3 系列（从 0.3.0-rc.2 起）和 0.4 系列（从 0.4.0-rc.1 起）。Apple 芯片 Mac 已验证 DSH 0.4.0-rc.1。Intel Mac 和 Mac 版 DSH 0.3 尚未实测。版本号在「应用 → 关于 DeepSeek Harness」里。
 - 至少一份包月的编程订阅。OpenCode Go 和 Ollama Cloud 最省事。能用哪些，看[支持的订阅](./PROVIDERS.zh-CN.md)。
 - 记下现在用的是哪个模型，以后想退回来要用。
 
@@ -16,7 +16,7 @@
 2. 把下面这行网址贴进输入框，点「安装」。看到「已安装」后，点「立即启用」。
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz
 ```
 
 3. 点「新会话」。输入框右下方、模型菜单旁边出现 ⚡，就装好了。没出现的话，点「应用 → 退出」再打开 DSH。只点窗口的 × 不算退出。
@@ -69,24 +69,27 @@ if (-not (Test-Path -LiteralPath $Dsh)) {
 
 ## 加第一个账号
 
+> [!TIP]
+> OpenCode Go 的新账号，先在它的控制台 `Settings › Privacy › Regions` 选上 `Global` 再加，不然用不了 Flash 1214。已经加好的，选完点面板右上角的「刷新用量」。
+
 1. 点 ⚡ →「加账号」，选你的套餐，贴上 API 密钥，点「添加」。它会当场检查密钥和额度。
-   - 能直接选的有十家：OpenCode Go、Ollama Cloud、Command Code、Synthetic、NanoGPT 订阅、小米 MiMo 中国区个人版、阶跃星辰中国区、Chutes、MiniMax M 和腾讯云个人版。
+   - 能直接选的有十四家：OpenCode Go、Ollama Cloud、Command Code、Synthetic、NanoGPT 订阅、小米 MiMo 个人版、阶跃星辰中国区、Chutes、Venice.ai、MiniMax M、腾讯云个人版、百炼 / 千问个人版、百度千帆个人版和 ZenMux Builder。
    - 密钥在服务商网站上创建。OpenCode Go 在 `opencode.ai/console`，Ollama Cloud 在 `ollama.com/settings/keys`。
 2. 点「选用」。模型菜单会切到「Flash 1214 · 智能订阅」，以后的新会话也默认用它。
 3. 看一眼面板左下角，「官方余额」应该写着「没开，不扣费」。
 4. 发一条短消息，再点 ⚡，往下滚到「本会话」，就能看到这一步是哪个账号答的。
 
-> [!TIP]
-> OpenCode Go 的新账号，要先在它的控制台 `Settings › Privacy › Regions` 选上 `Global`，才能用 Flash 1214。选好后点面板右上角的「刷新用量」。
+### 这五家要多确认一步
 
-### MiniMax 和腾讯云要多确认一步
-
-这两家加好以后先不会用。到 ⚡ →「管理线路和账号」，在那个账号的卡片里打勾确认：
+MiniMax、腾讯云、百炼、百度千帆和 ZenMux 加好以后先不会用。到 ⚡ →「管理线路和账号」，在那个账号的卡片里打勾确认：
 
 - **MiniMax**：先到 MiniMax 后台关掉积分包自动扣除。套餐用完后，它默认会接着扣你买的积分包，这里查不到关没关。
 - **腾讯云**：确认你买的是个人版。企业版能开超额按量付费，从地址和密钥上分不出来。
+- **百炼 / 千问**：确认你买的是个人版。团队版用的地址一样，分不出来。买过用量包的话，套餐用完会接着扣它，这一项没有开关。
+- **百度千帆**：确认你买的是个人版。买过加油包的话，套餐用完会接着扣它。
+- **ZenMux**：先到 `zenmux.ai/platform/subscription` 关掉 Extra Usage。它开着时，套餐用完会自动改成按量扣费。
 
-确认一次就行，DSH 对话和其他编程工具都算数，重启后仍有效。换了密钥或服务商要重新确认。取消打勾，马上就不再用它。
+确认一次就行，DSH 对话和其他编程工具都算数，重启后仍有效。换了密钥或服务商要重新确认。停用后再打开，也要重新确认。取消打勾，马上就不再用它。
 
 ### 再加一个账号
 
@@ -119,6 +122,7 @@ if (-not (Test-Path -LiteralPath $Dsh)) {
 | 首字 0.8s | 发出请求到收到第一个字，大约 0.8 秒 |
 | 单路 190 tok/s | 每条回答每秒大约写 190 个 token |
 | 缓存 98% | 前文里有 98% 从缓存读，越高越省额度 |
+| 本月命中缓存 | 接了别的工具以后，点开这一行，「本月谁用了多少」里写着每个工具今天和本月用了多少 token。钱是折算价，不是花费 |
 | 黄色「官方余额」 | 这一步用了 DeepSeek 余额，会扣费 |
 | 被拒绝 | 服务商没有接，原因写在下面 |
 | 结果未知 | 先看看对话和工具做到哪一步，再决定要不要重来 |

@@ -405,25 +405,26 @@ test('Add-account searchability (CN/EN/pinyin/aliases), ToS one-liners, and Ark/
   // Ark ToS explicitly mentions request aggregation & multi-account splitting
   assert.match(providerSearchMeta('volcengine-ark-coding').tos.zh, /请求聚合/)
   assert.match(providerSearchMeta('volcengine-ark-coding').tos.zh, /多账号/)
-  // Qianfan & Ark stay read-only / outside gateway
+  // Ark Coding & Agent stay read-only / outside gateway; Qianfan Personal is promoted to 4-tier consent with Flash 1214
   assert.equal(gatewayProduct('volcengine-ark-coding'), undefined)
-  assert.equal(gatewayProduct('baidu-qianfan-token-personal'), undefined)
-  assert.deepEqual(getCatalogProfile('baidu-qianfan-token-personal').flash1214Ids, [])
+  assert.equal(gatewayProduct('volcengine-ark-agent'), undefined)
+  assert.ok(gatewayProduct('baidu-qianfan-token-personal'))
+  assert.deepEqual(getCatalogProfile('baidu-qianfan-token-personal').flash1214Ids, ['deepseek-v4.1-flash-1214'])
   // One list, read off the catalog: whatever has an `intro` or can join is offered, and nothing else is.
   const { sources } = listSources([], {}, new Set(), { includeCatalog: true })
   const offered = CATALOG_PROFILES_0615.filter(p => p.intro).map(p => p.defaultProvider)
   assert.deepEqual(sources.map(s => s.route).sort(), offered.sort())
   assert.deepEqual(sources.slice(0, 2).map(s => s.route), ['opencode-go', 'ollama-cloud'])
-  for (const id of ['stepfun-step-plan-cn', 'chutes-subscription', 'minimax-m-plan-cn', 'minimax-m-plan-global', 'tencent-tokenhub-personal', 'nanogpt-subscription', 'mimo-cn-personal']) {
+  for (const id of ['stepfun-step-plan-cn', 'chutes-subscription', 'venice-subscription', 'minimax-m-plan-cn', 'minimax-m-plan-global', 'tencent-tokenhub-personal', 'qwen-token-plan-individual-cn', 'baidu-qianfan-token-personal', 'zenmux-builder', 'nanogpt-subscription', 'mimo-cn-personal', 'mimo-sgp', 'mimo-ams']) {
     const profile = getCatalogProfile(id), src = sources.find(s => s.route === profile.defaultProvider)
     const plan = planAccount(src, { name: src.displayName, route: src.route }, undefined)
     assert.deepEqual([plan.baseURL, plan.subscription, plan.optIn], [profile.exactBases[0], id, true])
-    // Flash once, under one name, and the plan's other models. Only Flash has a published output limit.
+    // Flash once, under one name, and the plan's other models, honoring per-model maxTokens specs when declared.
     assert.deepEqual(plan.profile.models.map(m => m.id), [...profile.flash1214Ids.slice(0, 1), ...profile.supportedModelIds.filter(m => !profile.flash1214Ids.includes(m))])
-    assert.ok(plan.profile.models.every(m => m.maxTokens === (profile.flash1214Ids.includes(m.id) ? profile.maxOutputCap : undefined)), id)
+    assert.ok(plan.profile.models.every(m => m.maxTokens === (profile.modelSpecs?.[m.id]?.maxTokens ?? (profile.flash1214Ids.includes(m.id) ? profile.maxOutputCap : undefined))), id)
   }
   // Plans that are only explained are found by search, listed last, and never join.
-  const reference = ['stepfun-step-plan-global', 'kimi-code-plan-cn', 'kimi-code-plan-global', 'volcengine-ark-coding', 'baidu-qianfan-token-personal']
+  const reference = ['stepfun-step-plan-global', 'kimi-code-plan-cn', 'kimi-code-plan-global', 'volcengine-ark-coding', 'volcengine-ark-agent']
   assert.deepEqual(sources.slice(-5).map(s => s.route).sort(), [...reference].sort())
   for (const id of reference) {
     const src = sources.find(s => s.route === id)

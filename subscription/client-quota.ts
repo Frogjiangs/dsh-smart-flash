@@ -94,7 +94,7 @@ const notRead=()=>t(NOT_READ,'No usage data yet')
 function notUsed(h:Health,account:LiveViewExt['accounts'][number]|undefined):Health {
   if(account?.usable!==false||h.code!=='unread'&&h.code!=='ok')return h
   const {meter}=account,why=PROBE_I18N[isEn()?'en':'zh'][`detail_${meter?.reason}` as ProbeI18nKey]
-  if(meter?.reason?.startsWith('CHUTES_')&&why){const word=t('暂不使用','Not used for now');return {...healthOf('unread',why),word,text:word,tone:'warn'}}
+  if((meter?.reason?.startsWith('CHUTES_')||meter?.reason?.startsWith('VENICE_'))&&why){const word=t('暂不使用','Not used for now');return {...healthOf('unread',why),word,text:word,tone:'warn'}}
   return h.note?h:healthOf('unread',meter&&t('读数过期，正在重读','Out-of-date reading, reading it again'),'expired')
 }
 /** 一个账号现在怎样，主面板、管理页和读屏同用这一份：服务给的词，小字写恢复时刻和坏掉的其他密钥。

@@ -37,7 +37,7 @@ export function registerCli(test) {
             assert.doesNotMatch(launch, /\$env:/)
           }
           if (id === 'codex-cli') {
-            assert.match(result.snippet, /env_key = "LOCAL_TOKEN"\nwire_api = "responses"\nsupports_websockets = false/)
+            assert.match(result.snippet, /env_key = "LOCAL_TOKEN"\nwire_api = "responses"\nsupports_standalone_web_search = false\ncapabilities\.remote_compaction = "unsupported"\ncapabilities\.external_web_access = false\nsupports_websockets = false/)
             assert.doesNotMatch(result.snippet, /(?:request|stream)_max_retries/)
             assert.doesNotMatch(result.snippet, /\$env:|export /)
             assert.match(result.launch, /\bcodex\b/)

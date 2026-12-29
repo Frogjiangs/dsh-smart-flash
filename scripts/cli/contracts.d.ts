@@ -59,7 +59,7 @@ type Operation =
   | { targetId: 'codex-cli', format: 'toml', operation: 'append-table', ownedPath: 'model_providers.smart_flash' }
   | { targetId: 'continue', format: 'yaml', operation: 'append-model', ownedPath: 'models[Smart Flash]' }
   | {
-    targetId: CommunityClientId, format: 'json' | 'toml', ownedPath: string
+    targetId: CommunityClientId, format: 'json' | 'toml' | 'yaml', ownedPath: string
     operation: 'create-file' | 'append-item' | 'append-tables' | 'insert-provider'
   }
   | Write30Intent
@@ -92,7 +92,7 @@ export interface Dependencies extends Partial<Registry> {
   /** The host can verify a saved entry even when its template has changed. */
   verifyEntry?(bytes: Buffer): boolean
   /** Host receipt. Capture the writer's validated bytes, never a later disk read. */
-  onPlannedWrite?(bytes: Buffer): void
+  onPlannedWrite?(bytes: Buffer, extra?: { byokSetting?: 'created' | 'updated' }): void
   panelBackup?: boolean
   beforePublish?(): void | Promise<void>
 }
@@ -126,6 +126,7 @@ export interface WriteReport {
   paths: string[]
   published?: boolean
   backup?: string
+  extraBackup?: string
 }
 export interface Check {
   id: string

@@ -118,13 +118,13 @@ test('command-code.mjs preserves 0.6.14 cashOnly, canceled/past_due/unpaid, over
   assert.deepEqual(parseCommandCode({ credits: { freeCredits: 5, purchasedCredits: 50 } }, [], {}, T0), { eligible: false, reason: 'SUBSCRIPTION_UNPROVEN' })
   const staleOk = parseCommandCode({ credits: { monthlyCredits: 10, monthlyAllowance: 20 }, windowLimits: { fiveHour: { used: 0, cap: 10, exceeded: false, resetAt: past } } },
     [{ status: 'active', currentPeriodEnd: past }], {}, T0)
-  assert.deepEqual([staleOk.eligible, staleOk.windows[0].resetsAt, staleOk.windows[1].resetsAt], [true, undefined, undefined])
+  assert.deepEqual([staleOk.eligible, staleOk.windows[0].resetsAt, staleOk.windows[1].resetsAt], [false, undefined, undefined])
   assert.equal('resetsAt' in staleOk.windows[0], false)
   const slowReading = await createCommandCodeAdapter(25).read({
     variant: 'default', now: T0,
     get: op => op === 'credits' ? Promise.resolve({ credits: { monthlyCredits: 3 } }) : new Promise(() => {}),
   })
-  assert.deepEqual([slowReading.state, slowReading.includedUsd], ['measured', 3])
+  assert.deepEqual([slowReading.state, slowReading.includedUsd], ['partial', 3])
 })
 
 test('synthetic.mjs preserves 3-generation formats, precedence, overdraft and regenerating nextRefillAt', async () => {
@@ -146,8 +146,8 @@ test('synthetic.mjs preserves 3-generation formats, precedence, overdraft and re
   assert.deepEqual([rd.state, rd.windows[0].kind, rd.windows[0].nextRefillAt, blockingExpiry(rd.windows)], ['exhausted', 'regenerating', regen, regen])
 })
 
-test('registry.mjs enforces null-proto frozen 8-adapter completeness and rejects prototype keys', async () => {
-  const expected = ['chutes', 'command-code', 'deepseek', 'go', 'kimi', 'mimo', 'minimax', 'nanogpt', 'ollama', 'stepfun', 'synthetic']
+test('registry.mjs enforces null-proto frozen 12-adapter completeness and rejects prototype keys', async () => {
+  const expected = ['chutes', 'command-code', 'deepseek', 'go', 'kimi', 'mimo', 'minimax', 'nanogpt', 'ollama', 'stepfun', 'synthetic', 'venice']
   assert.equal(Object.getPrototypeOf(QUOTA_ADAPTERS), null)
   assert.equal(Object.isFrozen(QUOTA_ADAPTERS), true)
   assert.deepEqual(DECLARED_HTTP_QUOTA_KINDS, expected)
@@ -189,15 +189,17 @@ test('zero empty-string resetsAt across all 8 adapters (both Reading outputs and
   const chutesUsage = { subscription: true, custom: false, monthly_price: 10,
     four_hour: { usage: 1, cap: 4, remaining: 3, reset_at: future }, monthly: { usage: 10, cap: 50, remaining: 40, reset_at: future } }
   const chutesMe = { balance: 0, permissions_bitmask: 0 }
+  const veniceBody = { data: { accessPermitted: true, balances: { USD: 0, BUNDLED_CREDITS: 75, DIEM: 0 }, keyExpiration: null, nextEpochBegins: future } }
   const cases = [
     ['stepfun', 'cn', 'https://api.stepfun.com/step_plan/v1', 'k', { '/step_plan/v1/usage': stepfunBody }, 'measured'],
     ['chutes', 'default', 'https://llm.chutes.ai/v1', 'k', { '/users/me/subscription_usage': chutesUsage, '/users/me': chutesMe }, 'measured'],
+    ['venice', 'default', 'https://api.venice.ai/api/v1', 'k', { '/api/v1/api_keys/rate_limits': veniceBody }, 'measured'],
     ['minimax', 'cn', 'https://api.minimax.cn/v1', 'sk-cp-k', { '/backend/account/token_plan/remains_percent': remains }, 'measured'],
     ['minimax', 'global', 'https://api.minimax.io/v1', 'sk-cp-k', { '/backend/account/token_plan/remains_percent': remains }, 'measured'],
     ['go', 'default', 'https://opencode.ai/inference/go/openai/v1', 'k', { '/inference/go/v1/usage': { usage: { rolling: { status: 'ok', percent: 5, resetsAt: future }, weekly: { status: 'ok', percent: 5, resetsAt: future }, monthly: { status: 'ok', percent: 5, resetsAt: future } } } }, 'measured'],
     ['ollama', 'default', 'https://ollama.com/v1', 'k', { '/api/balance': { included: { session: { remaining_percent: 0, resets_at: '' }, weekly: { remaining_percent: 60, resets_at: future } } } }, 'exhausted'],
     ['deepseek', 'default', 'https://api.deepseek.com/v1', 'k', { '/user/balance': { is_available: true, balance_infos: [{ currency: 'CNY', total_balance: '10' }] } }, 'measured'],
-    ['command-code', 'default', 'https://api.commandcode.ai/provider/v1', 'k', { '/alpha/billing/credits': { credits: { monthlyCredits: 5, monthlyAllowance: 20 }, windowLimits: { fiveHour, weekly } }, '/alpha/billing/subscriptions': [], '/alpha/usage/summary': {} }, 'measured'],
+    ['command-code', 'default', 'https://api.commandcode.ai/provider/v1', 'k', { '/alpha/billing/credits': { credits: { monthlyCredits: 5, monthlyAllowance: 20 }, windowLimits: { fiveHour, weekly } }, '/alpha/billing/subscriptions': [{ status: 'active' }], '/alpha/usage/summary': {} }, 'measured'],
     ['synthetic', 'default', 'https://api.synthetic.new/v1', 'k', { '/v2/quotas': { planWeeklyLimit: { percentRemaining: 0 } } }, 'exhausted'],
     ['nanogpt', 'subscription-only', 'https://api.nano-gpt.com/api/v1', 'k', { '/api/subscription/v1/usage': nanoBody }, 'measured'],
     ['mimo', 'cn-personal', 'https://token-plan-cn.xiaomimimo.com/v1', 'tp-k', { '/v1/platform/token_plan': mimoBody }, 'measured'],
@@ -215,7 +217,7 @@ test('zero empty-string resetsAt across all 8 adapters (both Reading outputs and
 })
 
 test('catalog-0615.mjs covers S3 A-04 bare Qwen, Tier A/B profiles, and exact URL/model PAYG rejection', () => {
-  assert.equal(CATALOG_PROFILES_0615.length, 27)
+  assert.equal(CATALOG_PROFILES_0615.length, 30)
   assert.ok(CATALOG_PROFILES_0615.every(p => Object.isFrozen(p) && Object.isFrozen(p.exactBases) && Object.isFrozen(p.supportedModelIds)))
   assert.equal(getCatalogProfile('__proto__'), undefined)
   assert.equal(getCatalogProfile('toString'), undefined)
@@ -224,37 +226,38 @@ test('catalog-0615.mjs covers S3 A-04 bare Qwen, Tier A/B profiles, and exact UR
     const r = resolveProfileBinding({ providerId: id })
     assert.deepEqual([r.ok, r.bare, r.model, r.isFlash1214, r.classification], [true, true, 'deepseek-v4.1-flash-1214', true, 'unverified'])
   }
-  // Personal plans share the team addresses. Only their own ID selects them, and never across regions.
+  // Personal plans precede team plans on shared addresses; explicit team IDs still select the 5-tier disabled team plan.
   for (const [id, base, team, wrong] of [
     ['qwen-token-plan-individual', 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1', 'qwen-token-plan', 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'],
     ['qwen-token-plan-individual-cn', 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1', 'qwen-token-plan-cn', 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1'],
   ]) {
     const at = (providerId, baseURL) => resolveProfileBinding({ providerId, baseURL, api: 'openai-completions', model: 'deepseek-v4.1-flash-1214' })
     const bare = resolveProfileBinding({ providerId: id })
-    assert.deepEqual([bare.ok, bare.bare, bare.profile.id, bare.isFlash1214, bare.classification], [true, true, id, true, 'unverified'])
-    assert.deepEqual([at(id, base).profile.id, at(team, base).profile.id, at('my-qwen', base).profile.id, at(undefined, base).profile.id], [id, team, team, team])
-    assert.equal(getCatalogProfileByBase(base).id, team)
+    assert.deepEqual([bare.ok, bare.bare, bare.profile.id, bare.isFlash1214, bare.classification], [true, true, id, true, 'mixed'])
+    assert.deepEqual([at(id, base).profile.id, at(team, base).profile.id, at('my-qwen', base).profile.id, at(undefined, base).profile.id], [id, team, id, id])
+    assert.equal(getCatalogProfileByBase(base).id, id)
     assert.equal(at(id, wrong).reason, 'PROVIDER_MISMATCH')
   }
   const nano = resolveProfileBinding({ baseURL: 'https://api.nano-gpt.com/api/v1/', api: 'openai-completions', model: 'deepseek/deepseek-v4.1-flash-1214' })
   assert.deepEqual([nano.ok, nano.profile.id, nano.profile.quota, nano.profile.billingBoundary, nano.isFlash1214], [true, 'nanogpt-subscription', 'nanogpt', 'requires-proof', true])
-  assert.equal(resolveProfileBinding({ baseURL: 'https://api.nano-gpt.com/api/v1', api: 'openai-completions', model: 'deepseek/deepseek-v4.1-flash-1214:thinking' }).reason, 'MODEL_NOT_ALLOWED')
+  assert.equal(resolveProfileBinding({ baseURL: 'https://api.nano-gpt.com/api/v1', api: 'openai-completions', model: 'deepseek/deepseek-unlisted-model' }).reason, 'MODEL_NOT_ALLOWED')
   const mimoCn = resolveProfileBinding({ baseURL: 'https://token-plan-cn.xiaomimimo.com/v1', api: 'openai-completions', model: 'mimo-v2.6-flash' })
   assert.deepEqual([mimoCn.ok, mimoCn.profile.id, mimoCn.profile.quota, mimoCn.profile.billingBoundary, mimoCn.isFlash1214], [true, 'mimo-cn-personal', 'mimo', 'hard-stop', false])
   assert.equal(resolveProfileBinding({ baseURL: 'https://token-plan-cn.xiaomimimo.com/v1', api: 'openai-completions', model: 'mimo-v2.6-flash', requireFlash1214: true }).reason, 'FLASH_1214_NOT_SUPPORTED')
   assert.equal(resolveProfileBinding({ baseURL: 'https://token-plan-cn.xiaomimimo.com/v1', api: 'openai-completions', model: 'deepseek-v4.1-flash-1214' }).reason, 'MODEL_NOT_ALLOWED')
-  for (const [id, baseURL, model, isFlash1214] of [
-    ['volcengine-ark-coding', 'https://ark.cn-beijing.volces.com/api/coding/v3', 'deepseek-v4.1-flash-1214', true],
-    ['bailian-coding-plan', 'https://coding-intl.dashscope.aliyuncs.com/v1', 'qwen3.7-plus', false],
-    ['bailian-coding-cn', 'https://coding.dashscope.aliyuncs.com/v1', 'MiniMax-M2.5', false],
-    ['qwen-bailian-token-global', 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', 'deepseek-v4.1-flash-1214', true],
-    ['qwen-bailian-token-cn', 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', 'deepseek-v4.1-flash-1214', true],
-    ['mimo-sgp', 'https://token-plan-sgp.xiaomimimo.com/v1', 'mimo-v2.6-pro', false],
-    ['mimo-ams', 'https://token-plan-ams.xiaomimimo.com/v1', 'mimo-v2.6-pro-ultraspeed', false],
+  for (const [id, baseURL, model, isFlash1214, meterMode] of [
+    ['volcengine-ark-coding', 'https://ark.cn-beijing.volces.com/api/coding/v3', 'deepseek-v4.1-flash-1214', true, 'none'],
+    ['volcengine-ark-agent', 'https://ark.cn-beijing.volces.com/api/plan/v3', 'deepseek-v4.1-flash-1214', true, 'none'],
+    ['bailian-coding-plan', 'https://coding-intl.dashscope.aliyuncs.com/v1', 'qwen3.7-plus', false, 'none'],
+    ['bailian-coding-cn', 'https://coding.dashscope.aliyuncs.com/v1', 'MiniMax-M2.5', false, 'none'],
+    ['qwen-bailian-token-global', 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', 'deepseek-v4.1-flash-1214', true, 'none'],
+    ['qwen-bailian-token-cn', 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', 'deepseek-v4.1-flash-1214', true, 'none'],
+    ['mimo-sgp', 'https://token-plan-sgp.xiaomimimo.com/v1', 'mimo-v2.6-pro', false, 'http'],
+    ['mimo-ams', 'https://token-plan-ams.xiaomimimo.com/v1', 'mimo-v2.6-pro-ultraspeed', false, 'http'],
   ]) {
-    const r = resolveProfileBinding({ baseURL, api: 'openai-completions', model })
+    const r = resolveProfileBinding({ providerId: id, baseURL, api: 'openai-completions', model })
     const boundary = id.startsWith('mimo') ? 'hard-stop' : 'requires-proof'
-    assert.deepEqual([r.ok, r.profile.id, r.profile.meterMode, r.profile.billingBoundary, r.isFlash1214], [true, id, 'none', boundary, isFlash1214])
+    assert.deepEqual([r.ok, r.profile.id, r.profile.meterMode, r.profile.billingBoundary, r.isFlash1214], [true, id, meterMode, boundary, isFlash1214])
     assert.equal(resolveProfileBinding({ providerId: id }).reason, 'BARE_NOT_ALLOWED')
   }
   for (const badModel of ['ep-20261214-flash', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-economy', 'deepseek-v4-flash']) {

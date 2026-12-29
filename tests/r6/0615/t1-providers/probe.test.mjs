@@ -186,7 +186,7 @@ test('Go, Ollama (incl. missing resetsAt omitted), Tier C, and unknown kinds', a
   const missingReg = await runQuotaReadProbe({ adapterId: 'nanogpt', apiKey: 'k', fetchImpl: noNet, now: T0, registry: Object.create(null) })
   assert.deepEqual([missingReg.ok, missingReg.reasonCode], [false, 'UNSUPPORTED_QUOTA_KIND'])
   const badModel = await runQuotaReadProbe({
-    adapterId: 'nanogpt', config: { model: 'deepseek/deepseek-v4.1-flash-1214:thinking' }, apiKey: 'k', fetchImpl: noNet, now: T0,
+    adapterId: 'nanogpt', config: { model: 'deepseek/deepseek-unlisted-model' }, apiKey: 'k', fetchImpl: noNet, now: T0,
   })
   assert.deepEqual([badModel.ok, badModel.reasonCode], [false, 'MODEL_NOT_FOUND'])
   assert.equal(calls, 0)

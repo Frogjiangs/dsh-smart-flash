@@ -6,17 +6,17 @@ Claude Code, Codex, OpenCode and others can use the same subscriptions as DSH. Y
 
 <p align="center">
   <picture>
-    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./assets/en/connect-phone-dark.webp" />
-    <source media="(max-width: 600px)" srcset="./assets/en/connect-phone-light.webp" />
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/en/connect-dark.webp" />
-    <img src="./assets/en/connect-light.webp" width="100%" alt="Left: the review before connecting Codex, with the files that change and where the token goes. Right: the connected tool with its start command, Test connection, Disconnect and who is using it" />
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./assets/en/gateway-phone-dark.webp" />
+    <source media="(max-width: 600px)" srcset="./assets/en/gateway-phone-light.webp" />
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/en/gateway-dark.webp" />
+    <img src="./assets/en/gateway-light.webp" width="100%" alt="Left: the review before connecting Codex, with the files that change and where the token goes. Right: the connected tool with its start command, Test connection, Disconnect and who is using it" />
   </picture>
 </p>
 
 ## Connect a tool
 
 1. **Turn on the local gateway.** In DSH, open **Settings → Flash 1214 · Subscription Routes**, find **Connect other coding tools** and turn on **Local gateway**. It accepts connections from this computer only and is off by default.
-2. **Choose which accounts may be used.** For OpenCode Go or Ollama Cloud, turn off overage on the provider's site first, then turn on the confirmation. For OpenCode Go the switch is `Use balance`. For Ollama Cloud, see [what to check](./PROVIDERS.md#ollama-cloud). MiniMax and Tencent Cloud are confirmed on their own account cards, and that is enough here too.
+2. **Choose which accounts may be used.** For OpenCode Go or Ollama Cloud, turn off overage on the provider's site first, then turn on the confirmation. For OpenCode Go the switch is `Use balance`. For Ollama Cloud, see [what to check](./PROVIDERS.md#ollama-cloud). MiniMax, Tencent Cloud, Bailian, Baidu Qianfan and ZenMux are confirmed on their own account cards, and that is enough here too.
 3. **Pick a tool and click Connect.** The ones installed on this computer come first. It lists which file will change and where the token goes. Read it, then click **Confirm connection**.
 4. **Open a new terminal** and run the command shown in the panel. On Windows, use PowerShell. Terminals that were already open do not see the new settings.
 
@@ -53,7 +53,7 @@ Click **Disconnect**. The token stops working at once, and the config section, l
 - **Reopening DSH is fine.** The gateway comes back by itself, and so does your permission. If you turned the gateway off by hand, it stays off, even if you did so in an older version.
 - **Who gets a free seat.** DSH chats go first. When there is no free seat, external tools give up one request. While DSH is using a seat, the other free seats go to external tools. After 5 minutes without activity in DSH, external tools can use every seat.
 - **When everything is full, it waits first.** A request from an external tool queues for up to about 2 minutes before it gets a "too busy" reply (`429`).
-- **A conversation stays on one account,** so its cache is not lost.
+- **Follow-ups favor the same account.** When cache warming is on, eligible Claude Code and Codex chats refresh on OpenCode Go after about 30, 60 and 90 idle minutes. [Which chats count](./HOW-IT-WORKS.md#cache-warming).
 - **You allow accounts one by one.** Disabling one stops only that one. An account that is new, re-enabled or has a new key needs a click on **Overage is off, allow it**. External tools do not use it before that.
 
 <p align="center">
@@ -64,8 +64,9 @@ Click **Disconnect**. The token stops working at once, and the config section, l
 </p>
 
 - **Where to see activity.** Requests from external tools are listed on the gateway page under **Who's using it**, not in **This chat** in the ⚡ panel.
+- **Who used how much this month.** Look below **Who's using it**, or open the line with this month's cached tokens in the ⚡ panel. Each tool has a line with its tokens today and this month, its cache hit rate and roughly what they are worth. Open it to see which accounts it went through. Chats in DSH and disconnected tools have a line of their own. Dollar amounts use DeepSeek Flash off-peak rates. You were not charged them.
 - **Subscriptions only.** External tools can never use DeepSeek Official Balance.
-- **Plans that work here:** OpenCode Go, Ollama Cloud, NanoGPT subscription, Xiaomi MiMo CN Personal, StepFun CN, Chutes, MiniMax M and Tencent Cloud Personal. See [billing rules](./PROVIDERS.md) for why.
+- **Plans that work here:** OpenCode Go, Ollama Cloud, NanoGPT subscription, Xiaomi MiMo Personal, StepFun CN, Chutes, Venice.ai, MiniMax M, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder, 12 in all. See [billing rules](./PROVIDERS.md) for why.
 - **One question can mean several requests.** Some tools also write titles or short summaries, and those count too.
 
 ## How it holds up in real use
@@ -93,17 +94,21 @@ Three things differ:
 - **No built-in web search in Claude Code, Codex and Gemini CLI.** It runs on their makers' servers, and plan endpoints don't have it. Add a search MCP server to the tool if you need one. Claude Code and Gemini CLI can still open an address you give them.
 - **Sub-agents use the same model as the main chat.** If you named another model in a Claude Code agent file or in a variable of your terminal, it has no effect when you start with the command from the panel. Claude Code started the usual way is not affected.
 
-## 30 tools whose settings are written in one click
+<a id="30-tools-whose-settings-are-written-in-one-click"></a>
 
-"Tested" means the official program really connected to the gateway. A ⭐ means it also ran on a real OpenCode Go account. The others received simulated replies. Except for Zed, the start commands in the panel were also run with the official programs on Linux: they start and pick Flash.
+<a name="30-tools-whose-settings-are-written-in-one-click"></a>
+
+## 35 tools whose settings are written in one click
+
+"Tested" means the official program really connected to the gateway. A ⭐ means it also ran on a real OpenCode Go account. The others received simulated replies. Entries marked "Docs/source only" were checked against official documentation or source code and have not been run against the real program yet. Except for Zed and the docs/source-only additions, the start commands in the panel were also run with the official programs on Linux: they start and pick Flash.
 
 | Tool | APIs | Tested | Good to know |
 | --- | --- | --- | --- |
-| Codex CLI | Responses | 0.180.0 ⭐ | MCP tools you added keep working |
-| OpenCode | Chat, Responses, Messages | 2.6.7 ⭐, 1.19.6 | The start command is for 2.x and lists only the Smart Flash models. For 1.x follow the steps, its settings differ |
-| Pi | All four | 1.12.0 ⭐ | |
+| Codex CLI | Responses | 0.180.0 ⭐ | Requires Codex 0.145+ for `agents.default_subagent_model`. MCP tools you added keep working. Sets `capabilities.remote_compaction = "unsupported"`, disables standalone web search, and toggles `features.view_image` with model vision support |
+| OpenCode | Chat, Responses, Messages | 2.6.7 ⭐, 1.19.6 | The start command is for 2.x, declares `capabilities` (`input` / `output`) explicitly, and lists only the Smart Flash models. If you use the Oh My OpenAgent plugin, point its role models to `smart_flash/<model>` too. For 1.x follow the steps, its settings differ |
+| Pi | All four | 1.12.0 ⭐ | Uses `@earendil-works/pi-coding-agent` (`~/.pi/agent/models.json`) |
 | Oh My Pi | All four | 19.8.15 | With default tool settings, 5 of 8 file reads returned no result |
-| Hermes Agent | Chat | 1.1.1, 0.19.0 | If you named another service under `auxiliary` or `fallback_providers`, titles, other small tasks and retries after a failure still go there. Once connected, the panel lists which ones. Remove them if everything should use your subscriptions |
+| Hermes Agent | Chat, Responses, Messages | 1.1.1, 0.19.0 (Chat) | Uses `api_mode` (`chat_completions`, `codex_responses`, `anthropic_messages`; Responses and Messages are docs/source only). If you named another service under `auxiliary` or `fallback_providers`, titles, other small tasks and retries still go there; the panel lists which ones so you can remove them. It sends pictures only when Smart Flash is its default model |
 | Continue | Chat, Messages | 1.5.47 | Tested with the `cn` command line. The panel starts it with a file that holds only this model, so MCP servers and rules from your own config.yaml are not loaded there |
 | Crush | Chat, Messages | 1.2.1 | Runs one task, written after the command. Sometimes sends an extra request for a title |
 | Goose | Chat, Messages | 1.64.0 | Sometimes sends an extra request for a title |
@@ -122,49 +127,63 @@ Three things differ:
 | OpenClaw | All four | 2026.12.22 | Runs one task, written after the command. Clear unused cloud keys first, or it may search the web with them |
 | nanobot | Chat | 0.5.1 | The panel starts it with a settings file of its own, so MCP servers from your config.json are not loaded there |
 | ZeroClaw | Chat | 0.9.1 | The start command brings a temporary agent and leaves yours alone. ZeroClaw does not open a second time while your own is running |
-| Aider | Chat | 0.86.2 | |
-| Copilot in VS Code | Chat, Responses, Messages | 1.151.1 | You paste the token once, see below |
+| Aider | Chat | 0.86.2 | Started from the panel, it can look at pictures. If you start it another way, add one line to `~/.aider.model.metadata.json`. `smart-flash init aider --images` shows the line |
+| Copilot in VS Code | Chat, Responses, Messages | 1.151.1 | Enables `chat.agentHost.byokModels.enabled` automatically and keeps your other settings. Paste the token once, see below |
 | Cline CLI | Chat | 3.0.77 | Uses a settings file of its own, so your Cline stays as it is. The Cline editor extension saves keys as plain text, so we do not set it up |
 | Open Interpreter | Chat, Responses | 0.0.71 | |
 | Deep Agents Code | Chat, Messages | 0.2.30 | |
 | jcode | Chat | 1.12.0 | |
-| Zed | Chat, Messages | No chat tested yet | A graphical editor. Only its settings file was verified |
+| Zed | Chat, Responses, Messages | No chat tested yet | Graphical editor; only its settings file was verified. Responses uses `capabilities.chat_completions: false` (docs/source only) |
+| Gajae-Code (`gjc`) | All four | Docs/source only | Writes `~/.gjc/agent/models.yml` using an environment variable name only, with `input` matching model vision support |
+| Docker Agent | All four | Docs/source only | Writes `~/.config/cagent/config.yaml` (all platforms) with `token_key` only (zero plaintext). Set `compaction_model` in your agent YAML so summaries stay local |
+| Octofriend (`octo`) | Chat, Responses, Messages | Docs/source only | Appends Smart Flash to `~/.config/octofriend/octofriend.json5` with `auth: { type: "env" }` and `modalities.image.enabled` matching vision support |
+| mini-SWE-agent (`mini`) | All four | Docs/source only | Writes a key-free YAML to `~/.config/mini-swe-agent/smart-flash.yaml` (`litellm_response` on Responses, `cost_tracking: "ignore_errors"`), launches with `mini -c mini.yaml -c ...` and `MSWEA_CONFIGURED=true` to skip the first-run wizard, and passes the key only in the launch environment |
+| NullClaw | Messages | Docs/source only | Writes only the loopback `base_url` under `models.providers.anthropic` in `~/.nullclaw/config.json`; passes `ANTHROPIC_API_KEY` at launch |
 
 **Connecting Copilot in VS Code**
 
-1. Connect it in the panel, then run the command it shows. VS Code opens with the token on your clipboard.
-2. Press `Ctrl+Shift+P` and run `Chat: Manage Language Models`.
-3. Right-click **Smart Flash**, choose **Update API Key** and paste.
-4. Below the chat box change Copilot to **Local**, then pick the Smart Flash model.
+1. Connect it in the panel (or run `smart-flash init copilot-byok --write`). This adds Smart Flash to `Code/User/chatLanguageModels.json` and merges `"chat.agentHost.byokModels.enabled": true` into `Code/User/settings.json` without changing your other settings.
+2. Run the command shown in the panel. VS Code opens with the token on your clipboard.
+3. Press `Ctrl+Shift+P` and run `Chat: Manage Language Models`.
+4. Right-click **Smart Flash**, choose **Update API Key** and paste.
+5. Stay on the default **Copilot** harness (Microsoft is removing the old **Local** harness in February 2027) and pick the Smart Flash model.
 
-VS Code stores the token encrypted. After you rotate the token, repeat step 3. Microsoft plans to remove Local in February 2027. We will switch to another way by then.
+VS Code stores the token encrypted. After you rotate the token, repeat step 4. Disconnecting in the panel removes Smart Flash and cleans up `chat.agentHost.byokModels.enabled` only if the panel added it, leaving all your other settings untouched. Running `smart-flash remove copilot-byok` from the CLI removes only the entry in `chatLanguageModels.json` and leaves `settings.json` alone with a note.
 
-## 5 tools that connect in one click through a launch file
+## 7 tools that connect in one click through a launch file
 
-Claude Code (2.1.358 ⭐), Gemini CLI (tested with 0.74.1), Copilot CLI (tested with 1.0.129), OpenHands (tested with 1.16.0), and any OpenAI, Anthropic or Gemini SDK. They read these settings only at start, so their config is left alone and a launch file is added instead.
+These seven entries cover six tools and one general SDK template.
 
-## 11 tools with steps
+Claude Code (2.1.358 ⭐; the launch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which strips secret-like variables such as `NPM_TOKEN` from hooks and MCP child processes and hides host processes from `ps`/`kill` on Linux), Gemini CLI (tested with 0.74.1), Copilot CLI (tested with 1.0.129), OpenHands (tested with 1.16.0), OpenClaude (docs/source only; `@twigpine/openclaude`, all four APIs, isolated from `~/.claude`), IronClaw (docs/source only; Chat and Messages, needs its local database), and any OpenAI, Anthropic or Gemini SDK. They read these settings only at start, so their config is left alone and a launch file is added instead.
 
-These either have to be set up in their own interface, or save keys to disk as plain text. So we do not edit their config for you.
+## 14 tools with steps
+
+Thirteen of these tools can connect to the local gateway manually. Warp does not accept local addresses.
+
+These either have to be set up in their own interface, need manual verification of placeholder expansion, or save keys to disk as plain text. So we do not edit their config for you.
 
 - **Command line:** ForgeCode (tested with 2.14.0, see below), Letta Code (tested with 0.34.127, saves the token as plain text)
-- **Editors and terminals:** JetBrains AI (only through its settings window), Avante, CodeCompanion, gptel, Trae, Warp (refuses addresses on this computer)
-- **Others:** Cherry Studio (saves the token as plain text), PicoClaw (tested with 0.3.1), NanoClaw
+- **Editors and terminals:** Zoo Code (docs/source only; community successor to Roo Code, paste the token in its sidebar so VS Code saves it in SecretStorage — never use plain-text auto-import JSON), JetBrains AI (only through its settings window), Avante, CodeCompanion, gptel (copy-paste editor config without touching `init.lua`/`init.el`), Trae, Warp (refuses addresses on this computer)
+- **Others:** QwenPaw / formerly CoPaw (docs/source only; saves custom provider keys as plain text in `~/.qwenpaw.secret`, also supports ACP / Bridge MCP), WorkBuddy (docs/source only; `~/.workbuddy/models.json`, verify `${SMART_FLASH_TOKEN}` expansion in your build), Cherry Studio (saves the token as plain text), PicoClaw (tested with 0.3.1), NanoClaw (v2 `nanocoai/nanoclaw`, uses host OneCLI / Iron Vault for Claude and OpenCode backends)
 
 ForgeCode works over Chat and Responses, but after answering it often hangs for a few seconds to half a minute and then crashes. That is a problem in ForgeCode itself. Its Messages mode cannot connect.
 
 ## 4 retired tools
 
-iFlow (service ended in April 2026), Roo Code (archived in May 2026), Plandex (its cloud service has closed) and the old Void. The panel hides them until you search for one or have it installed. Their steps are still there.
+iFlow (service ended in April 2026), Roo Code (archived in May 2026; use Zoo Code instead), Plandex (its cloud service has closed) and the old Void. The panel hides them until you search for one or have it installed. Their steps are still there.
 
-## 11 tools through ACP or Harness Bridge
+## 12 tools through ACP or Harness Bridge
 
 These do not use our model endpoint. They hand whole tasks to DSH and need [Harness Bridge](https://github.com/Frogjiangs/harness-bridge), a separate plugin.
 
-- **ACP:** T3 Code, Qoder
+- **ACP:** T3 Code, Qoder, Toad (docs/source only)
 - **MCP:** Cursor, Windsurf, Claude Desktop, Amp, Augment, Kiro, Antigravity, Rovo Dev, Amazon Q
 
 ACP and MCP are common interfaces that let coding tools call each other. Smart Flash and Harness Bridge edit different sections of the config files, so you can use both.
+
+Some tools appear in both, such as Factory Droid and Zoo Code. Connecting one in Smart Flash lets it use your subscription models. Connecting it in Harness Bridge lets it hand tasks to DSH. You can use either or both.
+
+Harness Bridge supports more tools than the ones listed here, LM Studio for example, so check its own list. The two command lines do not accept exactly the same short names.
 
 ## Tools that are not listed
 

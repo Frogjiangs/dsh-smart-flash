@@ -1,7 +1,11 @@
 import { validateModel, validateTokenName } from './providers.mjs'
 
+const pwshScalar = value => typeof value === 'number' || typeof value === 'boolean'
+  ? String(value) : "'" + String(value).replaceAll("'", "''") + "'"
+const pwshJson = obj => '(@{' + Object.entries(obj).map(([k, v]) => pwshScalar(k) + '=' + pwshScalar(v)).join(';') + '} | ConvertTo-Json -Compress)'
+
 // Assign the destination first. The source can itself be a competing key or a setting.
-// A setting is a fixed value or a path below the home folder, which each shell expands itself.
+// A setting is a fixed value, a path below the home folder, or a JSON map serialized without double quotes in PowerShell.
 export function launch({ shell, tokenEnv, lang }, command, destination, settings = {}, clear = []) {
   const entries = Object.entries(settings)
   const missing = lang === 'zh' ? '缺少网关令牌' : 'Missing gateway token'
@@ -15,7 +19,9 @@ export function launch({ shell, tokenEnv, lang }, command, destination, settings
       'if (-not ' + ref + ") { throw '" + missing + "' }",
       ...(destination ? ['$env:' + destination + ' = ' + ref] : []),
       ...clear.map(key => '$env:' + key + ' = $null'),
-      ...entries.map(([key, value]) => '$env:' + key + ' = ' + (value.home ? "Join-Path $HOME '" + value.home + "'" : "'" + value + "'")),
+      ...entries.map(([key, value]) => '$env:' + key + ' = ' + (value.home
+        ? "Join-Path $HOME '" + value.home + "'"
+        : value.json ? pwshJson(value.json) : "'" + value + "'")),
       command,
       'exit $LASTEXITCODE',
       "'@",
@@ -25,7 +31,9 @@ export function launch({ shell, tokenEnv, lang }, command, destination, settings
     '(',
     '  export ' + (destination ?? tokenEnv) + '="${' + tokenEnv + ':?' + missing + '}"',
     ...clear.map(key => '  unset ' + key),
-    ...entries.map(([key, value]) => '  export ' + key + '=' + (value.home ? '"$HOME/' + value.home + '"' : "'" + value + "'")),
+    ...entries.map(([key, value]) => '  export ' + key + '=' + (value.home
+      ? '"$HOME/' + value.home + '"'
+      : value.json ? "'" + JSON.stringify(value.json) + "'" : "'" + value + "'")),
     '  ' + command,
     ')',
   ].join('\n')
@@ -142,13 +150,14 @@ export function previousLaunch(body) {
   const model = /smart_flash\/([\w.:+/-]+)/.exec(body)?.[1]
   return body.replace(/^set _sfArgs=%\*\r\ncall (.*) %%_sfArgs%%/m, (_, command) => command.replaceAll('%%', '%') + ' %*')
     .replace(/setlocal EnableDelayedExpansion\r\nset "_sfC=\{"[^]*?setlocal DisableDelayedExpansion\r\n/, '')
-    .replace(/^(?:c=\$\{(?:OPENCODE|KILO|MIMOCODE)_|case \$c|(?:export |set "|if not defined )(?:(?:OPENCODE|KILO|MIMOCODE)_CONFIG_CONTENT|GROK_\w+_MODEL|PI_(?:SMOL|SLOW|PLAN)_MODEL|LM_API_KEY|CODEBUDDY_DISABLE_SHELL_SNAPSHOT|KIMI_MODEL_MAX_CONTEXT_SIZE|CLAUDE_CODE_(?:PROVIDER_MANAGED_BY_HOST|SUBAGENT_MODEL|SUBAGENT_MODEL_FORCE|AUTO_MODE_MODEL)|ANTHROPIC_DEFAULT_FABLE_MODEL|VIBE_ACTIVE_MODEL|COPILOT_PROVIDER_VISION|ZEROCLAW_(?:agents|risk_profiles)__)).*\r?\n/gm, '')
+    .replace(/^(?:c=\$\{(?:OPENCODE|KILO|MIMOCODE)_|case \$c|(?:export |set "|if not defined )(?:(?:OPENCODE|KILO|MIMOCODE)_CONFIG_CONTENT|GROK_\w+_MODEL|PI_(?:SMOL|SLOW|PLAN)_MODEL|LM_API_KEY|CODEBUDDY_DISABLE_SHELL_SNAPSHOT|KIMI_MODEL_MAX_CONTEXT_SIZE|CLAUDE_CODE_(?:PROVIDER_MANAGED_BY_HOST|SUBAGENT_MODEL|SUBAGENT_MODEL_FORCE|AUTO_MODE_MODEL|DISABLE_1M_CONTEXT|DISABLE_MODEL_ACCESS_FALLBACK|DISABLE_AGENT_PROGRESS_SUMMARIES|SUBPROCESS_ENV_SCRUB)|ANTHROPIC_DEFAULT_FABLE_MODEL|VIBE_ACTIVE_MODEL|COPILOT_PROVIDER_VISION|ZEROCLAW_(?:agents|risk_profiles)__)).*\r?\n/gm, '')
     .replace(/^(?:printf '%s\\n' '\{|>"%~f0\.json"|\[ -n "\$\{(?:QWEN_|AIDER_MODEL_METADATA_FILE)|if not defined (?:QWEN_|AIDER_MODEL_METADATA_FILE)|if defined PI_CONFIG|export PI_CONFIG).*\r?\n/gm, '')
     .replace(/^(?:unset |set ")(?:(?:DEEPSEEK|CODEWHALE)_(?:BASE_URL|MODEL)|ANTHROPIC_DEFAULT_MODEL|CLAUDE_CODE_WEB_SEARCH_MODEL)(?:=")?\r?\n/gm, '').replace(/^(exec )?grok(?= (?:%|"))/m, '$& --model smart-flash')
     .replace(/\bAIDER_(?=OPENAI_)/g, '').replace(/ --editor-model \S+ --set-env \S+/, '')
     .replace('opencode --standalone', 'opencode --model smart_flash/' + model)
     .replace(/^(exec )?vibe(?= )/m, '$&' + ' --model smart-flash')
     .replace('agent -a smart_flash', 'agent -a assistant')
+    .replace(/^(?:features\.view_image = (?:true|false)|agents\.default_subagent_model = "[^"]*")\r?\n/gm, '')
     .replace(/\n\[shell_environment_policy\.set\]\n\w+ = ""\n$/, '')
 }
 
@@ -207,6 +216,7 @@ export function panelLaunch(id, { launch: startup, snippet, beside }, model, env
     else throw Error('Unknown launch setting')
   }
   if (id === 'continue') command = 'cn --config "%USERPROFILE%\\.continue\\config.yaml"'
+  else if (id === 'mini-swe-agent') command = 'mini -c mini.yaml -c "%USERPROFILE%\\.config\\mini-swe-agent\\smart-flash.yaml"'
   else if (id === 'generic') command = command.replaceAll('"', "'").replace("-c '", '-c "').replace(/'$/, '"')
   else command = command.replaceAll("'", '"')
   // Programs from npm are batch files whose last line ends every setlocal, and with it all of the above, unless CALL opens them.
@@ -239,7 +249,7 @@ function gatewayPort(port, base, lang) {
 
 export function renderCodexLaunch({
   shell = 'sh', tokenEnvVar = 'SMART_FLASH_TOKEN', tokenEnv = tokenEnvVar, lang = 'en', model, knownWindow,
-  port = 18432, base,
+  port = 18432, base, images,
 } = {}) {
   if (!['sh', 'pwsh'].includes(shell)) throw new RangeError(lang === 'zh' ? '命令行无效。' : 'Invalid client shell')
   validateTokenName(tokenEnv, lang)
@@ -249,10 +259,13 @@ export function renderCodexLaunch({
   // The search tool of Codex runs at OpenAI. Only change this invocation.
   const provider = ` -c 'model_provider=${stringLiteral(shell, 'smart_flash')}'`
   const search = ` -c 'web_search=${stringLiteral(shell, 'disabled')}'`
+  const viewImage = ' -c features.view_image=' + (images === true ? 'true' : 'false')
+  const subagent = model === undefined ? '' : ` -c 'agents.default_subagent_model=${stringLiteral(shell, model)}'`
   // With its own GPT models in the list, the full screen of Codex turns goals off.
   const local = ' -c model_providers.smart_flash.model_catalog_url=http://127.0.0.1:' + gatewayPort(port, base, lang) + '/v1/models' +
     // An empty value keeps the token out of the commands Codex runs and out of its shell snapshots.
     ' -c shell_environment_policy.set.' + tokenEnv + '=' +
+    viewImage + subagent +
     (knownWindow ? ' -c model_context_window=' + knownWindow : '')
   return launch({ shell, tokenEnv, lang }, 'codex' + provider + select + search + local)
 }
@@ -280,10 +293,14 @@ export function renderAgentLaunch(options) {
         CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
+        CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1',
+        CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES: '1',
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
         DISABLE_INTERLEAVED_THINKING: '1',
         // For a name it does not know Claude Code assumes 1M of context and asks for 32000 output tokens. The first number makes
         // it compact in time. The second is needed only below 32000, because output takes room from the conversation.
         ...(knownWindow && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(knownWindow) }),
+        ...(knownWindow && knownWindow < 1_000_000 && { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }),
         ...(maxOutputTokens < 32000 && { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
       }, ['ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_DEFAULT_MODEL', 'CLAUDE_CODE_WEB_SEARCH_MODEL'])
     case 'gemini-cli':
@@ -327,6 +344,47 @@ export function renderAgentLaunch(options) {
         CLINE_GLOBAL_SETTINGS_PATH: { home: '.cline/data/settings/global-settings.json' },
       }, ['CLINE_DIR', 'CLINE_DATA_DIR', 'CLINE_PROVIDER_SETTINGS_PATH'])
     case 'copilot-cli': return renderCopilotLaunch(options)
+    case 'openclaude': {
+      const common = {
+        OPENCLAUDE_DISABLE_TERMINAL_TITLE: '1',
+        OPENCLAUDE_DISABLE_AGENT_PROGRESS_SUMMARIES: '1',
+        OPENCLAUDE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        DISABLE_AUTOUPDATER: '1',
+        ENABLE_TOOL_SEARCH: '0',
+      }
+      if (wire === 'chat' || wire === 'responses') {
+        return launch(options, 'openclaude', 'OPENAI_API_KEY', {
+          OPENCLAUDE_USE_OPENAI: '1', OPENAI_BASE_URL: base, OPENAI_MODEL: model,
+          ...(wire === 'responses' && { OPENAI_API_FORMAT: 'responses' }),
+          ...(knownWindow && { OPENCLAUDE_OPENAI_CONTEXT_WINDOWS: { json: { [model]: knownWindow } } }),
+          ...(maxOutputTokens && { OPENCLAUDE_OPENAI_MAX_OUTPUT_TOKENS: { json: { [model]: maxOutputTokens } } }),
+          ...common,
+        }, ['OPENCLAUDE_USE_GEMINI', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', ...(wire === 'chat' ? ['OPENAI_API_FORMAT'] : [])])
+      }
+      if (wire === 'gemini') {
+        return launch(options, 'openclaude', 'GEMINI_API_KEY', {
+          OPENCLAUDE_USE_GEMINI: '1', GEMINI_BASE_URL: base, GEMINI_MODEL: model,
+          ...(knownWindow && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(knownWindow) }),
+          ...(maxOutputTokens && { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
+          ...common,
+        }, ['OPENCLAUDE_USE_OPENAI', 'GOOGLE_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'])
+      }
+      return launch(options, 'openclaude', 'ANTHROPIC_AUTH_TOKEN', {
+        ANTHROPIC_BASE_URL: base, ANTHROPIC_MODEL: model,
+        ...(knownWindow && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(knownWindow) }),
+        ...(maxOutputTokens && { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
+        ...common,
+      }, ['ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'OPENCLAUDE_USE_OPENAI', 'OPENCLAUDE_USE_GEMINI'])
+    }
+    case 'ironclaw':
+      if (wire === 'messages') {
+        return launch(options, 'ironclaw', 'ANTHROPIC_API_KEY', {
+          LLM_BACKEND: 'anthropic', ANTHROPIC_BASE_URL: base, ANTHROPIC_MODEL: model, ANTHROPIC_CACHE_RETENTION: 'none',
+        }, ['ANTHROPIC_AUTH_TOKEN', 'LLM_API_KEY', 'LLM_BASE_URL'])
+      }
+      return launch(options, 'ironclaw', 'LLM_API_KEY', {
+        LLM_BACKEND: 'openai_compatible', LLM_BASE_URL: base, LLM_MODEL: model, LLM_REQUEST_TIMEOUT_SECS: '180',
+      }, ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY'])
   }
 }
 

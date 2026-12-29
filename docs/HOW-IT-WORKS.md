@@ -49,6 +49,7 @@ Speed comes from recent real requests: time to the first token and tokens per se
 When a long chat (4,000 tokens of context or more) goes idle, its context is sent again from time to time (every 30 minutes for OpenCode Go, every 4 for other providers) with a request for a single token. The provider sees the context being read and keeps it in cache.
 
 - Up to 3 hours for foreground chats, 15 minutes for background tasks and subtasks, and 64 chats at a time. Background tasks on Go need no refresh, since the cache outlives those 15 minutes anyway.
+- Long interactive chats in connected Claude Code and Codex sessions are refreshed too, after 30, 60 and 90 minutes. This needs an OpenCode Go account, 16,000 tokens of context, and somebody who has already come back to the chat once. One-shot runs (`claude -p`, `codex exec`), SDK/script runs, subagents, and tools whose batch mode cannot be told apart from full screen (such as OpenCode) are left out.
 - A refresh that finds no free seat is tried again 4 minutes later. An archived chat is no longer refreshed.
 - It stops at once when the chat has a real request, and gives up its seat when another request needs it.
 - It uses subscription quota only and skips accounts that are used up or below 5%.
@@ -60,16 +61,17 @@ When a long chat (4,000 tokens of context or more) goes idle, its context is sen
 
 | Left alone for | Caches lost |
 | --- | --- |
-| Up to 20 minutes | 0 of 177 |
-| 30 minutes | 1 of 80 |
+| Up to 20 minutes | 0 of 217 |
+| 30 minutes | 1 of 110 |
 | 45 minutes | 2 of 42 |
 | 60 minutes | 6 of 52 |
 | 75 minutes | 2 of 9 |
 | 90 minutes | 2 of 18 |
 | 2 hours | 7 of 8 |
-| 3 hours or more | 30 of 30 |
+| 3 hours or more | 37 of 37 |
 
 - Contexts were about 8,000, 30,000 and 100,000 tokens long. A cache was either all there or all gone.
+- These are the full day's counts, and one context can be counted several times. The chart in the repository README is an earlier snapshot of the same test.
 - A refresh restarts the clock, even when it asks for a single token.
 - Go accounts share one cache: what one account wrote, another could read right away and 10 minutes later.
 - This covers off-peak hours, OpenCode Go and the Flash model only. Other providers have not been measured this way. These are observations, not promises by the provider, and they can change at any time.
@@ -138,7 +140,7 @@ Other coding tools talk to an endpoint on `127.0.0.1` that only this computer ca
 - Free seats are shared like this. DSH chats go first. When there is no free seat, external tools give up one request. While DSH is using a seat, the other free seats go to external tools. After 5 minutes without activity in DSH, external tools can use every seat.
 - A conversation from an external tool stays on one account until that account is full, so its cache is kept.
 - If it was on when you closed DSH, it comes back by itself. If you turned it off by hand, it stays off.
-- OpenCode Go and Ollama Cloud need your permission, recorded per account. External tools never touch an account you have not confirmed.
+- OpenCode Go and Ollama Cloud need your permission, recorded per account. External tools never touch an account you have not confirmed. For MiniMax, Tencent Cloud, Bailian, Qianfan and ZenMux, confirmation on the account card covers both DSH and the gateway.
 - Each tool has its own token. The gateway keeps only a fingerprint to check it against, not the token itself.
 
 To connect a tool, see [Connecting other coding tools](./CLIENTS.md).
@@ -150,7 +152,7 @@ To connect a tool, see [Connecting other coding tools](./CLIENTS.md).
 | Picking an account | [choose.ts](../subscription/choose.ts) |
 | The queue and seats | [lines.ts](../subscription/lines.ts), [lines-queue.ts](../subscription/lines-queue.ts) |
 | Learning concurrency and speed from real requests | [line-health.ts](../subscription/line-health.ts) |
-| Cache warming | [session-warmer.ts](../subscription/session-warmer.ts) |
+| Cache warming | [session-warmer.ts](../subscription/session-warmer.ts), [gateway-warmer.ts](../subscription/gateway-warmer.ts) for connected tools |
 | Telling errors apart | [failures.ts](../subscription/failures.ts) |
 | Recording paid steps | [paid-steps.ts](../subscription/paid-steps.ts) |
 | The last check before sending | [send-gate.ts](../subscription/send-gate.ts) |

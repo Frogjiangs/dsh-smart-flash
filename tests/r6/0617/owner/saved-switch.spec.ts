@@ -1,5 +1,5 @@
 /** What the user last chose must survive a restart, also when the disk or another DSH is in the way. */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { Server } from 'node:http'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSmartFlashOwner } from '../../../../subscription/gateway-owner.ts'
+import { openGatewayState } from '../../../../subscription/gateway-state.ts'
 import { ownerFixture, peer } from './fixture.ts'
 
 // Another program that holds state.json open: Windows then refuses to rename over it, to delete it, or even to write it.
@@ -38,6 +39,62 @@ function boot(f: Fixture, deps: Partial<Fixture['deps']> = {}) {
   const owner = createSmartFlashOwner({ ...f.deps, ...deps })
   return { owner, read: () => owner.command(status, peer()) as Promise<any>, send: (cmd: typeof off) => owner.command(cmd, peer()) as Promise<any> }
 }
+
+it('a newer switch cannot be started manually, rewritten by consent or replaced by OFF', async () => {
+  const f = await consented()
+  const dir = join(f.root, 'gateway'), file = join(dir, 'state.json')
+  const future = JSON.stringify({ ...disk(f), version: 2, newRule: true })
+  await f.owner.stop()
+  writeFileSync(file, future)
+  const next = boot(f)
+  try {
+    const denied = { phase: 'error', errorCode: 'STORE_ERROR', enabled: false, allowMeteredPools: false }
+    await vi.waitFor(async () => expect(await next.read()).toMatchObject(denied))
+    expect(await next.send(on)).toMatchObject(denied)
+    const state = openGatewayState(dir, () => {})
+    try {
+      expect(() => state.save({ enabled: true, consent: disk(f).consent })).toThrow('STORE_ERROR')
+      expect(() => state.save({ enabled: true }, true)).toThrow('STORE_ERROR')
+    } finally { state.close() }
+    expect(await next.send(off)).toMatchObject({ ...denied, unsaved: 'off' })
+    await next.owner.stop()
+    expect(readFileSync(file, 'utf8')).toBe(future)
+    const again = boot(f)
+    try { await vi.waitFor(async () => expect(await again.read()).toMatchObject(denied)) }
+    finally { await again.owner.stop() }
+  } finally { await next.owner.stop(); await f.close() }
+})
+
+it.each(['newer version', 'unknown key', 'truncated JSON', 'hard link'])('stops live metered requests immediately on invalid switch data (%s)', async fault => {
+  const f = await consented()
+  try {
+    const { token } = await f.issue('pi', 'openai-chat')
+    const file = join(f.root, 'gateway', 'state.json')
+    if (fault === 'hard link') linkSync(file, join(f.root, 'linked.json'))
+    else if (fault === 'truncated JSON') writeFileSync(file, '{"version":1,')
+    else writeFileSync(file, JSON.stringify({ ...disk(f), ...(fault === 'newer version' ? { version: 2 } : { extra: true }) }))
+    const original = readFileSync(file, 'utf8')
+    await f.post(token).catch(() => undefined)
+    expect(f.sent).toHaveLength(0)
+    await vi.waitFor(async () => expect(await f.command(status)).toMatchObject({ phase: 'error', enabled: false, errorCode: 'STORE_ERROR' }))
+    expect(readFileSync(file, 'utf8')).toBe(original)
+  } finally { await f.close() }
+})
+
+it('refuses an empty pool from a newer version without changing a byte', async () => {
+  const f = await ownerFixture({ off: true })
+  try {
+    const dir = join(f.root, 'gateway'), file = join(dir, 'pool.sqlite')
+    mkdirSync(dir, { recursive: true })
+    const db = new DatabaseSync(file)
+    try { db.exec('PRAGMA user_version = 99') } finally { db.close() }
+    const before = readFileSync(file)
+    const denied = { phase: 'error', errorCode: 'STORE_ERROR', enabled: false }
+    expect(await f.command(on)).toMatchObject(denied)
+    expect(await f.command(status)).toMatchObject(denied)
+    expect(readFileSync(file)).toEqual(before)
+  } finally { await f.close() }
+})
 
 it('saves OFF and a withdrawn consent in place when the file cannot be replaced', async () => {
   for (const command of [off, { ...allow, allow: false }]) {

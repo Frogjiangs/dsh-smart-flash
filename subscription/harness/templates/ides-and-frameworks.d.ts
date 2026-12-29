@@ -22,7 +22,7 @@ export declare function renderLocalHandoff(
 
 type IdeSettings = HttpSettings & {
   readonly id: Exclude<IdeClientId, AcpClientId>
-  readonly wire: 'chat' | 'messages'
+  readonly wire: 'chat' | 'responses' | 'messages'
 }
 
 type FrameworkSettings = HttpSettings & {

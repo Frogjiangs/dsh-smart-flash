@@ -27,9 +27,9 @@ describe('foreground priority on the live Lines instance', () => {
     let sends = 0, aborted = false
     const f = await ownerFixture({
       limit: 1,
-      resolveCredential: async () => {
+      resolveCredential: async ref => {
         if (at === 'credentials') { reached.resolve(); await resume.promise }
-        return { value: 'fixture' }
+        return { value: 'offline-key-' + ref }
       },
       transport: async function* (_, __, admit, signal) {
         signal.addEventListener('abort', () => { aborted = true })

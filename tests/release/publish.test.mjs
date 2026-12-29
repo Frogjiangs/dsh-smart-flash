@@ -7,7 +7,7 @@ import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { address, checkInstall, checkPublic, generate, releaseBody, releaseFacts, selectRelease } from '../../scripts/release-content.mjs'
 import { publish, rollback, withdrawnBody } from '../../scripts/release-github.mjs'
-import { allowed, checkUpstream } from '../../scripts/publish.mjs'
+import { allowed, checkUpstream, keepPublishedReadmes } from '../../scripts/publish.mjs'
 import { RELEASES, archive } from '../../subscription/update-contract.ts'
 
 const changes = '# History\n\n## [0.9.1] - 2026-12-28\n\n### 中文\n\n**说明**\n\n### English\n\n**Notes**\n\n<!-- manual -->\n\n## [0.9.0] - 2026-12-27\n\n### 中文\n\n**旧**\n\n### English\n\n**Old**\n'
@@ -36,6 +36,11 @@ test('badge and website timeline are regenerated idempotently', t => {
   assert.equal(readFileSync(join(root,'docs/index.html'),'utf8'),page)
   assert.equal(readFileSync(join(root,'README.md'),'utf8').match(/shields\.io/g).length,1)
   assert.match(page, /0\.9\.1[^]*说明[^]*Notes[^]*0\.9\.0/)
+  assert.equal((page.match(/class="metric-cell"/g) ?? []).length, 4)
+  assert.equal((page.match(/class="cap-card"/g) ?? []).length, 6)
+  assert.equal((page.match(/class="thumb-card\b/g) ?? []).length, 6)
+  assert.equal((page.match(/class="tl-item is-latest"/g) ?? []).length, 1)
+  assert(!/\{\{(?:version|timeline)\}\}/.test(page))
   assert(page.includes('原来的默认模型是订阅的话，新对话自动换回去'))
   assert(page.includes('New chats go back to your old default model if that was a subscription.'))
   assert(!page.includes('顺序反了，那些对话会报错'))
@@ -194,6 +199,19 @@ function publicRepo(t) {
   git(dest, 'remote', 'add', 'origin', bare)
   return { git, commit, dest, work, patch: dest + '.patch' }
 }
+test('a site release can keep both public READMEs byte for byte', t => {
+  const { git, commit, dest, patch } = publicRepo(t)
+  const en = 'Published guide\n\n', zh = '仓库首页\n'
+  commit('README.md', en, 'Guide')
+  const last = commit('README.zh-CN.md', zh, 'Translation')
+  git(dest, 'update-ref', 'refs/heads/main', checkUpstream(dest, patch, last))
+  for (const name of ['README.md','README.zh-CN.md']) writeFileSync(join(dest,name),'new draft\n')
+  writeFileSync(join(dest,'CHANGELOG.md'),'new release\n')
+  keepPublishedReadmes(dest)
+  assert.equal(readFileSync(join(dest,'README.md'),'utf8'),en)
+  assert.equal(readFileSync(join(dest,'README.zh-CN.md'),'utf8'),zh)
+  assert.equal(readFileSync(join(dest,'CHANGELOG.md'),'utf8'),'new release\n')
+})
 test('a release goes on from the last tag and stops when the public branch has more, naming it and saving it', t => {
   const { git, commit, dest, work, patch } = publicRepo(t)
   commit('README.md', 'one\n', 'Release v0.9.0')

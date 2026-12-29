@@ -9,11 +9,9 @@ import { delimiter, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const inRepo = !process.env.SF_ROOT && existsSync(join(here, 'subscription/harness/gateway-server.mjs'))
-const roots = process.env.SF_ROOT ? process.env.SF_ROOT.split(delimiter).map(r => resolve(r))
-  : [here, resolve(here, '../../repo/base/dsh-smart-flash')]
+const roots = process.env.SF_ROOT ? process.env.SF_ROOT.split(delimiter).map(r => resolve(r)) : [here]
 const locate = rel => roots.map(r => join(r, rel)).find(existsSync)
-if (!inRepo) registerHooks({
+if (process.env.SF_ROOT) registerHooks({
   resolve(specifier, context, next) {
     if (/^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file:')) {
       const parent = fileURLToPath(context.parentURL)
@@ -26,14 +24,16 @@ if (!inRepo) registerHooks({
 })
 const load = name => import(pathToFileURL(locate('subscription/' + name)).href)
 const [{ createGatewayEngine }, { chatEvents }, { createGatewayHistory }, { DEFAULT_AVOIDANCE_TTL_MS, isAvoidableStatus },
-  { createGatewayTransport }, { createGateway, createFullGatewayOptions }, { getCatalogProfile }, { Lines }, { createChannelRegistry }] = inRepo ? await Promise.all([
-  import('../../../subscription/gateway-engine.ts'), import('../../../subscription/gateway-events.ts'),
-  import('../../../subscription/gateway-history.ts'), import('../../../subscription/gateway-avoidance.mjs'),
-  import('../../../subscription/gateway-transport.ts'), import('../../../subscription/harness/gateway-server.mjs'),
-  import('../../../subscription/profiles/catalog-0615.mjs'), import('../../../subscription/lines.ts'),
-  import('../../../subscription/channels.ts'),
-]) : await Promise.all(['gateway-engine.ts', 'gateway-events.ts', 'gateway-history.ts', 'gateway-avoidance.mjs',
-  'gateway-transport.ts', 'harness/gateway-server.mjs', 'profiles/catalog-0615.mjs', 'lines.ts', 'channels.ts'].map(load))
+  { createGatewayTransport }, { createGateway, createFullGatewayOptions }, { getCatalogProfile }, { Lines }, { createChannelRegistry }] = process.env.SF_ROOT
+  ? await Promise.all(['gateway-engine.ts', 'gateway-events.ts', 'gateway-history.ts', 'gateway-avoidance.mjs',
+    'gateway-transport.ts', 'harness/gateway-server.mjs', 'profiles/catalog-0615.mjs', 'lines.ts', 'channels.ts'].map(load))
+  : await Promise.all([
+    import('../../../subscription/gateway-engine.ts'), import('../../../subscription/gateway-events.ts'),
+    import('../../../subscription/gateway-history.ts'), import('../../../subscription/gateway-avoidance.mjs'),
+    import('../../../subscription/gateway-transport.ts'), import('../../../subscription/harness/gateway-server.mjs'),
+    import('../../../subscription/profiles/catalog-0615.mjs'), import('../../../subscription/lines.ts'),
+    import('../../../subscription/channels.ts'),
+  ])
 
 const MODEL = 'deepseek-v4.1-flash-1214', OPAQUE = /^[\w-]{43}$/, usage = { prompt_tokens: 10, completion_tokens: 5 }
 const sse = data => `data: ${JSON.stringify(data)}\n\n`, END = 'data: [DONE]\n\n'

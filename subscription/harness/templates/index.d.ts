@@ -59,7 +59,7 @@ export type HarnessPatch =
     }
   | {
       readonly targetId: CommunityClientId
-      readonly format: 'json' | 'toml'
+      readonly format: 'json' | 'toml' | 'yaml'
       readonly operation: 'create-file' | 'append-item' | 'append-tables' | 'insert-provider'
       readonly ownedPath: string
       /** A whole TOML file is a string. */

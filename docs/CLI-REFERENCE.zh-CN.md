@@ -18,8 +18,10 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **单独装一份。** 想在任何地方敲 `smart-flash`，装到全局：
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz
 ```
+
+这里只是用 npm 来安装，文件来自 GitHub Releases（发布页）。本项目不在 npm 上。
 
 后两种都需要 Node.js `24.22.3` 以上的 24.x，或 `26.13.1` 以上。`--legacy-peer-deps` 不能省，不然 npm 会去找只有 DSH 里才有的包。这份只有命令行，不会改动 DSH 里的插件。以后插件升级了，这份也要重新装。
 

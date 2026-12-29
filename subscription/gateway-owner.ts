@@ -1,14 +1,16 @@
 import { lstatSync, unwatchFile, watchFile } from 'node:fs'
 import { join } from 'node:path'
+import type { LiveKeepWarm, ToolUsage } from './contracts.ts'
 import type { GatewayErrorCode, GatewayPhase, GatewayStatus } from './gateway-contract.ts'
 import { openClientCapsStore, type ClientCapsStore } from './gateway-client-caps-store.mjs'
 import { createGatewayEngine, homeTtlMs, type EngineDeps } from './gateway-engine.ts'
 import { createConnections, type ConnectionOptions } from './gateway-connect.ts'
-import { openGrants, parseGatewayCommand, type GatewayGrants } from './gateway-grants.ts'
+import { openGrants, parseGatewayCommand, savedTools, type GatewayGrants } from './gateway-grants.ts'
 import { createGatewayLeases, type GatewayLeases } from './gateway-leases.ts'
 import { createGatewayRoutes, type GatewayRoutes, type RouteDeps } from './gateway-routes.ts'
 import { digest, openGatewayState, readGatewayState, type Consent } from './gateway-state.ts'
 import { createGatewayTelemetry, trackGatewayEngine, type GatewayTelemetry } from './gateway-telemetry.mjs'
+import { addWarmth, noWarmth } from './gateway-warmer.ts'
 import { createGateway as createGatewayServer, createFullGatewayOptions, type Gateway } from './harness/gateway-server.mjs'
 import { gatewayRefusal, type GatewayRefusal } from './harness/error-hints.mjs'
 import * as gemini from './harness/gemini-generate.mjs'
@@ -22,7 +24,13 @@ interface Peer { readonly principal: { readonly kind: string }; readonly signal:
 export interface SmartFlashOwner {
   command(raw: unknown, peer: Peer): Promise<unknown>
   busy(): boolean
+  /** The tools that hold a token, also while the gateway is off. */
+  tools(): readonly string[]
   stop(): Promise<void>
+  /** Adds connected-tool chats to desktop keep-warm status, yields a warm seat, or syncs switch changes. */
+  addWarmth(desktop: LiveKeepWarm): LiveKeepWarm
+  yieldWarm(): void
+  warmSwitched(): void
 }
 export interface SmartFlashOwnerDeps extends RouteDeps, EngineDeps {
   root: string
@@ -31,6 +39,8 @@ export interface SmartFlashOwnerDeps extends RouteDeps, EngineDeps {
   connection?: ConnectionOptions
   /** The language of the DSH window. */
   locale?(): 'zh' | 'en'
+  keepWarmFiles?: readonly string[]
+  usage?(tools: readonly string[]): readonly ToolUsage[] | undefined
 }
 
 // Lines accepts a new reading after 50 s, so every meter is replaced within 80 s of its 120 s validity.
@@ -50,7 +60,8 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
   let leases: GatewayLeases | undefined, engine: ReturnType<typeof createGatewayEngine> | undefined
   let unwatch: (() => void) | undefined
   let capStore: ClientCapsStore | undefined, rejectedCaps = 0
-  let telemetry: GatewayTelemetry | undefined
+  let telemetry: GatewayTelemetry | undefined, filed: readonly string[] | undefined
+  const warmth = noWarmth()
   let cleanupVerified: (() => boolean) | undefined
   /** Immediate and late drain share one rule: unsaved writes or store faults keep the error phase. */
   function settleStop() {
@@ -70,8 +81,10 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     usedAt = Date.now()
     if (refresh && running()) routes!.refresh(generation!.signal)
   }
+  const tools = () => grants?.list().map(c => c.harnessId) ?? (filed ??= [...savedTools(dir).values()])
   function status(): GatewayStatus {
     let held = 0, active = 0, uncertain = 0
+    const usage = d.usage?.(tools())
     try {
       if (leases) ({ held, active, uncertain } = leases.snapshot())
     } catch (error) { if ((error as NodeJS.ErrnoException)?.code !== 'SQLITE_BUSY') storeFailed() }
@@ -83,7 +96,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       leases: { held, active, uncertain },
       ...(capStore && (capStore.unreadable || rejectedCaps) && { capStore: { unreadable: capStore.unreadable, rejected: rejectedCaps } }),
       ...(phase === 'error' && state.reopens && { reopens: true }), ...(state.unsaved && { unsaved: state.unsaved }),
-      ...(telemetry && { telemetry: telemetry.snapshot() }), ...(error && { errorCode: error }) }
+      ...(telemetry && { telemetry: telemetry.snapshot() }), ...(usage && { usage }), ...(error && { errorCode: error }) }
   }
 
   /** What a tool prints when it is turned away. Only the reason, a time and the model of its grant ever get out. */
@@ -132,7 +145,8 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         return true
       }
       void stop()
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === undefined) { storeFailed(); return false }
       unread ??= Date.now()
       if (Date.now() - unread < 5_000) {
         setTimeout(() => { if (unread !== undefined && running()) stillOn() }, 1_000).unref()
@@ -183,7 +197,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         }
       } finally {
         telemetry?.reset()
-        generation = gateway = opening = engine = capStore = telemetry = routes = pool = grants = leases = unwatch = timer = undefined
+        generation = gateway = opening = engine = capStore = telemetry = routes = pool = grants = leases = unwatch = timer = filed = undefined
         settleStop()
         active = false
         if (run && stopping === run) stopping = undefined
@@ -215,7 +229,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     try {
       if (running()) {
         routes!.rows()
-        if (running()) stillOn()
+        if (running() && stillOn()) engine?.warmer.sweep()
         return
       }
       const { consent } = readGatewayState(dir)
@@ -268,6 +282,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     try {
       ensurePrivateDirectory(dir)
       if (!lstatSync(dir).isDirectory()) throw Error('STORE_ERROR')
+      if (!savedConsent) readGatewayState(dir)
       pool = openPoolStore(join(dir, 'pool.sqlite'), { busyTimeoutMs: 0 })
       if (pool.startedByOlder) {
         // Whoever goes back to an older version and turns the gateway off there must find it off here.
@@ -287,12 +302,12 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         try { state.save({ enabled: true, consent: paths.consent() }, true) } catch { storeFailed() }
       }, savedConsent, stillOn)
       const ledger = leases = createGatewayLeases(pool, boot.epoch, d.lines, paths,
-        () => { if (generation === life) storeFailed() })
+        () => { if (generation === life) storeFailed() }, id => grants?.get(id)?.harnessId)
       ledger.sync()
       const store = capStore = openClientCapsStore(d.root)
       engine = createGatewayEngine(d, paths, ledger, signal,
         () => generation === life && running() && !errorCode, id => gateway?.cancelRequest(id),
-        id => store.capFor(id) ?? store.capFor(grants?.get(id)?.harnessId ?? ''))
+        id => store.capFor(id) ?? store.capFor(grants?.get(id)?.harnessId ?? ''), warmth)
       rejectedCaps = store.hydrate(engine.caps).length
       telemetry = createGatewayTelemetry()
       const codecs = { ...createFullGatewayOptions().codecs, gemini, chat: { ...chat,
@@ -303,6 +318,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         port: d.port ?? 18432, listModels: client => { use(); return paths.listModels(client) }, allows: paths.allows, issuer: grants.issuer,
         history: engine.history, signal, harnessFor: id => grants?.get(id)?.harnessId, explain,
         onDenied: (id, wire, status, errorCode) => telemetry?.track(id, wire)({ ok: false, status, errorCode }),
+        onInvalidate: id => { engine?.warmer.forget(id) },
       }))
       const bound = await opening
       if (signal.aborted || generation !== life) return
@@ -337,12 +353,16 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         if (gateway?.busy) usedAt = Date.now()
         if (!resting()) paths.refresh(signal)
         write(() => ledger.sync())
+        engine?.warmer.syncSwitch()
+        if (d.keepWarm?.() !== false) engine?.warmer.sweep()
       }
-      const file = join(dir, 'state.json')
+      const file = join(dir, 'state.json'), warmFiles = d.keepWarmFiles ?? []
       const check = () => { if (running() && !signal.aborted) stillOn() }
+      const checkWarm = () => { if (running() && !signal.aborted) engine?.warmer.syncSwitch() }
       const offLines = d.lines.onLinesChanged(sync)
-      unwatch = () => { offLines(); unwatchFile(file, check) }
+      unwatch = () => { offLines(); unwatchFile(file, check); for (const f of warmFiles) unwatchFile(f, checkWarm) }
       watchFile(file, { persistent: false, interval: 1_000 }, check)
+      for (const f of warmFiles) watchFile(f, { persistent: false, interval: 250 }, checkWarm)
       void restore()
       paths.refresh(signal)
       timer = setInterval(() => {
@@ -434,6 +454,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
         if (server.revokeToken(clientId)) {
           engine?.caps.clearClient(clientId)
           telemetry?.removeClient(clientId)
+          engine?.warmer.forget(clientId)
           // Re-read before editing so revoking a grant preserves changes made by the CLI.
           try { openClientCapsStore(d.root).clearClient(clientId) }
           catch { /* A stale cap cannot authorize a request. */ }
@@ -467,7 +488,11 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     return status()
   }
   return {
-    command, stop: close,
+    command, stop: close, tools,
+    addWarmth: desktop => addWarmth(desktop, warmth),
+    // The seat is given back on the spot, so not while Lines is still going through its queue.
+    yieldWarm: () => { queueMicrotask(() => { engine?.warmer.yield() }) },
+    warmSwitched: () => { engine?.warmer.syncSwitch() },
     busy: () => !!gateway?.busy || !!engine?.clients() || phase === 'starting' || phase === 'stopping',
   }
 }

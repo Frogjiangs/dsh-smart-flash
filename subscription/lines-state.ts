@@ -2,11 +2,11 @@
  * each conversation remembers, who waits, what the owner set. And the questions all of them ask, which change nothing. */
 import { dirname, join } from 'node:path'
 import { LIMIT_GUARD, type EndpointConfig, type EndpointPlan } from '../src/endpoints.ts'
-import { DEFAULT_REGISTRY, DEFAULT_ROUTE_SAFETY, isAllowedChannel, isOfficialBalanceRoute, type BillingKind } from './channels.ts'
+import { DEFAULT_REGISTRY, DEFAULT_ROUTE_SAFETY, isAllowedChannel, isOfficialBalanceRoute, modelKey, type BillingKind } from './channels.ts'
 import { choose, type Decision, type LineNow, type Rule, type Who } from './choose.ts'
 import type { LivePick, LiveRoute } from './contracts.ts'
 import {
-  ACTIVE_HOME_MS, WAIT, adjustBackoff, freshWindows, liveProof, workFacts,
+  ACTIVE_HOME_MS, WAIT, adjustBackoff, freshWindows, isOld, liveProof, silent, workFacts, workMeterVerified,
   type AccountBinding, type Choice, type Line, type LinesDeps, type LiveWait, type ModesSnapshot,
   type OfficialOffBy, type Own, type Result, type SavedLines, type Sess, type SharePolicySnapshot,
   type StateFile, type Target, type Waiter, type Want,
@@ -117,7 +117,7 @@ export class LinesState {
     this.consent = new PlanConsent(d.file && join(dirname(d.file), 'plan-consent.json'), async id => {
       const line = this.lines.get(id)
       return line && await d.keyStamp?.(line.ep)
-    })
+    }, d.store.consentEpoch?.bind(d.store))
     d.registry.attachProof?.(route => this.provenRoute(route))
     this.wake = wake
     this.apply = apply
@@ -142,8 +142,16 @@ export class LinesState {
   /** It may be used, but only on a good reading of its quota, and a confirmed one only with the key it was confirmed for. */
   needsProof(line: Line): boolean {
     // The built-in list first: for its routes, the lines' own registry asks back here whether they are proven.
-    const catalog = (DEFAULT_REGISTRY.get(line.ep.route) ?? this.d.registry.get(line.ep.route))?.catalog
-    if (!catalog?.overageConsent) return catalog?.billingBoundary === 'requires-proof' && !liveProof(line.meter)
+    const ch = DEFAULT_REGISTRY.get(line.ep.route) ?? this.d.registry.get(line.ep.route), catalog = ch?.catalog
+    if (!catalog?.overageConsent) {
+      if (catalog?.billingBoundary === 'requires-proof') return !liveProof(line.meter, Date.now(), catalog.quotaDisplay === 'money')
+      if (catalog?.requireFreshWindows) return !freshWindows(line.meter)
+      if (ch?.strictMeter || catalog?.strictMeter) {
+        const m = line.meter, now = Date.now()
+        return !m || !workMeterVerified(m) || !(m.checkedAt <= now) || isOld(m, now)
+      }
+      return false
+    }
     if (this.needsConsent(line)) return false
     return !this.consent.holds(line.ep.id)
       || (catalog.meterMode === 'http' ? !freshWindows(line.meter) : this.d.check !== undefined && (!line.meter || line.meter.readFailed === true))
@@ -221,7 +229,7 @@ export class LinesState {
     if (this.paid(line)) return false
     const candidates = new Set<string>([
       ...this.d.models?.() ?? [],
-      ...this.d.registry.get(line.ep.route)?.catalog?.supportedModelIds ?? [],
+      ...(this.d.registry.get(line.ep.route)?.catalog?.supportedModelIds ?? []).flatMap(id => [id, modelKey(id)]),
       ...line.others.keys(),
       ...this.queue.flatMap(w => w.want.model ? [w.want.model] : []),
     ])
@@ -280,7 +288,7 @@ export class LinesState {
   ready(model?: string): ReadonlyMap<Line, Target> {
     return new Map([...this.lines.values()].flatMap((l): [Line, Target][] => {
       if (this.needsConsent(l)) return []
-      if (this.needsProof(l) && !l.reading && !l.spent) return []
+      if (this.needsProof(l) && !l.reading && !l.spent && !silent(l)) return []
       const target = this.on(l.ep) ? this.safeTarget(l, model) : undefined
       return target ? [[l, target]] : []
     }))
@@ -346,7 +354,7 @@ export class LinesState {
         groupLimit: this.groupCap(l.ep.group),
         // 账号在，只是模型名没写或写错：和发出去才发现“找不到模型”的一样说。
         paused: l.paused ?? (this.notSetUp(l) && this.problem(l, model) === 'MODEL_NOT_CONFIGURED' ? 'model' : undefined), restUntil: l.restUntil, restKind: l.restKind, guess: l.guess, strikes: l.strikes, lifted: l.lifted,
-        silent: l.silent, spent: l.spent, reading: l.reading !== undefined, recheck: l.reading && this.needsProof(l) ? 'reading' : l.recheck, meter: l.meter,
+        silent: l.silent, spent: l.spent, reading: l.reading !== undefined, recheck: (l.reading || silent(l)) && this.needsProof(l) ? 'reading' : l.recheck, meter: l.meter,
         score: l.score, ttft: l.ttft, ...l.score !== undefined ? { speedAt: l.speedAt } : {},
         sees: d.supportsImage?.(l.ep, model) === true, window: d.contextWindow?.(l.ep, model) ?? 0,
       }

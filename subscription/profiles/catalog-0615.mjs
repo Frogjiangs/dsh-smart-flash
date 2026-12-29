@@ -4,6 +4,8 @@ import { KIMI_PROFILES_0619, isValidKimiCodeKey } from './glm-kimi-profiles.mjs'
 import { MINIMAX_PROFILES_0618, isValidMiniMaxSubscriptionKey } from './minimax-profiles.mjs'
 import { STEPFUN_PROFILES } from './stepfun-profiles.mjs'
 import { TENCENT_QIANFAN_PROFILES, isValidTencentTokenPlanKey } from './tencent-profiles.mjs'
+import { VENICE_PROFILES } from './venice-profiles.mjs'
+import { ZENMUX_PROFILES, isValidZenMuxSubscriptionKey } from './zenmux-profiles.mjs'
 
 export function isValidCredentialForKind(kind, secret) {
   if (typeof secret !== 'string' || !/^[!-~]+$/.test(secret)) return false
@@ -12,13 +14,18 @@ export function isValidCredentialForKind(kind, secret) {
   if (kind === 'bearer-sk-tp') return isValidTencentTokenPlanKey(secret)
   if (kind === 'bearer-sk-kimi') return isValidKimiCodeKey(secret)
   if (kind === 'bearer-sk-cp') return isValidMiniMaxSubscriptionKey(secret)
+  if (kind === 'bearer-sk-ss-v1') return isValidZenMuxSubscriptionKey(secret)
   return kind === 'bearer-ark' || kind === 'bearer'
 }
 
 export const DEFAULT_SESSION_HEADER = 'x-opencode-session'
 const FLASH_1214 = 'deepseek-v4.1-flash-1214'
+const VISION = Object.freeze(['text', 'image'])
 const NANOGPT_FLASH_MODELS = Object.freeze([
   'deepseek/deepseek-v4.1-flash-1214',
+  'deepseek/deepseek-v4.1-flash-1214:thinking',
+  'deepseek/deepseek-v4.1-flash',
+  'deepseek/deepseek-v4.1-flash:thinking',
   'deepseek/deepseek-v4-flash-latest',
   'deepseek/deepseek-v4-flash-latest:thinking',
   'deepseek/deepseek-v4-flash-latest-thinking',
@@ -26,12 +33,41 @@ const NANOGPT_FLASH_MODELS = Object.freeze([
   'deepseek-v4-flash-latest:thinking',
   'deepseek-v4-flash-latest-thinking',
 ])
+const NANOGPT_MODEL_SPECS = Object.freeze({
+  'deepseek/deepseek-v4.1-flash-1214': Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
+  'deepseek/deepseek-v4.1-flash-1214:thinking': Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
+  'deepseek/deepseek-v4.1-flash': Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
+  'deepseek/deepseek-v4.1-flash:thinking': Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
+})
 const SYNTHETIC_MODEL_ALIASES = Object.freeze(Object.assign(Object.create(null), {
   'deepseek-v4.1-flash-1214': 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
   'deepseek/deepseek-v4.1-flash-1214': 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
   'deepseek-ai/DeepSeek-V4.1-Flash-1214': 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
 }))
+const SYNTHETIC_MODEL_SPECS = Object.freeze({
+  'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214': Object.freeze({ input: VISION, contextWindow: 524_288, maxTokens: 65_536 }),
+  'syn:large:text': Object.freeze({ input: VISION, contextWindow: 524_288, maxTokens: 65_536 }),
+  'infinite:small:vision': Object.freeze({ input: VISION, contextWindow: 524_288, maxTokens: 65_536 }),
+})
+const COMMAND_CODE_MODEL_SPECS = Object.freeze({
+  'deepseek/deepseek-v4.1-flash': Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
+  'deepseek/deepseek-v4.1-flash-1214': Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
+  [FLASH_1214]: Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
+})
 const MIMO_MODELS = Object.freeze(['mimo-v2.6-flash', 'mimo-v2.6-pro', 'mimo-v2.6-pro-ultraspeed'])
+const MIMO_MODEL_SPECS = Object.freeze({
+  'mimo-v2.6-flash': Object.freeze({ input: VISION, contextWindow: 1_048_576, maxTokens: 131_072 }),
+  'mimo-v2.6-pro': Object.freeze({ input: VISION, contextWindow: 1_048_576, maxTokens: 131_072 }),
+  'mimo-v2.6-pro-ultraspeed': Object.freeze({ input: VISION, contextWindow: 1_048_576, maxTokens: 131_072 }),
+})
+const MIMO_TOS = Object.freeze({
+  zh: '小米说明：套餐额度只能在编程工具里用，禁止用于自动化脚本和应用后端。',
+  en: 'Xiaomi says plan quota is for coding tools only, not for automation scripts or app backends.',
+})
+const MIMO_GLOBAL_NOTE = Object.freeze({
+  zh: '要用 tp- 开头的个人版密钥（拒收 ttp- 团队密钥和按量域）。套餐只有 MiMo V2.6 模型，没有 Flash 1214。尚未用真海外账号实测。',
+  en: 'Needs a personal tp- key (rejects ttp- team keys and pay-as-you-go domains). MiMo V2.6 models only, not Flash 1214. Not yet verified with a live overseas account.',
+})
 const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
 const PEAK_OLLAMA = Object.freeze([Object.freeze([12, 18])])
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]))
@@ -65,7 +101,9 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
   def({
     id: 'opencode-go', aliases: ['go'], variant: 'default', tier: 'legacy', name: 'OpenCode Go', shortName: 'Go',
     exactBases: ['https://opencode.ai/inference/go/openai/v1'], enrollment: 'auto-builtin', allowBuiltinBare: true,
-    supportedModelIds: ['deepseek-v4.1-flash'], quota: 'go', billingBoundary: 'mixed',
+    supportedModelIds: ['deepseek-v4.1-flash'],
+    modelSpecs: Object.freeze({ 'deepseek-v4.1-flash': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 384_000 }) }),
+    quota: 'go', billingBoundary: 'mixed',
     keyPage: 'opencode.ai/console', peakRules: PEAK_STD, sessionHeader: DEFAULT_SESSION_HEADER,
     snapshotCheck: 'opencode-go', core: true, sharedAccountCache: true, maxOutputCap: 384_000,
     intro: {
@@ -88,7 +126,9 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
   def({
     id: 'ollama-cloud', aliases: ['ollama'], variant: 'default', tier: 'legacy', name: 'Ollama Cloud', shortName: 'Ollama',
     exactBases: ['https://ollama.com/v1'], enrollment: 'auto-builtin',
-    supportedModelIds: ['deepseek-v4.1-flash:1214'], quota: 'ollama', billingBoundary: 'mixed',
+    supportedModelIds: ['deepseek-v4.1-flash:1214'],
+    modelSpecs: Object.freeze({ 'deepseek-v4.1-flash:1214': Object.freeze({ input: VISION }) }),
+    quota: 'ollama', billingBoundary: 'mixed',
     keyPage: 'ollama.com/settings/keys', peakRules: PEAK_OLLAMA, defaultLimit: 3, core: true,
     minUsdWarn: 1, quotaDisplay: 'money',
     intro: {
@@ -108,6 +148,9 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
       },
     },
   }),
+  // Coding Plan & personal Token Plans precede the team Token Plans so shared URLs resolve to Personal by default;
+  // explicit team IDs (qwen-token-plan*, qwen-bailian-token-*) still select their 5-tier disabled team profiles.
+  ...BAILIAN_PROFILES_0618,
   def({
     id: 'qwen-token-plan', variant: 'intl-team', tier: 'B', name: 'Qwen Token Plan', shortName: 'Qwen',
     exactBases: ['https://token-plan.maas.qwencloudapi.com/compatible-mode/v1'],
@@ -123,11 +166,16 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
   def({
     id: 'command-code', variant: 'default', tier: 'legacy', name: 'Command Code', shortName: 'CmdCode',
     exactBases: ['https://api.commandcode.ai/provider/v1'],
-    supportedModelIds: ['deepseek/deepseek-v4.1-flash-1214', FLASH_1214], quota: 'command-code',
+    supportedModelIds: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1214', FLASH_1214],
+    modelSpecs: COMMAND_CODE_MODEL_SPECS, quota: 'command-code', strictMeter: true, planErrorHints: true,
     billingBoundary: 'mixed', keyPage: 'commandcode.ai', peakRules: PEAK_STD, sessionHeader: 'CommandCode-Session-Id',
     intro: {
       zhName: 'Command Code', enName: 'Command Code',
       keywords: ['commandcode', 'cmdcode'],
+      planNote: {
+        zh: 'Go（$1）不支持 Provider API，需 GOAT（$10）及以上套餐；请先在控制台关掉 Auto reload（自动充值），并保持无预充余额。',
+        en: 'Go ($1) does not support the Provider API; GOAT ($10) or higher is required. Turn off Auto reload in the console and keep purchased balance at $0.',
+      },
       tos: {
         zh: 'Command Code 条款：每人只能有一个账号，多开可能永久封禁。',
         en: 'Command Code’s terms allow one account per person. More than one can lead to a permanent ban.',
@@ -140,6 +188,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     supportedModelIds: ['hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 'syn:large:text', 'infinite:small:vision'],
     flash1214Ids: ['hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 'syn:large:text'],
     modelAliases: SYNTHETIC_MODEL_ALIASES,
+    modelSpecs: SYNTHETIC_MODEL_SPECS,
     quota: 'synthetic', billingBoundary: 'mixed', keyPage: 'synthetic.new', maxOutputCap: 65_536,
     intro: {
       zhName: 'Synthetic', enName: 'Synthetic',
@@ -159,12 +208,12 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     supportedModelIds: ['deepseek-flash', FLASH_1214], quota: 'deepseek',
     billingBoundary: 'official-only', defaultLimit: 4, quotaDisplay: 'money',
   }),
-  // New 0.6.15 Tier A (opt-in, metered HTTP)
+  // New 0.6.15+ Tier A (opt-in, metered HTTP)
   def({
     id: 'nanogpt-subscription', aliases: ['nanogpt', 'nanogpt-sub'], variant: 'subscription-only', tier: 'A',
     name: 'NanoGPT Subscription', shortName: 'NanoGPT',
     exactBases: ['https://api.nano-gpt.com/api/v1'],
-    supportedModelIds: NANOGPT_FLASH_MODELS, quota: 'nanogpt',
+    supportedModelIds: NANOGPT_FLASH_MODELS, modelSpecs: NANOGPT_MODEL_SPECS, quota: 'nanogpt',
     billingBoundary: 'requires-proof', keyPage: 'nano-gpt.com/api',
     intro: {
       zhName: 'NanoGPT 订阅', enName: 'NanoGPT Subscription',
@@ -185,7 +234,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     exactBases: ['https://token-plan-cn.xiaomimimo.com/v1'],
     defaultProvider: 'xiaomi-token-plan-cn', providerIds: ['xiaomi-token-plan-cn', 'mimo-cn-personal'],
     credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY,
-    quota: 'mimo', billingBoundary: 'hard-stop',
+    modelSpecs: MIMO_MODEL_SPECS, quota: 'mimo', billingBoundary: 'hard-stop',
     keyPage: 'mimo.mi.com/docs/zh-CN/price/token-plan',
     intro: {
       zhName: '小米 MiMo Token Plan（中国区个人版）', enName: 'Xiaomi MiMo Token Plan CN',
@@ -194,23 +243,52 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
         zh: '要用 tp- 开头的个人版密钥。套餐只有 MiMo V2.6 模型，没有 Flash 1214。',
         en: 'Needs a personal tp- key. The plan has MiMo V2.6 models only, not Flash 1214.',
       },
-      tos: {
-        zh: '小米说明：套餐额度只能在编程工具里用，禁止用于自动化脚本和应用后端。',
-        en: 'Xiaomi says plan quota is for coding tools only, not for automation scripts or app backends.',
-      },
+      tos: MIMO_TOS,
+    },
+  }),
+  def({
+    id: 'mimo-sgp', aliases: ['xiaomi-token-plan-sgp'], variant: 'sgp-personal', tier: 'A',
+    name: 'Xiaomi MiMo Token Plan SGP', shortName: 'MiMo SGP',
+    exactBases: ['https://token-plan-sgp.xiaomimimo.com/v1'],
+    defaultProvider: 'xiaomi-token-plan-sgp', providerIds: ['xiaomi-token-plan-sgp', 'mimo-sgp'],
+    credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY,
+    modelSpecs: MIMO_MODEL_SPECS, quota: 'mimo', billingBoundary: 'hard-stop',
+    requireFreshWindows: true, keyPage: 'mimo.mi.com/docs/en/price/token-plan',
+    intro: {
+      zhName: '小米 MiMo Token Plan（新加坡个人版）', enName: 'Xiaomi MiMo Token Plan SGP',
+      keywords: ['小米', 'xiaomi', 'mimo', 'sgp', 'singapore', '新加坡', '海外', 'global', 'token plan'],
+      planNote: MIMO_GLOBAL_NOTE, tos: MIMO_TOS,
+    },
+  }),
+  def({
+    id: 'mimo-ams', aliases: ['xiaomi-token-plan-ams'], variant: 'ams-personal', tier: 'A',
+    name: 'Xiaomi MiMo Token Plan AMS', shortName: 'MiMo AMS',
+    exactBases: ['https://token-plan-ams.xiaomimimo.com/v1'],
+    defaultProvider: 'xiaomi-token-plan-ams', providerIds: ['xiaomi-token-plan-ams', 'mimo-ams'],
+    credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY,
+    modelSpecs: MIMO_MODEL_SPECS, quota: 'mimo', billingBoundary: 'hard-stop',
+    requireFreshWindows: true, keyPage: 'mimo.mi.com/docs/en/price/token-plan',
+    intro: {
+      zhName: '小米 MiMo Token Plan（阿姆斯特丹个人版）', enName: 'Xiaomi MiMo Token Plan AMS',
+      keywords: ['小米', 'xiaomi', 'mimo', 'ams', 'amsterdam', '阿姆斯特丹', '欧洲', '海外', 'global', 'token plan'],
+      planNote: MIMO_GLOBAL_NOTE, tos: MIMO_TOS,
     },
   }),
   // StepFun Step Plan (CN metered hard-stop; Global unmetered catalog-only).
   ...STEPFUN_PROFILES,
   // Chutes AI Subscription (dual-endpoint balance <= 0 & no-invoice proof).
   ...CHUTES_PROFILES,
+  // Venice.ai Subscription / DIEM (single-endpoint USD === 0 & bundled+DIEM >= $1 proof).
+  ...VENICE_PROFILES,
   // MiniMax M Plan (opt-in after user confirms paid credit packs are off; sk-cp- & live meter required).
   ...MINIMAX_PROFILES_0618,
   // Kimi Code. The meter works, but it cannot show whether Extra Usage is off.
   ...KIMI_PROFILES_0619,
-  // Tencent TokenHub Personal (unmetered opt-in after personal-plan confirmation) & Baidu Qianfan Personal (catalog-only).
+  // Tencent TokenHub Personal & Baidu Qianfan Personal (unmetered opt-in after per-account consent).
   ...TENCENT_QIANFAN_PROFILES,
-  // New 0.6.15 Tier B (opt-in, unmetered)
+  // ZenMux Builder Plan (strict sk-ss-v1- key, unmetered opt-in after Extra Usage confirmation).
+  ...ZENMUX_PROFILES,
+  // Tier B catalog-only (5-tier disabled: postpaid overage or team plans)
   def({
     id: 'volcengine-ark-coding', aliases: ['ark-coding', 'doubao-coding'], variant: 'cn-beijing', tier: 'B',
     name: 'Volcengine Ark Coding Plan', shortName: 'Ark', credentialKind: 'bearer-ark',
@@ -232,6 +310,25 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     },
   }),
   def({
+    id: 'volcengine-ark-agent', aliases: ['ark-agent', 'ark-afp'], variant: 'cn-beijing-agent', tier: 'B',
+    name: 'Volcengine Ark Agent Plan', shortName: 'Ark Agent', credentialKind: 'bearer-ark',
+    exactBases: ['https://ark.cn-beijing.volces.com/api/plan/v3'],
+    supportedModelIds: [FLASH_1214], billingBoundary: 'requires-proof',
+    overageWarning: 'verify-overage-postpaid', keyPage: 'console.volcengine.com/ark',
+    intro: {
+      zhName: '火山方舟 Agent Plan（只作参考）', enName: 'Volcengine Ark Agent Plan (reference only)',
+      keywords: ['火山方舟', '火山', '方舟', 'agent', 'afp', 'agent plan', 'volces'],
+      planNote: {
+        zh: '只作参考。同地址同密钥可能开启超额后付费，且查余量需 IAM 密钥，所以不会用它跑对话。',
+        en: 'Reference only. The same URL and key can bill postpaid overage and quota checks require IAM keys, so chats never use it.',
+      },
+      tos: {
+        zh: '火山方舟条款：禁止用拆分多账号、共享凭证、请求聚合、流量转发来扩大用量。',
+        en: 'Volcengine Ark’s terms prohibit splitting accounts, sharing credentials, aggregating requests or forwarding traffic to extend usage.',
+      },
+    },
+  }),
+  def({
     id: 'qwen-bailian-token-global', variant: 'ap-southeast-1', tier: 'B',
     name: 'Bailian Token Plan Global', shortName: 'Bailian TP',
     exactBases: ['https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1'],
@@ -242,22 +339,6 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     name: 'Bailian Token Plan CN', shortName: 'Bailian TP CN',
     exactBases: ['https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'],
     ...TOKEN_PLAN, supportedModelIds: [FLASH_1214],
-  }),
-  // Coding Plan, then the personal Token Plans. They share addresses with the team plans above, which must stay first.
-  ...BAILIAN_PROFILES_0618,
-  def({
-    id: 'mimo-sgp', aliases: ['xiaomi-token-plan-sgp'], variant: 'sgp', tier: 'B',
-    name: 'Xiaomi MiMo Token Plan SGP', shortName: 'MiMo SGP',
-    exactBases: ['https://token-plan-sgp.xiaomimimo.com/v1'],
-    defaultProvider: 'xiaomi-token-plan-sgp', providerIds: ['xiaomi-token-plan-sgp', 'mimo-sgp'],
-    credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY, billingBoundary: 'hard-stop',
-  }),
-  def({
-    id: 'mimo-ams', aliases: ['xiaomi-token-plan-ams'], variant: 'ams', tier: 'B',
-    name: 'Xiaomi MiMo Token Plan AMS', shortName: 'MiMo AMS',
-    exactBases: ['https://token-plan-ams.xiaomimimo.com/v1'],
-    defaultProvider: 'xiaomi-token-plan-ams', providerIds: ['xiaomi-token-plan-ams', 'mimo-ams'],
-    credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY, billingBoundary: 'hard-stop',
   }),
 ])
 

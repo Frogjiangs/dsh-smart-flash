@@ -1,5 +1,7 @@
 /** Error words that may leave Smart Flash: closed public codes, and the one sentence the user reads (`sentence`), keys
  * removed. None of it decides routing. */
+import { planError, providerError } from './gateway-refusal.ts'
+export { RATE_LIMIT_TEXT } from './gateway-refusal.ts'
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
 import { SIGN_IN, type LiveNoLineTimedOut, type LiveRefusalReason } from './contracts.ts'
 import { ALLOW_GLOBAL } from './profiles/builtin.ts'
@@ -23,14 +25,25 @@ export const LIVE_CODES = {
   BROKEN: 'SMART_FLASH_LIVE_BROKEN',               // A subscription answer broke off mid-way; the host may redo the step.
 } as const
 
+const errorCodes = (f: { code?: string; message?: string }) => providerError(f).codes
+function isPlanQuota(f: { code?: string; status?: number; message?: string }): boolean {
+  const told = toldOf(f)
+  return !told.official && planError(told.planCodes ?? (told.quota402 ? ['quote_exceeded'] : undefined), f) === 'quota'
+}
+
 /** Explicit insufficient-balance / billing codes or messages from providers without a quota API. */
 const INSUFFICIENT_BALANCE_CODE: ReadonlySet<string> = new Set(['INSUFFICIENT_BALANCE', 'BILLING', 'PAYMENT_REQUIRED'])
 const INSUFFICIENT_BALANCE_TEXT = /insufficient(?:[\s_-]{0,8}|\s+account\s+)(?:balance|credit|credits|funds)|credit\s+(?:balance\s+is\s+too\s+low|limit\s+exceeded)|余额不足|arrearage|isv\.out_of_service|(?:bill|invoice)\s?(?:is\s)?overdue|not\s?(?:been\s|has\s)?purchased|account\s+is\s+in\s+good\s+standing/i
 /** The account has to be paid for, whichever status says so: gateways use 400, 401 and 429 for it too. A 429 「insufficient
  * quota」 is not that: it is also how a per-minute limit is worded. */
-export const mustPay = ({ code, status, message }: Pick<LlmFailure, 'code' | 'status' | 'message'>): boolean =>
-  status === 402 || ((status === undefined || status < 500) && (INSUFFICIENT_BALANCE_CODE.has(code) || INSUFFICIENT_BALANCE_TEXT.test(message)
-    || (status !== 429 && /insufficient[\s_-]{0,8}quota/i.test(message))))
+export function mustPay(f: Pick<LlmFailure, 'code' | 'status' | 'message'>): boolean {
+  if (isPlanQuota(f)) return false
+  const { message, codes, type, rate } = providerError(f)
+  return f.status === 402 || ((f.status === undefined || f.status < 500) && !rate
+    && (INSUFFICIENT_BALANCE_TEXT.test(message)
+      || [...codes, type].some(c => c && (INSUFFICIENT_BALANCE_CODE.has(c.toUpperCase()) || INSUFFICIENT_BALANCE_TEXT.test(c)))
+      || (f.status !== 429 && /insufficient[\s_-]{0,8}quota/i.test(message))))
+}
 /** A gateway's or a proxy's web page, not an answer of the provider's API. */
 const PAGE = /<(?:!doctype|html|head|body)\b/i
 /** A 400, 401 or 403 that is about something else than its status says; undefined when the status is right.
@@ -38,13 +51,18 @@ const PAGE = /<(?:!doctype|html|head|body)\b/i
  * Flash 1214 is not there: `region`), its router has the model off (400), or it does not carry it (a 401 `ModelError`).
  * Qwen: no such model, or the product was never activated (400). Command Code: the model, or whoever serves it, would not
  * take this one message (403: `request`), the account is fine. */
-export function line400({ status, message }: Pick<LlmFailure, 'status' | 'message'>): 'region' | 'permission' | 'model' | 'upstream' | 'request' | undefined {
+export function line400(f: Pick<LlmFailure, 'status' | 'message'> & { code?: string }): 'region' | 'permission' | 'model' | 'upstream' | 'request' | undefined {
+  const { status, message } = f, codes = errorCodes(f)
   if (status === 401) return /"type"\s*:\s*"ModelError"|\bmodel\s+\S+\s+is\s+not\s+supported\b/i.test(message) ? 'model' : undefined
   if (status !== 400 && status !== 403) return undefined
   if (/\bworkspace.s privacy settings\b/i.test(message)) return /\bselect global\b/i.test(message) ? 'region' : 'permission'
-  if (status === 403) return !PAGE.test(message) && /\bcontent_policy_refused\b|\bcontent\s+policy\b|\bupstream_refused\b/i.test(message) ? 'request' : undefined
+  if (status === 403) {
+    if (codes.includes('upgrade_required')) return 'permission'
+    return !PAGE.test(message) && /\bcontent_policy_refused\b|\bcontent\s+policy\b|\bupstream_refused\b/i.test(message) ? 'request' : undefined
+  }
+  if (codes.includes('session_id_required')) return 'request'
   if (/(?:^|: |")model is unavailable\b/i.test(message)) return 'upstream'
-  if (/\bunsupported_model\b|(?:^|: |")model not exist\b/i.test(message)) return 'model'
+  if (codes.includes('model_not_available') || codes.includes('unsupported_model') || /\bunsupported_model\b|\bmodel_not_available\b|(?:^|: |")model not exist\b/i.test(message)) return 'model'
   return /\bproduct is not activated\b/i.test(message) ? 'permission' : undefined
 }
 /** `\b(?:a|b|…)\b` from the alternatives, one per entry (regex source text). */
@@ -66,17 +84,19 @@ const UPSTREAM_429 = words([
   'serviceoverloaded', 'resourceexhausted', 'service\\s+overloaded',
 ], 'i')
 /** A 429 is about quota, an upstream outage, or the rate (how many at once / per minute). */
-export function classify429({ code, message = '' }: { code?: string; message?: string }): 'quota' | 'upstream' | 'rate' {
+export function classify429(f: { code?: string; message?: string }): 'quota' | 'upstream' | 'rate' {
+  const { code } = f, { message, codes, rate } = providerError(f)
+  if (rate) return 'rate'
+  if (isPlanQuota(f)) return 'quota'
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return 'quota'
-  if (/\b(?:(?:requests|tokens) per (?:minute|second)|[rt]pm) quota\b/i.test(message)) return 'rate'
   if (QUOTA_429.test(message) || /余额不足|额度不足/.test(message)) return 'quota'
-  return UPSTREAM_429.test(message) ? 'upstream' : 'rate'
+  return UPSTREAM_429.test(message) || codes.some(c => UPSTREAM_429.test(c)) ? 'upstream' : 'rate'
 }
 
 type Words = readonly [what: string, next: string]
 /** What can stop a line, for one failure and for a line that rests or is paused. */
 export type LineTrouble = 'auth' | 'login' | 'billing' | 'permission' | 'region' | 'model' | 'quota' | 'rate' | 'fault'
-type Kind = LineTrouble | 'connect' | 'silent' | 'empty' | 'request' | 'long' | 'tool' | 'nokey' | 'content' | 'upgrade' | 'waf'
+type Kind = LineTrouble | 'connect' | 'silent' | 'empty' | 'request' | 'long' | 'tool' | 'nokey' | 'content' | 'upgrade' | 'plan_upgrade' | 'session_id' | 'waf'
 
 /** The same troubles in a word: the panel's own words (client-health.ts WORDS), held together by one-word.spec.ts. */
 const BRIEF = {
@@ -121,6 +141,8 @@ const SAY: Readonly<Record<Kind, Words>> = {
   waf: [`${LINE}被安全校验或代理拦截，已暂停`, `请切换代理节点或网络，${REFRESH}`],
   model: [`${LINE}找不到模型，已暂停`, '请到 DSH「设置 → 模型」核对模型名，改好后再发一次'],
   upgrade: [`${LINE}要新版 DSH 才能用，已暂停`, '请先更新 DSH，再发一次'],
+  plan_upgrade: [`${LINE}当前套餐不支持 API，已暂停`, `请升级到 GOAT（$10）及以上套餐，${REFRESH}`],
+  session_id: ['请求缺少必需的会话标识（Session ID），服务商没接受', '请检查客户端是否透传会话标识后重试，或新开一个对话'],
   quota: [`${LINE}的额度用完了`, '请等额度恢复后再发'],
   // Also every 429 whose text gives no reason (classify429's last answer), hence 「多半」.
   rate: [`${LINE}限流中，多半是请求太频繁`, '请稍后再发'],
@@ -147,9 +169,9 @@ export const OURS: Readonly<Record<string, Words>> = {
 export const ourError = (code: 'SMART_FLASH_LIVE_BUSY' | 'SUBSCRIPTION_ONLY'): Error =>
   Object.assign(Error(OURS[code]!.join('。')), { code })
 /** Troubles only a person can fix: waiting is no advice. */
-const TO_FIX: ReadonlySet<string> = new Set<Kind>(['auth', 'login', 'billing', 'permission', 'region', 'model', 'upgrade', 'waf'])
+const TO_FIX: ReadonlySet<string> = new Set<Kind>(['auth', 'login', 'billing', 'permission', 'region', 'model', 'upgrade', 'plan_upgrade', 'waf'])
 /** What the router's list calls a trouble that has words of its own here. */
-const LISTED_AS: Readonly<Partial<Record<Kind, LineTrouble>>> = { upgrade: 'model', waf: 'permission', nokey: 'auth' }
+const LISTED_AS: Readonly<Partial<Record<Kind, LineTrouble>>> = { upgrade: 'model', plan_upgrade: 'permission', waf: 'permission', nokey: 'auth' }
 /** The official line itself just failed, and stays on. */
 const PAYS_AGAIN = '再发一次可能扣费；不想扣费，'
 
@@ -177,6 +199,9 @@ interface Told {
   readonly official?: true   // The line that failed is the official one.
   readonly login?: true      // It was paid by the account signed in to DSH: no API Key to check.
   readonly charged?: true    // The paid line reported usage before failing: it may have charged (send.ts notTaken).
+  readonly planCodes?: readonly string[]
+  readonly quota402?: true   // Non-official route catalog declares a 402 quota error code (e.g. quote_exceeded).
+  readonly planErrorHints?: true // Route declares plan-specific 403 upgrade / 400 session-id user hints.
 }
 const TOLD = Symbol('smart-flash told')
 type Carrier = { readonly [TOLD]?: Told }
@@ -229,15 +254,19 @@ const RAW_CODE_KIND: Readonly<Record<string, Kind>> = {
 const DSH_WORDED: ReadonlySet<string> = new Set(['CLIENT_UPGRADE_REQUIRED', 'MODEL_UNSUPPORTED', 'UNKNOWN_MODEL'])
 /** What kind of failure it is, for the words: read off the public code, and DSH's own code where there is none. */
 function kindOf(failure: LlmFailure): Kind | undefined {
-  const { code, status } = failure, pub = publicFailureCode(failure)
+  const { code, status } = failure, pub = publicFailureCode(failure), told = toldOf(failure), codes = errorCodes(failure)
   if (pub !== undefined) {
-    if (pub === 'HTTP_401') return toldOf(failure).login ? 'login' : 'auth'
+    if (pub === 'HTTP_401') return told.login ? 'login' : 'auth'
     // A connection that timed out never reached the line: DSH calls both a TIMEOUT.
     if (pub === 'UPSTREAM_TIMEOUT') return status !== undefined ? 'fault' : CONNECT_FAILURE.test(failure.message) ? 'connect' : 'silent'
-    if (pub === 'HTTP_403') return line400(failure) === 'region' ? 'region' : PAGE.test(failure.message) ? 'waf' : 'permission'
+    if (pub === 'HTTP_403') {
+      if (told.planErrorHints && codes.includes('upgrade_required')) return 'plan_upgrade'
+      return line400(failure) === 'region' ? 'region' : PAGE.test(failure.message) ? 'waf' : 'permission'
+    }
     if (pub === 'UPSTREAM_UNAVAILABLE') return status === undefined ? 'connect' : 'fault'
     return PUBLIC_KIND[pub]
   }
+  if (status === 400 && told.planErrorHints && codes.includes('session_id_required')) return 'session_id'
   if (status !== undefined) return status >= 400 && status < 500 ? 'request' : undefined
   return Object.hasOwn(RAW_CODE_KIND, code) ? RAW_CODE_KIND[code] : undefined
 }
@@ -375,22 +404,25 @@ export function publicFailureCode(
   failure: Pick<LlmFailure, 'code' | 'status' | 'message'>,
 ): UpstreamPublicCode | undefined {
   const { from, then, noLine } = toldOf(failure)
-  const { code, status } = from && then ? from : failure
+  const target = from && then ? from : failure
+  const { code, status } = target
   const rawCode = typeof code === 'string' ? code.trim().toUpperCase().replaceAll('-', '_') : ''
   // What stops the other lines (「余额不足」) is said to the user, but is not this failure's code: a line that failed speaks
   // for itself, and a request that only found lines full has none.
   const text = from ? from.message : noLine && 'lines' in noLine && noLine.full ? '' : failure.message
   const message = typeof text === 'string' ? text : ''
+  const scoped = tell({ code: rawCode, status, message }, { ...toldOf(failure), ...toldOf(target) })
   if (rawCode === 'CONTEXT_WINDOW_EXCEEDED' || rawCode === 'SUBSCRIPTION_ONLY') return rawCode
   if (status === 413 || rawCode === 'CONTEXT_TOO_LONG' || (rawCode === 'INVALID_REQUEST' && /\bpayload too large\b/i.test(message))) return 'CONTEXT_TOO_LONG'
-  if (mustPay({ code: rawCode, status, message })) return 'HTTP_402'
-  const line = line400({ status, message })
+  if (isPlanQuota(scoped)) return 'QUOTA_EXCEEDED'
+  if (mustPay(scoped)) return 'HTTP_402'
+  const line = line400(scoped)
   if (line !== undefined) return PUBLIC_400[line]
   switch (status) {
     case 401: case 403: case 404: case 500: case 502: case 503: return `HTTP_${status}`
     case 410: return 'HTTP_404'
     case 408: case 504: return 'UPSTREAM_TIMEOUT'
-    case 429: return PUBLIC_429[classify429({ code: rawCode, message })]
+    case 429: return PUBLIC_429[classify429(scoped)]
   }
   if (status !== undefined && status >= 500 && status <= 599) return 'UPSTREAM_UNAVAILABLE'
   if (rawCode === 'QUOTA' || rawCode === 'ACCOUNT_QUOTA' || rawCode === 'QUOTA_EXCEEDED') return 'QUOTA_EXCEEDED'

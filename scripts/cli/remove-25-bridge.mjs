@@ -3,7 +3,7 @@ import { publish } from './atomic-write.mjs'
 import { removable as legacyIds } from './config-remove.mjs'
 import { settingsFor } from './init.mjs'
 import { BACKUP_SUFFIX, runRemove as removeLegacy } from './remove-cmd.mjs'
-import { ERRORS, errorText, publicCode, requireOption } from './usage.mjs'
+import { ERRORS, config, errorText, publicCode, requireOption } from './usage.mjs'
 import { planWrite25Remove } from './write25-remove.mjs'
 import { checkWrite30Guards, inspectWrite30, snapshotWrite30, write30Target, Write30Error } from './write30-targets.mjs'
 
@@ -15,8 +15,10 @@ export function removeCommand(id, values, lang, deps, clients) {
   requireOption(id, 'harness')
   const row = clients.get(id, lang)
   const modern = isWrite30(row.id)
-  requireOption(modern || !recipeFlags.some(key => Object.hasOwn(values, key)))
-  const settings = modern ? settingsFor(row, values, lang) : {}
+  const allowed = modern ? recipeFlags : row.id === 'nullclaw' ? ['port'] : []
+  requireOption(!recipeFlags.some(key => !allowed.includes(key) && Object.hasOwn(values, key)))
+  const settings = modern ? settingsFor(row, values, lang)
+    : row.id === 'nullclaw' && Object.hasOwn(values, 'port') ? { port: config(values).port } : {}
   return runRemove({ ...settings, client: row.id, dryRun: values['dry-run'], lang,
     env: deps.env, home: deps.homedir, platform: deps.platform, beforePublish: deps.beforePublish })
 }

@@ -71,7 +71,7 @@ describe('Adding an account of another provider', () => {
     await click(d.trigger())
     const p = d.panel()!
     expect([...p.querySelectorAll<HTMLElement>('[data-sfl-line]')].map(e => e.dataset.sflLine)).toEqual(['go'])
-    expect(visibleText($('add-row')!)).toMatch(/^＋ 加账号\s*OpenCode Go、Ollama Cloud、NanoGPT 等 10 家$/)
+    expect(visibleText($('add-row')!)).toMatch(/^＋ 加账号\s*OpenCode Go、Ollama Cloud、NanoGPT 等 14 家$/)
     const cards = [...p.querySelectorAll('[data-sfl-line]')].at(-1)!
     expect(cards.compareDocumentPosition($('add-row')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })

@@ -8,10 +8,22 @@ This page is for people who write scripts against `smart-flash --json` or work o
 
 - One JSON object on standard output: `{ command, lang, ...result }`. The exit code is `0` when `ok` is `true` and `1` otherwise.
 - `diag --json` is the exception. It writes its report directly, without `command`.
-- With `--json`, commands that only read (`status`, `scan`, `caps`) leave out the human-readable `text`.
-- No reply contains tokens, provider keys, authorization headers, email addresses, full home paths or prompts.
+- Normal `status`, `scan` and `caps` reports omit `text`. Help replies include it.
+- Replies omit tokens, provider keys, authorization headers, email addresses and prompts.
+- Two commands show full paths to help you locate files on this machine. `paths` lists local directories in its fields and in `text`. `serve --pool-db` echoes the supplied path in `poolDb` and in the dry-run text. Shared diagnostics, including `diag`, must never include these paths.
 
 In the tables below, `wire` is one of `chat`, `responses`, `messages` or `gemini`.
+
+## help, paths, serve and probe
+
+These commands return `command`, `lang` (`en` or `zh`), `ok` and `text`. Invalid arguments return `error: "args"` and exit 1.
+
+| Command | Additional fields and behavior |
+| --- | --- |
+| `help` | No command means `help`. Both `help status` and `status --help` report `command: "status"` without querying the gateway. |
+| `paths` | `configDir`, `dshHome`, `stateDir` and `logsDir` are strings. `DSH_HOME` changes the host, state and log paths independently of `configDir`. |
+| `serve` | `host` is `127.0.0.1`. `port` is an integer from 1 to 65535, default 18432. `tokenEnvVar` defaults to `SMART_FLASH_TOKEN`. `poolDb` appears only when supplied. `dryRun` and `running` are booleans. Only a successful start with a gateway owner sets `running` to true. |
+| `probe` | The bare command prints usage. `--format-sample` adds `sample: true` to an offline result. Formatted results include `title`, `readOnlyNote`, `statusLabel`, `billingGuard` (`subscription-only` or `warn-hybrid`), `billingGuardLabel`, `summaryLine`, `diagnosticLine`, `lines` and `windows`. Missing credentials return `error: "key"`. A failed reading can return `ok: false` with a `reasonCode` and no `error`. |
 
 ## status
 
@@ -37,7 +49,7 @@ The command connects straight to `127.0.0.1` and ignores proxy settings. It asks
 | `summary` | `{ total, detected, configured, unconfigured, unsafeLinks, eol, bridgeCoexistence }`, all integers |
 | `harnesses[]` | `{ id, label, category, mode, status, detected, detectedBy, bridgeDetected, eol, configDisplay?, nextCommand }` |
 
-- `mode`: `write-25`, `env-launcher`, `bridge-mcp`, `acp` or `eol-legacy`.
+- `mode`: `write-25`, `env-launcher`, `bridge-mcp`, `acp` or `eol-legacy`. In `write-25`, the number is part of the name, not a count.
 - `status`: `configured`, `detected-unconfigured`, `unsafe-link`, `eol` or `not-detected`.
 - `detectedBy`: any of `path`, `config`, `dir` and `link`.
 - `nextCommand`: string or `null`.
@@ -102,4 +114,8 @@ Going back to an older version must never lose settings. That is why new data go
 | Cache totals | `savings.v1.json` in the state folder | Daily totals per provider. No chats, models or account names |
 | Accounts and routing | SQLite table `endpoint_config_v2` | Never gets new fields. Older versions reject a row with fields they do not know |
 
-Files are private to your user account and replaced in one step, so a crash cannot leave a half-written file.
+JSON settings are private to your user account and are replaced in one step. The paid-step journal uses a separate append protocol.
+
+The file `paid-steps.jsonl` records a session, a step identifier, an operation (add or delete), and a timestamp in milliseconds. An add is flushed before an official request is sent. A confirmed rejection can cancel it. The reader accepts earlier records without timestamps and the older del spelling. Unrecognized complete records block further paid attempts. Writers take the SQLite write lock on paid-steps.jsonl.lock before reading, appending or compacting the journal. Restart all DSH instances after upgrading so they use the same locking protocol.
+
+The local files `subscription-bindings.json` and `official-locks.json` record approved custom subscription addresses and Official Balance payment sources. A backup can show that a binding existed. It cannot grant permission to reuse a previous address or payment source. When opening a valid file from an earlier build, Smart Flash creates an empty backup marker if necessary. It leaves the primary and existing backups untouched. If access fails, restore permissions and restart DSH before removing any links. If both copies were already missing before the upgrade, Smart Flash cannot distinguish that state from a first installation.

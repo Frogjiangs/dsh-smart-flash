@@ -22,8 +22,21 @@ const products = {
     endpoints: { quotas: 'https://api.synthetic.new/v2/quotas' } },
   nanogpt: { variant: 'subscription-only', bases: ['https://api.nano-gpt.com/api/v1'],
     endpoints: { usage: 'https://api.nano-gpt.com/api/subscription/v1/usage' } },
-  mimo: { variant: 'cn-personal', bases: ['https://token-plan-cn.xiaomimimo.com/v1'],
-    endpoints: { 'token-plan': 'https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan' } },
+  mimo: { variant: 'cn-personal',
+    bases: [
+      'https://token-plan-cn.xiaomimimo.com/v1',
+      'https://token-plan-sgp.xiaomimimo.com/v1',
+      'https://token-plan-ams.xiaomimimo.com/v1',
+    ],
+    endpoints: { 'token-plan': 'https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan' },
+    variants: {
+      'cn-personal': { bases: ['https://token-plan-cn.xiaomimimo.com/v1'],
+        endpoints: { 'token-plan': 'https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan' } },
+      'sgp-personal': { bases: ['https://token-plan-sgp.xiaomimimo.com/v1'],
+        endpoints: { 'token-plan': 'https://token-plan-sgp.xiaomimimo.com/v1/platform/token_plan' } },
+      'ams-personal': { bases: ['https://token-plan-ams.xiaomimimo.com/v1'],
+        endpoints: { 'token-plan': 'https://token-plan-ams.xiaomimimo.com/v1/platform/token_plan' } },
+    } },
   // Both regions use the same key format. A region accepts only its own base and endpoint.
   minimax: { variant: 'cn', bases: ['https://api.minimax.cn/v1', 'https://api.minimax.io/v1'],
     endpoints: { remains: 'https://api.minimax.cn/backend/account/token_plan/remains_percent' },
@@ -46,6 +59,8 @@ const products = {
       usage: ['https://api.chutes.ai', 'users', 'me', 'subscription_usage'].join('/'),
       me: ['https://api.chutes.ai', 'users', 'me'].join('/'),
     } },
+  venice: { variant: 'default', bases: ['https://api.venice.ai/api/v1'],
+    endpoints: { 'rate-limits': 'https://api.venice.ai/api/v1/api_keys/rate_limits' } },
 }
 for (const product of Object.values(products)) {
   for (const region of Object.values(product.variants ?? {})) {
@@ -174,7 +189,7 @@ function statusFailure(status, headers, now) {
   if (status === 403) return new MeterFailure('forbidden', 'FORBIDDEN')
   if (status === 404) return new MeterFailure('unsupported', 'QUOTA_UNAVAILABLE')
   if (status === 429) return new MeterFailure('rate', 'RATE_LIMITED', parseRetryAfter(headers, now))
-  return new MeterFailure('transient', 'QUOTA_UNAVAILABLE', parseRetryAfter(headers, now))
+  return new MeterFailure('transient', 'QUOTA_UNAVAILABLE', parseRetryAfter(headers, now), status)
 }
 
 export async function readQuotaResponse({ status, headers, body, redirected, req }, signal, now, diff) {

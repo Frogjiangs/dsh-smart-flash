@@ -1,5 +1,5 @@
 import { isDeepStrictEqual as same } from 'node:util'
-import { yamlProvider } from '../../subscription/harness/templates/cli-agents.mjs'
+import { codexLines, yamlProvider } from '../../subscription/harness/templates/cli-agents.mjs'
 import { isCommunity } from '../../subscription/harness/templates/community-plan.mjs'
 import { continueRows } from '../../subscription/harness/templates/ide-extensions.mjs'
 import { renderHarnessPlan } from '../../subscription/harness/templates/index.mjs'
@@ -7,7 +7,7 @@ import { isWrite30 } from '../../subscription/harness/templates/write30-recipes.
 import { planWrite30Patch } from './write30-patch.mjs'
 import { CliError, formats, withWriteErrors } from './usage.mjs'
 import { communityEdit, communityParser, communityPaths } from './community-write.mjs'
-import { consistent, isSecret, mapping, parseToml, parseYaml, safeKey, tomlRows, valid } from './config-blocks.mjs'
+import { consistent, isSecret, mapping, parseToml, parseYaml, safeKey, settled, tomlRows, valid } from './config-blocks.mjs'
 
 export const maxBytes = 1024 * 1024
 
@@ -64,10 +64,33 @@ function validateIntent(id, settings, patch) {
   valid(Object.hasOwn(formats, id) && same(patch, renderHarnessPlan(id, settings).patch))
 }
 
-const codexTable = value => ['[model_providers.smart_flash]', ...Object.entries(value).map(([k, v]) => k + ' = ' + JSON.stringify(v))]
+const codexTable = value => codexLines(value)
+
+function nestedJson(document, path, value, nl) {
+  const keys = path.split('.'), { root, offsets } = document
+  let parent = root, depth = 0
+  while (depth < keys.length - 1 && Object.hasOwn(parent, keys[depth])) {
+    parent = parent[keys[depth]]
+    consistent(mapping(parent))
+    depth++
+  }
+  const leaf = keys[depth]
+  if (depth === keys.length - 1 && Object.hasOwn(parent, leaf)) {
+    consistent(same(parent[leaf], value))
+    return
+  }
+  let addition = value
+  for (let i = keys.length - 1; i > depth; i--) addition = { [keys[i]]: addition }
+  const comma = Object.keys(parent).length ? ',' : ''
+  const body = JSON.stringify({ [leaf]: addition }, null, 2).slice(1, -1).replaceAll('\n', nl + '  '.repeat(depth))
+  parent[leaf] = addition
+  return { offset: offsets.get(parent), text: comma + body }
+}
 
 function provider(document, path, value, nl) {
-  const [key, name] = path.split('.')
+  const parts = path.split('.')
+  if (parts.length > 2 && document.offsets) return nestedJson(document, path, value, nl)
+  const [key, name] = parts
   const { root, offsets } = document
   if (offsets && name === 'smart_flash') consistent(!Object.hasOwn(root, key === 'provider' ? 'providers' : 'provider'))
   const missing = !Object.hasOwn(root, key)
@@ -120,13 +143,76 @@ function model(document, value, nl, fresh) {
 
 /** Without the old rows if the entry is exactly what an older version wrote. Anything the user changed stays a conflict. */
 function withoutOldRows(source, value, nl) {
-  const entry = codexTable(value).join(nl), old = [entry, ...oldCodexRows].join(nl)
-  // A pasted example inside a multiline string is not a provider table.
-  if (!source.includes(old)) return
-  const at = tomlRows(source).find(row => source.startsWith(old, row.start))?.start
-  if (at === undefined) return
-  const rest = source.slice(at + old.length)
-  if (!rest || rest.startsWith(nl)) return source.slice(0, at) + entry + rest
+  const entry = codexTable(value).join(nl)
+  const legacy5 = codexTable({ name: value.name, base_url: value.base_url, env_key: value.env_key, wire_api: value.wire_api, supports_websockets: value.supports_websockets }).join(nl)
+  for (const old of [[entry, ...oldCodexRows].join(nl), [legacy5, ...oldCodexRows].join(nl), legacy5]) {
+    // A pasted example inside a multiline string is not a provider table.
+    if (!source.includes(old)) continue
+    const at = tomlRows(source).find(row => source.startsWith(old, row.start))?.start
+    if (at === undefined) continue
+    const rest = source.slice(at + old.length)
+    if (!rest || rest.startsWith(nl)) return source.slice(0, at) + entry + rest
+  }
+}
+
+function insertJsonField(source, close, key, val, nl) {
+  let at = close
+  while (at > 0 && /[ \t\r\n]/.test(source[at - 1])) at--
+  const tail = source.slice(at, close), indentMatch = /\n([ \t]*)$/.exec(tail)
+  if (!indentMatch) return source.slice(0, at) + ',' + JSON.stringify(key) + ':' + JSON.stringify(val) + source.slice(at)
+  const base = indentMatch[1], step = base.includes('\t') ? '\t' : '  '
+  const block = JSON.stringify({ [key]: val }, null, step).slice(1, -1).replace(/^\n|\n$/g, '').replaceAll('\n', nl + base)
+  return source.slice(0, at) + ',' + nl + base + block + source.slice(at)
+}
+
+/** Upgrade exact 0.9.1 entries for Hermes, OpenCode v2, and Copilot BYOK without adopting user-edited entries. */
+function upgradeLegacy(id, source, document, value, settings, nl) {
+  if (id === 'hermes' && value.api_mode === 'chat_completions') {
+    const current = document.root?.providers?.smart_flash
+    const { api_mode: _, ...rest } = value
+    if (!same(current, { ...rest, transport: 'chat_completions' })) return
+    let offset = 0, inProviders = false, provIndent = -1, inSf = false, sfIndent = -1
+    for (const raw of source.split('\n')) {
+      const line = raw.replace(/\r$/, ''), trimmed = line.trim(), depth = line.search(/\S/)
+      if (trimmed && !trimmed.startsWith('#')) {
+        if (depth === 0) { inProviders = /^"?providers"?:\s*(?:#.*)?$/.test(trimmed); inSf = false; provIndent = -1 }
+        else if (inProviders) {
+          if (provIndent < 0) provIndent = depth
+          if (depth === provIndent) { inSf = /^"?smart_flash"?:\s*(?:#.*)?$/.test(trimmed); sfIndent = -1 }
+          else if (inSf) {
+            if (sfIndent < 0) sfIndent = depth
+            if (depth === sfIndent) {
+              const m = /^( +)transport(: +(?:"chat_completions"|'chat_completions'|chat_completions))(\r?)$/.exec(raw)
+              if (m) return source.slice(0, offset) + m[1] + 'api_mode' + m[2] + m[3] + source.slice(offset + raw.length)
+            }
+          }
+        }
+      }
+      offset += raw.length + 1
+    }
+    return
+  }
+  if (id === 'opencode' && settings.opencodeVersion !== 1) {
+    const current = document.root?.providers?.smart_flash, curModel = current?.models?.[settings.model]
+    const nextModel = value.models?.[settings.model]
+    if (!mapping(current) || !mapping(curModel) || Object.hasOwn(curModel, 'capabilities') || !nextModel?.capabilities) return
+    const { capabilities, ...legacyModel } = nextModel
+    if (!same(current, { ...value, models: { [settings.model]: legacyModel } })) return
+    const close = document.offsets?.get(curModel)
+    if (Number.isInteger(close)) return insertJsonField(source, close, 'capabilities', capabilities, nl)
+    return
+  }
+  if (id === 'copilot-byok' && Array.isArray(document.root)) {
+    const matches = document.root.filter(item => mapping(item) && item.name === 'Smart Flash')
+    if (matches.length !== 1) return
+    const item = matches[0], curModel = Array.isArray(item.models) && item.models.length === 1 ? item.models[0] : undefined
+    const nextModel = value.models?.[0]
+    if (!mapping(curModel) || Object.hasOwn(curModel, 'contextWindow') || !Object.hasOwn(nextModel ?? {}, 'contextWindow')) return
+    const { contextWindow, ...legacyModel } = nextModel
+    if (!same(settled(id, item), settled(id, { ...value, models: [legacyModel] }))) return
+    const close = document.offsets?.get(curModel)
+    if (Number.isInteger(close)) return insertJsonField(source, close, 'contextWindow', contextWindow, nl)
+  }
 }
 
 function insert(original, source, edit, nl, bom) {
@@ -185,6 +271,12 @@ export function planPatch(original, id, patch, settings) {
     }
     const document = parse(fresh && format === 'json' ? id === 'copilot-byok' ? '[]' : '{}' : source, id)
     document.length = source.length
+    const upgraded = !fresh ? upgradeLegacy(id, source, document, value, settings, nl) : undefined
+    if (upgraded !== undefined) {
+      const plan = planPatch(Buffer.from(bom + upgraded), id, patch, settings)
+      consistent(plan.status === 'unchanged')
+      return { status: 'updated', bytes: plan.bytes, old: true }
+    }
     const edit = isCommunity(id) ? communityEdit(document, id, settings, nl, fresh, provider)
       : id === 'continue' ? model(document, value, nl, fresh)
       : provider(document, ownedPath(id, settings), value, nl)

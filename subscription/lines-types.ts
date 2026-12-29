@@ -3,7 +3,7 @@ import type { EndpointConfig, EndpointPlan, EndpointStore, LimitMode } from '../
 import { isOfficialBalanceRoute, type ChannelRegistry } from './channels.ts'
 import type { Account, Limits, LineNow, Want as Wanted } from './choose.ts'
 import type {
-  LiveAcquireHandover, LiveBinding, LiveLease, LiveMeter, LiveNoLineTimedOut, LivePick, LiveRoute, LiveSharePolicy, LiveView,
+  LiveAcquireHandover, LiveBinding, LiveLease, LiveMeter, LiveNoLineTimedOut, LivePick, LiveRoute, LiveSharePolicy, LiveView, SendAuthorization,
 } from './contracts.ts'
 import type { Pause, Rest } from './failures.ts'
 
@@ -55,7 +55,7 @@ export type AcquireOptions = LiveAcquireHandover & {
 }
 export type Result = Parameters<LiveLease['finish']>[0]
 export type Receipt = LiveView['receipts'][number]
-export type Seat = LiveLease & { receipt(): Readonly<Receipt>; /** The thinking level it was sent with. */ level(): string | undefined }
+export type Seat = LiveLease & { receipt(): Readonly<Receipt>; /** The thinking level it was sent with. */ level(): string | undefined; readonly warm?: true }
 export type LiveWait = { reason: 'capacity' | 'quota_check' | 'rate_limited' | 'quota_reset'; route?: string;
   accountWait?: true; since: number; until?: number }
 export interface SharePolicySnapshot extends Required<LiveSharePolicy> { version: 1 }
@@ -179,6 +179,20 @@ export type Want = Wanted & LiveNoLineTimedOut & {
   sessionId: string; cacheWarm: boolean; paidOnce?: boolean; workRoutes?: ReadonlySet<string>; reprobe?: string
 }
 
+/** A balance with no windows (Ollama's) may say when its plan's month ends (`resetsAt`, from `included.period.until`).
+ * An end the reading was already past says nothing: the service has not rolled the month over yet. */
+export function periodEnd(m: LiveMeter | undefined): number | undefined {
+  if (!m || m.windows?.length || !m.resetsAt) return undefined
+  const at = Date.parse(m.resetsAt)
+  return Number.isFinite(at) && at > m.checkedAt ? at : undefined
+}
+
+/** Nobody has refreshed these numbers for two rounds, or a window has reset since, or the balance's month has ended since
+ * they were read (one the service still reports after its end is not old for that). */
+export const isOld = (m: LiveMeter, now: number): boolean => m.quotaUnknown !== true && (m.stale === true
+  || Math.abs(now - m.checkedAt) > 2 * WAIT.readEveryMs || m.windows?.some(w => Date.parse(w.resetsAt ?? '') <= now) === true
+  || (periodEnd(m) ?? Infinity) <= now)
+
 export const workMeterVerified = (meter?: LiveMeter): boolean =>
   meter?.eligible === true && !meter.stale && !meter.readFailed && !meter.quotaUnknown
 /** Read within the last two minutes, and every window has something left and ends later. */
@@ -186,8 +200,17 @@ export function freshWindows(meter?: LiveMeter, now = Date.now()): meter is Live
   return workMeterVerified(meter) && meter!.checkedAt <= now && now - meter!.checkedAt <= 2 * WAIT.readEveryMs
     && !!meter!.windows?.length && meter!.windows.every(w => w.status === 'ok' && w.percent < 100 && Date.parse(w.resetsAt ?? '') > now)
 }
-export function liveProof(meter?: LiveMeter, now = Date.now()): boolean {
-  return freshWindows(meter, now) && meter.proof?.state === 'active' && meter.proof.spendPolicy === 'subscription-only' && meter.proof.validUntil > now
+/** Money-based plans (no window array) verified within two minutes with at least $1 included remaining. */
+export function freshMoney(meter?: LiveMeter, now = Date.now()): meter is LiveMeter {
+  return workMeterVerified(meter) && meter!.checkedAt <= now && now - meter!.checkedAt <= 2 * WAIT.readEveryMs
+    && !meter!.windows?.length && finite(meter!.includedUsd) && meter!.includedUsd >= 1
+    && (meter!.resetsAt === undefined || Date.parse(meter!.resetsAt) > now)
+}
+export function liveProof(meter?: LiveMeter, now = Date.now(), requireMoney = false): boolean {
+  if (requireMoney && (meter?.includedUsd === undefined || !(Date.parse(meter.resetsAt ?? '') > now))) return false
+  if (meter?.includedUsd !== undefined && (!finite(meter.includedUsd) || meter.includedUsd < 1)) return false
+  return (freshWindows(meter, now) || freshMoney(meter, now))
+    && meter!.proof?.state === 'active' && meter!.proof.spendPolicy === 'subscription-only' && meter!.proof.validUntil > now
 }
 export function withinWorkRoutes(only: ReadonlySet<string> | undefined, route: string, meter?: LiveMeter): boolean {
   return !only || (only.has(route) && workMeterVerified(meter))
@@ -217,7 +240,7 @@ export type Waiter = {
 }
 
 export type LinesDeps = {
-  onSettlement?(route: string, group: string, result: Result, warm: boolean, step?: object): void
+  onSettlement?(route: string, group: string, result: Result, warm: boolean, step?: object, endpointId?: string): void
   store: EndpointStore
   registry: ChannelRegistry
   /** The line's send target for Flash 1214 or another model, or throws when it is not configured.
@@ -227,6 +250,10 @@ export type LinesDeps = {
   /** The account's provider, address and key as one text, to tell whether they are still the ones the user confirmed
    * (plan-consent.ts). Undefined while the key cannot be read, or when it is not a key of the plan. */
   keyStamp?(ep: EndpointConfig): Promise<string | undefined>
+  /** Live check of the effective profile's credential validity and per-process reader identity. */
+  credentialCheck?(ep: EndpointConfig): Promise<{ valid: boolean; account?: string; authorize?: SendAuthorization; stamp?: () => string } | undefined>
+  /** Per-process reader identity lookup for a credential value resolved by the gateway. */
+  identifyCredential?(value: string): string | undefined
   /** Optional list of other configured subscription model IDs so quota probing works for non-Flash-only accounts (P2-16). */
   models?(): readonly string[]
   contextWindow?(ep: EndpointConfig, model?: string): number | undefined

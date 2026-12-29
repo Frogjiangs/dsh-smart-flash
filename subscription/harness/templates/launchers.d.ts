@@ -13,6 +13,7 @@ export type CodexLaunchOptions = Pick<
   port?: number
   /** The address with /v1. It wins over the port. */
   base?: string
+  images?: boolean
 }
 
 export declare function launch(options: Pick<HttpSettings, 'shell' | 'tokenEnv' | 'lang'>, command: string,
@@ -50,6 +51,14 @@ export type AgentLaunchSettings = HttpSettings & (
   | {
       readonly id: 'copilot-cli'
       readonly wire: 'chat' | 'responses' | 'messages'
+    }
+  | {
+      readonly id: 'openclaude'
+      readonly wire: 'messages' | 'chat' | 'responses' | 'gemini'
+    }
+  | {
+      readonly id: 'ironclaw'
+      readonly wire: 'chat' | 'messages'
     }
 )
 

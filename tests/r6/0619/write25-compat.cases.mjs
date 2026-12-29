@@ -69,8 +69,8 @@ function edited(id, wire, fresh, i) {
   }
   function config(data) {
     if (id === 'zed') {
-      const key = wire === 'chat' ? 'openai_compatible' : 'anthropic_compatible'
-      const other = wire !== 'chat' ? 'openai_compatible' : 'anthropic_compatible'
+      const key = wire === 'messages' ? 'anthropic_compatible' : 'openai_compatible'
+      const other = wire === 'messages' ? 'openai_compatible' : 'anthropic_compatible'
       return { context_servers: bridge, language_models: {
         [key]: siblings(data.language_models?.[key]), [other]: { smart_flash: user } }, tab_size: 4 }
     }

@@ -74,7 +74,7 @@ export function registerDoctor(test) {
     try {
       const result = await run(['doctor', '--offline'], deps)
       assert.equal(result.ok, true)
-      assert.equal(result.checks.filter(item => item.code === 'CONFIG_MISSING').length, 30)
+      assert.equal(result.checks.filter(item => item.code === 'CONFIG_MISSING').length, 35)
       assert.equal(result.checks.find(item => item.id === 'network').state, 'skip')
       assert.equal((await run(['doctor', 'opencode', '--offline'], deps)).error, 'CONFIG_MISSING')
       const { file, directory } = configTarget('opencode', deps)

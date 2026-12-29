@@ -1,11 +1,43 @@
+const BEFORE_JSON = /^(?:\s*|\s*\d{3}\s*:?\s*|\S+\s+API error \(\d{3}\):\s*)$/i
 // A provider may echo private request fields. Consult only the error, never the rest of the envelope.
-function reason(body: string) {
-  if (!/^\s*[\[{]/.test(body)) return { message: body }
+export function extractError(body: string): { message: string; code?: string; type?: string } {
+  const at = body.search(/[\[{]/)
+  if (at === -1 || !BEFORE_JSON.test(body.slice(0, at))) return { message: body }
   try {
-    const data = JSON.parse(body), error = data.error ?? data
-    const message = typeof error === 'string' ? error : error.message
-    return { message: typeof message === 'string' ? message : '', code: error.code, type: error.type }
+    const data = JSON.parse(body.slice(at))
+    const error = data && typeof data === 'object' && !Array.isArray(data)
+      ? (Object.hasOwn(data, 'error') ? data.error : data) : undefined
+    if (typeof error === 'string') return { message: error }
+    if (!error || typeof error !== 'object') return { message: '' }
+    const message = typeof error.message === 'string' ? error.message : ''
+    const code = typeof error.code === 'string' || typeof error.code === 'number' ? String(error.code) : undefined
+    const type = typeof error.type === 'string' ? error.type : undefined
+    return { message, ...(code !== undefined && { code }), ...(type !== undefined && { type }) }
   } catch { return { message: '' } }
+}
+
+export const RATE_LIMIT_TEXT = /每(?:分钟|秒)|\b(?:(?:requests|tokens)\s+per\s+(?:minute|second)|per-(?:minute|second)|[rt]pm)\b/i
+
+type Failure = { code?: string; status?: number; message?: string }
+export function providerError(f: Failure) {
+  const { code, type, message } = extractError(f.message ?? '')
+  const codes = [code, f.code].flatMap(c => typeof c === 'string' ? [c.trim().toLowerCase()] : [])
+  return { message, codes, type, rate: RATE_LIMIT_TEXT.test(message) }
+}
+
+/** Match only error fields from the selected product. The adapter sometimes has a code without HTTP status. */
+export function planError(allowed: readonly string[] | undefined, failure: Failure): 'quota' | 'model' | undefined {
+  if (!allowed?.length) return
+  const { status } = failure, { codes, message, rate } = providerError(failure)
+  if (rate) return
+  const matches = (n: number) => status === undefined || status === n
+  if (allowed.includes('quote_exceeded')) {
+    if (matches(402) && codes.includes('quote_exceeded')) return 'quota'
+    if (status === 404 && codes.some(c => c === 'model_not_available' || c === 'unsupported_model')) return 'model'
+  }
+  if (allowed.includes('insufficient_quota') && matches(429) && codes.includes('insufficient_quota')) return 'quota'
+  if (allowed.includes('20097') && (status === undefined || [400, 402, 403, 429].includes(status))
+    && (codes.includes('20097') || /\bmonth\s+allocated\s+quota\s+exceeded\b/i.test(message))) return 'quota'
 }
 
 // The client can use the pair to choose how much to compact. A request ID, an account number or a
@@ -32,7 +64,7 @@ const overflow = [
 ]
 
 export function refusal(status: number, body = '') {
-  const { message, code, type } = reason(body)
+  const { message, code, type } = extractError(body)
   const sizes = tokenCounts(message)
   const output = /max_(?:completion_|output_|new_)?tokens|completion tokens/i.test(message)
   const explicit = code === 'context_length_exceeded' || type === 'context_length_exceeded'

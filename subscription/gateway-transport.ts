@@ -8,6 +8,7 @@ import type { GatewayBinding } from './gateway-routes.ts'
 import { resolveProfileBinding } from './profiles/catalog-0615.mjs'
 import { isPublicAddress } from './quota-adapters/http.mjs'
 import { parseRetryAfter } from './quota-adapters/window.mjs'
+import { matchPlanQuotaRest } from './retry-hint.ts'
 import { waitFor } from './wait-for.ts'
 
 type Physical = GatewayBinding & { apiKey: string; sessionHeader?: string }
@@ -110,15 +111,24 @@ export function createGatewayTransport(io = {
       signal.throwIfAborted()
       const status = response.statusCode
       if (status !== 200) {
-        if (status === 400 || status === 413 || status === 415 || status === 422) {
-          const reason = await beginning(response)
-          signal.throwIfAborted()
-          throw refusal(status, reason)
-        }
+        const planQuota = Boolean(product.dailyModelCapRest || product.quotaErrorCodes)
+          && (status === 400 || status === 402 || status === 403 || status === 429 || (status === 404 && product.quotaErrorCodes?.includes('quote_exceeded')))
+        const reason = status === 400 || status === 413 || status === 415 || status === 422 || planQuota
+          ? await beginning(response) : undefined
+        if (reason !== undefined) signal.throwIfAborted()
         const retry = Number(response.headers['retry-after'])
         // A provider may give a GMT date. This is a deadline, not a setTimeout duration.
         const retryMs = Number.isFinite(retry) && retry > 0 ? Math.ceil(retry * 1000)
           : parseRetryAfter(response.headers, Date.now(), Number.MAX_SAFE_INTEGER)
+        const rest = planQuota ? matchPlanQuotaRest(product, target.model, { status, message: reason ?? '', providerRetryAfterMs: retryMs }) : undefined
+        if (rest) {
+          throw Object.assign(Error('UPSTREAM_REFUSED'), { refused: true, status: 429, quota: true,
+            retryMs: rest.retryMs, ...(!retryMs && product.quotaErrorCodes?.some(c => c === 'quote_exceeded' || c === 'insufficient_quota') && { guess: true }),
+            ...(rest.ofModel && { ofModel: true as const }) })
+        }
+        if (status === 400 || status === 413 || status === 415 || status === 422) {
+          throw refusal(status, reason)
+        }
         throw Object.assign(Error('UPSTREAM_REFUSED'), { refused: true, status: status === 429 ? 429 : 502,
           quota: status === 402, retryMs })
       }

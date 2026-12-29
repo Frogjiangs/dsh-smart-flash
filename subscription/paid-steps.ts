@@ -6,12 +6,14 @@
  * same gate (a paid send of a marked step is refused) and in the step loop, step.ts (a marked step asks for subscriptions only).
  * Only one thing removes a mark: that very send came back certainly not taken (send.ts notTaken), so it cost nothing.
  *
+ * Disk contract: UTF-8 JSONL, one { op: 'add' | 'delete', s: string, k: string, at: milliseconds } per line.
+ * Older rows may use 'del' or omit at. Unrecognized complete rows block paid sends and stay on disk.
  * A disk-backed add must finish syncing before send-gate can approve the request. A failed cancellation
  * leaves the mark in place. Only memory-only scopes evict old steps without a cancellation. */
-import { closeSync, constants, fdatasyncSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fdatasyncSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { writeDurableFile } from './files.ts'
-import { canonicalizePaidScope, ensurePrivateFile } from './posix-perms.mjs'
+import { canonicalizePaidScope, ensurePrivateFile, ensurePrivateSqliteFile } from './posix-perms.mjs'
 
 const MEMORY_MAX = 1_024
 const COMPACT_EVERY = 4_096
@@ -69,74 +71,129 @@ function compactJournal(file: string, marks: ReadonlyMap<string, number | undefi
 }
 
 const id = (sessionId: string, step: string): string => `${sessionId}\u0000${step}`
-type JournalState = { ops: number; dirty: boolean; retryAt?: number }
+type Marks = Map<string, number | undefined>
+type JournalState = { marks: Marks; ops: number; dirty: boolean }
 
-function loadJournal(file: string, marks: Map<string, number | undefined>): JournalState | undefined {
+function loadJournal(file: string): JournalState | undefined {
+  const state = { marks: new Map<string, number | undefined>(), ops: 0, dirty: false }
   let raw: string
   try { raw = readFileSync(file, 'utf8').replace(/^\uFEFF/, '') } catch (err) {
-    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { ops: 0, dirty: false } : undefined
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? state : undefined
   }
-  const state = { ops: 0, dirty: raw.includes('\0') || raw.includes('}{"op":"add",') || (raw.length > 0 && !raw.endsWith('\n')) }
-  // Older builds could append a complete add directly to a torn or unterminated row.
-  // Only an add may start at this extra boundary. Never infer a cancellation.
-  for (const line of raw.split(/[\n\0]+|(?=\{"op":"add",)/)) {
-    if (!line) continue
-    let parsed: unknown
-    try { parsed = JSON.parse(line) } catch { state.dirty = true; continue }
-    if (!parsed || typeof parsed !== 'object') continue
+  state.dirty = raw.includes('\0') || (raw.length > 0 && !raw.endsWith('\n'))
+  function apply(parsed: unknown): boolean {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
     const rec = parsed as { op?: unknown; s?: unknown; k?: unknown; at?: unknown }
-    if (typeof rec.s !== 'string' || typeof rec.k !== 'string') continue
-    if (rec.op === 'add') marks.set(id(rec.s, rec.k), typeof rec.at === 'number' ? rec.at : undefined)
-    else if (rec.op === 'delete' || rec.op === 'del') marks.delete(id(rec.s, rec.k))
-    else continue
+    if (typeof rec.s !== 'string' || typeof rec.k !== 'string' || rec.s.includes('\0') || rec.k.includes('\0')
+      || (rec.at !== undefined && !Number.isSafeInteger(rec.at))
+      || Object.keys(rec).some(key => !['op', 's', 'k', 'at'].includes(key))) return false
+    if (rec.op === 'add') state.marks.set(id(rec.s, rec.k), rec.at as number | undefined)
+    else if (rec.op === 'delete' || rec.op === 'del') state.marks.delete(id(rec.s, rec.k))
+    else return false
     state.ops++
+    return true
+  }
+  // Parse a whole line first. A valid future object (including one containing an add)
+  // must never be mistaken for a torn legacy frame and compacted away.
+  for (const line of raw.split(/[\n\0]+/)) {
+    if (!line) continue
+    try {
+      if (!apply(JSON.parse(line))) return
+    } catch {
+      state.dirty = true
+      // Older builds glued complete adds to torn rows. Never infer a cancellation.
+      for (const part of line.split(/(?=\{"op":"add",)/)) {
+        try { if (!apply(JSON.parse(part))) return } catch { /* incomplete fragment */ }
+      }
+    }
   }
   return state
 }
 
+function marked(marks: Marks, sessionId: string, step: string) {
+  const key = id(sessionId, step)
+  if (step !== '') return marks.has(key)
+  for (const mark of marks.keys()) if (mark.startsWith(key)) return true
+  return false
+}
+
+// BEGIN IMMEDIATE on a separate, empty file serializes writers even across replacement
+// of the journal. The OS drops the lock on process exit. Never unlink the shared inode.
+function withJournalLock(file: string, update: () => boolean): boolean {
+  const path = file + '.lock'
+  try {
+    const sqlite = process.getBuiltinModule('node:sqlite')
+    if (!sqlite) return false
+    ensurePrivateSqliteFile(path)
+    const db = new sqlite.DatabaseSync(path)
+    try {
+      db.exec('PRAGMA busy_timeout=250; BEGIN IMMEDIATE')
+      return update()
+    } finally { db.close() }
+  } catch { return false }
+}
+
+function stamp(file: string): string {
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false })
+  return stat ? [stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join('/') : ''
+}
+
 function fresh(journal?: string): PaidSteps {
-  const marks = new Map<string, number | undefined>()
-  let state = journal === undefined ? undefined : loadJournal(journal, marks)
-  // An unreadable journal cannot prove the step is new. Recheck when a temporary lock clears.
-  const ready = (): boolean => journal === undefined || (state ??= loadJournal(journal, marks)) !== undefined
+  let marks: Marks = new Map(), seen: string | undefined, retryAt = 0
   function record(op: 'add' | 'delete', s: string, k: string): boolean {
-    if (!ready()) return false
-    const at = Date.now()
-    if (journal && state) {
-      // Keep the next mark readable even if we crash before the optional cleanup below.
+    const key = id(s, k), at = Date.now()
+    if (!journal) {
+      if (op === 'delete') marks.delete(key)
+      else {
+        marks.set(key, at)
+        if (marks.size > MEMORY_MAX) marks.delete(marks.keys().next().value!)
+      }
+      return true
+    }
+    if (s.includes('\0') || k.includes('\0')) return false
+    return withJournalLock(journal, () => {
+      // The earlier has() is advisory. Another DSH may have claimed this step since.
+      const state = loadJournal(journal)
+      if (!state) return false
+      if (op === 'add' ? marked(state.marks, s, k) : !state.marks.has(key)) return false
       const row = JSON.stringify({ op, s, k, at })
-      try { appendDurable(journal, `${state.dirty ? '\n' : ''}${row}\n`) } catch {
-        state.dirty = true
+      try { appendDurable(journal, (state.dirty ? '\n' : '') + row + '\n') } catch {
+        // A rejected sync can still leave a complete delete visible to the next reader.
+        // Restore the charge under the same lock. Never truncate a possibly shared journal.
+        if (op === 'delete') {
+          const keep = JSON.stringify({ op: 'add', s, k, at: state.marks.get(key) })
+          appendDurable(journal, '\n' + keep + '\n')
+        }
         return false
       }
-    }
-    if (op === 'add') marks.set(id(s, k), at)
-    else marks.delete(id(s, k))
-    if (journal && state) {
-      state.ops++
-      if ((state.dirty || state.ops - marks.size >= COMPACT_EVERY) && at >= (state.retryAt ?? 0)) {
-        // Not compacted: a torn line is still in there, and the next row must still start on a line of its own.
-        const result = compactJournal(journal, marks)
-        if (result === 'done') state = { ops: marks.size, dirty: false }
-        else if (result === 'busy') state.retryAt = at + COMPACT_RETRY_MS
+      if (op === 'add') state.marks.set(key, at)
+      else state.marks.delete(key)
+      // This snapshot includes every peer append before the lock and our own synced row.
+      if ((state.dirty || state.ops + 1 - state.marks.size >= COMPACT_EVERY) && at >= retryAt) {
+        if (compactJournal(journal, state.marks) === 'busy') retryAt = at + COMPACT_RETRY_MS
       }
-    } else if (marks.size > MEMORY_MAX) marks.delete(marks.keys().next().value!)
-    return true
+      marks = state.marks
+      seen = stamp(journal)
+      return true
+    })
   }
   return {
     has(sessionId, step) {
-      if (!ready()) return true
-      if (step !== '') return marks.has(id(sessionId, step))
-      const own = id(sessionId, '')
-      for (const mark of marks.keys()) if (mark.startsWith(own)) return true
-      return false
+      if (journal) try {
+        const current = stamp(journal)
+        if (current !== seen) {
+          const state = loadJournal(journal)
+          if (!state || stamp(journal) !== current) return true
+          marks = state.marks
+          seen = current
+        }
+      } catch { return true }
+      return marked(marks, sessionId, step)
     },
     add(sessionId, step) {
       if (!record('add', sessionId, step)) throw new Error('Could not persist paid step')
     },
-    delete(sessionId, step) {
-      if (ready() && marks.has(id(sessionId, step))) record('delete', sessionId, step)
-    },
+    delete(sessionId, step) { record('delete', sessionId, step) },
   }
 }
 

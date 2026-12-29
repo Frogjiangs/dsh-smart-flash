@@ -10,6 +10,7 @@ export declare const GO_CHAT:'https://opencode.ai/inference/go/openai/v1'
 export type Profile={apiKeyEnv:string;models?:{id:string}[];baseURL?:string;api?:string;headers?:Record<string,string>}
 export type Target={route:LiveRoute;ref:string;model:string;baseURL:string;maxTokens?:number}
 export type QuotaReading=Omit<LiveMeter,'checkedAt'>&{transientError?:boolean}
+export function bindAuthorization(headers:Headers,token:string):boolean
 export function subscriptionProfile(route:LiveRoute,ref:string,profile:Profile,registry?:ChannelRegistry,model?:string):Target
 /** Rejects with a code: PROVIDER_CHANGED, FLASH_1214_NOT_CONFIRMED, NOT_CONFIGURED, INVALID_CREDENTIAL,
  * UNAPPROVED_PROVIDER_TARGET, INVALID_PROVIDER_BINDING, MODEL_NOT_CONFIGURED, SERVICE_HTTP_<status>,
@@ -20,6 +21,7 @@ export function subscriptionProfile(route:LiveRoute,ref:string,profile:Profile,r
 export function subscriptionStatus(ctx:Context,binding:Target,profile:Profile,signal:AbortSignal,registry?:ChannelRegistry):Promise<QuotaReading>
 /** Host-only quota reader: adds an opaque ID for exact credential equality and invalidates updated references. */
 export function createSubscriptionReader(ctx:Context,registry?:ChannelRegistry,onDiff?:NoteDifference):{
+  identify(token:string):string|undefined
   read(binding:Target,profile:Profile,signal:AbortSignal):Promise<QuotaReading&{account:string}>
 }
 /** The report scripts/check-subscription.mjs prints. */

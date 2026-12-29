@@ -49,6 +49,7 @@ flowchart LR
 长对话（前文 4,000 token 以上）闲下来以后，会定时用原来的前文发一次请求（OpenCode Go 每 30 分钟，其他服务商每 4 分钟），只要 1 个 token 的回答。服务商看到前文又被读了一次，缓存就继续留着。
 
 - 前台对话最长 3 小时，后台和子任务最长 15 分钟，最多同时照看 64 个对话。Go 的后台任务不用续，15 分钟内缓存本来就在。
+- 接上的交互式 Claude Code、Codex 里的长对话也续，闲下来 30、60、90 分钟各一次。要用 OpenCode Go 账号，前文 16,000 token 以上，而且有人回来接着聊过。`claude -p`、`codex exec`、SDK／脚本调用、子代理，以及无法区分批处理与交互模式的工具（如 OpenCode），都不续。
 - 没抢到空位、没续成，4 分钟后再试。对话归档了就不再续。
 - 这个对话有真请求时，保温马上中断。别的请求缺空位时，保温也先让出来。
 - 只用订阅额度，剩余不到 5% 或已经用完就跳过。
@@ -60,16 +61,17 @@ flowchart LR
 
 | 歇了多久 | 缓存丢了几次 |
 | --- | --- |
-| 20 分钟以内 | 177 次里 0 次 |
-| 30 分钟 | 80 次里 1 次 |
+| 20 分钟以内 | 217 次里 0 次 |
+| 30 分钟 | 110 次里 1 次 |
 | 45 分钟 | 42 次里 2 次 |
 | 60 分钟 | 52 次里 6 次 |
 | 75 分钟 | 9 次里 2 次 |
 | 90 分钟 | 18 次里 2 次 |
 | 2 小时 | 8 次里 7 次 |
-| 3 小时以上 | 30 次里 30 次 |
+| 3 小时以上 | 37 次里 37 次 |
 
 - 前文长度分约 8 千、3 万、10 万 token 三档，要么整段还在，要么整段没了。
+- 这是全天的次数，同一段前文可能算了多次。仓库 README 中的图采用了同一次测试较早的记录。
 - 续一次会重新计时，只要 1 个 token 的回答也算。
 - 几个 Go 账号共用一份缓存：一个账号写，另一个账号立刻读、隔 10 分钟读，都能命中。
 - 测的都是非高峰时段，只有 Go 和 Flash 模型。别的服务商还没这样测过。这是测到的情况，不是服务商的承诺，随时可能变。
@@ -138,7 +140,7 @@ DSH 会在前文太长时自动总结。Smart Flash 让你选什么时候开始�
 - 空位这样分：DSH 里的对话先拿空位；真没空位，外部工具让出一个请求；DSH 已经占着座位时，剩下的空位给外部工具；DSH 5 分钟没人说话，外部可以用满。
 - 同一段外部对话会一直用同一个账号，满了才换，免得丢掉缓存。
 - 你开着它关掉 DSH，下次打开会自己恢复。你手动关掉的，就保持关闭。
-- 用 OpenCode Go 和 Ollama Cloud 要你同意，同意按账号记。没确认的账号，外部工具一次都不会用到。
+- 用 OpenCode Go 和 Ollama Cloud 要你同意，同意按账号记。没确认的账号，外部工具一次都不会用到。MiniMax、腾讯云、百炼、千帆和 ZenMux 在各自的账号卡片确认，桌面和网关共用这一次确认。
 - 每个工具一个令牌。网关这边只存它的指纹，用来核对，不存原文。
 
 怎么接，看[接入其他编程工具](./CLIENTS.zh-CN.md)。
@@ -152,7 +154,7 @@ DSH 会在前文太长时自动总结。Smart Flash 让你选什么时候开始�
 | 怎么选账号 | [choose.ts](../subscription/choose.ts) |
 | 怎么排队、怎么管空位 | [lines.ts](../subscription/lines.ts)、[lines-queue.ts](../subscription/lines-queue.ts) |
 | 怎么从真实请求学并发和速度 | [line-health.ts](../subscription/line-health.ts) |
-| 怎么保温 | [session-warmer.ts](../subscription/session-warmer.ts) |
+| 怎么保温 | [session-warmer.ts](../subscription/session-warmer.ts)，接上的工具看 [gateway-warmer.ts](../subscription/gateway-warmer.ts) |
 | 怎么认出各种错误 | [failures.ts](../subscription/failures.ts) |
 | 付费前怎么记账 | [paid-steps.ts](../subscription/paid-steps.ts) |
 | 发送前的最后一道检查 | [send-gate.ts](../subscription/send-gate.ts) |

@@ -1,5 +1,7 @@
 /** Pure helpers for subscription/line-health.ts: quota/spent calculations, backoff jitter,
  * speed/degradation telemetry, and concurrency tightening (0 node:* imports, erasable TS). */
+import { periodEnd } from './lines-types.ts'
+export { isOld } from './lines-types.ts'
 import type { LiveMeter, LiveRoute, LiveStatusKind } from './contracts.ts'
 import { CACHE_WINDOW, WAIT, finite, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
 import { GO_PROVIDER, minUsdWarnOf } from './profiles/builtin.ts'
@@ -183,19 +185,11 @@ const SPENT_PERCENT = 100
 const blockingOf = (m: LiveMeter | undefined) => (m?.windows ?? []).filter(w => w.status !== 'ok' || w.percent >= SPENT_PERCENT)
 const resetTimes = (windows: NonNullable<LiveMeter['windows']>) => windows.map(w => Date.parse(w.resetsAt ?? '')).filter(Number.isFinite)
 
-/** A balance with no windows (Ollama's) may say when its plan's month ends (`resetsAt`, from `included.period.until`).
- * An end the reading was already past says nothing: the service has not rolled the month over yet. */
-function periodEnd(m: LiveMeter | undefined): number | undefined {
-  if (!m || m.windows?.length || !m.resetsAt) return undefined
-  const at = Date.parse(m.resetsAt)
-  return Number.isFinite(at) && at > m.checkedAt ? at : undefined
-}
-
 /** Rule 3: is the quota this reading shows used up, and when is it read again. */
 export function spentOf(m: LiveMeter, now: number, was?: Line['spent'], route?: string): Line['spent'] {
   const blocking = blockingOf(m)
-  // An expired reading alone is not a refusal. An explicit account limit still applies to open windows.
-  if (m.windows?.length && !blocking.length && m.reason !== 'INSUFFICIENT_CREDITS') return undefined
+  // An expired reading alone is not a refusal. An explicit account limit or unproven spend policy still applies to open windows.
+  if (m.windows?.length && !blocking.length && m.reason !== 'INSUFFICIENT_CREDITS' && m.reason !== 'SUBSCRIPTION_UNPROVEN') return undefined
   const at = resetTimes(blocking)
   if (!at.length) {
     const minUsd = route === undefined ? 1 : minUsdWarnOf(route)
@@ -230,12 +224,6 @@ export function saidBack(l: Pick<LineFacts, 'spent' | 'meter' | 'restKind' | 're
 export const READ_REFUSED: Readonly<Record<string, LiveStatusKind>> = {
   SERVICE_HTTP_401: 'key', INVALID_CREDENTIAL: 'key', NOT_CONFIGURED: 'key', SERVICE_HTTP_402: 'balance', SERVICE_HTTP_403: 'permission',
 }
-/** Nobody has refreshed these numbers for two rounds, or a window has reset since, or the balance's month has ended since
- * they were read (one the service still reports after its end is not old for that). */
-export const isOld = (m: LiveMeter, now: number): boolean => m.quotaUnknown !== true && (m.stale === true
-  || Math.abs(now - m.checkedAt) > 2 * WAIT.readEveryMs || m.windows?.some(w => Date.parse(w.resetsAt ?? '') <= now) === true
-  || (periodEnd(m) ?? Infinity) <= now)
-
 /** P2-14: separate next-probe backoff from future `back` time. Passive reads preserve future `look`;
  * due/early re-checks back off exponentially (10s -> 20s -> 40s ... capped at 5m) while keeping spent intact. */
 export function nextSpentFail(spent: NonNullable<Line['spent']>, now: number): NonNullable<Line['spent']> {

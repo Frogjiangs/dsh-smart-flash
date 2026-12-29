@@ -6,9 +6,18 @@ export const BAILIAN_TOKEN_INDIVIDUAL_MODELS = Object.freeze([
   'qwen3.7-plus', 'qwen3.6-flash', 'glm-5.4', 'glm-5.3', 'glm-5.2', 'auto',
 ])
 export const BAILIAN_EXCLUDED_REINSTATED_IDS = Object.freeze(['qwen-token-plan-individual', 'qwen-token-plan-individual-cn'])
+export const BAILIAN_TEAM_PROVIDER_IDS = Object.freeze(['qwen-token-plan', 'qwen-token-plan-cn', 'qwen-bailian-token-global', 'qwen-bailian-token-cn'])
+const TEAM_IDS = new Set(BAILIAN_TEAM_PROVIDER_IDS)
 
 const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]))
+const VISION = Object.freeze(['text', 'image'])
+const BAILIAN_TOKEN_INDIV_SPECS = Object.freeze({
+  [FLASH_1214]: Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 384_000 }),
+  'qwen4-max': Object.freeze({ input: VISION }),
+  'qwen4-35b-a3b': Object.freeze({ input: VISION }),
+  'glm-5.4': Object.freeze({ input: VISION }),
+})
 
 // Coding Plan hard-stops with no add-on packs, yet forbids non-interactive API/gateway automation;
 // keeping `requires-proof` + `interactiveOnly: true` prevents silent gateway admission.
@@ -20,10 +29,17 @@ const CODING_COMMON = {
 }
 const TOKEN_INDIV_COMMON = {
   credentialKind: 'bearer-sk-sp', enrollment: 'opt-in', allowBuiltinBare: true,
-  quota: 'none', billingBoundary: 'requires-proof', overageWarning: 'paid-addon-packs-auto-deducted',
-  supportsDeveloperRole: false, interactiveOnly: true, paidAddonPacks: true,
+  quota: 'none', billingBoundary: 'mixed',
+  overageConsent: 'bailian-personal-plan', overageWarning: 'bailian-personal-unmetered',
+  quotaErrorCodes: Object.freeze(['insufficient_quota']),
+  supportsDeveloperRole: false, paidAddonPacks: true,
   scope: 'account', peakRules: PEAK_STD, maxOutputCap: 384_000,
   supportedModelIds: BAILIAN_TOKEN_INDIVIDUAL_MODELS, flash1214Ids: [FLASH_1214],
+  modelSpecs: BAILIAN_TOKEN_INDIV_SPECS,
+}
+const TOKEN_INDIV_TOS = {
+  zh: '阿里云百炼说明：支持在 DeepSeek Harness 等编程工具中使用；个人版不转按量付费，但请勿用于违规分发或非授权后端。',
+  en: 'Alibaba Bailian: supported in DeepSeek Harness and coding tools; personal plan does not bill pay-as-you-go, and must not be redistributed or used as an unauthorized backend.',
 }
 
 function def(spec) {
@@ -48,11 +64,31 @@ export const BAILIAN_PROFILES_0618 = Object.freeze([
   def({ id: 'qwen-token-plan-individual', variant: 'intl-individual', tier: 'B',
     name: 'Qwen Token Plan Individual', shortName: 'Qwen Indiv',
     exactBases: ['https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1'],
-    keyPage: 'modelstudio.console.alibabacloud.com/subscription/token-plan/personal', ...TOKEN_INDIV_COMMON }),
+    keyPage: 'modelstudio.console.alibabacloud.com/subscription/token-plan/personal',
+    intro: {
+      zhName: '阿里云百炼 Token Plan（国际区个人版）', enName: 'Alibaba Model Studio Token Plan (Global Personal)',
+      keywords: ['阿里云', '百炼', '通义', '千问', 'qwen', 'bailian', 'model studio', 'token plan', '个人版', 'aliyun'],
+      planNote: {
+        zh: '只收 sk-sp- 密钥和国际区 Token Plan 地址。查不到余量，不静默转按量，但买过用量包会自动抵扣。加完后到「管理线路和账号」逐号确认是个人版才启用。尚未用真实账号实测。',
+        en: 'Requires a sk-sp- key and a Global Token Plan URL. Quota cannot be read here; it never silently falls back to pay-as-you-go, though purchased add-on packs auto-deduct. Confirm each account as Personal in Manage routes & accounts before use. Not yet verified with a live account.',
+      },
+      tos: TOKEN_INDIV_TOS,
+    },
+    ...TOKEN_INDIV_COMMON }),
   def({ id: 'qwen-token-plan-individual-cn', variant: 'cn-individual', tier: 'B',
     name: 'Qwen Token Plan Individual CN', shortName: 'Qwen Indiv CN',
     exactBases: ['https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'],
-    keyPage: 'bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal', ...TOKEN_INDIV_COMMON }),
+    keyPage: 'bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal',
+    intro: {
+      zhName: '阿里云百炼 Token Plan（中国区个人版）', enName: 'Alibaba Bailian Token Plan (CN Personal)',
+      keywords: ['阿里云', '百炼', '通义', '千问', 'qwen', 'bailian', 'token plan', '个人版', 'aliyun'],
+      planNote: {
+        zh: '只收 sk-sp- 密钥和中国区 Token Plan 地址。查不到余量，不静默转按量，但买过用量包会自动抵扣。加完后到「管理线路和账号」逐号确认是个人版才启用。尚未用真实账号实测。',
+        en: 'Requires a sk-sp- key and a CN Token Plan URL. Quota cannot be read here; it never silently falls back to pay-as-you-go, though purchased add-on packs auto-deduct. Confirm each account as Personal in Manage routes & accounts before use. Not yet verified with a live account.',
+      },
+      tos: TOKEN_INDIV_TOS,
+    },
+    ...TOKEN_INDIV_COMMON }),
 ])
 
 const BY_ID = Object.create(null), BY_BASE = Object.create(null)
@@ -89,6 +125,7 @@ const reject = (classification, reason, profile) => Object.freeze({ ok: false, c
 
 export function resolveBailianBinding(input = {}) {
   const rawPid = typeof input.providerId === 'string' ? input.providerId.trim().toLowerCase() : ''
+  if (rawPid && TEAM_IDS.has(rawPid)) return reject('rejected', 'PROVIDER_MISMATCH')
   let profile, baseURL, bare = false
   if (input.baseURL !== undefined) {
     baseURL = normalizeExactBase(input.baseURL)
@@ -115,7 +152,11 @@ export function resolveBailianBinding(input = {}) {
   const flashHit = effective.find(m => profile.flash1214Ids.includes(m))
   const model = input.requireFlash1214 ? flashHit : (flashHit ?? effective.find(m => profile.supportedModelIds.includes(m)))
   if (!model) return reject('rejected', 'MODEL_NOT_ALLOWED', profile)
-  return Object.freeze({ ok: true, profile, baseURL, model, bare, isFlash1214: profile.flash1214Ids.includes(model), classification: 'unverified' })
+  return Object.freeze({
+    ok: true, profile, baseURL, model, bare,
+    isFlash1214: profile.flash1214Ids.includes(model),
+    classification: profile.billingBoundary === 'mixed' ? 'mixed' : 'unverified',
+  })
 }
 
 export function canAdmitBailianToGateway(profile, proof, now = Date.now()) {

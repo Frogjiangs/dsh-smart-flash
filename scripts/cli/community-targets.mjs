@@ -111,6 +111,20 @@ export function communityTarget(id, { p, root, env, platform, absolute }) {
     case 'jcode':
       refuse('JCODE_HOME')
       return target(home, ['.jcode'], 'config.toml')
+    case 'gajae-code':
+      refuse('GJC_HOME', 'GJC_CONFIG_DIR', 'GJC_AGENT_DIR')
+      return target(home, ['.gjc', 'agent'], 'models.yml')
+    case 'docker-agent':
+      refuse('DOCKER_AGENT_CONFIG_DIR', 'CAGENT_CONFIG_DIR')
+      return target(home, ['.config', 'cagent'], 'config.yaml')
+    case 'octofriend':
+      return target(home, ['.config', 'octofriend'], 'octofriend.json5')
+    case 'mini-swe-agent':
+      refuse('MSWEA_MINI_CONFIG_PATH')
+      return target(home, ['.config', 'mini-swe-agent'], 'smart-flash.yaml')
+    case 'nullclaw':
+      refuse('NULLCLAW_HOME', 'NULLCLAW_CONFIG')
+      return target(home, ['.nullclaw'], 'config.json')
     default:
       return requireOption(false, 'WRITE_UNSUPPORTED')
   }

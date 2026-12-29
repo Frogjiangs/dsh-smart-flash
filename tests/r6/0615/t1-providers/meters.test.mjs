@@ -102,7 +102,7 @@ test('MiMo validates plan, count types, consistency, time bounds and overdraw', 
   assert.equal((await read(mimo, { ...plan, quota: { ...quota, used_credits: 101, remaining_credits: 0 } })).state, 'exhausted')
 })
 test('only exact approved triples accept a binding, before reading credentials or resolving DNS', async () => {
-  assert.deepEqual(Object.keys(QUOTA_TARGETS).sort(), ['chutes', 'command-code', 'deepseek', 'go', 'kimi', 'mimo', 'minimax', 'nanogpt', 'ollama', 'stepfun', 'synthetic'])
+  assert.deepEqual(Object.keys(QUOTA_TARGETS).sort(), ['chutes', 'command-code', 'deepseek', 'go', 'kimi', 'mimo', 'minimax', 'nanogpt', 'ollama', 'stepfun', 'synthetic', 'venice'])
   let calls = 0
   const url = approvedTarget(binding, 'usage')
   assert.equal(url, 'https://api.nano-gpt.com/api/subscription/v1/usage')

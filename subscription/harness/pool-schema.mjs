@@ -97,7 +97,13 @@ function hasCurrentSchema(db) {
   return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='finished_age'").get()
 }
 
+// All supported pools, including the original step_marks schema, use SQLite's default version.
+function requireSupportedVersion(db) {
+  if (db.prepare('PRAGMA user_version').get().user_version !== 0) throw Error('STORE_ERROR')
+}
+
 export function ensureSchema(db, memory) {
+  requireSupportedVersion(db)
   if (!memory) {
     const mode = db.prepare('PRAGMA journal_mode').get()?.journal_mode
     if (mode !== 'wal') db.exec('PRAGMA journal_mode=WAL')
@@ -106,6 +112,7 @@ export function ensureSchema(db, memory) {
   if (hasCurrentSchema(db)) return
   db.exec('BEGIN IMMEDIATE')
   try {
+    requireSupportedVersion(db)
     // The original coordinator used step_marks.state and no per-attempt ID.
     if (columnsOf(db, 'step_marks').size && !columnsOf(db, 'paid_steps').size) {
       db.exec('ALTER TABLE step_marks RENAME TO paid_steps')

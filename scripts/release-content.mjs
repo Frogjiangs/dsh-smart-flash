@@ -99,21 +99,29 @@ export function generate(root, tag, date) {
   return release
 }
 
-// The changelog puts what people notice most first. The page shows the first sentence of the first five.
-const firstChanges = (notes, lang) => [...notes.split('### English')[lang === 'zh' ? 0 : 1].matchAll(lang === 'zh' ? /^- (.+?(?:。|$))/gm : /^- (.+?(?:\.(?= )|$))/gm)].slice(0, 5).map(m => m[1].replace(/^(?:\p{Script=Han}{2}：|[A-Z]\w+: )/u, ''))
-const fullLog = { zh: ['其余的看', '完整更新日志', '。'], en: ['The rest is in the ', 'full changelog', '.'] }
-function writePage(root, { version, history, notes }) {
+// Keep the three newest entries and four milestones. The full history stays in CHANGELOG.md.
+export function writePage(root, { version, history }) {
   const template = readFileSync(new URL('./page-template.html', import.meta.url), 'utf8')
   const html = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replace(/`(.+?)`/g, '<code>$1</code>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-  // The newest version with its first few changes, then one line for each older one.
-  const timeline = lang => ['<!-- timeline:start, generated from CHANGELOG.md -->', '<ul class="line">', ...history.map((h, i) =>
-    '<li><time datetime="' + h.date + '">' + h.date.slice(5) + '</time><b>' + h.version + '</b><span>' + html(h[lang]) + '</span>' +
-    (i ? '' : '<ul>' + firstChanges(notes, lang).map(line => '<li>' + html(line) + '</li>').join('') + '</ul><p>' + fullLog[lang][0] +
-      '<a href="https://github.com/' + upstream + '/blob/main/CHANGELOG.md">' + fullLog[lang][1] + '</a>' + fullLog[lang][2] + '</p>') +
-    '</li>'), '</ul>', '<!-- timeline:end -->'].join('\n')
-  const page = template.replaceAll('{{version}}', version).replace(/\{\{timeline:(zh|en)\}\}/g, (_, lang) => timeline(lang))
-    .replaceAll('⚡', '<i class="bolt" role="img" aria-label="⚡"></i>')
+  const milestones = ['0.6.17', '0.6.15', '0.6.13', '0.2.0']
+  const timeline = history.filter((h, i) => i < 3 || milestones.includes(h.version)).map((h, i) => `<li class="tl-item${i ? '' : ' is-latest'}">
+            <div class="tl-meta">
+              <div class="tl-ver-row">
+                <span class="tl-ver">v${h.version}</span>${i ? '' : '\n                <span class="tl-latest-pill" data-i18n="tl.latest">Latest</span>'}
+              </div>
+              <time class="tl-date num" datetime="${h.date}">${h.date}</time>
+            </div>
+            <div class="tl-rail" aria-hidden="true"><span class="tl-dot"></span></div>
+            <div class="tl-card-wrap">
+              <article class="tl-card">
+                <h3 data-i18n="tl.v${h.version}">Smart Flash v${h.version}</h3>
+                <p><span data-page-lang="zh" lang="zh-CN" hidden>${html(h.zh.replaceAll('；', '。'))}</span><span data-page-lang="en" lang="en">${html(h.en)}</span></p>
+              </article>
+            </div>
+          </li>`).join('\n          ')
+  const page = template.replaceAll('{{version}}', version).replace('{{timeline}}', () => timeline)
+
   checkInstall('scripts/page-template.html', template)
   assert(page.includes(address(version)), 'Missing install address in scripts/page-template.html')
   mkdirSync(join(root, 'docs'), { recursive: true })

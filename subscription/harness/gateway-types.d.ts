@@ -87,6 +87,8 @@ export interface GatewayOptions {
   explain?: (clientId: string, model: string | undefined, status: number, error?: unknown) => string | undefined
   /** A model request turned away before it reached the engine. */
   onDenied?: (clientId: string, wire: GatewayWire, status: number, code: string) => void
+  /** Called synchronously whenever a client's token is replaced or revoked. */
+  onInvalidate?: (clientId: string) => void
   /** 0 lets the OS select a port. The bind address is always 127.0.0.1. */
   port?: number
   /** Defaults to 64 MiB. */

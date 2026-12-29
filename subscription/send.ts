@@ -18,7 +18,7 @@ import {
   CLOSE_WAIT_MS, FIRST_TOKEN_TIMEOUT_MS, KNOWN_CHUNKS, MAX_PENDING_SHELLS, NO_MODEL_CODES, OFFICIAL_SPENT,
   PAID_MAX_OUTPUT, REACH_GRACE_MS, SILENT_TRY_MS, STREAM_STALL_TIMEOUT_MS,
   broken, endedState, innerRequest, isAbortOverridableGate, isUsefulChunk, judge, leasePolicyProblem,
-  noteUpstreamDiff, preparedProblem, settle, unverified, type StepFacts,
+  noteUpstreamDiff, preparedProblem, settle, tagRouteFailure, unverified, type StepFacts,
 } from './send-helpers.ts'
 import type { Deferred, UsageChunk } from './send-types.ts'
 import { STOPPED, TIMEOUT, waitFor } from './wait-for.ts'
@@ -75,12 +75,14 @@ async function* conclude(
       yield unverified(live, attempt, `answered HTTP ${reason.failure.status}`, usage)
       return undefined
     }
-    const verdict = judge(live, attempt, reason.failure, outputCommitted, billedUsage, isPaid(lease))
-    noteUpstreamDiff(live, attempt, reason.failure)
+    const paid = isPaid(lease), tagged = tagRouteFailure(live, attempt, reason.failure, paid)
+    const verdict = judge(live, attempt, tagged, outputCommitted, billedUsage, paid)
+    noteUpstreamDiff(live, attempt, tagged)
     settle(live, attempt, verdict.state, usage, verdict.retryMs, verdict.reason, undefined, verdict.ofModel)
-    const own = !attempt.approved || reason.failure.code === 'REQUEST_HEADERS' ? gateFailure(attempt) : undefined
-    const spent = isPaid(lease) && verdict.reason === 'billing' ? tell({ ...reason.failure }, { own: OFFICIAL_SPENT }) : undefined
-    const said = own ?? (isPaid(lease) && billedUsage ? tell(spent ?? { ...reason.failure }, { charged: true }) : spent)
+    const own = !attempt.approved || tagged.code === 'REQUEST_HEADERS' ? gateFailure(attempt) : undefined
+    const spent = paid && verdict.reason === 'billing' ? tell({ ...tagged }, { own: OFFICIAL_SPENT }) : undefined
+    const baseSaid = spent ?? (tagged !== reason.failure ? tagged : undefined)
+    const said = own ?? (paid && billedUsage ? tell(baseSaid ?? { ...tagged }, { charged: true }) : baseSaid)
     const finish: FinishChunk = said === undefined ? bare : { type: 'finish', reason: { kind: 'error', failure: said } }
     if (verdict.again && !attempt.scope.signal.aborted && !live.disposed) {
       return {
@@ -174,7 +176,9 @@ export async function* sendOnce(
     const barred = policy !== undefined ? refusal(LIVE_CODES.ENDPOINT, policy)
       : gateOff() ?? (record.signal.aborted ? aborted(record.signal) : undefined)
     if (barred !== undefined) { yield unsent(barred); return undefined }
-    const routeCap = maxOutputCapOf(lease.route, registry.get(lease.route)?.quota ?? lease.baseURL)
+    const cat = registry.get(lease.route)?.catalog
+    const specCap = cat?.modelSpecs && Object.hasOwn(cat.modelSpecs, lease.model) ? cat.modelSpecs[lease.model]?.maxTokens : undefined
+    const routeCap = specCap ?? maxOutputCapOf(lease.route, registry.get(lease.route)?.quota ?? lease.baseURL)
     const maxTokens = Math.min(approved.maxTokens, paid ? PAID_MAX_OUTPUT : routeCap ?? LIVE_MAX_OUTPUT, lease.maxTokens ?? LIVE_MAX_OUTPUT)
     let requested: LlmCallConfig = { provider: lease.provider, model: lease.model, ...approved, maxTokens }
     const asked = outer.reasoningEffort === undefined ? undefined : String(outer.reasoningEffort)

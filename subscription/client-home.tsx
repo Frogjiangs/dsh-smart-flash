@@ -113,8 +113,15 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
     mountedRef.current=true
     return ()=>{mountedRef.current=false;openAbortRef.current?.abort()}
   },[])
-  const picks=picksOf(view)
-  const routes=picks.filter(p=>p!=='auto')
+  const {sessionOnly}=props
+  const choices=picksOf(view)
+  const routes=choices.filter(p=>p!=='auto')
+  const picks=sessionOnly?choices.filter(p=>p==='auto'||(!isPaygRoute(view,p)&&view.channels.find(c=>c.id===p)?.billing!=='unknown')):choices
+  const taskCost=sessionOnly&&!view.model&&officialRow(view,now)?.on
+    ?isOfficialBalanceRoute(view.pick)
+      ?t('当前线路是官方余额，用到会扣费。','The current route uses Official Balance and is billed.')
+      :t('选「自动」时，订阅不够用可能会扣费。','Auto may bill Official Balance when subscriptions cannot cover the request.')
+    :undefined
   const session={view,facts:sessionFacts(view)}
   const {cap,issue}=props
   const scopeId=useId()
@@ -127,16 +134,16 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const callout=view.endpointsLocked?calloutIssue(issue)
     :(noneSetUp&&!(issue?.route&&isPaygRoute(view,issue.route)))||(wait?.resting&&issue?.route&&diags[issue.route]!.tone==='warn')?undefined:calloutIssue(issue)
   const calloutRoute=callout&&callout.kind!=='all-disabled'?(callout.route??(view.pick!=='auto'?view.pick:undefined)):undefined
-  const nextLine=view.nextAuto&&callout?.kind!=='payg-fallback'?nextAutoText(view.nextAuto,view):undefined
+  const nextLine=!sessionOnly&&view.nextAuto&&callout?.kind!=='payg-fallback'?nextAutoText(view.nextAuto,view):undefined
   const hostNote=view.message===view.keepWarm?.offUnsaved?undefined:safeText(view.message,240)
   const settingsNotice=safeText(view.settingsNotice,240)
-  const defaultModel=view.defaultModel
+  const defaultModel=sessionOnly?undefined:view.defaultModel
   const resolvedDefaultName=defaultModel
     ?model.nameOf?.(defaultModel.provider,defaultModel.model)?.replace(/\s+/g,' ').trim().slice(0,80)
     :undefined
   const defaultIsLive=defaultModel?.provider===LIVE_PROVIDER&&(defaultModel.model===LIVE_MODEL||view?.models?.some(m=>m.on&&m.id===defaultModel.model)===true)
   const liveModelName=t(LIVE_MODEL_NAME,'Flash 1214 · Smart Subscription')
-  const modelImpact=needsModel&&!defaultIsLive
+  const modelImpact=!sessionOnly&&needsModel&&!defaultIsLive
     ?<span data-sfl="default-selection-note">{t('以后的新会话也会默认用它。',' New chats will also use it by default.')}</span>:null
   const [useFailed,setUseFailed]=useState(false)
   const useModelPrimary=needsModel&&!noneSetUp&&!callout
@@ -220,34 +227,37 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
     ?!props.onSetOfficial||props.officialPending!==undefined
     :busy!==null||(callout?.action?.kind==='refresh'&&refreshing)||(callout?.action?.kind==='settings'&&openingSettings)
   return <>
-    {!noneSetUp&&<GlobalBar props={props} cap={cap}/>}
+    {!sessionOnly&&!noneSetUp&&<GlobalBar props={props} cap={cap}/>}
     {props.note?.tone==='error'&&<p className="sfl-field-error" role="alert" data-sfl="save-note">{tr(props.note.text)}</p>}
     <section ref={firstSection} className="sfl-section" aria-label={t('选择线路','Select route')} data-sfl="pick-section">
       <div className="sfl-route-meta">
         <div className="sfl-route-head">
           <div className="sfl-seg-row" data-sfl-base="">
             <span aria-hidden="true">{t('线路','Route')}</span>
-            <div className="sfl-seg" role="group" aria-label={t('线路，'+PICK_REACH,'Route. Switching routes applies to this chat and its spawned tasks; already-sent messages are unchanged')} aria-describedby={view.followers?scopeId:undefined} data-sfl="pick-seg" onKeyDown={onRoutesKeyDown}>
+            <div className="sfl-seg" role="group" aria-label={sessionOnly?t('本任务的线路','Route for this task'):t('线路，'+PICK_REACH,'Route. Switching routes applies to this chat and its spawned tasks; already-sent messages are unchanged')}
+              aria-describedby={(sessionOnly?taskCost:view.followers)?scopeId:undefined} data-sfl="pick-seg" onKeyDown={onRoutesKeyDown}>
               {picks.map(pick=><RouteChoice key={pick} pick={pick} view={view} diags={diags} now={now}
                 description={pick==='auto'?autoSpeech(view,routes,nextLine):undefined}
                 locked={!model.selected||busy!==null} pending={busy==='pick'&&pendingPick===pick} onPick={onPick}/>)}
             </div>
           </div>
-          <PickScope view={view} id={scopeId}/>
+          {sessionOnly
+            ?taskCost&&<p id={scopeId} className="sfl-note sfl-warn-text" data-sfl="pick-scope">{taskCost}</p>
+            :<PickScope view={view} id={scopeId}/>}
         </div>
         {wait
           ?<p className="sfl-note sfl-auto-next" data-sfl="waiting"><span className="sfl-warn-text">{wait.text}</span></p>
           :<SessionAccount {...session} preferred={preferred}/>}
         {!wait&&!preferred&&view.pick==='auto'&&nextLine&&<p className="sfl-note sfl-auto-next" data-sfl="auto-next">{nextLine}</p>}
         {wait?.canAdd&&<button type="button" className="sfl-btn" data-sfl="wait-add-account" onClick={e=>addAccount(e.currentTarget.ownerDocument)}>{t('加账号','Add account')}</button>}
-        {!noneSetUp&&<ShareMode view={view} openManage={openManage}/>}
+        {!sessionOnly&&!noneSetUp&&<ShareMode view={view} openManage={openManage}/>}
       </div>
       {picked&&<p className="sfl-note" data-sfl="picked-note">{picked}</p>}
       {failure?.kind==='pick'&&<p className="sfl-field-error" role="alert" data-sfl="pick-error">{tr(failure.text)}</p>}
-      {needsModel&&!noneSetUp&&<div className="sfl-note" data-sfl="not-selected">
+      {needsModel&&(sessionOnly||!noneSetUp)&&<div className="sfl-note" data-sfl="not-selected">
         <span>{isEn()?`Select “${liveModelName}” in the model menu to activate these routes.`:`在模型菜单选「${LIVE_MODEL_NAME}」后，这里的线路才会生效。`}{modelImpact}</span>{useModelButton}
       </div>}
-      {noneSetUp&&<div className="sfl-empty" data-sfl="setup-empty">
+      {!sessionOnly&&noneSetUp&&<div className="sfl-empty" data-sfl="setup-empty">
         <ol className="sfl-empty-steps">
           <li>
             <b>{t('添加一个订阅账号，填入 API 密钥。','Add a subscription account and enter its API key.')}</b>
@@ -266,6 +276,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
         </p>}
       </div>}
     </section>
+    {!sessionOnly&&<>
     {callout?<IssueCallout primary={view.endpointsLocked===true||(quietLoginNotice&&repairKey)} issue={callout} blocked={calloutBlocked}
       canPick={model.selected} onAction={runIssueAction}/>:!foldDiff&&differenceCard}
     {settingsNotice&&<p className="sfl-warn-text" role="status" data-sfl="settings-notice">{settingsNotice}</p>}
@@ -293,6 +304,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
     {!noneSetUp&&<section className="sfl-section" aria-label={t('线路详情','Route details')} data-sfl="capacity-section">
       <TopologyView view={view} cap={cap} now={now} detailsRef={detailsRef} onToggle={onDetailsToggle}/>
     </section>}
+    </>}
     <section className="sfl-section" aria-label={t('本会话状态','This chat status')} data-sfl="session-facts">
       <div className="sfl-caption" data-sfl-base=""><span>{t('本会话','This chat')}</span>
         {showDefaultSubscription&&<span data-sfl="default-subscription">
@@ -360,10 +372,10 @@ function RouteChoice({pick,view,diags,now,description,locked,pending,onPick}:{
 
 interface WaitLine {text:string;spoken:string;resting:boolean;canAdd:boolean}
 /** 只在本会话没有在途请求时显示等待原因。 */
-export function waitLine(view:LiveViewExt,now:number,suppressed=false):WaitLine|undefined {
-  const waiting=suppressed||view.projection?.active?undefined:view.projection?.waiting
+export function waitLine(view:LiveViewExt,now:number,{waitingSuppressed,sessionOnly}:Pick<PanelProps,'waitingSuppressed'|'sessionOnly'>):WaitLine|undefined {
+  const waiting=waitingSuppressed||view.projection?.active?undefined:view.projection?.waiting
   if(!waiting)return undefined
-  const text=formatWaitingText(waiting,view.projection?.waitDetail,view,now)
+  const text=formatWaitingText(waiting,view.projection?.waitDetail,view,now,sessionOnly)
   return {text,spoken:text.replace(isEn()?/\s*\([^)]*\)/g:/（[^）]*）/g,''),
-    resting:waiting.reason==='rate_limited'||waiting.reason==='quota_reset',canAdd:anotherAccountHelps(waiting,view)}
+    resting:waiting.reason==='rate_limited'||waiting.reason==='quota_reset',canAdd:anotherAccountHelps(waiting,view,sessionOnly)}
 }

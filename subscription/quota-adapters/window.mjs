@@ -121,10 +121,12 @@ export function blockingExpiry(windows) {
 
 // A transport failure carries only public fields. Do not propagate Error objects or abort reasons.
 export class MeterFailure {
-  constructor(state, reason, retryAfterMs) {
+  constructor(state, reason, retryAfterMs, status) {
     this.state = state
     this.reason = reason
     if (Number.isSafeInteger(retryAfterMs) && retryAfterMs >= 0 && retryAfterMs <= MAX_TIMER_MS) this.retryAfterMs = retryAfterMs
+    // Adapters can refine generic HTTP failures. Spreading a failure into a reading must not publish the status.
+    if (Number.isInteger(status) && status >= 100 && status <= 599) Object.defineProperty(this, 'status', { value: status })
     Object.freeze(this)
   }
 }

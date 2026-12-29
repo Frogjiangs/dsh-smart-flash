@@ -1,3 +1,5 @@
+import type { CatalogModelSpec, PeakRule } from './catalog-0615.mjs'
+
 export type MiniMaxProfileId = 'minimax-m-plan-cn' | 'minimax-m-plan-global'
 export type MiniMaxProfileVariant = 'cn' | 'global'
 export type MiniMaxModelId = 'DeepSeek-Flash' | 'MiniMax-M4' | 'MiniMax-M3.1-Flash'
@@ -18,13 +20,14 @@ export interface MiniMaxCatalogProfile {
   readonly allowBuiltinBare: false
   readonly supportedModelIds: readonly MiniMaxModelId[]
   readonly flash1214Ids: readonly ['DeepSeek-Flash']
+  readonly modelSpecs: Readonly<Record<MiniMaxModelId, CatalogModelSpec>>
   readonly meterMode: 'http'
   readonly quota: 'minimax'
   readonly billingBoundary: 'mixed'
   readonly overageConsent: 'minimax-credit-pack'
   readonly overageWarning: 'paid-credit-packs-auto-deducted'
   readonly scope: 'account'
-  readonly peakRules: readonly []
+  readonly peakRules: readonly PeakRule[]
   readonly defaultLimit: 2
   readonly sharedAccountCache: false
   readonly quotaDisplay: 'windows'

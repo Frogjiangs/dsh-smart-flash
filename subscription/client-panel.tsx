@@ -76,12 +76,12 @@ const headerButton={minHeight:32,minWidth:32}
 type JumpClick={x:number;y:number;at:number}
 export function PanelContent(props:PanelProps):JSX.Element {
   const locale=useLocale()
-  const {view,error,refreshing,model,page,setPage,onClose}=props
+  const {view,error,refreshing,model,page,setPage,onClose,sessionOnly}=props
   const headingId=useId(),bodyRef=useRef<HTMLDivElement>(null)
   const homePosition=useRef<HomePosition>({top:0,details:[],filter:'all',more:false}).current
   const [moreBelow,setMoreBelow]=useState(false)
   const [editorFooter,setEditorFooter]=useState<HTMLElement|null>(null)
-  const editing=page==='endpoints'&&view!==undefined
+  const editing=!sessionOnly&&page==='endpoints'&&view!==undefined
   // 换页后挡住同一位置的第二次点击，避免误触开关。
   const jumpClick=useRef<JumpClick|'pressed'|null>(null)
   const forgetJumpClick=()=>{jumpClick.current=null}
@@ -173,7 +173,7 @@ export function PanelContent(props:PanelProps):JSX.Element {
     const next=refreshRef.current,doc=next?.ownerDocument,a=doc?.activeElement
     if(next&&doc&&(a===null||a===doc.body||a===doc.documentElement))next.focus({preventScroll:true})
   },[showJump])
-  const wait=view&&!editing?waitLine(view,now,props.waitingSuppressed):undefined
+  const wait=view&&!editing?waitLine(view,now,props):undefined
   const savingNote=editing&&!!(props.note||props.officialError)
   return <div className="sfl-panel-inner" data-sfl-locale={locale}>
     <header className="sfl-head" data-sfl="header">
@@ -183,9 +183,9 @@ export function PanelContent(props:PanelProps):JSX.Element {
         <div className="sfl-title"><b id={headingId}>{editing?(locale==='en'?<>Manage routes<span className="sfl-manage-more"> and accounts</span></>:'管理线路和账号'):tr(view?.model?.name??'Flash 1214')}</b></div>
         <button type="button" className="sfl-icon-btn sfl-locale-btn" data-sfl="locale-toggle" aria-label={t('切换到英文界面','Switch to Chinese UI')} title={t('Switch to English','切换到中文')} onClick={()=>toggleLocale()}>{locale==='en'?'中文':'EN'}</button>
         <div className="sfl-head-actions" style={{gap:6}}>
-          <button ref={refreshRef} type="button" className="sfl-icon-btn sfl-refresh" data-sfl="refresh" style={headerButton}
+          {!sessionOnly&&<button ref={refreshRef} type="button" className="sfl-icon-btn sfl-refresh" data-sfl="refresh" style={headerButton}
             aria-label={refreshLabel} aria-disabled={refreshBlocked||undefined} aria-busy={refreshing||undefined}
-            title={refreshLabel} onClick={()=>{if(!refreshBlocked)props.onRefresh()}}><RefreshIcon/></button>
+            title={refreshLabel} onClick={()=>{if(!refreshBlocked)props.onRefresh()}}><RefreshIcon/></button>}
           <button type="button" className="sfl-icon-btn" data-sfl="close" style={headerButton} aria-label={t('关闭（Esc）','Close (Esc)')} onClick={onClose}>
             <CloseIcon/></button>
         </div>
@@ -208,7 +208,7 @@ export function PanelContent(props:PanelProps):JSX.Element {
           onClick={()=>{const el=bodyRef.current;if(el)el.scrollTop+=Math.max(120,Math.floor(el.clientHeight*0.7))}}>↓</button>}
       </div>
     </header>
-    {view?.keepWarm?.offUnsaved&&<div className="sfl-callout" data-tone="bad" role="alert" data-sfl="keep-warm-unsaved">
+    {!sessionOnly&&view?.keepWarm?.offUnsaved&&<div className="sfl-callout" data-tone="bad" role="alert" data-sfl="keep-warm-unsaved">
       <span>{tr(view.keepWarm.offUnsaved)}</span>
       <button type="button" className="sfl-btn" disabled={!props.onSetKeepWarm||props.busy!==null}
         onClick={()=>props.onSetKeepWarm?.(false)}>{t('重试保存','Retry save')}</button>
@@ -225,10 +225,10 @@ export function PanelContent(props:PanelProps):JSX.Element {
             background={background} onBackground={e=>openManage('background',e)}/>
           :<Main {...props} view={view} diags={diags} cap={cap} issue={issue} now={now} wait={wait} receipts={receipts} homePosition={homePosition}
             background={background} openManage={openManage} issueJump={issueJump}/>}
-        <AccountDialogHost subscriptions onChanged={props.onRetry}/>
+        {!sessionOnly&&<AccountDialogHost subscriptions onChanged={props.onRetry}/>}
       </Flow>
     </div>
-    {!editing&&<PanelFoot props={props} openManage={openManage} tools={!!view&&!!diags&&!noneAdded(diags,view)}/>}
+    {!sessionOnly&&!editing&&<PanelFoot props={props} openManage={openManage} tools={!!view&&!!diags&&!noneAdded(diags,view)}/>}
   </div>
 }
 

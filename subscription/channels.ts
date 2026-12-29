@@ -47,10 +47,17 @@ export const PLAN_WITHOUT_FLASH = '此套餐不提供 Flash 1214，无法加入�
 export const customUnavailable = (channel: Pick<ChannelDescriptor, 'approvedBaseURLs'>): string =>
   getCatalogProfileByBase(channel.approvedBaseURLs[0])?.flash1214Ids.length === 0 ? PLAN_WITHOUT_FLASH : CUSTOM_PAYG_UNAVAILABLE
 export const isOfficialBalanceRoute = (route: unknown): route is typeof OFFICIAL_BALANCE_ROUTE => route === OFFICIAL_BALANCE_ROUTE
+export const isSubscriptionChannel = (channel: Pick<ChannelDescriptor, 'billing' | 'catalog'> | undefined): boolean =>
+  channel?.billing === 'subscription' || channel?.catalog?.billingBoundary === 'requires-proof'
+  || channel?.catalog?.overageConsent !== undefined
+export function needsPlanKey(channel: ChannelDescriptor | undefined): boolean {
+  const cat = channel?.catalog
+  return Boolean(channel?.strictMeter || cat?.strictMeter || cat?.overageConsent || cat?.billingBoundary === 'requires-proof'
+    || cat?.requireFreshWindows || (cat?.credentialKind && cat.credentialKind !== 'bearer' && cat.credentialKind !== 'bearer-ark'))
+}
 /** Registered routes include disabled custom accounts so their bindings remain visible. */
 export const isAllowedChannel = (channel: Pick<ChannelDescriptor, 'id' | 'billing' | 'custom' | 'catalog'> | undefined): boolean =>
-  channel !== undefined && (channel.billing === 'subscription' || channel.catalog?.billingBoundary === 'requires-proof'
-    || channel.catalog?.overageConsent !== undefined || channel.id === OFFICIAL_BALANCE_ROUTE || channel.custom === true)
+  channel !== undefined && (isSubscriptionChannel(channel) || channel.id === OFFICIAL_BALANCE_ROUTE || channel.custom === true)
 
 const RESERVED_ROUTES: ReadonlySet<string> = new Set(['auto', 'official'])
 const ROUTE_ID_RE = /^(?=.*[a-z])[a-z0-9][a-z0-9-]{0,31}$/
@@ -75,6 +82,7 @@ export const BUILTIN_CHANNELS: readonly ChannelDescriptor[] = Object.freeze(BUIL
 
 export type CustomPinStore = {
   pins: Map<string, string>
+  blocked?: 'read' | 'write'
   fingerprint: (url: string) => string
   save: (pins: ReadonlyMap<string, string>) => boolean
 }
@@ -83,10 +91,12 @@ export type ChannelRegistry = {
   readonly attachProof?: (verified: (route: string) => boolean) => void
   /** The browser uses in-memory pins. Only the host supplies persistent storage. */
   readonly attachPins?: (store: CustomPinStore) => void
+  readonly resetUnboundPins?: (bindings: Bindings) => void
   /** DSH ids explicitly added by the owner. Only their custom keys are read to redact an error. */
   readonly boundCustom?: () => ReadonlySet<string>
-  /** Bound custom DSH provider ids whose baseURL drifted from their pinned approved URL. */
+  /** Bound custom DSH provider ids with a changed URL or an unavailable binding record. */
   readonly driftedCustom?: () => ReadonlySet<string>
+  readonly pinFailure?: (id: string) => CustomPinStore['blocked']
   /** True only when DSH providers are loaded and confirm none of `refs` is an undrifted known custom subscription. */
   readonly dropUnknown?: (refs?: readonly (string | undefined)[]) => boolean
   readonly list: () => readonly ChannelDescriptor[]
@@ -148,7 +158,7 @@ function customChannels(rows: Providers, bindings: Bindings, store: CustomPinSto
     if (!e.providerRef || !isLiveRouteId(e.route) || DEFAULT_REGISTRY.get(e.route)) continue
     const lower = e.providerRef.toLowerCase(), key = `${e.route}\0${lower}`, bu = customBaseURL(e.baseURL)
     activeKeys.add(key); boundByProvider.set(lower, { route: e.route, key, ref: e.providerRef })
-    if (bu && !pinned.has(key)) {
+    if (!store.blocked && bu && !pinned.has(key)) {
       pinned.set(key, fingerprint(bu))
       newlyPinned.add(e.providerRef)
     }
@@ -162,7 +172,9 @@ function customChannels(rows: Providers, bindings: Bindings, store: CustomPinSto
     if (!p || reserved(id) || DEFAULT_REGISTRY.matchProvider(id, p)) continue
     const url = customBaseURL(p.baseURL), b = boundByProvider.get(id.toLowerCase())
     const pin = b ? (pinned.get(b.key) ?? pinnedRouteUrl.get(b.route)) : undefined
-    if (b && pin !== undefined && (!url || fingerprint(url) !== pin)) { drifted.add(id); continue }
+    if (b && (store.blocked || (pin !== undefined && (!url || fingerprint(url) !== pin)))) {
+      drifted.add(id); drifted.add(b.ref); continue
+    }
     if (!url || customProblem(id, p, url) || BUILTIN_CHANNELS.some(c => c.approvedBaseURLs.includes(url))) continue
     const match = matchFlashModel(p.models, undefined, id)
     const rule = customHostOf(url)
@@ -177,9 +189,11 @@ function customChannels(rows: Providers, bindings: Bindings, store: CustomPinSto
     }
     const list = groups.get(url) ?? []; list.push(id); groups.set(url, list)
   }
-  if (pinned.size !== before.size || [...pinned].some(([key, value]) => before.get(key) !== value)) {
+  let unsaved: Set<string> | undefined
+  if (!store.blocked && (pinned.size !== before.size || [...pinned].some(([key, value]) => before.get(key) !== value))) {
     if (store.save(pinned)) store.pins = pinned
     else {
+      unsaved = newlyPinned
       for (const id of newlyPinned) drifted.add(id)
       for (const [url, group] of groups) {
         const kept = group.filter(id => !drifted.has(id))
@@ -206,12 +220,14 @@ function customChannels(rows: Providers, bindings: Bindings, store: CustomPinSto
       ...(rule?.requiredModelPrefixes ? { requiredModelPrefixes: rule.requiredModelPrefixes } : {}),
       ...(rule?.flashAliases ? { flashAliases: rule.flashAliases } : {}),
       ...(rule?.modelPrefixHint ? { modelPrefixHint: rule.modelPrefixHint } : {}),
+      ...(rule?.strictMeter ? { strictMeter: true } : {}),
+      ...(rule?.planErrorHints ? { planErrorHints: true } : {}),
     })
     byId.set(id, channel)
     for (const provider of group) byProvider.set(provider, channel)
   }
   const bound = new Set(bindings.flatMap(e => e.providerRef && byProvider.get(e.providerRef)?.id === e.route ? [e.providerRef] : []))
-  return { byId, byProvider, bound, drifted }
+  return { byId, byProvider, bound, drifted, unsaved }
 }
 
 export function createChannelRegistry(readProviders?: () => Providers | undefined, readBindings?: () => Bindings): ChannelRegistry {
@@ -227,8 +243,14 @@ export function createChannelRegistry(readProviders?: () => Providers | undefine
     return Object.freeze({
       attachProof(verified: (route: string) => boolean) { proven = verified },
       attachPins(store: CustomPinStore) { pins = store; last = undefined },
+      // Only an owner edit removing all affected bindings can reset an unreadable pin file.
+      resetUnboundPins(bindings: Bindings) {
+        if (!pins.blocked || bindings.some(e => e.providerRef && isLiveRouteId(e.route) && !DEFAULT_REGISTRY.get(e.route))) return
+        if (pins.save(new Map())) { pins.pins.clear(); pins.blocked = undefined; last = undefined }
+      },
       boundCustom: () => current().bound,
       driftedCustom: () => current().drifted,
+      pinFailure: (id: string) => pins.blocked ?? (current().unsaved?.has(id) ? 'write' : undefined),
       dropUnknown(refs: readonly (string | undefined)[] = []) {
         const rows = readProviders(), drifted = rows && Object.keys(rows).some(id => id !== LIVE_PROVIDER_ID) ? current().drifted : undefined
         return !!drifted && !refs.some(id => !!id && !reserved(id) && !drifted.has(id) && Object.hasOwn(rows!, id) && customHostOf(rows![id]?.baseURL)?.billing === 'subscription')
@@ -321,7 +343,10 @@ export function discoverChannels(
         const match = matchFlashModel(profile.models, channel, id)
         const empty = !profile.models || (Array.isArray(profile.models) && !profile.models.length)
         if (!bound && !drifted && !unsupportedUrl && match.kind === 'none' && !(empty && profile.baseURL)) continue
-        const reason = drifted ? '供应商地址已变更，旧绑定已失效。'
+        const failure = drifted && registry.pinFailure?.(id)
+        const reason = failure === 'read' ? '读不到自定义订阅的绑定记录。请先检查文件权限，重启 DSH。若仍有提示，在主页对已删除的账号点「清理」。再对全部显示此提示的账号逐一点击「移除绑定」，到「设置 → 模型」核对地址后，回来点「加入选路」。DSH 会保留账号和密钥。'
+          : failure === 'write' ? '无法保存自定义订阅的绑定记录。请检查磁盘空间和写入权限，再重启 DSH。'
+          : drifted ? '供应商地址已变更，旧绑定已失效。请到「设置 → 模型」核对并恢复原地址。'
           : unsupportedUrl
             ?? customProblem(id, profile, customBaseURL(profile.baseURL))
             ?? (empty ? '还没添加模型，请到「设置 → 模型」添加 Flash' : match.kind !== 'confirmed' ? match.reason
@@ -351,7 +376,7 @@ export function discoverChannels(
       : !keyNamed(profile.apiKeyEnv) ? '密钥没填或格式不对，不参与自动选路'
       : has.ownHeaders ? '供应商配置包含自定义请求头，不参与自动选路' : undefined
     const reason = shape ?? (product && !plan && (has.model.kind === 'none' || has.model.kind === 'confirmed') ? '请核对此套餐的接口、地址和模型。'
-      : has.model.kind !== 'confirmed' && product?.flash1214Ids.length !== 0 ? has.model.reason
+      : has.model.kind !== 'confirmed' && !(product && plan && has.model.kind === 'none') && product?.flash1214Ids.length !== 0 ? has.model.reason
       : has.unsupported ? UNSUPPORTED_API_REASON
       : !has.protocol ? '协议不受支持，不参与自动选路'
       : has.baseURL === undefined ? '供应商地址不是获准入口，不参与自动选路' : undefined)

@@ -9,8 +9,10 @@ import { createPictures, type Pictures } from './gateway-images.ts'
 import type { GatewayLeases } from './gateway-leases.ts'
 import { toChatRequest } from './gateway-request.ts'
 import type { GatewayBinding, GatewayRoutes } from './gateway-routes.ts'
-import { FLASH_PUBLIC } from './profiles/gateway-policy.ts'
+import { describeModel, FLASH_PUBLIC } from './profiles/gateway-policy.ts'
 import { stream, type GatewayTransport } from './gateway-transport.ts'
+import { createGatewayWarmer, noWarmth, type GatewayWarmerDeps } from './gateway-warmer.ts'
+import { checkModelControls } from './harness/model-controls.mjs'
 import type { GatewayEngine, GatewayTurn } from './harness/gateway-server.mjs'
 import type { Event, Usage } from './harness/harness-port.js'
 import { isCommittingEvent } from './harness/precommit-buffer.mjs'
@@ -25,6 +27,13 @@ export interface EngineDeps {
   transport?: GatewayTransport
   /** Reads which accounts have a model that takes pictures, if that is not known yet or may have changed. */
   readSight?(model: string | undefined, signal: AbortSignal): Promise<unknown> | undefined
+  /** Whether the user wants idle chats kept warm. */
+  keepWarm?(): boolean
+  /** Monotonic off-counter from shared keep-warm config so brief OFF->ON invalidates prior chats. */
+  keepWarmOffEpoch?(): number
+  /** One line in the run log for a ping, and a fresh look at the panel. */
+  traceWarm?: GatewayWarmerDeps['trace']
+  onWarmChange?(): void
 }
 
 const unavailable = () => Object.assign(Error('UNAVAILABLE'), { status: 503 })
@@ -48,7 +57,7 @@ const networkFaults = new Set<unknown>(['ECONNRESET', 'ECONNREFUSED', 'ECONNABOR
   'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN'])
 
 export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, leases: GatewayLeases, generation: AbortSignal,
-  ready: () => boolean, cancelRequest: (id: string) => void, capFor?: (id: string) => ClientCap | undefined) {
+  ready: () => boolean, cancelRequest: (id: string) => void, capFor?: (id: string) => ClientCap | undefined, warmth = noWarmth()) {
   const history = createGatewayHistory(routes.valid)
   const pictures = createPictures()
   const avoidance = createAccountAvoidance()
@@ -57,6 +66,16 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
   const homes = new Map<string, { account: Account; expires: number }>()
   const secret = randomBytes(32)
   let seq = 0
+  const nextSeat = () => 'ephemeral-aux:gateway:' + ++seq
+  function settle(key: string, account: Account, expires: number) {
+    homes.delete(key)
+    homes.set(key, { account, expires })
+    if (homes.size > 512) homes.delete(homes.keys().next().value!)
+  }
+  const warmer = createGatewayWarmer({ lines: deps.lines, resolveCredential: deps.resolveCredential, transport: deps.transport ?? stream,
+    on: () => deps.keepWarm?.() === true, offEpoch: () => deps.keepWarmOffEpoch?.() ?? 0, ready, nextSeat, stats: warmth, trace: deps.traceWarm, onChange: deps.onWarmChange,
+    onWarm: ({ affinity }, { ep, target }, forMs) =>
+      settle(affinity.branch, { id: ep.id, provider: target.ref, model: target.model }, Date.now() + forMs) }, routes, leases, generation)
   /** Go refuses a request without its session header. A turn with no hint gets a token of its own. */
   function sessionToken({ session, affinity, requestId }: GatewayTurn) {
     const hint = affinity.key ? [affinity.kind, affinity.key] : ['request', requestId]
@@ -69,12 +88,18 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
     return wait > 0 ? { retryAfterSec: Math.ceil(wait / 1000), reason: 'limits', at, guess } : { retryAfterSec: 1, reason: 'next' }
   }
   async function* run(turn: GatewayTurn, signal: AbortSignal): AsyncGenerator<Event> {
+    const chat = warmer.begin(turn)
+    try { return yield* answer(turn, signal, chat) } finally { chat.end() }
+  }
+  type Chat = ReturnType<typeof warmer.begin>
+  async function* answer(turn: GatewayTurn, signal: AbortSignal, chat: Chat): AsyncGenerator<Event> {
     const images = pictures(turn)
     if (images) await waitFor(deps.readSight?.(turn.model === FLASH_PUBLIC ? undefined : turn.model, signal)?.catch(() => {}) ?? Promise.resolve(), { signal, ms: 2000 })
     for (let no = 1; ; no++) {
+      if (no > 1) chat.waiting()
       let begun = false
       try {
-        for await (const event of attempt(turn, signal, no, images)) {
+        for await (const event of attempt(turn, signal, no, images, chat)) {
           // The first try has already opened the answer.
           if (no > 1 && event.kind === 'start') continue
           begun ||= isCommittingEvent(event)
@@ -88,11 +113,11 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
       }
     }
   }
-  async function* attempt(turn: GatewayTurn, signal: AbortSignal, no: number, images: Pictures | undefined): AsyncGenerator<Event> {
+  async function* attempt(turn: GatewayTurn, signal: AbortSignal, no: number, images: Pictures | undefined, chat: Chat): AsyncGenerator<Event> {
     const { requestId, deadline, session: { scope } } = turn
     const since = Date.now(), until = Math.min(deadline, since + seatWaitMs)
     const key = turn.affinity?.branch
-    const sessionId = 'ephemeral-aux:gateway:' + ++seq
+    const sessionId = nextSeat()
     const previous = turn.controls?.previousResponseId
     let seat: Seat | undefined, committed = false
     let row: ReturnType<GatewayRoutes['candidates']>[number] | undefined, lease: ReturnType<GatewayLeases['reserve']>
@@ -112,7 +137,14 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
       if (now >= deadline) throw expired()
       if (now >= until) throw busy({ code: 'LOCAL_SEATS_BUSY' })
       prior = previous ? history.previous(turn, previous) : undefined
-      rows = routes.candidates(turn).filter(r => !previous || prior?.key === r.key)
+      const allRows = routes.candidates(turn).filter(r => !previous || prior?.key === r.key)
+      const checkRow = (r: (typeof allRows)[number]) => {
+        if (!turn.wire || !r.product) return true
+        checkModelControls(turn, describeModel(r.id ?? turn.model, [r], [turn.wire]))
+        return true
+      }
+      rows = allRows.filter(r => { try { return checkRow(r) } catch { return false } })
+      if (!rows.length && allRows.length) checkRow(allRows[0]!)
       if (!rows.length) {
         if (now < since + meterWaitMs && routes.renewing(turn)) { await change(since + meterWaitMs); continue }
         if (previous) throw Object.assign(Error('INVALID_HISTORY'), { status: 400, code: 'UNSUPPORTED_PREVIOUS_RESPONSE_ID' })
@@ -126,7 +158,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         await change(homeBy)
         continue
       }
-      const awake = rows.filter(r => !leases.cooling(r.ep.id, r.account))
+      const awake = rows.filter(r => !leases.cooling(r.ep.id, r.account, r.target?.model))
       // Pictures go to an account whose model takes them, as in DSH's own chats. Without one, the others get a sentence instead.
       const seeing = images ? awake.filter(r => r.sees) : []
       const nonCooling = new Set((seeing.length ? seeing : awake).map(r => r.ep.id))
@@ -144,7 +176,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         const { endpointId } = seat
         row = rows.find(r => r.ep.id === endpointId)
         if (!row) { seat.finish({ state: 'unsent' }); throw unavailable() }
-        try { lease = leases.reserve(seat, row, turn, no); break } catch (error) {
+        try { lease = leases.reserve(seat, row, turn, no); chat.seated(); break } catch (error) {
           // A DSH that crashed may have left requests nobody settled. Another account, or a moment, may do.
           if (asObject(error)?.code !== 'LOCAL_SEATS_BUSY') throw error
           full.set(endpointId, now + ledgerRetryMs)
@@ -207,19 +239,22 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
       try {
         watch()
         if (!available() || !routes.recheck(row, seat)) throw unavailable()
+        if (turn.wire && row.product) checkModelControls(turn, describeModel(row.id ?? turn.model, [row], [turn.wire]))
         images?.to(row)
         let request: Record<string, unknown> | undefined = toChatRequest(turn, row, images?.note)
         if (images) expires = Math.min(deadline, expires + images.extraMs)
         const result = await waitFor(deps.resolveCredential(row.ref), { signal: stop })
         const apiKey = typeof result === 'symbol' ? undefined : result?.value
         if (!available() || !isValidCredentialForKind(row.product.credentialKind, apiKey)) throw unavailable()
-        const approved = () => !(row.mixed || row.product.overageConsent) || routes.matchesCredential(row, apiKey)
+        const checkKey = row.mixed || row.product.overageConsent || row.product.billingBoundary === 'requires-proof'
+        const approved = () => !checkKey || routes.matchesCredential(row, apiKey)
         if (!approved() || !routes.recheck(row, seat)) throw unavailable()
         // DNS lookup can outlast a change of key and a new confirmation.
         const admit = () => available() && approved() && lease.admit()
         const sessionHeader = row.product.sessionHeader
           ? (turn.affinity.kind === 'session-hint' ? sessionToken(turn) : prior?.session ?? sessionToken(turn))
           : undefined
+        chat.stage(row, request, sessionHeader)
         iterator = (deps.transport ?? stream)(request, { ...row, apiKey, sessionHeader }, admit, stop)[Symbol.asyncIterator]()
         // An answer may take minutes. A copy with all pictures must not stay that long.
         request = undefined
@@ -235,12 +270,8 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
             if (!lease.sent) throw unavailable()
             outcome = 'ok'
             avoidance.clear(row.ep.id)
-            if (key) {
-              const account = { id: seat.endpointId, provider: seat.provider, model: seat.model }
-              homes.delete(key)
-              homes.set(key, { account, expires: Date.now() + homeTtlMs })
-              if (homes.size > 512) homes.delete(homes.keys().next().value!)
-            }
+            if (key) settle(key, { id: seat.endpointId, provider: seat.provider, model: seat.model }, Date.now() + homeTtlMs)
+            chat.answered(usage, event.reason)
             if (turn.wire === 'responses') history.bind(turn, row.key, sessionHeader)
           }
           stalled = committed
@@ -254,8 +285,9 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
           outcome = 'refused'
           const delay = Number(info.retryMs)
           const told = Number.isSafeInteger(delay) && delay > 0 ? delay : 0
-          // Settled before the tool hears of it. Otherwise its next try could meet the same account.
-          lease.finish(outcome, usage, info.status === 429 || info.quota ? { ms: told || 60_000, guess: !told } : undefined)
+          // Transport has classified the provider's own status and error fields. Persist only its scoped result.
+          lease.finish(outcome, usage, info.status === 429 || info.quota
+            ? { ms: told || 60_000, guess: !told || info.guess === true, ...(info.ofModel === true && { ofModel: true as const }) } : undefined)
           if (info.status === 429) Object.assign(info, askAgain(scope, previous && prior?.key))
         }
         // This request is never sent again (INV-04). The mark only steers the next one. A failed DNS lookup comes before `sent`.
@@ -269,6 +301,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         signal.removeEventListener('abort', leave)
         generation.removeEventListener('abort', cancel)
         controller.abort()
+        if (outcome !== 'ok') chat.clearStaged()
         lease.finish(outcome, usage)
         void iterator?.return?.().catch(() => {})
       }
@@ -276,8 +309,11 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
   }
   const engine: GatewayEngine = { run }
   return {
-    engine, history, caps,
+    engine, history, caps, warmer,
     clients: () => new Set([...active.values()].map(a => a.scope)).size,
-    interrupt(keep?: (row: GatewayBinding) => boolean) { for (const a of [...active.values()]) if (!keep?.(a.row)) a.preempt() },
+    interrupt(keep?: (row: GatewayBinding) => boolean) {
+      if (keep) warmer.sweep()
+      for (const a of [...active.values()]) if (!keep?.(a.row)) a.preempt()
+    },
   }
 }

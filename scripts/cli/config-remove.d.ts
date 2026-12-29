@@ -17,5 +17,5 @@ export const removable: readonly WritableClient[]
  *   CONFIG_INVALID     malformed, oversized or unsupported syntax
  *   CONFIG_CONFLICT    the Smart Flash name is used by something that does not point to the local gateway
  */
-export function planRemoval(target: Pick<ConfigTarget, 'id'>, existingBytes: Buffer | undefined,
+export function planRemoval(target: Pick<ConfigTarget, 'id'> & { port?: number }, existingBytes: Buffer | undefined,
   record?: (path: string, text: string) => void): RemovalPlan

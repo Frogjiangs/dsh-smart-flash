@@ -73,7 +73,8 @@ it('renders English discovery reasons and paid pack warnings without the account
   expect(el.textContent).not.toMatch(/[一-龥]/)
   expect(el.textContent).toContain('check plan credits')
   expect(el.textContent).toContain('Check the API, URL and model')
-  expect(el.querySelectorAll('[data-sfl="paid-pack-warning"]')).toHaveLength(2)
+  expect(el.querySelectorAll('[data-sfl="paid-pack-warning"]')).toHaveLength(1)
+  expect(el.querySelectorAll('[data-sfl="plan-warning"]')).toHaveLength(1)
   expect(button()).toBeNull()
 })
 

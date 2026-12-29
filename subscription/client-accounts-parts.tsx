@@ -82,10 +82,15 @@ const ERR:Record<string,readonly [string,string]>={
 }
 const PLAN_EN:Readonly<Record<string,string>>={
   '请填写 API 密钥':'Enter an API key.','密钥里有空格、引号或其他不能用的字符':'API key contains spaces, quotes, or invalid characters.',
+  '这个密钥不是该套餐支持的格式':'This key format is not supported for this plan.',
   '要到它自己的设置里加':'add in its own settings','只支持登录，没有密钥':'sign-in only, no API key',
   '到 OpenCode 控制台的 Settings › Privacy › Regions 选上 Global':'select Global under Settings › Privacy › Regions in the OpenCode Console',
 }
-export const trPlan=(s:string)=>isEn()?PLAN_EN[s]??s:s
+export const trPlan=(s:string)=>{
+  if(!isEn())return s
+  const m=/^这个套餐要用 ([^\s]+) 开头的专用密钥$/.exec(s)
+  return m?`This plan requires a dedicated key starting with ${m[1]}.`:PLAN_EN[s]??s
+}
 export const errText=(k:string)=>{const p=ERR[k];return p?t(p[0],p[1]):undefined}
 /** Answers that are about the key or subscription itself; any other failed read (offline, timeout, 5xx) says nothing about it. */
 export const KEY_REFUSED=/^(?:SERVICE_HTTP_401|INVALID_CREDENTIAL|NOT_CONFIGURED)$/

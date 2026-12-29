@@ -247,12 +247,15 @@ describe.each([MINIMAX, TENCENT])('The user\'s word about one account of %s', ro
     got.finish({ state: 'ok' })
   })
 
-  it('switched off and on it is the same account; removed and added it is a new one', async () => {
+  it('switched off and back on, or removed and added, both revoke confirmation and ask again', async () => {
     const dsh = host(route), lines = dsh.start()
     await lines.setOverageConsent('a', true)
     dsh.edit(lines, 'a', { enabled: false })
     expect(await serving(lines)).toEqual([])
+    expect(onDisk(dsh.file)).toBe(0)
     dsh.edit(lines, 'a', { enabled: true })
+    expect(await serving(lines)).toEqual([])
+    await lines.setOverageConsent('a', true)
     expect(await serving(lines)).toEqual(['a'])
     const at = lines.endpointPlan()
     lines.save({ ...at, groups: at.groups.filter(g => g.id !== 'g-a'), endpoints: at.endpoints.filter(e => e.id !== 'a') })
@@ -317,9 +320,31 @@ describe.each([MINIMAX, TENCENT])('The user\'s word about one account of %s', ro
     expect(await serving(after)).toEqual(['a'])
   })
 
+  it('a future file grants nothing, even to an open window or a confirmation waiting for the key', async () => {
+    const dsh = host(route), first = dsh.start()
+    await first.setOverageConsent('a', true)
+    const v1 = JSON.parse(fs.readFileSync(dsh.file, 'utf8'))
+    const future = JSON.stringify({ ...v1, version: 2, newRule: true })
+    const gateway = dsh.start(), desktop = dsh.start()
+    expect([gateway.matchesPlanKey('a', 'p-a key-a'), await desktop.verifyPlanKey('a')]).toEqual([true, true])
+    const pending = first.setOverageConsent('b', true)
+    fs.writeFileSync(dsh.file, future)
+    await expect(pending).rejects.toThrow('磁盘写不进去')
+    expect(gateway.matchesPlanKey('a', 'p-a key-a')).toBe(false)
+    expect(await desktop.verifyPlanKey('a')).toBe(false)
+    const second = dsh.start()
+    expect(await serving(second)).toEqual([])
+    await expect(second.setOverageConsent('a', true)).rejects.toThrow('磁盘写不进去')
+    await first.setOverageConsent('a', false)
+    expect(first.overageConsentSaved()).toBe(false)
+    expect(await serving(first)).toEqual([])
+    first.dispose()
+    expect(fs.readFileSync(dsh.file, 'utf8')).toBe(future)
+  })
+
   it('a damaged file confirms nothing, and the next word writes a good one', async () => {
     const dsh = host(route)
-    for (const bad of ['', '{', '[]', '{"version":2,"consent":{}}', '{"version":1,"consent":{"a":"b"}}', '{"version":1,"consent":[]}']) {
+    for (const bad of ['', '{', '[]', '{"version":1,"consent":{"a":"b"}}', '{"version":1,"consent":[]}']) {
       fs.writeFileSync(dsh.file, bad)
       const lines = dsh.start()
       expect(await serving(lines), bad).toEqual([])

@@ -7,6 +7,34 @@
 
 Only changes you can notice are listed. 0.6.13 was the first public release. 0.6.14 to 0.8.0 were development builds, and everything in them goes into the next public release.
 
+## [0.9.2] - 2026-12-29
+
+### 中文
+
+**Claude Code 和 Codex 的交互对话也能保温。面板可以按工具查看用量和缓存命中率，还能查到各个工具用过哪些账号。**
+
+- 修复同时运行两份 DSH 时，整理本地扣费记录可能漏掉另一个进程刚写入的记录、同一步可能重复申请官方余额的问题。如果同时运行多份 DSH，请全部升级后彻底退出再重开，让每个进程都使用新的记账方式。
+- 如果自定义订阅绑定或官方余额的付款来源记录损坏，Smart Flash 会停用受影响的线路，不再根据当前设置猜测原有授权。恢复文件访问后重启 DSH，或核对后重新确认。
+- 打开缓存保温后，用 OpenCode Go 的 Claude Code 和 Codex 长对话可以在空闲约 30、60、90 分钟时各续一次。需要至少 16,000 个输入 token，而且你已经回来追问过。每次保温会占用订阅额度。一次性命令和脚本不保温。
+- 在闪电面板点「本月命中缓存」，或者到「给其他编程工具用」下方，分别查看今天和本月的输入、输出和缓存命中。展开工具可以查看账号明细。金额按参考价折算，实际扣款以服务商账单为准。
+- 现在有 41 款工具可以点「接好」，其中 35 款写入配置，6 款生成启动文件。另有一份通用 SDK 模板。更新了 OpenCode、Hermes 和 VS Code Copilot 的接入设置，保留你手工改过的内容。
+- 支持 Venice.ai、百炼和千帆个人版 Token Plan、ZenMux Builder Plan，以及小米 MiMo 个人版的新加坡和阿姆斯特丹地区。订阅、地区和用量查询的限制见[订阅说明](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.2/docs/PROVIDERS.zh-CN.md)。
+- MiniMax、腾讯云、百炼、千帆和 ZenMux 需要在账号卡片上确认计费设置。换密钥、换服务商或停用后重新启用时要再次确认。给外部工具用的账号只能走订阅。
+- 在 DSH 0.4 中，切换默认模型时会保留所选的思考强度。读到较新版本的配置时，会保留原文件。
+
+### English
+
+**Eligible Claude Code and Codex chats can now stay warm. View token use, cache hits and accounts for each tool in the panel.**
+
+- Fixed a case where two DSH processes could lose each other’s billing records or request Official Balance twice for the same step. If you use multiple instances, update all of them, then fully quit and reopen each one to activate the shared journal lock.
+- If Smart Flash cannot read a saved subscription link or Official Balance payment source, it pauses the affected route. Restore file access and restart DSH, or check and approve the route again.
+- With cache warming enabled, interactive Claude Code and Codex chats on OpenCode Go can refresh after about 30, 60 and 90 idle minutes. A chat needs at least 16,000 input tokens and a follow-up from you. Refreshes use subscription quota. One-shot commands and scripts are excluded.
+- Open the monthly cache total in the lightning panel or look below the tool list for today’s and this month’s usage. Expand a tool to see the accounts it used. Dollar values are estimates. Check your provider’s bill for charges.
+- The panel can connect 41 tools. It updates configuration files for 35 and creates launchers for 6. A separate SDK template covers your own scripts. OpenCode, Hermes and VS Code Copilot get updated settings while retaining manual edits.
+- Added Venice.ai, personal Bailian and Qianfan Token Plans, ZenMux Builder Plan and the Singapore and Amsterdam regions of Xiaomi MiMo Personal. See the [plan guide](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.2/docs/PROVIDERS.md) for quota, region and model restrictions.
+- Confirm billing settings on the account card for MiniMax, Tencent Cloud, Bailian, Qianfan and ZenMux. Changing the key or provider, or re-enabling the account, requires confirmation again. External tools use subscriptions only.
+- DSH 0.4 keeps the selected reasoning effort when switching the default model. Configuration files from newer versions are preserved.
+
 ## [0.9.1] - 2026-12-28
 
 ### 中文

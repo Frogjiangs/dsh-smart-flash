@@ -159,8 +159,9 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     const keyInput=keyRef.current
     const p=retry&&retry!=='all'?done.current.plan:plan
     if(!p)return
+    const draft=keyInput?.value??''
     if(!done.current.key){
-      const problem=keyProblem(keyInput?.value??'')
+      const problem=keyProblem(draft,p.keyPlan??p.subscription??p.route)
       if(problem){setStep({kind:'fail',text:()=>trPlan(problem),...retry?{retry}:{}});keyInput?.focus();return}
     }
     if(!retry||retry==='all'){
@@ -177,7 +178,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     if(!done.current.key){
       setStep({kind:'busy',text:()=>t('正在保存密钥…','Saving API key…')})
       let stored=false
-      try{stored=(await a.remotes.credentials.set(p.ref,(keyInput?.value??'').trim())).ok}catch{stored=false}
+      try{stored=(await a.remotes.credentials.set(p.ref,draft.trim())).ok}catch{stored=false}
       // Never show the Host's credential diagnostic: it is the one message that could quote input.
       if(!stored){setStep({kind:'fail',retry:'key',text:()=>t(`「${p.displayName}」已加上，但密钥没存上。请点「只重试密钥」。`,`"${p.displayName}" was added, but the API key could not be saved. Click "Retry key".`)});return}
       done.current.key=done.current.stored=true

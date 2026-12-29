@@ -42,24 +42,30 @@ const fixtures: Record<HttpQuotaKind, unknown> = {
       monthly: { usage: 10, cap: 100, remaining: 90, reset_at: resetsAt } },
     me: { balance: 0, permissions_bitmask: 0 },
   },
+  venice: {
+    data: { accessPermitted: true, apiTier: { id: 'pro-plus', isCharged: false },
+      balances: { USD: 0, DIEM: 0, BUNDLED_CREDITS: 75 }, keyExpiration: null, nextEpochBegins: resetsAt },
+  },
 }
 function read(kind: HttpQuotaKind, data: unknown) {
   const id = kind === 'kimi' ? 'kimi-code-plan-cn' : kind === 'minimax' ? 'minimax-m-plan-cn'
-    : kind === 'stepfun' ? 'stepfun-step-plan-cn' : kind === 'chutes' ? 'chutes-subscription' : kind
+    : kind === 'stepfun' ? 'stepfun-step-plan-cn' : kind === 'chutes' ? 'chutes-subscription'
+    : kind === 'venice' ? 'venice-subscription' : kind
   const profile = getCatalogProfile(id)!
   return dispatchQuotaRead(kind, { model: profile.supportedModelIds[0], now,
     variant: QUOTA_TARGETS[kind].variant, signal: new AbortController().signal,
-    get: async op => kind === 'chutes' ? (data as Record<string, unknown>)[op] : data, diff: () => {} })
+    get: async op => op === 'subscriptions' ? [{ status: 'active' }] : kind === 'chutes' ? (data as Record<string, unknown>)[op] : data, diff: () => {} })
 }
 
 export function adapterCases(test: Register) {
-  test('complete nine-adapter registry and zero empty reset strings', async () => {
+  test('complete twelve-adapter registry and zero empty reset strings', async () => {
     assert.deepEqual(listRegisteredQuotaKinds(), Object.keys(fixtures).sort())
     for (const kind of listRegisteredQuotaKinds()) {
       const reading = await read(kind, fixtures[kind])
       assert.equal(reading.state, kind === 'go' ? 'rate' : kind === 'ollama' ? 'exhausted' : 'measured', kind)
       assert.doesNotMatch(JSON.stringify(reading), /"resetsAt":""/)
       if (kind === 'deepseek') assert.equal(reading.balanceCny, 1.25)
+      else if (kind === 'venice') assert.equal(reading.includedUsd, 75)
       else assert.ok(reading.windows?.length)
     }
   })
@@ -91,16 +97,17 @@ export function adapterCases(test: Register) {
       'qwen-bailian-token-global', 'qwen-bailian-token-cn', 'volcengine-ark-coding']) {
       const p = getCatalogProfile(id)!
       const row = { api: p.api, baseURL: p.exactBases[0], apiKeyEnv: 'SAVED', models: [{ id: p.supportedModelIds[0] }] }
-      const registry = createChannelRegistry(() => ({ alternate: row }))
-      const [found] = discoverChannels({ alternate: row }, registry)
+      const ref = id.startsWith('qwen-') ? id : 'alternate'
+      const registry = createChannelRegistry(() => ({ [ref]: row }))
+      const [found] = discoverChannels({ [ref]: row }, registry)
       assert.deepEqual([found.route, found.enrollment, found.enabled, found.status, found.quota],
         [id, 'opt-in', false, 'opt-in-required', 'none'])
       if (id === 'volcengine-ark-coding') {
         assert.equal(found.overageWarning, 'verify-overage-postpaid')
         assert.equal(p.billingBoundary, 'requires-proof')
       } else assert.ok(found.overageWarning?.includes('paid-addon-packs'))
-      assert.throws(() => subscriptionProfile(id, 'alternate', { ...row, models: [{ id: 'ep-unconfirmed' }] }, registry))
-      assert.throws(() => subscriptionProfile(id, 'alternate', { ...row, baseURL: row.baseURL + '?api_key=fake' }, registry))
+      assert.throws(() => subscriptionProfile(id, ref, { ...row, models: [{ id: 'ep-unconfirmed' }] }, registry))
+      assert.throws(() => subscriptionProfile(id, ref, { ...row, baseURL: row.baseURL + '?api_key=fake' }, registry))
       let calls = 0
       const result = await dispatchQuotaRead('none', { now, profile: p, token: 'sk-sp-fixture', get: () => ++calls })
       assert.deepEqual([result.reason, result.windows, calls], ['UNSUPPORTED_QUOTA_KIND', undefined, 0])

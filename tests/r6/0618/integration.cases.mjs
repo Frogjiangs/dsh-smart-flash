@@ -172,17 +172,17 @@ export function registerIntegration(test) {
     }
     const found = discoverChannels(rows, createChannelRegistry(() => rows))
     assert.deepEqual(Object.fromEntries(found.map(d => [d.providerId, [d.route, d.billing, d.enabled]])), {
-      'my-qwen': ['qwen-bailian-token-global', 'unknown', false], plan: ['minimax-m-plan-cn', 'unknown', false],
+      'my-qwen': ['qwen-token-plan-individual', 'unknown', false], plan: ['minimax-m-plan-cn', 'unknown', false],
       'qwen-token-plan-individual': ['qwen-token-plan-individual', 'unknown', false],
       'qwen-token-plan-individual-cn': ['qwen-token-plan-individual-cn', 'unknown', false],
     })
-    // Unproven plans stay outside the gateway; MiniMax stays blocked without explicit owner consent.
+    // Unproven plans stay outside the gateway; consent-gated plans stay blocked without explicit owner consent.
     const meter = { eligible: true, checkedAt: T0, windows: [{ key: 'weekly', status: 'ok', percent: 1, resetsAt: new Date(T0 + HOUR).toISOString() }] }
-    for (const [id] of REGIONS) {
+    for (const id of [...REGIONS.map(([r]) => r), 'qwen-token-plan-individual', 'qwen-token-plan-individual-cn']) {
       assert.ok(gatewayProduct(id), id)
       assert.equal(gatewayQuota(getCatalogProfile(id), meter, false, T0), false, id)
     }
-    for (const id of ['qwen-token-plan-individual', 'qwen-token-plan-individual-cn', 'bailian-coding-plan', 'bailian-coding-cn']) {
+    for (const id of ['qwen-token-plan', 'qwen-token-plan-cn', 'bailian-coding-plan', 'bailian-coding-cn']) {
       assert.equal(gatewayProduct(id), undefined, id)
       assert.equal(gatewayQuota(getCatalogProfile(id), meter, true, T0), false, id)
     }

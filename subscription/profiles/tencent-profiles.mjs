@@ -20,6 +20,7 @@ export const TENCENT_REJECTED_BASES = Object.freeze([
   'https://tokenhub.tencentmaas.com/plan/anthropic',
 ])
 export const BAIDU_QIANFAN_MODELS = Object.freeze([
+  'deepseek-v4.1-flash-1214',
   'deepseek-v4.1-flash-1017',
   'deepseek-v4-pro-0813',
   'ernie-5.5-flash-preview',
@@ -30,6 +31,20 @@ export const BAIDU_QIANFAN_MODELS = Object.freeze([
 
 const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
 const EMPTY = Object.freeze([])
+const VISION = Object.freeze(['text', 'image'])
+const TENCENT_MODEL_SPECS = Object.freeze({
+  'deepseek-v4.1-flash-1214': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 384_000 }),
+  'deepseek/deepseek-flash': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 384_000 }),
+  'hy4-flash': Object.freeze({ input: VISION }),
+  'glm-5.4': Object.freeze({ input: VISION }),
+  'kimi-k3.1-pro': Object.freeze({ input: VISION }),
+  'minimax-m4': Object.freeze({ input: VISION }),
+  'mimo-v2.6-flash': Object.freeze({ input: VISION }),
+  'step-5': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 65_536 }),
+})
+const BAIDU_QIANFAN_MODEL_SPECS = Object.freeze({
+  'deepseek-v4.1-flash-1214': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 384_000 }),
+})
 
 /** Accepts ONLY `sk-tp-` TokenHub subscription keys; rejects PAYG and malformed keys. */
 export function isValidTencentTokenPlanKey(secret) {
@@ -68,6 +83,7 @@ export const TENCENT_TOKENHUB_PERSONAL = Object.freeze({
   providerIds: Object.freeze(['tencent-tokenhub-personal']),
   supportedModelIds: TENCENT_TOKENHUB_MODELS,
   flash1214Ids: TENCENT_FLASH_1214_IDS,
+  modelSpecs: TENCENT_MODEL_SPECS,
   meterMode: 'none',
   quota: 'none',
   billingBoundary: 'mixed',
@@ -95,7 +111,7 @@ export const TENCENT_TOKENHUB_PERSONAL = Object.freeze({
   },
 })
 
-// Catalog-only: includes Flash 1017 only (no 1214) and no API-key quota endpoint. Never admitted.
+// Personal Token Plan isolated at /v2/tokenplan/personal; no API-key quota endpoint, admitted only after per-account consent.
 export const BAIDU_QIANFAN_PERSONAL = Object.freeze({
   id: 'baidu-qianfan-token-personal',
   aliases: Object.freeze(['qianfan-token-plan', 'baidu-qianfan']),
@@ -111,24 +127,26 @@ export const BAIDU_QIANFAN_PERSONAL = Object.freeze({
   defaultProvider: 'baidu-qianfan-token-personal',
   providerIds: Object.freeze(['baidu-qianfan-token-personal']),
   supportedModelIds: BAIDU_QIANFAN_MODELS,
-  flash1214Ids: EMPTY,
+  flash1214Ids: Object.freeze(['deepseek-v4.1-flash-1214']),
+  modelSpecs: BAIDU_QIANFAN_MODEL_SPECS,
   meterMode: 'none',
   quota: 'none',
-  billingBoundary: 'requires-proof',
-  overageWarning: 'qianfan-no-flash-1214',
-  interactiveOnly: true,
+  billingBoundary: 'mixed',
+  overageConsent: 'qianfan-personal-plan',
+  overageWarning: 'qianfan-personal-unmetered',
   scope: 'account',
   peakRules: EMPTY,
   defaultLimit: 2,
   sharedAccountCache: false,
   quotaDisplay: 'none',
+  maxOutputCap: 384_000,
   keyPage: 'console.bce.baidu.com/qianfan',
   intro: {
-    zhName: '百度千帆 Token Plan 个人版（只作参考）', enName: 'Baidu Qianfan Token Plan Personal (reference only)',
+    zhName: '百度千帆 Token Plan 个人版', enName: 'Baidu Qianfan Token Plan Personal',
     keywords: ['百度千帆', '百度', '千帆', '文心', 'baiduqianfan', 'wenxin', 'ernie', 'baidubce'],
     planNote: {
-      zh: '只作参考。套餐里没有 Flash 1214，也查不到余量，所以不会用它跑对话。',
-      en: 'Reference only. The plan has no Flash 1214 and its quota cannot be read, so chats never use it.',
+      zh: '查不到余量，请到千帆控制台「我的订阅」看。只收个人版专属地址（/v2/tokenplan/personal），拒收企业版和按量地址；用完后若买过加油包会自动扣减。加完后到「管理线路和账号」逐号确认才会启用。尚未用真实账号实测。',
+      en: 'Quota cannot be read here; check My Subscriptions in the Qianfan console. Accepts only the Personal endpoint (/v2/tokenplan/personal), rejecting enterprise and pay-as-you-go URLs; purchased add-on packs auto-deduct if exhausted. Confirm each account in Manage routes & accounts before use. Not yet verified with a live account.',
     },
     tos: {
       zh: '千帆说明：个人版只能在兼容的 AI 工具里交互式使用，不可用于自动化脚本、应用后端或非交互式批量调用。',

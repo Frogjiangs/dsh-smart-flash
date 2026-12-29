@@ -8,6 +8,7 @@ import {isEn,useLocale} from './client-i18n.ts'
 import {Switch,Tag,type Tone} from './client-ui.tsx'
 import {GATEWAY_ERROR_CODES,GATEWAY_WIRES,tokenVariable,type GatewayAccount,type GatewayPreview,type GatewayCall,type GatewayCommand,type GatewayIssuedToken,type GatewayPhase,type GatewayStatus} from './gateway-contract.ts'
 import {GatewayTelemetryPanel,type FormatGatewayRefusal} from './client-gateway-telemetry.tsx'
+import {ToolUsagePart,isToolUsage,usedByTools} from './client-tool-usage.tsx'
 import {isGatewayTelemetrySnapshot} from './gateway-telemetry.mjs'
 import {GATEWAY_REFUSALS,formatGatewayErrorHint,gatewayRefusal} from './harness/error-hints.mjs'
 import {getHarness} from './harness/templates/index.mjs'
@@ -43,7 +44,7 @@ export function asGatewayStatus(v:unknown):GatewayStatus|undefined {
     &&every(v.clients,c=>str(c.clientId)&&str(c.harnessId)&&str(c.model)&&isWire(c.wire)&&str(c.maskedPrefix,16)
       &&opt(c.connection,a=>rec(a)&&str(a.env,80)&&flag(a.windows)&&str(a.launch,4096)&&opt(a.changed,flag)&&opt(a.updateFailed,flag)
         &&opt(a.elsewhere,l=>Array.isArray(l)&&l.length>0&&l.every(n=>str(n,60)))))
-    &&opt(v.reopens,flag)&&opt(v.unsaved,oneOf(['off','consent']))&&opt(v.errorCode,oneOf(GATEWAY_ERROR_CODES))&&opt(v.telemetry,isGatewayTelemetrySnapshot)
+    &&opt(v.reopens,flag)&&opt(v.unsaved,oneOf(['off','consent']))&&opt(v.errorCode,oneOf(GATEWAY_ERROR_CODES))&&opt(v.telemetry,isGatewayTelemetrySnapshot)&&opt(v.usage,isToolUsage)
     &&opt(v.capStore,c=>rec(c)&&flag(c.unreadable)&&nat(c.rejected))
   return ok?v as unknown as GatewayStatus:undefined
 }
@@ -343,10 +344,11 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
       {status.capStore&&<p className="sfl-warn-text" role="status">{lang==='zh'
         ?'部分限流规则无法加载。请检查 client-caps.v1.json 并重启网关。'
         :'Some limits could not be loaded. Check client-caps.v1.json and restart the gateway.'}</p>}
-      <GatewayTelemetryPanel cli={tools?.cli} snapshot={status.telemetry} lang={lang} port={status.port} clientMeta={clientMeta}
+      <GatewayTelemetryPanel cli={tools?.cli} used={usedByTools(status.usage)} snapshot={status.telemetry} lang={lang} port={status.port} clientMeta={clientMeta}
         formatErrorHint={formatGatewayErrorHint} formatRefusal={refusalText} disabled={!running} busyClientId={minting||revoking[0]}
         onRotate={id=>{const c=status.clients.find(x=>x.clientId===id);if(c)void mint({kind:'gatewayRotateClient',clientId:id},c.harnessId)}}
         onRevoke={id=>{if(heading.current)void revoke(id,heading.current)}}/>
+      {status.usage&&<ToolUsagePart rows={status.usage} accountOf={accountOf}/>}
       <div className="sfl-gateway-part" data-sfl="gateway-grants">
         <b ref={heading} tabIndex={-1}>{gt('grants')}</b>
         {status.clients.length?<ul>{status.clients.map(c=>{

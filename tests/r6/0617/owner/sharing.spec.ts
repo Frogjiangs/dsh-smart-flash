@@ -210,6 +210,8 @@ it('keeps a desktop chat on the account that has its cache: one outside request 
 })
 
 it('holds outside requests back only from accounts the waiting desktop chat can use', async () => {
+  // An off-peak home waits for its seat. At peak prices the cheaper alternative wins immediately.
+  held = Date.UTC(2026, 11, 20, 15)
   const f = await ownerFixture({ limit: 2 }), stop = new AbortController()
   const wait = (id: string) => f.lines.acquire(id, stop.signal, undefined, undefined, { primary: true, subscriptionOnly: true, until: Date.now() + 6 * 3_600_000 }).catch(() => undefined)
   try {

@@ -12,14 +12,29 @@ export type CatalogQuotaKind =
   | 'kimi'
   | 'stepfun'
   | 'chutes'
+  | 'venice'
   | 'none'
 export type CatalogBillingBoundary = 'hard-stop' | 'requires-proof' | 'mixed' | 'official-only'
-export type CatalogCredentialKind = 'bearer' | 'bearer-ark' | 'bearer-tp' | 'bearer-sk-sp' | 'bearer-sk-tp' | 'bearer-sk-cp' | 'bearer-sk-kimi'
-export type CatalogOverageConsent = 'minimax-credit-pack' | 'tencent-personal-plan'
+export type CatalogCredentialKind = 'bearer' | 'bearer-ark' | 'bearer-tp' | 'bearer-sk-sp' | 'bearer-sk-tp' | 'bearer-sk-cp' | 'bearer-sk-kimi' | 'bearer-sk-ss-v1'
+export type CatalogOverageConsent =
+  | 'minimax-credit-pack'
+  | 'tencent-personal-plan'
+  | 'bailian-personal-plan'
+  | 'qianfan-personal-plan'
+  | 'zenmux-extra-usage'
 export type CatalogEnrollment = 'auto-builtin' | 'opt-in' | 'official-only'
 export type CatalogScope = 'key' | 'account' | 'seat' | 'workspace' | 'model'
 export type CatalogQuotaDisplay = 'windows' | 'money' | 'none'
 export type PeakRule = readonly [fromUtcHour: number, toUtcHour: number]
+
+export interface CatalogModelSpec {
+  readonly input?: readonly ('text' | 'image')[]
+  readonly contextWindow?: number
+  readonly maxTokens?: number
+  readonly responseFormats?: readonly ('text' | 'json_object' | 'json_schema')[]
+  readonly toolChoices?: readonly ('auto' | 'required' | 'function')[]
+  readonly parallelToolCalls?: boolean
+}
 
 /** The add dialog's own words for a plan. A plan that has one is offered there. */
 export interface CatalogIntro {
@@ -50,6 +65,7 @@ export interface CatalogProfile {
   readonly allowBuiltinBare: boolean
   readonly supportedModelIds: readonly string[]
   readonly flash1214Ids: readonly string[]
+  readonly modelSpecs?: Readonly<Record<string, CatalogModelSpec>>
   readonly meterMode: CatalogMeterMode
   readonly quota: CatalogQuotaKind
   readonly billingBoundary: CatalogBillingBoundary
@@ -57,8 +73,12 @@ export interface CatalogProfile {
   readonly overageWarning?: 'paid-addon-packs-auto-deducted' | 'verify-paid-addon-packs' | 'verify-overage-postpaid'
     | 'interactive-coding-tools-only' | 'paid-credit-packs-auto-deducted' | 'kimi-extra-usage-auto-deducted'
     | 'stepfun-global-unmetered' | 'tencent-personal-unmetered' | 'qianfan-no-flash-1214'
+    | 'bailian-personal-unmetered' | 'qianfan-personal-unmetered' | 'zenmux-extra-usage-unmetered'
   readonly dailyModelCapRest?: boolean
   readonly quotaErrorCodes?: readonly string[]
+  readonly strictMeter?: boolean
+  readonly requireFreshWindows?: boolean
+  readonly planErrorHints?: boolean
   readonly modelAliases?: Readonly<Record<string, string>>
   /** False when the endpoint rejects the developer role. */
   readonly supportsDeveloperRole?: boolean

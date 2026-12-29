@@ -7,6 +7,7 @@ export interface PublicModel {
   owned_by: 'smart-flash'
   context_window?: number
   input_modalities?: readonly ('text' | 'image')[]
+  architecture?: { input_modalities: readonly ('text' | 'image')[] }
   max_output_tokens?: number
   capabilities?: ModelCapabilities & { wires: GatewayWire[], toolWires: GatewayWire[] }
 }

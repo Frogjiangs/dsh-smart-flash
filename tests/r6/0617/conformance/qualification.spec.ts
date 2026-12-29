@@ -23,9 +23,9 @@ for (const lang of ['en', 'zh'] as const) {
   test(lang + ' templates and aliases report only the exercised wires', () => {
     const rows = listHarnesses({ lang })
     const actual = new Set<string>()
-    assert.equal(rows.length, 61)
+    assert.equal(rows.length, 72)
     assert.equal(rows.filter(r => r.status === 'fixture').length, 18)
-    assert.equal(rows.filter(r => r.status === 'guide').length, 43)
+    assert.equal(rows.filter(r => r.status === 'guide').length, 54)
     for (const row of rows) {
       const tested = row.wires.filter(w => expected.has(row.id + '/' + w))
       assert.deepEqual(row.fixtureWires, tested)

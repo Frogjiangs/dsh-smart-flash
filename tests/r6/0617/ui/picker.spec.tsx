@@ -6,7 +6,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {CLI_CONTEXT_WINDOW,CLI_MODEL,CLI_PORT,GatewayPicker,TOKEN_ENV,searchHarnesses,wiresFor,writeCommand} from '../../../../subscription/client-gateway-picker.tsx'
 import {resetLocaleForTests,setLocale} from '../../../../subscription/client-i18n.ts'
 import {GATEWAY_WIRES,type GatewayModelSummary} from '../../../../subscription/gateway-contract.ts'
-import {getHarness,listHarnesses,renderHarnessPlan,takesOutputLimit} from '../../../../subscription/harness/templates/index.mjs'
+import {getHarness,listHarnesses,renderHarnessPlan,takesContextWindow,takesOutputLimit} from '../../../../subscription/harness/templates/index.mjs'
 import {DEFAULT_MODEL,DEFAULT_PORT,DEFAULT_TOKEN_ENV,formats} from '../../../../scripts/cli/usage.mjs'
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -54,9 +54,9 @@ const press=(target:HTMLElement|null)=>act(async()=>{target!.click()})
 it('lists every current client once, with Hermes and Pi first and retired ones only on request',()=>{
   show();act(()=>{$('gateway-search')!.click()})
   const rows=listHarnesses(),count=(transport:string)=>rows.filter(r=>r.transport===transport).length
-  expect([count('http'),count('acp'),count('bridge-mcp')]).toEqual([50,2,9])
+  expect([count('http'),count('acp'),count('bridge-mcp')]).toEqual([60,3,9])
   const retired=['plandex','iflow','roo-code','void']
-  expect(new Set(values('client')).size).toBe(57);expect(values('client')).toHaveLength(57)
+  expect(new Set(values('client')).size).toBe(68);expect(values('client')).toHaveLength(68)
   for(const id of retired)expect(values('client')).not.toContain(id)
   const quick=['hermes','pi','claude-code','codex-cli','gemini-cli','opencode']
   expect(values('client').slice(0,6)).toEqual(quick)
@@ -120,7 +120,7 @@ it('finds clients by name, ID or alias from the keyboard',()=>{
 it('offers only protocols both sides speak and drops choices that stop being valid',()=>{
   const claude:GatewayModelSummary={id:'vendor/claude-like',wires:['anthropic-messages','gemini-generate']}
   show({models:[FLASH,claude]})
-  expect(values('model')).toEqual([CLI_MODEL])
+  expect(values('model')).toEqual([CLI_MODEL,claude.id])
   pick('client','pi')
   expect(values('wire')).toEqual(['chat','responses','messages','gemini'])
   pick('wire','gemini');pick('model',claude.id)
@@ -129,12 +129,12 @@ it('offers only protocols both sides speak and drops choices that stop being val
   expect(onChange).toHaveBeenCalledTimes(3)
   show({models:[FLASH]})
   expect($<HTMLSelectElement>('gateway-model')!.value).toBe(CLI_MODEL)
-  show({models:[claude]});pick('client','hermes')
+  show({models:[claude]});pick('client','codex-cli')
   expect($('gateway-no-plan')!.textContent).toContain('不支持');expect($<HTMLButtonElement>('gateway-issue')!.disabled).toBe(true)
   expect(part('snippet')).toBeNull()
 })
 
-it('copies a setup command only for the 30 writable clients, spelling out what differs from the CLI defaults',async()=>{
+it('copies a setup command only for the 35 writable clients, spelling out what differs from the CLI defaults',async()=>{
   expect([CLI_PORT,CLI_MODEL,TOKEN_ENV]).toEqual([DEFAULT_PORT,DEFAULT_MODEL,DEFAULT_TOKEN_ENV])
   const command=(id:string,over={})=>writeCommand(getHarness(id)!,{port:CLI_PORT,model:FLASH,wire:getHarness(id)!.defaultWire!,...over})
   expect(listHarnesses().filter(r=>command(r.id)).map(r=>r.id).sort()).toEqual(Object.keys(formats).sort())
@@ -144,8 +144,12 @@ it('copies a setup command only for the 30 writable clients, spelling out what d
   expect(command('hermes',{port:undefined})).toBeUndefined()
   // Even a reported 128000 differs from an unknown limit for OpenCode, Pi and MiMo.
   for(const {id} of listHarnesses().filter(r=>r.writeFormats.length)) {
-    expect(command(id),id).toContain(' --context-window 200000')
-    expect(command(id,{model:{...FLASH,contextWindow:CLI_CONTEXT_WINDOW}}),id).toContain(' --context-window 128000')
+    if(takesContextWindow(id)){
+      expect(command(id),id).toContain(' --context-window 200000')
+      expect(command(id,{model:{...FLASH,contextWindow:CLI_CONTEXT_WINDOW}}),id).toContain(' --context-window 128000')
+    } else {
+      expect(command(id),id).not.toContain('--context-window')
+    }
   }
   expect(command('kimi-cli',{shell:'pwsh'})).toBe('init kimi-cli --write --context-window 200000 --shell pwsh')
   expect(command('crush',{model:{id:CLI_MODEL,wires:GATEWAY_WIRES}})).toBe('init crush --write')

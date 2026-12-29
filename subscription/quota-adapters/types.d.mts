@@ -15,15 +15,19 @@ export type OperationTable = Readonly<{
   'command-code': Product<'default', 'credits' | 'subscriptions' | 'summary'>
   synthetic: Product<'default', 'quotas'>
   nanogpt: Product<'subscription-only', 'usage'>
-  mimo: Product<'cn-personal', 'token-plan'>
+  mimo: Product<'cn-personal' | 'sgp-personal' | 'ams-personal', 'token-plan'>
   kimi: Product<'cn' | 'global', 'usages'>
   minimax: Product<'cn' | 'global', 'remains'>
   stepfun: Product<'cn', 'usage'>
   chutes: Product<'default', 'usage' | 'me'>
+  venice: Product<'default', 'rate-limits'>
 }>
 export type HttpQuotaKind = keyof OperationTable
-export type ApprovedOperation<K extends HttpQuotaKind = HttpQuotaKind> =
-  K extends HttpQuotaKind ? keyof OperationTable[K]['endpoints'] & string : never
+// Management-key adapters share the read contract but are not registered for inference-key requests.
+type AdapterTable = OperationTable & Readonly<{ zenmux: Product<'default', 'detail'> }>
+type AdapterKind = keyof AdapterTable
+export type ApprovedOperation<K extends AdapterKind = AdapterKind> =
+  K extends AdapterKind ? keyof AdapterTable[K]['endpoints'] & string : never
 
 export type MeterReasonCode = 'METER_UNAVAILABLE' | 'AUTH_INVALID' | 'QUOTA_EXHAUSTED'
   | 'MODEL_NOT_FOUND' | 'UNSUPPORTED_QUOTA_KIND'
@@ -36,6 +40,7 @@ export type PublicReason =
   | 'DEGRADED' | 'QUOTA_EXHAUSTED'
   | 'CHUTES_NO_SUBSCRIPTION' | 'CHUTES_TIER_TOO_LOW' | 'CHUTES_BALANCE_POSITIVE'
   | 'CHUTES_INVOICE_ENABLED' | 'CHUTES_ME_FORBIDDEN'
+  | 'VENICE_USD_BALANCE_POSITIVE'
 
 type TokenField = 'dailyInputTokens' | 'weeklyInputTokens'
 export type DeclaredPath =
@@ -82,13 +87,13 @@ export type Reading = Readonly<{
   retryAfterMs?: number
   observedAt: number
 }>
-export type ReadContext<K extends HttpQuotaKind = HttpQuotaKind> = Readonly<{
+export type ReadContext<K extends AdapterKind = AdapterKind> = Readonly<{
   model: string
-  variant: OperationTable[K]['variant']
+  variant: AdapterTable[K]['variant']
   signal: AbortSignal
   now: number
   get: (operation: ApprovedOperation<K>, signal?: AbortSignal) => Promise<unknown>
   diff: (path: DeclaredPath, expected: ShapeTag, actual: ShapeTag) => void
 }>
-export type QuotaAdapter<K extends HttpQuotaKind = HttpQuotaKind> =
-  K extends HttpQuotaKind ? Readonly<{ id: K, read: (ctx: ReadContext<K>) => Promise<Reading> }> : never
+export type QuotaAdapter<K extends AdapterKind = AdapterKind> =
+  K extends AdapterKind ? Readonly<{ id: K, read: (ctx: ReadContext<K>) => Promise<Reading> }> : never

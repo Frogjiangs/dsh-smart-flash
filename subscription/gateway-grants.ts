@@ -79,6 +79,11 @@ function load(file: string) {
   return rows
 }
 
+/** The tool of each token on file. For counting only, so a file that cannot be read has none. */
+export function savedTools(dir: string): ReadonlyMap<string, string> {
+  try { return new Map([...load(join(dir, 'clients.json'))].map(([id, grant]) => [id, grant.harnessId])) } catch { return new Map() }
+}
+
 export function openGrants(dir: string) {
   const file = join(dir, 'clients.json')
   let rows = load(file), pending: Scope | undefined

@@ -352,7 +352,7 @@ function release(live: Live, attempt: LiveAttempt, options: GenerateOptions, nex
   if (!verifyPlanKey) return next()
   // Re-read after the host has prepared the physical call. Its credential notification can still be pending.
   return (async function* () {
-    if (await waitFor(verifyPlanKey(), { signal: attempt.signal }) !== true) {
+    if (await waitFor(verifyPlanKey(check => { attempt.authorize = check }), { signal: attempt.signal }) !== true) {
       attempt.gate = { code: LIVE_CODES.NOT_ADMITTED, message: 'The account needs confirmation.' }
       yield refusal(attempt.gate.code, attempt.gate.message)
       return

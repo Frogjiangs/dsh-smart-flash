@@ -36,12 +36,12 @@ describe('0900 host invariants: Command Code Session-Id across all send paths', 
         lease: {
           endpointId: 'cmd-1', provider: 'cmd', model: 'deepseek/deepseek-v4.1-flash-1214',
           route: 'cmd', baseURL, billing: 'subscription',
-          admit: () => true, finish: vi.fn(),
+          verifyPlanKey: async () => true, admit: () => true, finish: vi.fn(),
         },
         signal: new AbortController().signal,
         stop: new AbortController(),
         scope: { signal: new AbortController().signal, closed: false },
-        approved: false, headerCalls: 0, settled: false,
+        authorize: () => true, approved: false, headerCalls: 0, settled: false,
       }
       live.attempts.add(attempt)
       const out = live.context.run(attempt, () =>
@@ -62,7 +62,7 @@ describe('0900 host invariants: Command Code Session-Id across all send paths', 
     const registry = createChannelRegistry(() => ({ cmd: profile }), () => [{ route: 'cmd', providerRef: 'cmd', baseURL }])
     const listeners: Array<(req: any, headers: Headers, next: () => Headers) => Headers> = []
     let seenHeader: string | null = null
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => Response.json(String(url).endsWith('/subscriptions') ? [{ status: 'active' }] : {
       credits: { monthlyCredits: 10, monthlyAllowance: 20 },
       windowLimits: { fiveHour: { used: 1, cap: 10, resetAt: new Date(Date.now() + 3_600_000).toISOString() } },
     }))
@@ -79,7 +79,7 @@ describe('0900 host invariants: Command Code Session-Id across all send paths', 
               config: req,
               async *stream(opts: any) {
                 let h = new Headers()
-                for (const fn of listeners) h = fn({ provider: req.provider, model: req.model, sessionId: opts.sessionId }, h, () => h)
+                for (const fn of listeners) h = fn({ provider: req.provider, model: req.model, baseURL, sessionId: opts.sessionId }, h, () => h)
                 seenHeader = h.get('CommandCode-Session-Id')
                 const text = String(opts.messages[0].content[0].text)
                 const challenge = text.slice(text.lastIndexOf(' ') + 1)

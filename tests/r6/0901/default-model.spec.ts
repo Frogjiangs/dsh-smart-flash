@@ -40,14 +40,15 @@ async function dsh(start: ModelChoice, opts: Parameters<typeof hostFixture>[1] =
   let now: ModelChoice = start, plugin: { dispose(): unknown } | undefined
   let up = true
   const inside = new AsyncLocalStorage<boolean>(), saves: ModelChoice[] = [], emit = host.ctx.emit.bind(host.ctx) as (name: string, value: unknown) => void
-  host.ctx.provide('agentDefaultModel' as never, {
+  const service = {
     currentSelection: () => now,
     async saveSelection(next: ModelChoice) {
       if (inside.getStore()) throw Error('HMR transactions cannot be nested')
       await Promise.resolve()
       if (up) { now = next; saves.push(next) }
     },
-  } as never)
+  }
+  host.ctx.provide('agentDefaultModel' as never, service as never)
   host.ctx.provide('profileContext' as never, { dir: '/profile' } as never)
   const change = async (run: () => Promise<unknown>) => {
     emit('plugin-manager/operation', { phase: 'started' })
@@ -56,7 +57,7 @@ async function dsh(start: ModelChoice, opts: Parameters<typeof hostFixture>[1] =
     await new Promise(r => setTimeout(r, 30))
   }
   return {
-    host, saves, change, up: (value: boolean) => { up = value }, now: () => now, pick: (next: ModelChoice) => { now = next },
+    host, service, saves, change, up: (value: boolean) => { up = value }, now: () => now, pick: (next: ModelChoice) => { now = next },
     on: () => change(async () => { plugin = await host.ctx.plugin(Flash) }),
     start: async () => { plugin = await host.ctx.plugin(Flash) },
     off: () => change(async () => { await plugin!.dispose() }),
@@ -84,6 +85,44 @@ describe('the default model of new chats', () => {
     expect(d.now(), 'with the effort chosen for it').toEqual(LIVE)
     expect(d.saves).toEqual([GO, LIVE])
     expect(JSON.parse(readFileSync(d.file(), 'utf8')).profiles['/profile']).toEqual({ before: GO })
+  })
+
+  it.each([
+    ['high', { ...GO, reasoningEffort: 'high' }],
+    ['the host default', GO],
+  ] as const)('restores the same model after its effort changes from low to %s', async (_, next) => {
+    const d = await dsh({ ...GO, reasoningEffort: 'low' })
+    await d.on()
+    d.pick(next)
+    d.host.setDefaultModel(next)
+    d.pick(LIVE)
+    await d.off()
+    expect(d.now()).toEqual(next)
+    expect(d.saves).toEqual([next])
+  })
+
+  it('keeps an effort-only change to the temporary default while the plugin is off', async () => {
+    const d = await dsh(GO)
+    await d.on()
+    d.pick(LIVE)
+    await d.off()
+    expect(d.now()).toEqual(GO)
+    const own = { ...GO, reasoningEffort: 'high' }
+    d.pick(own)
+    await d.on()
+    expect(d.now()).toEqual(own)
+    expect(d.saves).toEqual([GO])
+  })
+
+  it('clears the temporary switch if the host saves the model but drops the effort', async () => {
+    const before = { ...GO, reasoningEffort: 'low' }
+    const d = await dsh(before)
+    await d.on()
+    d.pick(LIVE)
+    const save = vi.spyOn(d.service, 'saveSelection').mockImplementationOnce(async () => d.pick(GO))
+    await d.off()
+    expect(save).toHaveBeenCalledWith(before)
+    expect(JSON.parse(readFileSync(d.file(), 'utf8')).profiles['/profile']).toEqual({ before })
   })
 
   it('never puts an official or unknown model back by itself, and says so before', async () => {
@@ -375,7 +414,7 @@ describe('the default model of new chats', () => {
     expect(dBrokenDir.saves).toEqual([])
   })
 
-  it('does not overwrite a manual default-model change made while leave() awaits listModels()', async () => {
+  it.each([OLLAMA, { ...LIVE, reasoningEffort: 'low' }])('keeps a manual change to %o while leave() awaits listModels()', async next => {
     const d = await dsh(GO)
     await d.on()
     d.pick(LIVE)
@@ -390,11 +429,11 @@ describe('the default model of new chats', () => {
     })
     const offDone = d.off()
     await paused
-    d.pick(OLLAMA)
+    d.pick(next)
     release()
     await offDone
     await new Promise(r => setTimeout(r, 30))
-    expect(d.now()).toEqual(OLLAMA)
+    expect(d.now()).toEqual(next)
     expect(d.saves).toEqual([])
   })
 })

@@ -82,7 +82,7 @@ export function registerStorage(test) {
     chmodSync(log, 0o644)
     const primary = join(state, 'lines.json')
     const files = [primary, primary + '.bak', join(state, 'lines.v1.json'), join(state, 'lines.v1.json.bak')]
-    for (const file of files) { writeFileSync(file, '{"version":2}'); chmodSync(file, 0o644) }
+    for (const file of files) { writeFileSync(file, file.includes('.v1.json') ? '{"version":1}' : '{"version":2}'); chmodSync(file, 0o644) }
     assert.equal(readState(primary).newer.version, 2)
     assert.equal(mode(primary), 0o644)
     prepareStateDirectory(state)

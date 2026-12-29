@@ -69,7 +69,7 @@ export function registerGatewayUxDiag(test) {
     for (const { id, wires } of listHarnesses({ lang: 'en' })) {
       const wire = wires.find(w => takesOutputLimit(id, w))
       const extra = wire && !takesOutputLimit(id, wires[0]) ? ['--wire ' + wire] : []
-      const flags = ['copilot-cli', 'claude-code'].includes(id) ? FLAGS.filter(flag => flag !== '--write') : FLAGS
+      const flags = ['copilot-cli', 'claude-code', 'openclaude'].includes(id) ? FLAGS.filter(flag => flag !== '--write') : FLAGS
       assert.equal(command({ cap: 8192, client: id }), ['smart-flash init ' + id, ...(wire ? [...flags, ...extra] : [])].join(' '))
     }
     for (const lang of ['en', 'zh']) {

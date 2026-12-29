@@ -70,6 +70,7 @@ function writeReport(result, id, settings, { launch, steps }, dryRun) {
   if (write.action) lines.push(zh ? (write.action === 'created' ? '将创建文件' : '将添加配置') : write.action)
   if (error) lines.unshift(errorText(error, lang))
   if (write.backup) lines.push((zh ? '请妥善保管备份 ' : 'Keep this backup private ') + write.backup)
+  if (write.extraBackup) lines.push((zh ? '请妥善保管备份 ' : 'Keep this backup private ') + write.extraBackup)
   if (write.published && error) lines.push(zh ? '文件已发布，请手动核对后恢复。' : 'File published. Compare before restoring manually.')
   // Version 1 ignores the v2 entry, and one file cannot hold both. Say so before and after the write.
   if (!error && id === 'opencode' && settings.opencodeVersion !== 1) lines.push(zh

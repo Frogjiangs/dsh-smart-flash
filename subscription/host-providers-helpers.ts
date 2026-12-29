@@ -5,7 +5,7 @@
 import { defaultEndpoints, type EndpointConfig, type EndpointPlan } from '../src/endpoints.ts'
 import { ACCOUNT_MODEL, ACCOUNT_PROVIDER, ACCOUNT_URL, officialProvider, type AccountLine } from './account-line.ts'
 import {
-  UNSUPPORTED_API_REASON, customBaseURL, isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute,
+  UNSUPPORTED_API_REASON, customBaseURL, isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute, isSubscriptionChannel,
   keyNamed, providerName, readProfile, stripTrailingSlashes, unsafeHeaders,
   type AccountModel, type ChannelRegistry, type StoredProviderProfile,
 } from './channels.ts'
@@ -115,7 +115,7 @@ export function routeProfile(
   if (ep.route === 'official' || !isLiveRouteId(ep.route) || !isAllowedChannel(channel) || !provider || provider === LIVE_PROVIDER || !ep.enabled) {
     throw Error('SUBSCRIPTION_ONLY')
   }
-  if (other && channel?.billing !== 'subscription') throw Error('MODEL_ABSENT')
+  if (other && !isSubscriptionChannel(channel)) throw Error('MODEL_ABSENT')
   if (isOfficialBalanceRoute(ep.route) && lockedOfficial && lockedOfficial !== ACCOUNT_PROVIDER && lockedOfficial !== provider) {
     throw Error('PROVIDER_NOT_CONFIGURED')
   }
@@ -143,6 +143,7 @@ export function routeProfile(
   if (other && !found) throw Error('MODEL_ABSENT')
   if (!other && channel?.catalog?.flash1214Ids.length === 0) throw Error('MODEL_NOT_CONFIGURED')
   const target = subscriptionProfile(ep.route, provider, profile, registry, found?.id)
+  if (!other && channel?.catalog && !channel.catalog.flash1214Ids.includes(target.model)) throw Error('MODEL_NOT_CONFIGURED')
   let used: Profile = profile
   if (effective !== undefined) {
     const live = effective.profiles?.get(provider)
@@ -160,7 +161,41 @@ export function routeProfile(
       used = { ...profile, apiKeyEnv: typeof live.apiKeyEnv === 'string' ? live.apiKeyEnv : '', ...live.headers === undefined ? {} : { headers: live.headers as Record<string, string> } }
     }
   }
-  return { profile: used, target: found?.maxTokens !== undefined ? { ...target, maxTokens: found.maxTokens } : target }
+  const specCap = channel?.catalog?.modelSpecs && Object.hasOwn(channel.catalog.modelSpecs, target.model)
+    ? channel.catalog.modelSpecs[target.model]?.maxTokens : undefined
+  const pos = (v: unknown): number | undefined => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined
+  const caps = [pos(found?.maxTokens), pos(specCap)].filter((n): n is number => n !== undefined)
+  return { profile: used, target: caps.length ? { ...target, maxTokens: Math.min(...caps) } : target }
+}
+
+/** Read live provider dictionary and effective standalone rows directly from a surviving root host context. */
+export function readLiveSnapshot(host: {
+  settings?: { describe(opts: { redactSecrets: boolean }): unknown }
+  llm?: { listConfigurableProviders(): unknown }
+} | undefined): { rows?: Record<string, Profile>; effective?: EffectiveProfiles } | undefined {
+  if (!host?.settings?.describe || !host?.llm?.listConfigurableProviders) return undefined
+  try {
+    const sections = host.settings.describe({ redactSecrets: true })
+    const raw = host.llm.listConfigurableProviders()
+    if (!Array.isArray(sections) || !Array.isArray(raw)) return undefined
+    const section = sections.find(row => String(asObject(row)?.ns) === PROVIDERS_NS)
+    const rows = asObject(asObject(section)?.value)?.providers as Record<string, Profile> | undefined
+    const values = new Map(sections.map(s => { const o = asObject(s); return [String(o?.ns), o?.value] as const }))
+    const effective = new Map<string, StoredProviderProfile>()
+    for (const item of raw) {
+      const e = asObject(item), provider = typeof e?.provider === 'string' ? e.provider : ''
+      const settingsNs = typeof e?.settingsNs === 'string' ? e.settingsNs : ''
+      const p = e?.settingsPath
+      const settingsPath = Array.isArray(p) && p.every((s): s is string => typeof s === 'string') ? p : undefined
+      if (!provider) continue
+      let profile: unknown = settingsNs && settingsPath ? values.get(settingsNs) : undefined
+      if (settingsPath) for (const part of settingsPath) { const o = asObject(profile); profile = o && Object.hasOwn(o, part) ? o[part] : undefined }
+      const row = asObject(profile)
+      if (!row) effective.delete(provider)
+      else effective.set(provider, row)
+    }
+    return { rows: rows && typeof rows === 'object' ? rows : undefined, effective }
+  } catch { return undefined }
 }
 
 export async function withTimeoutSignal<T>(ms: number, outer: AbortSignal | undefined, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {

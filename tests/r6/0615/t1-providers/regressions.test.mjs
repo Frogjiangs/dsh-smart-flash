@@ -11,7 +11,7 @@ import { parseDeepSeekBalance } from '../../../../subscription/quota-adapters/de
 import { createQuotaGet } from '../../../../subscription/quota-adapters/http.mjs'
 const now = Date.UTC(2027, 0, 1)
 const future = '2027-01-02T00:00:00.000Z'
-const binding = p => ({ baseURL: p.exactBases[0], api: p.api, model: p.supportedModelIds[0] })
+const binding = p => ({ providerId: p.defaultProvider, baseURL: p.exactBases[0], api: p.api, model: p.supportedModelIds[0] })
 const command = (credits, subscriptions = [], summary = {}) => registry.dispatchQuotaRead('command-code', {
   now, variant: 'default', get: async op => ({ credits: { credits }, subscriptions, summary })[op],
 })
@@ -40,8 +40,12 @@ test('P0-2 bare Qwen stays opt-in and all Alibaba plans warn on custom IDs too',
     assert.equal(p.supportsDeveloperRole, false)
     // Coding Plan stops at its limit and sells no add-on packs, but it is limited to interactive tools.
     assert.equal(p.overageWarning, id.startsWith('qwen-') ? 'paid-addon-packs-auto-deducted' : 'interactive-coding-tools-only')
+    const exact = catalog.resolveProfileBinding({ ...binding(p), token: 'sk-sp-test' })
+    assert.equal(exact.classification, 'unverified')
     const custom = catalog.resolveProfileBinding({ ...binding(p), providerId: 'my-personal-qwen', token: 'sk-sp-test' })
-    assert.equal(custom.classification, 'unverified')
+    // Shared Token Plan URLs default to Personal (4-tier mixed + consent), while Coding Plan stays unverified.
+    assert.equal(custom.classification, id.startsWith('qwen-') ? 'mixed' : 'unverified')
+    assert.ok(custom.profile.overageWarning)
   }
 })
 
@@ -101,7 +105,7 @@ test('P1-6 caller cancellation stops both optional reads', async () => {
 
 test('P1-7 Tier B credentials checked before unmetered dispatch', async () => {
   for (const profile of catalog.CATALOG_PROFILES_0615.filter(p => p.tier === 'B')) {
-    const prefix = { 'bearer-sk-sp': 'sk-sp-', 'bearer-sk-tp': 'sk-tp-', 'bearer-tp': 'tp-', 'bearer-ark': '', bearer: '' }[profile.credentialKind]
+    const prefix = { 'bearer-sk-sp': 'sk-sp-', 'bearer-sk-tp': 'sk-tp-', 'bearer-sk-ss-v1': 'sk-ss-v1-', 'bearer-tp': 'tp-', 'bearer-ark': '', bearer: '' }[profile.credentialKind]
     assert.notEqual(prefix, undefined, profile.id)
     const valid = prefix + 'fixture'
     for (const token of [undefined, null, prefix, 'bad key', valid + '\n', ...(prefix ? ['payg-key'] : [])]) {

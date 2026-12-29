@@ -57,13 +57,19 @@ Most plans have several limits: 5 hours, weekly and monthly. Reaching any of the
 Its API does not show whether extra charges are off, so it stays unused. See [supported subscriptions](./PROVIDERS.md).
 
 **An account says "Not confirmed"**<br />
-MiniMax and Tencent Cloud are used only after you confirm them. Open ⚡ → **Manage routes and accounts** and tick the box on the account's card. A new key needs a new confirmation. [What you confirm](./INSTALL.md#minimax-and-tencent-cloud-need-one-more-step)
+MiniMax, Tencent Cloud, Bailian, Baidu Qianfan and ZenMux are used only after you confirm them. Open ⚡ → **Manage routes and accounts** and tick the box on the account's card. A new key needs a new confirmation, and so does an account you turned off and on again. [What you confirm](./INSTALL.md#these-five-need-one-more-step)
 
 **Cannot read route settings**<br />
 The settings file is damaged or was written by a newer version. Open ⚡ → **Manage routes and accounts** and click **Restore defaults** at the top. Your old settings are saved to a separate file, and keys are not affected.
 
 **Sharing settings could not be read, so defaults are used**<br />
 Only the small file with your ratios or limits is damaged, and chats keep working. The damaged file stays where it was, with `.unreadable-` and the time added to its name. Choose how to split work once more and you are done.
+
+**Smart Flash cannot read the links for custom subscriptions**<br />
+Check file permissions, quit DSH and reopen it. If the warning remains, open the ⚡ home panel. If you see a notice about removed accounts, expand it and click **Clean up**. Click **Unlink** for every account with this warning. Check each URL in **Settings → Models**, then click **Add to routing** for the accounts you recognize. Unlinking keeps your DSH accounts and keys.
+
+**Official Balance is on but the payment source is unavailable**<br />
+Check file permissions and restart DSH. If the saved approval is missing or damaged, turn off **Official Balance**. Check the payment source and turn it back on only if you want to use that balance. If you run multiple DSH instances, quit and restart all of them after updating so they share the billing lock.
 
 ## Chats
 
@@ -98,7 +104,7 @@ Click **Test connection** in the panel first. It tells you which step is not rea
 | `400 INVALID_REASONING` | The thinking switch and the thinking level contradict each other. Keep only one |
 | `400 UNSUPPORTED_REASONING` | This route does not support that thinking level. Xiaomi MiMo can only turn thinking on or off |
 | `429` | Read the sentence after it. If every account has reached its limit, it says when they are back. Otherwise no seat came free within about 2 minutes, or you set a limit for this tool. “A retry goes to another account” needs nothing from you. If OpenCode still counts down after you have fixed or added an account, press Esc to stop. Your message returns to the input box, and Enter sends it again |
-| `503` | No account can be used. The sentence after it says why and where to click. An OpenCode Go or Ollama Cloud account that is new or was turned on again needs a click on **Overage is off, allow it** first. MiniMax and Tencent Cloud are confirmed on their own account cards |
+| `503` | No account can be used. The sentence after it says why and where to click. An OpenCode Go or Ollama Cloud account that is new or was turned on again needs a click on **Overage is off, allow it** first. Plans marked **Not confirmed** have a box to tick on their own account cards |
 | A running request broke off for a moment | A chat in DSH needed a seat and none was free, so the external tool gave one up. Most tools retry by themselves. If one stops, tell it to continue |
 | "You edited this configuration. Disconnect and reconnect to use the new format." | Settings you edited are not changed by a plugin update. If the old format still works, leave it. Otherwise disconnect and connect again |
 | `502`, or requests end up at a company proxy | Your computer uses a proxy. See below |

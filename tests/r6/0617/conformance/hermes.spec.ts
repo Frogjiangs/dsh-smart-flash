@@ -7,7 +7,7 @@ import { chatTool, fn, json, prompt, textReply, toolReply, user } from './transc
 test('Hermes Chat reassembles arguments and carries the tool result and unsigned reasoning', () =>
   loopback(async ({ issue, engine, sends }) => {
     const hermes = issue('hermes', 'chat')
-    assert.match(hermes.guide.snippet, /transport: "chat_completions"/)
+    assert.match(hermes.guide.snippet, /api_mode: "chat_completions"/)
     assert.match(hermes.guide.snippet, /key_env: "SMART_FLASH_TOKEN"/)
     engine.reply = () => [
       { kind: 'open', index: 0, block: { kind: 'reasoning', value: 'read first' } },

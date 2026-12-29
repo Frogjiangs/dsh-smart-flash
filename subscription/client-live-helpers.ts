@@ -207,19 +207,19 @@ export function lengthOf(ms:number):{text:string;exact:boolean} {
 }
 
 /** A message that waits for a quota moves to a new account by itself, unless the chat is tied to one line or another model. */
-export const anotherAccountHelps=(waiting:SubscriptionWait,view:LiveViewExt):boolean=>
-  waiting.reason==='quota_reset'&&view.pick==='auto'&&!view.model&&!view.endpointsLocked
+export const anotherAccountHelps=(waiting:SubscriptionWait,view:LiveViewExt,sessionOnly=false):boolean=>
+  !sessionOnly&&waiting.reason==='quota_reset'&&view.pick==='auto'&&!view.model&&!view.endpointsLocked
 
 /** The line above the composer while a message waits for a quota. DSH itself only shows that it is still working. */
-export function quotaWaitText(waiting:SubscriptionWait|undefined,view:LiveViewExt,now:number):string|undefined {
+export function quotaWaitText(waiting:SubscriptionWait|undefined,view:LiveViewExt,now:number,sessionOnly=false):string|undefined {
   if(waiting?.reason!=='quota_reset')return undefined
   const back=waiting.until!==undefined&&waiting.until>now?backAt(waiting.until,now):undefined
   return (isEn()?`Quota used up. ${back??'Recovery time unknown'}. This message then goes on by itself.`:`额度用完，${back??UNKNOWN_BACK}，到时这条自己接着答。`)
-    +(anotherAccountHelps(waiting,view)?t('点 ⚡ 加一个别家账号，现在就能接着答。',' To go on now, click ⚡ and add an account from another provider.'):'')
+    +(anotherAccountHelps(waiting,view,sessionOnly)?t('点 ⚡ 加一个别家账号，现在就能接着答。',' To go on now, click ⚡ and add an account from another provider.'):'')
 }
 
 /** What is said about a queued wait, for the panel and the trigger's accessible name. The Host sends facts only. */
-export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWaitDetail|undefined,view:LiveViewExt,now:number):string {
+export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWaitDetail|undefined,view:LiveViewExt,now:number,sessionOnly=false):string {
   const first=detail?.waitsFor
   const home=first&&first.until>now?view.endpoints.find(e=>e.id===first.endpointId):undefined
   const pays=detail?.paysFrom,paysNow=pays===0&&!first
@@ -262,7 +262,7 @@ export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWa
   }
   if(waited)meta.push(waited)
   const other=view.pick!=='auto'&&waiting.route!==undefined&&view.endpoints.some(e=>e.state==='ready'&&!isPaygRoute(view,e.route)&&e.route!==waiting.route)
-  const more=anotherAccountHelps(waiting,view)?t('加一个别家账号，这条会自己接着答','Add an account from another provider and this message goes on by itself'):undefined
+  const more=anotherAccountHelps(waiting,view,sessionOnly)?t('加一个别家账号，这条会自己接着答','Add an account from another provider and this message goes on by itself'):undefined
   const stop=waiting.reason==='quota_reset'||waiting.reason==='rate_limited'?other?t('不想等可换线路，或点「停止生成」','To stop waiting, switch routes or click “Stop generating”'):t('不想等可点「停止生成」','To stop waiting, click “Stop generating”'):undefined
   if(isEn())return ['Queued. No need to resend',why+(meta.length?` (${meta.join(', ')})`:''),waiting.reason==='quota_reset'?undefined:cost,
     detail?.paidOnce?'Your official balance was already charged for this step. You won’t be charged again':undefined,more,stop].filter(Boolean).join('. ')+'.'

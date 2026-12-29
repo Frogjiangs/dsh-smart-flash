@@ -268,11 +268,11 @@ export function hostCases(test: Register) {
   test('manual enrollment cannot supply a Bridge seat without per-account proof, hard-stop plans still work', async () => {
     for (const id of ['qwen-token-plan', 'qwen-token-plan-cn',
       'qwen-bailian-token-global', 'qwen-bailian-token-cn', 'volcengine-ark-coding', 'mimo-cn-personal']) {
-      const p = getCatalogProfile(id)!, row = rowFor(id), rows = { lab: row }
+      const p = getCatalogProfile(id)!, row = rowFor(id), ref = id.startsWith('qwen-') ? id : 'lab', rows = { [ref]: row }
       const registry = createChannelRegistry(() => rows)
-      const plan = changePlan({ revision: 0, endpoints: [], groups: [] }, { addProvider: 'lab' }, discoverChannels(rows, registry))
+      const plan = changePlan({ revision: 0, endpoints: [], groups: [] }, { addProvider: ref }, discoverChannels(rows, registry))
       const model = p.flash1214Ids.length ? undefined : row.models[0].id
-      const stored = subscriptionProfile(id, 'lab', row, registry, model)
+      const stored = subscriptionProfile(id, ref, row, registry, model)
       const lines = new Lines({
         registry, store: { read: () => plan, save() { throw Error('unexpected save') } },
         target: (ep, requested) => {
@@ -282,7 +282,7 @@ export function hostCases(test: Register) {
         check: async (_, signal) => {
           const ctx = { credentials: { resolve: async () => ({ value: 'sk-sp-test' }) } } as unknown as Context
           const reading = model ? { eligible: true } : await subscriptionStatus(ctx, stored, row, signal, registry)
-          return projectQuotaBinding(stored, { ...reading, account: 'lab' }, Date.now())
+          return projectQuotaBinding(stored, { ...reading, account: ref }, Date.now())
         },
       })
       try {

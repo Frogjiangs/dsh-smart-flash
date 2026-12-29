@@ -23,7 +23,7 @@ Please keep in mind:
 - The last two times include queueing and retries, not only rereading.
 - $41.53 is what it would cost with no cache at all, not without this plugin. Providers cache on their own. The plugin's job is to make that cache break less often.
 
-**Providers used with a real account.** OpenCode Go, Ollama Cloud and Command Code, all on our own computer. NanoGPT, Xiaomi MiMo, Synthetic, StepFun, Chutes, MiniMax and Tencent Cloud were built from the official docs and tested with simulated replies only. They have not been checked with a real account yet.
+**Providers used with a real account.** OpenCode Go, Ollama Cloud and Command Code, all on our own computer. NanoGPT, Xiaomi MiMo, Synthetic, StepFun, Chutes, Venice.ai, MiniMax, Tencent Cloud, Alibaba Cloud Bailian, Baidu Qianfan and ZenMux were built from the official docs and tested with simulated replies only. They have not been checked with a real account yet.
 
 ## The 66-minute chart
 
@@ -38,6 +38,23 @@ December 28, 2026, DSH 0.4.0-rc.1, a development build of 0.9.0 and one real Ope
 - Three pairs is a small sample. The lower half of the chart rests on many more, see [how long the cache really lasts](./HOW-IT-WORKS.md#cache-warming).
 - At this length, losing the cache did not slow the first word down. The difference is in quota.
 - This was the official DSH program with a headless browser, not the installed window.
+
+## Two hours away in Claude Code and Codex
+
+December 28, 2026, a development build of 0.9.2, two real OpenCode Go accounts shared by both groups, and Flash 1214. Claude Code 2.1.358 and Codex CLI 0.180.0 each opened four interactive chats, two with Cache keep-warm on and two with it off. Each chat got its own material and two questions, was left alone for about 127 minutes, then got a third. The table shows how much of that third question's input came from cache.
+
+| Chat | Keep-warm on | Keep-warm off | Account changed with keep-warm off |
+| --- | ---: | ---: | --- |
+| Claude Code 1 | 99.0% (33,792 of 34,145) | 0% (0 of 34,129) | Yes |
+| Claude Code 2 | 99.0% (33,792 of 34,130) | 0% (0 of 34,138) | Yes |
+| Codex 1 | 98.7% (22,016 of 22,302) | 16.1% (3,584 of 22,278) | No |
+| Codex 2 | 98.8% (22,016 of 22,292) | 98.8% (22,016 of 22,287) | No |
+| All four, by tokens | **98.9%** (111,616 of 112,869) | **22.7%** (25,600 of 112,832) | 2 of 4 |
+
+- Each chat with keep-warm on was refreshed three times, after about 30, 60 and 90 minutes, 12 in total. The other group had none.
+- Both Claude Code chats without keep-warm came back on the other account, so waiting may not be the only reason they dropped to 0%. Of the two Codex chats that kept their account, one lost its cache and one did not. The 3,584 tokens left in Codex 1 are an opening that all Codex chats share.
+- Eight chats in one run is a small sample. Other providers, other tools and longer breaks were not tested.
+- Replies were not faster: 0.9 to 1.5 seconds with keep-warm on, 0.9 to 1.4 with it off. All 48 requests ran on the subscriptions at no extra cost, but refreshes do use quota.
 
 ## What one more question on 200,000 tokens is worth
 
@@ -59,6 +76,16 @@ Version 0.9.0, December 28, 2026, on Linux.
 | Interface checks in both languages, light and dark, wide and narrow | All 344 passed |
 
 Of the 13 skipped tests, 9 are cases that do not apply to some APIs. The other 4 need PowerShell and were run on Windows.
+
+**First full round for 0.9.2.** December 28, 2026, on Linux, with the 0.9.2 development code. Changes made after this round are not covered.
+
+| Check | Result |
+| --- | --- |
+| Tests on DSH 0.4.0-rc.1, 596 files | 8,725 passed, 0 failed, 13 skipped |
+| Separate offline tests that do not need DSH | 2,690 passed, 0 failed, 7 skipped |
+| DSH 0.3.0-rc.2 | Type checks passed. The full tests were not run in this round |
+
+**Usage by tool, in a real window.** December 28, 2026, a development build of 0.9.2 in a real DSH 0.4.0-rc.1 window on Linux, with simulated replies. DSH, Claude Code and OpenCode each sent requests. All 64 checks passed, 32 in each language: every token was counted once, the rows added up to the monthly total, and the numbers were the same after a restart.
 
 ## Simulated workdays
 
@@ -100,7 +127,7 @@ Memory grows because DSH keeps past chats in memory. It does so with or without 
 - **Changing accounts:** three moves between two Go accounts. The step right after each move still got 98% to 99% from cache.
 - **Gateway off for 10 seconds:** all four tools picked up again and finished. With simulated replies we also tried longer breaks. Pi gives up at 20 seconds, the other three still recover after 40.
 - **Billing:** of 264 requests, 262 billing records were checked and all showed no extra cost. The other 2 were cut off when we switched the gateway off, before a record arrived.
-- None of this was clicked in a real DSH window: switching the gateway off meant rebuilding it. Cache warming covers DSH chats only, so it had no part in the 6-minute result.
+- None of this was clicked in a real DSH window: switching the gateway off meant rebuilding it. In that 0.9.0 build, cache warming covered DSH chats only, so it had no part in the 6-minute result. From 0.9.2 it also covers [eligible Claude Code and Codex chats](#two-hours-away-in-claude-code-and-codex).
 - OpenCode used the settings written by **Connect**, but its start command was typed by hand.
 
 **Simulated replies:**
@@ -111,13 +138,15 @@ Memory grows because DSH keeps past chats in memory. It does so with or without 
 
 **Connection only.** 29 official command-line tools connected to the local gateway on Linux, with simulated replies. They were tested in several batches, not all on the same version.
 
+**Real Windows and macOS.** December 28, 2026, version 0.9.1 with the real DSH 0.4.0-rc.1 desktop app and real command-line tools, on hosted test machines with simulated replies. All 36 checks passed on Windows Server 2025, and all 39 on macOS 26.7.3 with Apple silicon. They cover installing, updating from 0.9.0, connecting and chatting in Claude Code 2.1.358, Codex CLI 0.180.0 and OpenCode 2.6.7, reopening DSH, disconnecting, disabling and going back to 0.9.0.
+
 For each tool's version and notes, see [Connecting other coding tools](./CLIENTS.md).
 
 ## Not tested yet
 
-- Running on macOS.
+- Intel Macs, DSH 0.3 on a Mac, and real provider accounts on a Mac.
 - Real chats inside Zed and other graphical editors.
-- Real StepFun, Chutes, MiniMax M, Tencent Cloud and Kimi Code accounts. Quota readings and error handling follow the official documentation and were checked against simulated replies.
+- Real accounts for Kimi Code and for the 11 providers listed as unchecked under [From real use](#from-real-use). Quota readings and error handling follow the official documentation and were checked against simulated replies.
 - Long-term data from other people's computers.
 
 ## Run it yourself

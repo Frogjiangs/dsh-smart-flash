@@ -98,7 +98,8 @@ it.each([true, false])('keeps the token out of the commands Codex runs, and brin
     const { clientId } = await f.command({ kind: 'gatewayConnect', ticket: (await f.command(cmd)).ticket })
     const profile = join(f.root, '.codex/smart-flash.config.toml'), receipt = join(f.root, 'gateway/connection-' + clientId + '.json')
     // Codex saves the exported variables of the terminal in shell_snapshots. An override leaves this one out and touches nothing else there.
-    const now = readFileSync(profile, 'utf8'), older = now.replace(blank, '').replace(/^model_context_window = \d+\n/m, '')
+    const now = readFileSync(profile, 'utf8')
+    const older = now.replace(blank, '').replace(/^(?:model_context_window = \d+|features\.view_image = (?:true|false)|agents\.default_subagent_model = "[^"]*")\n/gm, '')
     expect(now.endsWith(blank)).toBe(true)
     expect(now).toContain('model_context_window = ')
     writeFileSync(profile, older)

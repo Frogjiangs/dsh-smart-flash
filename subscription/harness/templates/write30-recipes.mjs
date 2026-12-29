@@ -6,7 +6,7 @@ export const WRITE30_FORMATS = Object.freeze({
 })
 
 export const WRITE30_WIRES = Object.freeze({
-  zed: Object.freeze(['chat', 'messages']),
+  zed: Object.freeze(['chat', 'responses', 'messages']),
   openclaw: Object.freeze(['chat', 'responses', 'messages', 'gemini']),
   nanobot: Object.freeze(['chat']),
   zeroclaw: Object.freeze(['chat']),
@@ -76,7 +76,8 @@ function zedRecipe({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens
   const bucket = wire === 'messages' ? 'anthropic_compatible' : 'openai_compatible'
   const ownedPath = 'language_models.' + bucket + '.smart_flash'
   const capabilities = wire === 'messages'
-    ? { tools: true, images, prompt_caching: false } : { tools: true, images }
+    ? { tools: true, images, prompt_caching: false }
+    : { tools: true, images, ...(wire === 'responses' && { chat_completions: false }) }
   const entry = {
     name: model, display_name: model, max_tokens: contextWindow,
     ...(maxOutputTokens !== undefined && { max_output_tokens: maxOutputTokens }), capabilities,

@@ -13,7 +13,7 @@ import { validateEndpoints, type EndpointPlan, type EndpointStore } from '../src
 import { officialProvider, type AccountLine } from './account-line.ts'
 import { isAccountCommand, runAccountCommand, type AccountCommand } from './accounts.ts'
 import type { SubscriptionDispatches } from './bridge-port.ts'
-import { DEFAULT_REGISTRY, createChannelRegistry, customRouteId, customUnavailable, isOfficialBalanceRoute, otherModels, type ChannelRegistry, type DiscoveredChannel } from './channels.ts'
+import { DEFAULT_REGISTRY, createChannelRegistry, customRouteId, customUnavailable, isOfficialBalanceRoute, isSubscriptionChannel, otherModels, type ChannelRegistry, type DiscoveredChannel } from './channels.ts'
 import { LIVE_CONTEXT_WINDOW, compactionTriggerTokens, declaredContextWindow, lineWindowOf } from './compaction.ts'
 import {
   DEFAULT_COMPACTION_PRESET, LIVE_PROVIDER, LOGIN_CANNOT_PAY, OFFICIAL_UNSET, isCompactionPreset,
@@ -92,13 +92,30 @@ function resolveCustomBindRoute(
   return allowedAlias ? { ...cmd, route: ch.id } : cmd
 }
 
+/** A seeded child can also see its parent's descriptor. Only the child's own identity permits edits. */
+function continuableChild(ctx: Context, session: Session): boolean {
+  try {
+    const snapshot = ctx.get('sessionProjections')?.getProjections(session, ['subagent'])
+    if (!snapshot || 'error' in snapshot) return false
+    const identity = snapshot.values.subagent
+    return identity?.mode === 'continuable' && session.isOwnSeq(identity.seq)
+  } catch { return false }
+}
+
 export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnType<typeof createCompactionStore>) {
   const preview = createQuotaPreview(deps.ctx, deps.endSignal, deps.quotaFetch)
-  // Saving a model-specific subscription verifies an actual supported model, never a synthetic Flash target.
+  // Saving a model-specific or non-Flash-only subscription verifies an actual supported model, never a synthetic Flash target.
   const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
     const ch = deps.registry.get(ep.route)
-    return routeProfile(providers, ep, deps.registry, deps.account, ch?.catalog?.flash1214Ids.length === 0
-      ? (row, ref) => otherModels(row, ch, ref, LIVE_CONTEXT_WINDOW).values().next().value : undefined, locked)
+    const firstOther = ch ? (row: Parameters<typeof otherModels>[0], ref: string) => otherModels(row, ch, ref, LIVE_CONTEXT_WINDOW).values().next().value : undefined
+    if (ch?.catalog?.flash1214Ids.length === 0) return routeProfile(providers, ep, deps.registry, deps.account, firstOther, locked)
+    try { return routeProfile(providers, ep, deps.registry, deps.account, undefined, locked) } catch (err) {
+      if (!(err instanceof Error) || err.message !== 'MODEL_NOT_CONFIGURED' || !ch?.catalog || !isSubscriptionChannel(ch)) throw err
+      try { return routeProfile(providers, ep, deps.registry, deps.account, firstOther, locked) } catch (fallbackErr) {
+        if (fallbackErr instanceof Error && fallbackErr.message === 'MODEL_ABSENT') throw err
+        throw fallbackErr
+      }
+    }
   }
   let warmOffUnsaved: string | undefined
   return async (rawId: string, value: unknown, peer?: { readonly principal: { readonly kind: string }; readonly signal: AbortSignal }): Promise<unknown> => {
@@ -117,6 +134,8 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       if (peer?.principal.kind !== 'owner' || peer.signal.aborted) throw Error('LOCAL_OWNER_REQUIRED')
       return preview(operation, peer.signal)
     }
+    const child = id !== '' && deps.isSubagentSession(id)
+    if (child && operation?.kind !== 'read' && operation?.kind !== 'pick') throw Error('请从主会话修改线路')
     deps.record('panel')
     // Account commands work with or without an open session (used by the settings form).
     if (isAccountCommand(value)) {
@@ -149,7 +168,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     deps.syncDiscovery()
     if (id !== '') deps.syncSubagentPick(id)
     deps.lines.seen()
-    if (id !== '' && cmd.kind !== 'read' && deps.isSubagentSession(id)) throw Error('请从主会话修改线路')
+    if (child && cmd.kind === 'pick' && (!session || !continuableChild(deps.ctx, session))) throw Error('请从主会话修改线路')
 
     let offNote: string | undefined
     const switchOff = (): string | undefined => {
@@ -205,7 +224,10 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         if (!pending.source) throw Error(OFFICIAL_UNSET + '，再打开。')
         deps.officialLocks.lock(pending.id, pending.source)
       }
-      try { deps.lines.save(plan, official, fixedGroups) } finally {
+      try {
+        deps.lines.save(plan, official, fixedGroups)
+        if (!official) deps.registry.resetUnboundPins?.(plan.endpoints)
+      } finally {
         if (!deps.lines.isOfficialEnabled()) deps.officialLocks.clear()
         if (deps.lines.isOfficialEnabled() !== officialWas) deps.logCommand('official', !officialWas, id || undefined, 'user')
       }
@@ -219,7 +241,9 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       case 'pick': {
         if (id === '') throw Object.assign(Error('请先打开会话'), { code: 'smart-flash/no-session' })
         const pickCmd = cmd as Extract<LiveCommand, { kind: 'pick' }>
-        if (pickCmd.value !== 'auto' && !deps.canPick(pickCmd.value)) throw Error('这条线路现在不能选，请选别的。')
+        if (pickCmd.value !== 'auto' && (!deps.canPick(pickCmd.value) || (child && deps.lines.billingOf(pickCmd.value) !== 'subscription'))) {
+          throw Error('这条线路现在不能选，请选别的。')
+        }
         deps.lines.pick(id, pickCmd.value, 'user'); break
       }
       case 'refresh': deps.invalidateDiscovery(); await deps.lines.refresh(deps.endSignal); break

@@ -1,19 +1,11 @@
-// Run with `node --test`. SF_ROOT=<repo> tests another checkout, e.g. the unfixed base.
+// Run with `node --test`. SF_ROOT=<repo> tests another checkout.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { registerHooks } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.env.SF_ROOT ? pathToFileURL(resolve(process.env.SF_ROOT) + '/') : new URL('../../../', import.meta.url)
 const adapters = new URL('subscription/quota-adapters/', root)
-const inRepo = existsSync(new URL('window.mjs', adapters))
-// The unmerged pack holds only command-code.mjs. Its unchanged imports come from the base repo.
-if (!inRepo) registerHooks({ resolve(specifier, context, next) {
-  const local = specifier === './window.mjs' || specifier === './reset.mjs'
-  return next(local ? new URL('../../repo/base/dsh-smart-flash/subscription/quota-adapters/' + specifier, root).href : specifier, context)
-} })
-const { commandCodeAdapter, parseCommandCode, parseCommandPlan } = process.env.SF_ROOT || !inRepo
+const { commandCodeAdapter, parseCommandCode, parseCommandPlan } = process.env.SF_ROOT
   ? await import(new URL('command-code.mjs', adapters).href)
   : await import('../../../subscription/quota-adapters/command-code.mjs')
 
@@ -129,8 +121,7 @@ export function registerCommandCodeFix(test) {
       assert.deepEqual([parseCommandPlan(body, T0).inactive, parseCommandPlan(body, T0).end], [false, undefined])
   })
 
-  // readers.mjs is the reader the app uses for custom Command Code lines. It is patched at merge, so the pack has no copy.
-  if (inRepo) test('readers.mjs reports the same month and blocks canceled plans', async () => {
+  test('readers.mjs reports the same month and blocks canceled plans', async () => {
     const { QUOTA_READERS } = process.env.SF_ROOT
       ? await import(new URL('readers.mjs', adapters).href)
       : await import('../../../subscription/quota-adapters/readers.mjs')

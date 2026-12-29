@@ -14,6 +14,8 @@ export type TelemetryConfirmState={readonly clientId:string;readonly action:'rot
 export type TelemetryConfirmIntent={readonly type:'ask';readonly clientId:string;readonly action:'rotate'|'revoke'}|{readonly type:'cancel'|'done'}
 export interface GatewayTelemetryPanelProps {
   readonly cli?:string
+  /** The month's numbers stand below, so an empty list only says that nothing came in since the start. */
+  readonly used?:boolean
   readonly snapshot?:GatewayTelemetrySnapshot|null
   readonly lang?:TelemetryLocale
   readonly now?:number
@@ -35,6 +37,7 @@ const COPY={
   title:['谁在用','Who’s using it'],
   empty:['还没有外部客户端通过本机网关发送请求。客户端连入后会在这里显示实时状态与计数，不记录任何提示词、回复或令牌。',
     'No external client has called the local gateway yet. Live status and counters appear here once a client connects; prompts, replies, and tokens are never recorded.'],
+  quiet:['网关这次打开以后，还没有工具发来请求。','No tool has sent a request since the gateway was last turned on.'],
   active:['活跃中','Active'],idle:['空闲','Idle'],ok:['成功','OK'],err:['错误','Err'],
   rotate:['轮换令牌','Rotate token'],revoke:['撤销','Revoke'],cancel:['取消','Cancel'],
   confirmRotate:['确认轮换？旧令牌立即失效。','Confirm rotate? The old token stops at once.'],
@@ -97,7 +100,7 @@ function resolveHint(rawCode:GatewayTelemetryErrorCode,ctx:TelemetryHintContext,
 }
 
 export function GatewayTelemetryPanel({
-  snapshot,cli,lang='en',now,port,tokenEnv,clientMeta,formatErrorHint,formatRefusal,disabled=false,busyClientId,onRotate,onRevoke,
+  snapshot,cli,used,lang='en',now,port,tokenEnv,clientMeta,formatErrorHint,formatRefusal,disabled=false,busyClientId,onRotate,onRevoke,
 }:GatewayTelemetryPanelProps):JSX.Element {
   const [confirm,setConfirm]=useState<TelemetryConfirmState>(null)
   const zh=lang==='zh',tx=(k:keyof typeof COPY)=>COPY[k][zh?0:1]
@@ -122,7 +125,7 @@ export function GatewayTelemetryPanel({
     <div className="sfl-gateway-row"><b>{tx('title')}</b>
       {snapshot&&snapshot.totalActive>0&&<span className="sfl-tag" data-tone="busy" data-sfl="gateway-telemetry-active-total">{tx('active')} · {snapshot.totalActive}</span>}
     </div>
-    {!clients.length?<p className="sfl-note" data-sfl="gateway-telemetry-empty">{tx('empty')}</p>
+    {!clients.length?<p className="sfl-note" data-sfl="gateway-telemetry-empty">{tx(used?'quiet':'empty')}</p>
       :<ul data-sfl="gateway-telemetry-list">{clients.map(c=>{
         const meta=clientMeta?.[c.clientId],busy=disabled||busyClientId===c.clientId,asking=confirm?.clientId===c.clientId?confirm.action:null
         const title=meta?.label??meta?.harnessId??c.clientId,subId=meta?.maskedPrefix??(title!==c.clientId?c.clientId:undefined)

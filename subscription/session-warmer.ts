@@ -6,20 +6,21 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, LlmCallConfig, RequestMessage, TokenUsage } from '@deepseek-ai/dsh-llm'
-import { customBaseURL, isOfficialBalanceRoute, type BillingKind, type ChannelRegistry } from './channels.ts'
-import { LIVE_MODEL, type KeepWarmSkip, type LiveAcquireHandover, type LiveKeepWarm, type LiveLease, type LiveMeter, type LiveRoute } from './contracts.ts'
+import { customBaseURL, isOfficialBalanceRoute, needsPlanKey, type BillingKind, type ChannelRegistry } from './channels.ts'
+import { LIVE_MODEL, type KeepWarmSkip, type LiveAcquireHandover, type LiveKeepWarm, type LiveLease, type LiveMeter, type LiveRoute, type SendAuthorization } from './contracts.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
 import { projectLiveHistory, type LiveOrigin } from './history.ts'
 import type { Lines } from './lines.ts'
 import { ACCOUNT_PROVIDER, DEEPSEEK_PROVIDER } from './profiles/builtin.ts'
 import { WARM_EVERY_MS } from './profiles/cache-life.ts'
-import { SESSION_HEADER, normalizeBaseURL, sessionToken } from './send-gate.ts'
+import { nearlyUsed } from './profiles/gateway-policy.ts'
+import { SESSION_HEADER, authorizeSend, normalizeBaseURL, sessionToken } from './send-gate.ts'
 import { waitFor } from './wait-for.ts'
 
 // A ping costs 1/50 of rereading the chat. Stop before the pings cost more than one reread.
 export const DEFAULT_WARM_INTERVAL_MS = 240_000, DEFAULT_WARM_MAX_IDLE_MS = 10_800_000, DEFAULT_WARM_BG_MAX_IDLE_MS = 900_000
 export const DEFAULT_WARM_MIN_TOKENS = 4_000, DEFAULT_WARM_MAX_SESSIONS = 64, DEFAULT_WARM_TIMEOUT_MS = 60_000
-const MAX_OUTPUT_CHUNKS = 8, MAX_HARD_FAILURES = 3, MIN_REMAINING_PERCENT = 5
+const MAX_OUTPUT_CHUNKS = 8, MAX_HARD_FAILURES = 3
 
 export interface WarmTarget {
   readonly sessionId: string; readonly endpointId: string; readonly route: LiveRoute; readonly provider: string
@@ -49,7 +50,7 @@ export function attachWarmLines(ctx: SessionWarmerDeps['ctx'], lines: Pick<Lines
   warmLines.set(ctx, lines)
 }
 type Entry = WarmTarget & { touchedAt: number; nextAt: number; failures: number; accounts?: Accounts }
-type WireTicket = { lease: LiveLease; logicalModel?: string; sessionId: string; signal: AbortSignal; calls: number; admitted: boolean; quota?: boolean }
+type WireTicket = { authorize?: SendAuthorization; lease: LiveLease; logicalModel?: string; sessionId: string; signal: AbortSignal; calls: number; admitted: boolean; quota?: boolean }
 type ActiveRun = { readonly sessionId: string; readonly stop: AbortController; yielded: boolean; destination?: WarmAccount }
 function textChars(messages: readonly RequestMessage[], system?: string): number {
   let n = typeof system === 'string' ? system.length : 0
@@ -89,6 +90,7 @@ export class SessionWarmer {
         if (++t.calls > 1 || req.provider !== t.lease.provider || req.model !== t.lease.model || String(req.sessionId) !== t.sessionId
           || !okUrl || !this.#isSub(t.lease.billing, t.lease.route, t.lease.provider)) throw new Error('session-warmer: refused warm send')
         const headers = next()
+        if (!authorizeSend(t, headers, ch)) throw new Error('session-warmer: unverified credential')
         if (ch?.sessionHeader) headers.set(ch.sessionHeader, sessionToken(t.sessionId)); else headers.delete(SESSION_HEADER)
         if (this.#disposed || !this.#enabled || t.signal.aborted || this.#paused.has(t.sessionId) || !this.#admit(t)) throw new Error('session-warmer: yielded')
         t.admitted = true; return headers
@@ -109,10 +111,7 @@ export class SessionWarmer {
       const status = lines.view(sessionId, model === LIVE_MODEL ? undefined : model).endpoints.find(e => e.id === endpointId)?.status?.kind
       if (status === 'quota' || status === 'floor') return true
     }
-    if (!meter) return false
-    const { windows, includedUsd, allowanceUsd } = meter, now = this.#now()
-    if (windows?.some(w => !(Date.parse(w.resetsAt ?? '') <= now) && (w.status !== 'ok' || 100 - w.percent < MIN_REMAINING_PERCENT))) return true
-    return includedUsd !== undefined && allowanceUsd !== undefined && allowanceUsd > 0 && includedUsd * 100 < allowanceUsd * MIN_REMAINING_PERCENT
+    return nearlyUsed(meter, this.#now())
   }
   #admit(ticket: WireTicket): boolean {
     // The selected account or its last reading may have changed during acquisition/preparation.
@@ -281,8 +280,10 @@ export class SessionWarmer {
       const cfg: LlmCallConfig = { provider: lease.provider, model: lease.model, maxTokens: 1, ...(entry.temperature !== undefined ? { temperature: entry.temperature } : {}), ...(effort !== undefined ? { reasoningEffort: effort } : {}) }
       const prep = await waitFor(this.#deps.ctx.llm.prepareCall(cfg, run.stop.signal, c => ({ ...c, maxTokens: 1, ...(effort !== undefined ? { reasoningEffort: effort } : {}) })), { signal: run.stop.signal })
       if (typeof prep === 'symbol' || !alive() || prep.config.provider !== lease.provider || prep.config.model !== lease.model || prep.config.maxTokens !== 1) { finish('unsent'); fail(); return }
-      if (lease.verifyPlanKey && await waitFor(lease.verifyPlanKey(), { signal: run.stop.signal }) !== true) { unfit(true); return }
-      ticket = { lease, logicalModel: entry.logicalModel, sessionId: entry.sessionId, signal: run.stop.signal, calls: 0, admitted: false }
+      if (needsPlanKey(this.#deps.registry.get(lease.route)) && !lease.verifyPlanKey) { unfit(true); return }
+      let authorize: SendAuthorization | undefined
+      if (lease.verifyPlanKey && (!this.#offHeader || await waitFor(lease.verifyPlanKey(check => { authorize = check }), { signal: run.stop.signal }) !== true)) { unfit(true); return }
+      ticket = { lease, authorize, logicalModel: entry.logicalModel, sessionId: entry.sessionId, signal: run.stop.signal, calls: 0, admitted: false }
       if (this.#offHeader === undefined) { if (!this.#admit(ticket)) { finish('unsent'); this.#skip(ticket.quota ? 'quota' : 'room'); entry.nextAt = this.#now() + this.#again(entry); return } ticket.admitted = true }
       const rest: Partial<GenerateOptions> = entry.request ? { ...entry.request } : {}
       for (const k of ['provider', 'model', 'maxTokens', 'stop', 'signal', 'sessionId', 'messages', 'reasoningEffort', 'temperature', 'purpose'] as const) delete rest[k]

@@ -15,6 +15,18 @@ const CONSENT_LABELS = {
     zh: '我确认这是个人版，不是能开超额按量的企业版',
     en: 'I confirm this is the Personal plan (not Enterprise with overage billing)',
   },
+  'bailian-personal-plan': {
+    zh: '我确认这是百炼个人版 Token Plan，并知晓已购用量包会自动抵扣',
+    en: 'I confirm this is Bailian Personal Token Plan and know purchased add-on packs auto-deduct',
+  },
+  'qianfan-personal-plan': {
+    zh: '我确认这是千帆个人版 Token Plan，并知晓已购加油包会自动扣减',
+    en: 'I confirm this is Qianfan Personal Token Plan and know purchased add-on packs auto-deduct',
+  },
+  'zenmux-extra-usage': {
+    zh: '我已在 ZenMux 后台关掉 Extra Usage（超额自动切换）',
+    en: 'I have turned off Extra Usage (automatic overage switching) in ZenMux settings',
+  },
 } as const
 
 /** Why a plan asks, said right above the box. The plan notice elsewhere is shorter and sends the user here. */
@@ -26,6 +38,18 @@ const CONSENT_WHY = {
   'tencent-personal-plan': {
     zh: '腾讯云不提供查余量的接口，余量请到腾讯云控制台看。企业版可以开超额按量付费，所以要你确认是个人版。没勾上确认的账号不会用。',
     en: 'Tencent Cloud offers no way to read the quota here, so check it in the Tencent Cloud console. Enterprise plans can bill for overage, so confirm that this is the Personal plan. An account you have not confirmed is not used.',
+  },
+  'bailian-personal-plan': {
+    zh: '阿里云百炼不提供 sk-sp- 查余量接口，余量请到控制台看；个人版与团队版共用地址，且已购用量包会自动抵扣。没勾上确认的账号不会用。',
+    en: 'Alibaba Bailian has no sk-sp- quota API; check the console for remaining quota. Personal and team plans share URLs, and purchased add-on packs auto-deduct. Unconfirmed accounts are not used.',
+  },
+  'qianfan-personal-plan': {
+    zh: '百度千帆不提供密钥查余量接口，余量请到控制台「我的订阅」看；套餐用完后若买过加油包会自动扣减。没勾上确认的账号不会用。',
+    en: 'Baidu Qianfan has no API-key quota endpoint; check My Subscriptions in the console. Purchased add-on packs auto-deduct after plan quota runs out. Unconfirmed accounts are not used.',
+  },
+  'zenmux-extra-usage': {
+    zh: 'ZenMux 订阅密钥（sk-ss-v1-）查不到余量，也查不到 Extra Usage 是否已关；开着 Extra Usage 会在窗口用尽后自动切按量计费。没勾上确认的账号不会用。',
+    en: 'ZenMux subscription keys (sk-ss-v1-) cannot read quota or check whether Extra Usage is off; if Extra Usage is on, overage switches to pay-as-you-go automatically. Unconfirmed accounts are not used.',
   },
 } as const
 

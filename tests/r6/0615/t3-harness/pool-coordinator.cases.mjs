@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openPoolStore } from '../../../../subscription/harness/pool-store.mjs'
-
+import { registerPoolSchema } from './pool-schema.cases.mjs'
 export function registerPool(test) {
   const key = ['owner', 'session', 'step']
   const step = { ownerScope: key[0], sessionId: key[1], stepKey: key[2] }
@@ -48,7 +48,7 @@ export function registerPool(test) {
       return pool
     } }
   }
-
+  registerPoolSchema(test, database)
   test('S4 physical requests share one durable pool across owners and hosts', t => {
     const { path, open } = database(t)
     const first = open()

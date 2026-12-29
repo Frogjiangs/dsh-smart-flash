@@ -6,11 +6,24 @@ import { ownedSizes } from './community-write.mjs'
 export const AIDER_SF_RE = /api_base\s*:\s*["']?http:\/\/127\.0\.0\.1:\d{1,5}(?:\/v1)?["']?/
 const spelling = /smart[ _-]flash/i
 
+function isNullclawSmartFlash(bytes, port) {
+  try {
+    const root = JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, ''))
+    const entry = root?.models?.providers?.anthropic
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).length !== 1) return false
+    return port !== undefined
+      ? entry.base_url === 'http://127.0.0.1:' + port
+      : typeof entry.base_url === 'string' && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(entry.base_url)
+  } catch { return false }
+}
+
 /** Search raw bytes, so comments, tables, block text or a UTF-16 file cannot hide the name. */
-export function mentionsSmartFlash(bytes, id) {
+export function mentionsSmartFlash(bytes, id, port) {
   const text = Buffer.from(bytes).toString('latin1').replaceAll('\0', '')
-  // The Cline file is ours by name. Cline would drop a mark inside it.
-  return spelling.test(text) || id === 'cline' || (id === 'aider' && AIDER_SF_RE.test(text))
+  // The Cline and mini-SWE-agent files are ours by name. NullClaw only writes a single-key loopback base_url under anthropic.
+  return spelling.test(text) || id === 'cline' || id === 'mini-swe-agent'
+    || (id === 'aider' && AIDER_SF_RE.test(text))
+    || (id === 'nullclaw' && isNullclawSmartFlash(bytes, port))
 }
 
 /**
@@ -19,7 +32,7 @@ export function mentionsSmartFlash(bytes, id) {
  *   CONFIG_MISSING    every possible file was read or is absent, and none mentions Smart Flash
  *   CONFIG_UNCHECKED  a custom, linked, oversized or unreadable location could not be read
  */
-export function skipCode(resolveTarget, snapshot) {
+export function skipCode(resolveTarget, snapshot, port) {
   let target
   try { target = resolveTarget() } catch { return 'CONFIG_UNCHECKED' }
   // Read each file alone. A second settings file is a conflict only for a connected client.
@@ -28,7 +41,7 @@ export function skipCode(resolveTarget, snapshot) {
   for (const file of [target.file, ...target.competing, ...target.legacy ?? []]) {
     try {
       const { bytes } = snapshot(alone, file)
-      if (bytes && mentionsSmartFlash(bytes, target.id)) return undefined
+      if (bytes && mentionsSmartFlash(bytes, target.id, port)) return undefined
     } catch { unread = true }
   }
   return unread ? 'CONFIG_UNCHECKED' : 'CONFIG_MISSING'

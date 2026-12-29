@@ -3,15 +3,15 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { basename, dirname, join } from 'node:path'
 import { configTarget } from '../../../scripts/cli/config-targets.mjs'
 import { planPatch } from '../../../scripts/cli/config-patch.mjs'
-import { parseToml } from '../../../scripts/cli/config-blocks.mjs'
+import { parseToml, parseYaml } from '../../../scripts/cli/config-blocks.mjs'
 import { contextWindows, outputLimits, overridesEntry } from '../../../scripts/cli/community-write.mjs'
 import { DEFAULT_MODEL, formats } from '../../../scripts/cli/usage.mjs'
 import { COMMUNITY_FORMATS, communityWires, isCommunity } from '../../../subscription/harness/templates/community-plan.mjs'
-import { getHarness, listHarnesses, renderHarnessPlan, takesOutputLimit } from '../../../subscription/harness/templates/index.mjs'
+import { getHarness, listHarnesses, renderHarnessPlan, takesContextWindow, takesOutputLimit } from '../../../subscription/harness/templates/index.mjs'
 import { home, run, secret } from '../0616/harness/e-cli/fixtures.mjs'
 
 export const ids = Object.keys(COMMUNITY_FORMATS)
-const whole = ['goose', 'mistral-vibe', 'junie-cli', 'cline']
+const whole = ['goose', 'mistral-vibe', 'junie-cli', 'cline', 'mini-swe-agent']
 const settings = { lang: 'en', port: 18432, model: DEFAULT_MODEL, tokenEnvVar: 'SMART_FLASH_TOKEN' }
 const plan = (id, text, opts = {}) => {
   const all = { ...settings, wire: getHarness(id).defaultWire, ...opts }
@@ -38,8 +38,12 @@ const existing = {
   'open-interpreter': 'model = "keep"\n\n[model_providers.other]\nenv_key = "' + secret + '"\n\n[projects."/work"]\ntrust_level = "trusted"\n',
   deepagents: '[models]\ndefault = "openai:keep" # keep\n\n[models.providers.openai]\nmodels = ["a"]\n\n[models.providers.openai.params]\nnote = "' + secret + '"\n',
   jcode: '[provider]\ndefault_provider = "keep"\n\n[providers.other]\napi_key = "' + secret + '"\n\n[[providers.other.models]]\nid = "a"\n\n[[providers.other.models]]\nid = "b"\n',
+  'gajae-code': 'providers:\n  other:\n    baseUrl: "https://example.invalid/v1"\n    api: "openai-completions"\n    apiKey: "' + secret + '"\n    models:\n      - id: "a"\n        name: "a"\n',
+  'docker-agent': 'providers:\n  other:\n    provider: "openai"\n    base_url: "https://example.invalid/v1"\n    token_key: "' + secret + '"\n',
+  octofriend: '{\n  "yourName": "dev",\n  "models": [\n    { "type": "standard", "nickname": "Other", "baseUrl": "https://example.invalid/v1", "note": "' + secret + '", "model": "a", "context": 64000 }\n  ]\n}\n',
+  nullclaw: '{\n  "agents": { "defaults": { "model": { "primary": "other/a" } } },\n  "models": { "providers": { "other": { "base_url": "https://example.invalid/v1", "note": "' + secret + '" } } }\n}\n',
 }
-const parse = (id, text) => formats[id] === 'json' ? JSON.parse(text) : parseToml(text, id).root
+const parse = (id, text) => formats[id] === 'json' ? JSON.parse(text) : (formats[id] === 'yaml' ? parseYaml : parseToml)(text, id).root
 
 /** Real files, one test per client. The runner splits these between processes. */
 export function registerCommunityFiles(test) {
@@ -48,15 +52,16 @@ export function registerCommunityFiles(test) {
     const dry = await write(id, deps, '--dry-run')
     assert.equal(dry.write?.status, 'dry-run', JSON.stringify(dry))
     assert.deepEqual(readdirSync(deps.homedir), [])
-    const result = await write(id, deps, '--context-window=64000')
+    const sizeArgs = takesContextWindow(id) ? ['--context-window=64000'] : []
+    const result = await write(id, deps, ...sizeArgs)
     assert.equal(result.write?.status, 'created', JSON.stringify(result))
-    assert.deepEqual(readdirSync(directory), [basename(file)])
+    assert.deepEqual(readdirSync(directory).sort(), id === 'copilot-byok' ? ['chatLanguageModels.json', 'settings.json'] : [basename(file)])
     assert.match(result.text, id === 'copilot-byok' ? /paste the value of SMART_FLASH_TOKEN/ : /Set SMART_FLASH_TOKEN before starting/)
     const text = readFileSync(file, 'utf8')
     assert.ok(text.endsWith('\n') && !text.includes('\r') && !text.includes('undefined'))
-    // Cline reads the variable that its launch command sets. VS Code asks for the token.
-    assert.equal(text.includes('SMART_FLASH_TOKEN'), !['cline', 'copilot-byok'].includes(id))
-    assert.equal((await write(id, deps, '--context-window=64000')).write.status, 'unchanged')
+    // Cline, mini-SWE-agent and NullClaw read the variable that their launch command sets. VS Code asks for the token.
+    assert.equal(text.includes('SMART_FLASH_TOKEN'), !['cline', 'copilot-byok', 'mini-swe-agent', 'nullclaw'].includes(id))
+    assert.equal((await write(id, deps, ...sizeArgs)).write.status, 'unchanged')
     // doctor has no --context-window and must still recognize the exact entry.
     for (const args of [['doctor', id], ['doctor']]) {
       const { ok, checks } = await run([...args, '--offline'], deps)
@@ -81,16 +86,16 @@ export function registerCommunityFiles(test) {
 }
 
 export function registerCommunityWrite(test) {
-  test('thirty clients support writes and every added row advertises its rendered wires', () => {
-    assert.equal(Object.keys(formats).length, 30)
-    assert.equal(ids.length, 19)
+  test('thirty-five clients support writes and every added row advertises its rendered wires', () => {
+    assert.equal(Object.keys(formats).length, 35)
+    assert.equal(ids.length, 24)
     for (const id of ids) {
       assert.deepEqual([...getHarness(id).wires], [...communityWires(id)], id)
       assert.deepEqual([...getHarness(id).writeFormats], [COMMUNITY_FORMATS[id]])
     }
     const rows = listHarnesses(), count = (key, value) => rows.filter(row => row[key] === value).length
-    assert.deepEqual([rows.length, count('status', 'fixture'), count('status', 'guide')], [61, 18, 43])
-    assert.deepEqual(['http', 'acp', 'bridge-mcp'].map(value => count('transport', value)), [50, 2, 9])
+    assert.deepEqual([rows.length, count('status', 'fixture'), count('status', 'guide')], [72, 18, 54])
+    assert.deepEqual(['http', 'acp', 'bridge-mcp'].map(value => count('transport', value)), [60, 3, 9])
     assert.ok(!isCommunity('opencode') && !isCommunity('iflow') && !isCommunity('toString'))
   })
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // node scripts/publish.mjs --gate <summary.json> --lib <folder with the built index.js and client.js> --out <new folder>
-//   [--remote <address of the public repository> [--merged <public commit>]]
+//   [--remote <address of the public repository> [--merged <public commit>] [--keep-readmes]]
 // Writes the public files, commits them and sets the tag. It pushes nothing. With --remote the commit follows the public main.
 // Push the tag first. GitHub checks it and publishes the release. Push main after that, because whoever installs by the
 // address of the repository gets main.
@@ -39,7 +39,15 @@ export function checkUpstream(dest, patch, merged) {
     'Commit, pass the gate again and publish to a new folder with', '  --merged ' + head].join('\n'))
 }
 
-export function exportRelease({ gate, lib, out, remote, merged }) {
+// A site-only documentation update can leave both existing repository landing pages intact.
+export function keepPublishedReadmes(dest) {
+  for (const name of ['README.md', 'README.zh-CN.md']) {
+    writeFileSync(join(dest, name), run(dest, 'show', 'HEAD:' + name))
+  }
+}
+
+export function exportRelease({ gate, lib, out, remote, merged, keepReadmes = false }) {
+  assert(!keepReadmes || remote, 'Use --keep-readmes with a public repository')
   assert(gate && lib && out, 'Supply --gate <summary.json> --lib <folder> --out <new directory>')
   const report = JSON.parse(readFileSync(gate, 'utf8'))
   const { head, tree, version } = report
@@ -67,6 +75,11 @@ export function exportRelease({ gate, lib, out, remote, merged }) {
   assert.equal(release.version, version)
   // With the built files in place, the address of the repository installs without running a build.
   for (const file of ['index.js', 'client.js']) cpSync(join(lib, file), join(dest, 'lib', file))
+  if (remote) {
+    git(dest, 'remote', 'add', 'origin', remote)
+    git(dest, 'update-ref', 'refs/heads/main', checkUpstream(dest, dest + '.patch', merged))
+  }
+  if (keepReadmes) keepPublishedReadmes(dest)
   const scan = directory => {
     for (const file of readdirSync(directory)) {
       if (file === '.git' && directory === dest) continue
@@ -79,10 +92,6 @@ export function exportRelease({ gate, lib, out, remote, merged }) {
   const result = runHygiene(dest)
   assert(result.ok, JSON.stringify(result.errors))
   const tag = 'v' + version
-  if (remote) {
-    git(dest, 'remote', 'add', 'origin', remote)
-    git(dest, 'update-ref', 'refs/heads/main', checkUpstream(dest, dest + '.patch', merged))
-  }
   git(dest, 'add', '-Af', '.')
   git(dest, '-c', 'user.name=Frogjiangs', '-c', 'user.email=77086332+Frogjiangs@users.noreply.github.com',
     'commit', '-qm', 'Release ' + tag)
@@ -91,6 +100,6 @@ export function exportRelease({ gate, lib, out, remote, merged }) {
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { gate: { type: 'string' }, lib: { type: 'string' }, out: { type: 'string' }, remote: { type: 'string' }, merged: { type: 'string' } } })
-  console.log(exportRelease(values))
+  const { values } = parseArgs({ options: { gate: { type: 'string' }, lib: { type: 'string' }, out: { type: 'string' }, remote: { type: 'string' }, merged: { type: 'string' }, 'keep-readmes': { type: 'boolean' } } })
+  console.log(exportRelease({ ...values, keepReadmes: values['keep-readmes'] }))
 }

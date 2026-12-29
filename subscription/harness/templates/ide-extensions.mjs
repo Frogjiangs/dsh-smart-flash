@@ -59,10 +59,22 @@ function gptel({ wire, endpoint, model, origin, tokenEnv, images }) {
   ].join('\n')
 }
 
+function zooCode(options) {
+  const { lang, images } = options, zh = lang === 'zh'
+  const imageLine = zh ? 'Image Support = ' + (images ? '开启' : '关闭') : 'Image Support = ' + (images ? 'on' : 'off')
+  return {
+    snippet: manualProfile(options) + '\n' + imageLine,
+    instructions: [zh
+      ? '在 VS Code / Cursor 的 Zoo Code 侧边栏 Settings > Providers 粘贴令牌（由 VS Code SecretStorage 加密保存），切勿使用明文自动导入 JSON（roo-cline.autoImportSettingsPath）。'
+      : 'Paste the token in the Zoo Code sidebar under Settings > Providers so VS Code saves it in SecretStorage. Never place a token in auto-import JSON (roo-cline.autoImportSettingsPath).'],
+  }
+}
+
 export function renderExtension(options) {
   switch (options.id) {
     case 'roo-code':
     case 'jetbrains-ai': return { snippet: manualProfile(options) }
+    case 'zoo-code': return zooCode(options)
     case 'continue': return continueCli(options)
     case 'avante-nvim': return { snippet: avante(options) }
     case 'codecompanion-nvim': return { snippet: codeCompanion(options) }

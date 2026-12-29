@@ -138,6 +138,15 @@ export function learn(
   if (kind === 'refused:rate' && !state.paid(line) && state.d.check) line.recheck = 'due'
 }
 
+// Only these fixed diagnostics can leave a failed check. Unknown exception text may contain a secret.
+const READ_CODES = new Set([
+  'CREDENTIAL_UNAVAILABLE', 'INVALID_CREDENTIAL', 'NOT_CONFIGURED', 'PROVIDER_CHANGED', 'INVALID_PROVIDER_BINDING',
+  'UNAPPROVED_PROVIDER_TARGET', 'MODEL_NOT_CONFIGURED', 'FLASH_1214_NOT_CONFIRMED', 'METER_UNAVAILABLE',
+  'INCLUDED_USAGE_UNKNOWN', 'SUBSCRIPTION_UNPROVEN', 'BILLING_DENIED', 'INVALID_RESPONSE', 'STALE_PERIOD',
+  'RATE_LIMITED', 'DEGRADED', 'Timeout', 'TIMEOUT', 'QUOTA_UNAVAILABLE', 'FORBIDDEN', 'AUTH_INVALID', 'INVALID_WINDOW',
+  'CHUTES_NO_SUBSCRIPTION', 'CHUTES_TIER_TOO_LOW', 'CHUTES_BALANCE_POSITIVE', 'CHUTES_INVOICE_ENABLED',
+  'CHUTES_ME_FORBIDDEN', 'VENICE_USD_BALANCE_POSITIVE', 'QUOTA_EXHAUSTED', 'REDIRECT_BLOCKED', 'RESPONSE_TOO_LARGE',
+])
 function failRead(state: LinesState, line: Line, rawReason: string): void {
   const now = Date.now()
   // A failed read neither brings a used-up line back nor is retried at once (P2-14).
@@ -149,7 +158,9 @@ function failRead(state: LinesState, line: Line, rawReason: string): void {
   }
   // Redacted before it is cut: the reason goes to the panel and the Bridge, and an upstream error may hold a key.
   const reason = redactSecrets(rawReason).slice(0, 60) || '没读到用量'
-  if (reason === 'SERVICE_HTTP_401' && !line.answered && state.d.registry.get(line.ep.route)?.custom) line.acct.paused ??= 'auth'
+  const ch = state.d.registry.get(line.ep.route)
+  const strictKey = Boolean(ch?.catalog?.credentialKind && ch.catalog.credentialKind !== 'bearer' && ch.catalog.credentialKind !== 'bearer-ark')
+  if ((reason === 'INVALID_CREDENTIAL' && strictKey) || (reason === 'SERVICE_HTTP_401' && !line.answered && ch?.custom)) line.acct.paused ??= 'auth'
   // That page answered, if only to refuse: not the network, and it is not asked again and again.
   if (reason.startsWith('SERVICE_HTTP_')) for (const own of owns(line)) own.silent = false
   if (line.meter) {
@@ -177,8 +188,20 @@ export function recheckConsent(state: LinesState): void {
   }
 }
 
-const meterSources = new WeakMap<LiveMeter, { route: string; provider: string; baseURL: string; rekeyed: number }>()
+const meterSources = new WeakMap<LiveMeter, { route: string; provider: string; baseURL: string; rekeyed: number; account?: string }>()
 export const meterSource = (meter: LiveMeter) => meterSources.get(meter)
+
+/** Drop a line's cached meter/proof and trigger a fresh reading when its live credential changed. */
+export function invalidateProof(state: LinesState, id: string, reread = true): void {
+  const line = state.lines.get(id)
+  if (!line) return
+  if (line.meter) meterSources.delete(line.meter)
+  line.meter = undefined
+  line.readAt = 0
+  line.lifted = ++state.lifts
+  if (reread && state.current(line) && state.canRead(line)) void read(state, line)
+  state.wake()
+}
 
 export function read(state: LinesState, line: Line, model?: string, gateway?: AbortSignal): Promise<void> {
   if (!state.current(line)) return Promise.resolve()
@@ -201,7 +224,7 @@ export function read(state: LinesState, line: Line, model?: string, gateway?: Ab
         return
       }
     }
-    const { account: _a, route: _r, provider: _p, model: _m, baseURL: _u, transientError: _t, ...meter } = b
+    const { account, route: _r, provider: _p, model: _m, baseURL: _u, transientError: _t, ...meter } = b
     const broke = line.spent !== undefined || (line.meter?.readFailed === true && READ_REFUSED[line.meter.reason ?? ''] === 'balance')
     // Neither its send nor the reading before got through, and this one did.
     if (!gateway && silent(line) && line.meter?.readFailed && b.quotaUnknown !== true) backOn(state, line)
@@ -214,7 +237,7 @@ export function read(state: LinesState, line: Line, model?: string, gateway?: Ab
       line.meter = { ...prev, ...meter, checkedAt: prev.checkedAt, stale: true, lastAttemptAt: now, ...(windows ? { windows } : {}), ...(reason ? { reason } : {}) }
     } else {
       line.meter = meter
-      meterSources.set(meter, { route: b.route, provider: b.provider, baseURL: b.baseURL, rekeyed })
+      meterSources.set(meter, { route: b.route, provider: b.provider, baseURL: b.baseURL, rekeyed, ...(account ? { account } : {}) })
     }
     line.answered = undefined
     if (b.quotaUnknown !== true) line.workRead = undefined
@@ -251,7 +274,8 @@ export function read(state: LinesState, line: Line, model?: string, gateway?: Ab
   }, (e: unknown) => {
     if (signal.aborted || !state.current(line)) return
     if (line.lifted !== gen) { stale = true; return }
-    failRead(state, line, gateway ? 'QUOTA_UNAVAILABLE' : e instanceof Error ? e.message : '没读到用量')
+    const code = e instanceof Error ? e.message : ''
+    failRead(state, line, !gateway && (READ_CODES.has(code) || /^SERVICE_HTTP_\d{3}$/.test(code)) ? code : 'QUOTA_UNAVAILABLE')
   }).finally(() => {
     line.reading = undefined
     if (gateway?.aborted) {
@@ -325,7 +349,8 @@ export function invalidateProviders(state: LinesState): void {
     lift(state, l)
     l.readAt = 0
     if (l.meter) meterSources.delete(l.meter)
-    if (l.meter?.proof || state.d.registry.get(l.ep.route)?.catalog?.overageConsent) l.meter = undefined
+    const ch = state.d.registry.get(l.ep.route)
+    if (l.meter?.proof || ch?.strictMeter || ch?.catalog?.strictMeter || ch?.catalog?.billingBoundary === 'requires-proof' || ch?.catalog?.overageConsent) l.meter = undefined
     l.answered = undefined
     l.workRead = undefined
     // What the usage page said about the key before says nothing about this one.

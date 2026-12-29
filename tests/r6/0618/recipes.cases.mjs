@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { COMMUNITY_WIRES, renderCommunity } from '../../../subscription/harness/templates/community.mjs'
 import { settingsFor } from '../../../subscription/harness/templates/providers.mjs'
-import { parseToml } from '../../../scripts/cli/config-blocks.mjs'
+import { parseToml, parseYaml } from '../../../scripts/cli/config-blocks.mjs'
 
 const origin = 'http://127.0.0.1:18432', base = origin + '/v1'
 const model = 'org/flash:1214', contextWindow = 64000
 const ids = ['goose', 'mistral-vibe', 'junie-cli', 'kilo-code', 'command-code', 'crush', 'mimo-code', 'kimi-cli',
-  'codewhale', 'qwen-code', 'droid', 'codebuddy', 'nanocoder', 'cline', 'copilot-byok', 'open-interpreter', 'deepagents', 'jcode']
+  'codewhale', 'qwen-code', 'droid', 'codebuddy', 'nanocoder', 'cline', 'copilot-byok', 'open-interpreter', 'deepagents', 'jcode',
+  'gajae-code', 'docker-agent', 'octofriend', 'mini-swe-agent', 'nullclaw']
 const pairs = Object.entries(COMMUNITY_WIRES).flatMap(([id, wires]) => wires.map(wire => [id, wire]))
 const idFor = wire => wire === 'gemini' ? 'flash-1214' : model
 
@@ -72,7 +73,7 @@ const chat = {
   'copilot-byok': ['$root', {
     name: 'Smart Flash', vendor: 'customendpoint', apiKey: '${input:chat.lm.secret.smart-flash}', apiType: 'chat-completions',
     models: [{ id: model, name: 'Smart Flash', url: base + '/chat/completions', toolCalling: true, vision: false, streaming: true,
-      maxInputTokens: contextWindow - 8192, maxOutputTokens: 8192 }],
+      contextWindow, maxInputTokens: contextWindow - 8192, maxOutputTokens: 8192 }],
   }],
   'open-interpreter': ['model_providers.smart_flash', { 'model_providers.smart_flash': {
     name: 'Smart Flash', base_url: base, env_key: 'TEST_TOKEN', wire_api: 'chat',
@@ -85,8 +86,27 @@ const chat = {
   jcode: ['providers.smart-flash', { 'providers.smart-flash': {
     type: 'openai-compatible', base_url: base, api_key_env: 'TEST_TOKEN', default_model: model, models: [{ id: model, context_window: contextWindow }],
   } }],
+  'gajae-code': ['providers.smart-flash', {
+    baseUrl: base, api: 'openai-completions', apiKey: 'TEST_TOKEN', auth: 'apiKey',
+    models: [{ id: model, name: model, reasoning: false, input: ['text'], contextWindow, compat: { supportsStore: false } }],
+  }],
+  'docker-agent': ['providers.smart_flash', {
+    provider: 'openai', api_type: 'openai_chatcompletions', base_url: base, token_key: 'TEST_TOKEN',
+    provider_opts: { replay_reasoning: false },
+  }],
+  octofriend: ['models', {
+    type: 'standard', nickname: 'Smart Flash', baseUrl: base, auth: { type: 'env', name: 'TEST_TOKEN' }, model, context: contextWindow,
+    modalities: { image: { enabled: false, maxSizeMB: 10, acceptedMimeTypes: [] } },
+  }],
+  'mini-swe-agent': ['$file', {
+    model: {
+      model_name: 'openai/' + model, model_class: 'litellm', cost_tracking: 'ignore_errors',
+      model_kwargs: { api_base: base, custom_llm_provider: 'openai' },
+    },
+  }],
+  nullclaw: ['models.providers.anthropic', { base_url: origin }],
 }
-const arrays = ['qwen-code', 'droid', 'codebuddy', 'nanocoder', 'copilot-byok']
+const arrays = ['qwen-code', 'droid', 'codebuddy', 'nanocoder', 'copilot-byok', 'octofriend']
 const nested = (path, leaf) => path.split('.').reduceRight((inner, key) => ({ [key]: inner }), leaf)
 
 // How each client turns its configured address into a request, taken from the sources listed in INTEGRATION.md.
@@ -108,10 +128,15 @@ const requests = {
   cline: [v => Object.values(v.providers)[0].settings.baseUrl, versioned], 'copilot-byok': [v => v.models[0].url, same],
   'open-interpreter': [v => v['model_providers.smart_flash'].base_url, versioned],
   deepagents: [v => v['models.providers.smart_flash'].base_url, sdk], jcode: [v => v['providers.smart-flash'].base_url, versioned],
+  'gajae-code': [v => v.baseUrl, (url, wire) => wire === 'gemini' ? url + '/models/' + idFor(wire) + ':generateContent' : sdk(url, wire)],
+  'docker-agent': [v => v.base_url, (url, wire) => wire === 'gemini' ? url + '/v1beta/models/' + idFor(wire) + ':generateContent' : sdk(url, wire)],
+  octofriend: [v => v.baseUrl, sdk],
+  'mini-swe-agent': [v => v.model.model_kwargs.api_base, (url, wire) => wire === 'gemini' ? url + '/v1beta/models/' + idFor(wire) + ':generateContent' : sdk(url, wire)],
+  nullclaw: [v => v.base_url, sdk],
 }
 
 export function registerRecipes(test) {
-  test('eighteen clients render and every other ID is left to the existing recipes', () => {
+  test('twenty-three clients render and every other ID is left to the existing recipes', () => {
     assert.deepEqual(Object.keys(COMMUNITY_WIRES).sort(), [...ids].sort())
     assert.ok(Object.isFrozen(COMMUNITY_WIRES) && Object.values(COMMUNITY_WIRES).every(Object.isFrozen))
     for (const id of ['grok-build', 'opencode', 'kilo', 'toString', '', undefined]) {
@@ -120,9 +145,10 @@ export function registerRecipes(test) {
   })
 
   for (const id of ids) {
-    test(id + ' owns one exact Chat entry and shows nothing else', () => {
+    const wire = COMMUNITY_WIRES[id].includes('chat') ? 'chat' : COMMUNITY_WIRES[id][0]
+    test(id + ' owns one exact ' + wire + ' entry and shows nothing else', () => {
       const [ownedPath, value] = chat[id]
-      const result = render(id, { wire: 'chat' })
+      const result = render(id, { wire })
       assert.equal(result.ownedPath, ownedPath)
       assert.deepEqual(result.value, value)
       if (typeof value === 'string') assert.equal(result.snippet, value)
@@ -134,6 +160,8 @@ export function registerRecipes(test) {
           Object.assign(keys.reduce((box, key) => box[key] ??= {}, expected)[last] ??= {}, fields)
         }
         assert.deepEqual(parseToml(result.snippet, id).root, expected)
+      } else if (['gajae-code', 'docker-agent', 'mini-swe-agent'].includes(id)) {
+        assert.deepEqual(parseYaml(result.snippet, id).root, ownedPath === '$file' ? value : nested(ownedPath, value))
       } else {
         const leaf = arrays.includes(id) ? [value] : value
         assert.deepEqual(JSON.parse(result.snippet), ownedPath === '$file' ? value : nested(ownedPath, leaf))
@@ -232,8 +260,8 @@ export function registerRecipes(test) {
       assert.equal(zh.instructions?.length, en.instructions?.length)
       assert.doesNotMatch(JSON.stringify(en), cjk)
       for (const line of zh.instructions ?? []) assert.match(line, cjk)
-      // The launch command sets the variable that Cline reads. VS Code asks for the token.
-      assert.match(id === 'cline' ? en.launch : id === 'copilot-byok' ? en.instructions[0] : en.snippet, /TEST_TOKEN/)
+      // The launch command sets the variable that Cline, mini-SWE-agent and NullClaw read. VS Code asks for the token.
+      assert.match(['cline', 'mini-swe-agent', 'nullclaw'].includes(id) ? en.launch : id === 'copilot-byok' ? en.instructions[0] : en.snippet, /TEST_TOKEN/)
       assert.ok(en.instructions?.length || en.launch, id)
       // default_model is a field of the jcode provider itself. Elsewhere it would change the choice of the user.
       assert.doesNotMatch(id === 'jcode' ? en.snippet.replace(/^default_model = .*\n/m, '') : en.snippet, /selectedType|security|active_model|default_model|"model": \{/)

@@ -41,7 +41,7 @@ export type EndpointStatus=EndpointConfig & {
 }
 /** unreadable: the stored plan could not be read and is kept as is; read() then gives every endpoint off.
  * rebuild(): only on the user's 「用默认重建」. */
-export type EndpointStore={read():EndpointPlan;save(plan:EndpointPlan):EndpointPlan;readonly unreadable?:boolean;readonly incomplete?:boolean;rebuild?():EndpointPlan;withConsentLock?(write:()=>boolean):boolean}
+export type EndpointStore={read():EndpointPlan;save(plan:EndpointPlan):EndpointPlan;readonly unreadable?:boolean;readonly incomplete?:boolean;rebuild?():EndpointPlan;consentEpoch?(id:string):number;withConsentLock?(write:()=>boolean):boolean}
 
 export function defaultEndpoints():EndpointPlan {
   return {

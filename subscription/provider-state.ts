@@ -1,22 +1,28 @@
 /** Host-only binding state. Endpoint rows must stay readable by older strict validators. */
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import type { EndpointConfig } from '../src/endpoints.ts'
 import { ACCOUNT_PROVIDER, isOfficialBalanceRoute, type ChannelRegistry, type CustomPinStore } from './channels.ts'
-import { asObject, readState, writeState } from './files.ts'
+import { asObject, ensureBindingMarker, readState, writeBindingState } from './files.ts'
 import type { Profile } from './native.mjs'
 
-function entries(file: string, field: string): Map<string, string> {
-  const state = readState(file).ours
-  const rows = state?.version === 1 ? asObject(state[field]) : undefined
-  return new Map(Object.entries(rows ?? {}).filter((row): row is [string, string] => typeof row[1] === 'string' && !!row[1]))
+function entries(file: string, field: string) {
+  const { ours, newer, unreadable } = readState(file, { backup: false })
+  const legacy = !unreadable && !ours && !newer
+  const rows = ours?.version === 1 ? asObject(ours[field]) : undefined
+  const valid = rows && Object.values(rows).every(v => typeof v === 'string' && v.length > 0)
+  const values = new Map<string, string>(valid ? Object.entries(rows as Record<string, string>) : [])
+  // Older builds created a backup only on the second save. Remember first saves too,
+  // so losing a primary later cannot look like a fresh installation.
+  const unprotected = !newer && values.size > 0 && !ensureBindingMarker(file)
+  return { values, legacy, blocked: !legacy && !valid ? 'read' : unprotected ? 'write' : undefined } as const
 }
 
 export function customPinStore(file: string): CustomPinStore {
+  const { values, blocked } = entries(file, 'pins')
   return {
-    pins: entries(file, 'pins'),
+    pins: values, blocked,
     fingerprint: url => createHash('sha256').update(url).digest('hex'),
-    save: pins => writeState(file, { version: 1, pins: Object.fromEntries(pins) }),
+    save: pins => writeBindingState(file, { version: 1, pins: Object.fromEntries(pins) }),
   }
 }
 
@@ -29,21 +35,23 @@ export interface OfficialLocks {
 }
 
 export function createOfficialLocks(file?: string): OfficialLocks {
-  let legacy = !file || !existsSync(file)
-  let locks = file ? entries(file, 'locks') : new Map<string, string>()
-  const write = (next: Map<string, string>) => !file || writeState(file, { version: 1, locks: Object.fromEntries(next) })
+  let { values: locks, legacy, blocked } = file ? entries(file, 'locks') : { values: new Map<string, string>(), legacy: true, blocked: undefined }
+  const write = (next: Map<string, string>) => !file || writeBindingState(file, { version: 1, locks: Object.fromEntries(next) })
   return {
     attach(path) {
       if (file) return
       file = path
-      legacy = !existsSync(file)
-      locks = entries(file, 'locks')
+      const state = entries(file, 'locks')
+      locks = state.values
+      legacy = state.legacy
+      blocked = state.blocked
     },
-    get: id => locks.get(id),
+    get: id => blocked ? undefined : locks.get(id),
     lock(id, provider) {
       const next = new Map(locks).set(id, provider)
       if (!write(next)) throw Error('官方余额未开启：付款来源没存上，请稍后再试。')
       locks = next
+      blocked = undefined
       legacy = false
     },
     clear() {
@@ -53,6 +61,7 @@ export function createOfficialLocks(file?: string): OfficialLocks {
       write(locks)
     },
     seedFromPlan(endpoints, registry, rows) {
+      if (blocked) return
       const next = new Map(locks)
       for (const ep of endpoints) {
         if (!isOfficialBalanceRoute(ep.route) || !ep.enabled || ep.paidApproved !== true || locks.has(ep.id)) continue
@@ -64,10 +73,10 @@ export function createOfficialLocks(file?: string): OfficialLocks {
         if (ref === ACCOUNT_PROVIDER || (rows && Object.hasOwn(rows, ref))) next.set(ep.id, ref)
         else if (shared && rows && Object.keys(rows).length) next.set(ep.id, ACCOUNT_PROVIDER)
       }
-      if (next.size !== locks.size && write(next)) {
-        locks = next
-        if (file) legacy = false
-      }
+      if (next.size === locks.size) return
+      // A failed save must not let a later settings refresh choose another payment source.
+      if (file) legacy = false
+      if (write(next)) locks = next
     },
   }
 }

@@ -18,8 +18,10 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **Install a separate copy.** To type `smart-flash` anywhere, install it globally:
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.1/dsh-smart-flash-0.9.1.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz
 ```
+
+npm only does the installing here. The file comes from GitHub Releases, and this project is not on npm.
 
 The last two need Node.js 24.x from `24.22.3`, or `26.13.1` and later. Keep `--legacy-peer-deps`, otherwise npm looks for packages that exist only inside DSH. This copy is the command line only and does not touch the plugin in DSH. Install it again after you update the plugin.
 

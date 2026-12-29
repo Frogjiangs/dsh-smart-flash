@@ -5,11 +5,11 @@
  * 任何未知自定义供应商一律不在此列，默认按 `billing: 'payg'` 走六道按量防线（INV-05）。
  */
 
-import { CATALOG_PROFILES_0615, DEFAULT_SESSION_HEADER, type CatalogProfile } from './catalog-0615.mjs'
+import { CATALOG_PROFILES_0615, DEFAULT_SESSION_HEADER, getCatalogProfile, type CatalogProfile } from './catalog-0615.mjs'
 
 export type ProfileBillingKind = 'subscription' | 'payg' | 'unknown'
 export type ProfileLimitSource = 'official' | 'learned' | 'user' | 'default'
-export type ProfileQuotaKind = 'opencode-go' | 'ollama' | 'deepseek' | 'command-code' | 'synthetic' | 'nanogpt' | 'mimo' | 'minimax' | 'kimi' | 'stepfun' | 'chutes' | 'none'
+export type ProfileQuotaKind = 'opencode-go' | 'ollama' | 'deepseek' | 'command-code' | 'synthetic' | 'nanogpt' | 'mimo' | 'minimax' | 'kimi' | 'stepfun' | 'chutes' | 'venice' | 'none'
 export type BaselineRoute = 'go' | 'ollama' | 'official'
 export type PeakWindow = readonly [fromUtcHour: number, toUtcHour: number]
 
@@ -125,6 +125,7 @@ const optIn = CATALOG_PROFILES_0615.filter(p => p.tier === 'A' || (p.tier === 'B
     ...(p.supportsDeveloperRole === undefined ? {} : { supportsDeveloperRole: p.supportsDeveloperRole }),
     defaultLimit: p.defaultLimit, limitSource: 'default', safetyLimit: DEFAULT_ROUTE_SAFETY,
     sharedAccountCache: p.sharedAccountCache, peakHours: p.peakRules, maxOutputCap: p.maxOutputCap,
+    ...(p.minUsdWarn === undefined ? {} : { minUsdWarn: p.minUsdWarn }),
     ...(p.quotaDisplay === 'none' ? {} : { quotaDisplay: p.quotaDisplay }), keyPage: p.keyPage,
   }))
 
@@ -219,6 +220,8 @@ export interface CustomHostRule {
   readonly requiredModelPrefixes?: readonly string[]
   readonly flashAliases?: readonly string[]
   readonly modelPrefixHint?: string
+  readonly strictMeter?: boolean
+  readonly planErrorHints?: boolean
 }
 
 /**
@@ -235,6 +238,9 @@ export const CUSTOM_HOST_RULES: readonly CustomHostRule[] = Object.freeze([
     sessionHeader: 'CommandCode-Session-Id',
     peakHours: Object.freeze([Object.freeze([1, 4] as const), Object.freeze([6, 10] as const)]),
     sharedAccountCache: false,
+    flashAliases: Object.freeze(['deepseek/deepseek-v4.1-flash']),
+    strictMeter: true,
+    planErrorHints: true,
   }),
   Object.freeze({
     domain: 'synthetic.new',
@@ -375,13 +381,31 @@ export interface CatalogAddPlan {
   readonly baseURL: string
   readonly model: string
   /** What a first account is written with: Flash once, then the plan's other models. */
-  readonly models: readonly { readonly id: string; readonly maxTokens?: number }[]
+  readonly models: readonly {
+    readonly id: string
+    readonly input?: readonly ('text' | 'image')[]
+    readonly contextWindow?: number
+    readonly maxTokens?: number
+    readonly compat?: Readonly<Record<string, unknown>>
+  }[]
   readonly core: boolean
   readonly optIn: boolean
   /** False: found by search and explained, but never used for chats. */
   readonly joinable: boolean
   readonly allowBuiltinBare: boolean
   readonly keyPage?: string
+}
+
+function catalogModelEntry(p: CatalogProfile | undefined, id: string, isFlash: boolean) {
+  const spec = p?.modelSpecs && Object.hasOwn(p.modelSpecs, id) ? p.modelSpecs[id] : undefined
+  const maxTokens = spec?.maxTokens ?? (isFlash ? p?.maxOutputCap : undefined)
+  return Object.freeze({
+    id,
+    ...(spec?.input ? { input: Object.freeze([...spec.input]) } : {}),
+    ...(spec?.contextWindow ? { contextWindow: spec.contextWindow } : {}),
+    ...(maxTokens ? { maxTokens } : {}),
+    ...(p?.supportsDeveloperRole === false ? { compat: Object.freeze({ supportsDeveloperRole: false }) } : {}),
+  })
 }
 
 function canJoin(p: CatalogProfile): boolean {
@@ -401,9 +425,10 @@ function canJoin(p: CatalogProfile): boolean {
  * then the ones that are only explained. A new provider needs its catalog entry and nothing here. */
 export const CATALOG_SUBSCRIPTION_PLANS: readonly CatalogAddPlan[] = Object.freeze([
   ...CORE_SUBSCRIPTION_ROUTES.map(route => {
-    const def = BY_ID.get(route)!, plan = SUBSCRIPTION_PLANS[route]
+    const def = BY_ID.get(route)!, plan = SUBSCRIPTION_PLANS[route], cat = getCatalogProfile(route)
     return Object.freeze({
-      route, provider: plan.provider, name: def.name, api: plan.api, baseURL: plan.baseURL, model: plan.model, models: [{ id: plan.model }],
+      route, provider: plan.provider, name: def.name, api: plan.api, baseURL: plan.baseURL, model: plan.model,
+      models: Object.freeze([catalogModelEntry(cat, plan.model, true)]),
       core: true, optIn: false, joinable: true, allowBuiltinBare: def.match.allowBuiltinBare === true,
       ...(def.keyPage ? { keyPage: def.keyPage } : {}),
     })
@@ -412,7 +437,10 @@ export const CATALOG_SUBSCRIPTION_PLANS: readonly CatalogAddPlan[] = Object.free
     const flash = p.flash1214Ids[0], others = p.supportedModelIds.filter(id => !p.flash1214Ids.includes(id))
     return Object.freeze({
       route: p.id, provider: p.defaultProvider, name: p.name, api: p.api, baseURL: p.exactBases[0]!, model: flash ?? others[0]!,
-      models: [...(flash ? [{ id: flash, ...(p.maxOutputCap ? { maxTokens: p.maxOutputCap } : {}) }] : []), ...others.map(id => ({ id }))],
+      models: Object.freeze([
+        ...(flash ? [catalogModelEntry(p, flash, true)] : []),
+        ...others.map(id => catalogModelEntry(p, id, false)),
+      ]),
       core: false, optIn: canJoin(p), joinable: canJoin(p), allowBuiltinBare: p.allowBuiltinBare === true,
       ...(p.keyPage ? { keyPage: p.keyPage } : {}),
     })

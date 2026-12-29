@@ -49,22 +49,58 @@ export function upsertQuota(db, accountId, reading, now) {
   return true
 }
 
+function parseGatewayMeta(raw) {
+  if (typeof raw !== 'string' || !raw) return
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+    return parsed
+  } catch { return }
+}
+
+function mergeModelCooldown(currentWindows, cooldown, now) {
+  const { stamp, model, until, at, guess } = cooldown
+  if (typeof stamp !== 'string' || !stamp || typeof model !== 'string' || !model) return currentWindows
+  const end = nonNegInt(until, 'modelCooldown.until')
+  const resetAt = nonNegInt(at ?? end, 'modelCooldown.at')
+  if (end <= now) return currentWindows
+  const meta = parseGatewayMeta(currentWindows)
+  if (!meta || meta.gateway !== stamp) return currentWindows
+  const models = {}
+  const existing = meta.models && typeof meta.models === 'object' && !Array.isArray(meta.models) ? meta.models : {}
+  for (const [k, v] of Object.entries(existing)) {
+    if (v && typeof v === 'object' && Number.isSafeInteger(v.until) && v.until > now) {
+      models[k] = { until: v.until, at: Number.isSafeInteger(v.at) ? v.at : v.until, guess: Boolean(v.guess) }
+    }
+  }
+  const prior = models[model]
+  if (prior && prior.until > now && prior.at > resetAt) {
+    models[model] = { ...prior, until: Math.max(prior.until, end) }
+  } else {
+    models[model] = { until: end, at: resetAt, guess: Boolean(guess) }
+  }
+  return JSON.stringify({ gateway: stamp, models })
+}
+
 export function settleQuota(db, accountId, receipt, now) {
   const revision = receipt.quotaRevision ?? receipt.quotaRev
-  const { cap, cooldownUntil, windowsJson } = receipt
-  if (revision === undefined && cap === undefined && cooldownUntil === undefined && windowsJson === undefined) return
+  const { cap, cooldownUntil, windowsJson, modelCooldown } = receipt
+  if (revision === undefined && cap === undefined && cooldownUntil === undefined
+    && windowsJson === undefined && modelCooldown === undefined) return
   const current = getAccount(db, accountId)
   if (!current) return
   const sampledAt = nonNegInt(receipt.sampledAt ?? now, 'sampledAt')
   if (revision !== undefined) {
+    const nextWindows = modelCooldown ? mergeModelCooldown(windowsJson ?? current.windowsJson, modelCooldown, now) : windowsJson
     return upsertQuota(db, accountId, {
       cap: cap ?? current.cap, cooldownUntil: cooldownUntil ?? current.cooldownUntil,
-      quotaRev: revision, sampledAt, windowsJson,
+      quotaRev: revision, sampledAt, windowsJson: nextWindows,
     }, now)
   }
   // Unversioned receipts can impose a restriction, never lift an existing one.
-  const nextWindows = (sampledAt > current.sampledAt || (sampledAt === current.sampledAt && !current.windowsJson))
+  let nextWindows = (sampledAt > current.sampledAt || (sampledAt === current.sampledAt && !current.windowsJson))
     && windowsJson !== undefined ? windowsJson : current.windowsJson
+  if (modelCooldown) nextWindows = mergeModelCooldown(nextWindows, modelCooldown, now)
   db.run(`UPDATE accounts SET cap=min(cap, ?), cooldown_until=max(cooldown_until, ?),
     sampled_at=max(sampled_at, ?), windows_json=?, updated_at=? WHERE account_id=?`,
   nonNegInt(cap ?? current.cap, 'cap'), nonNegInt(cooldownUntil ?? 0, 'cooldownUntil'), sampledAt,

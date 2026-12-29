@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, LlmModelReasoningInfo, RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { MessagesGateLike } from './account-line.ts'
 import type { BillingKind, ChannelRegistry } from './channels.ts'
-import type { LiveLease, LiveRoute } from './contracts.ts'
+import type { LiveLease, LiveRoute, SendAuthorization } from './contracts.ts'
 import type { NoteDifference } from './differences.ts'
 import type { UpstreamPublicCode } from './failures.ts'
 import type { LiveImageHooks } from './flash-model.ts'
@@ -72,6 +72,7 @@ export interface LiveAttempt {
   readonly lease: LiveLease; readonly sessionId: string
   /** 0.2.21 C7: true when this request carries a host `purpose` (title, summary, etc.); excluded from speed stats. */
   readonly auxiliary: boolean; readonly key: string; readonly scope: CallScope; readonly stop: AbortController; readonly signal: AbortSignal
+  authorize?: SendAuthorization
   headerCalls: number; approved: boolean; sentAt?: number; firstTokenAt?: number; readonly step: string
   requestMessages?: readonly RequestMessage[]; request?: GenerateOptions; readonly logicalModel?: string
   gate?: { readonly code: string; readonly message: string }; messages?: { prepares: number; ok: boolean }; settled: boolean

@@ -14,7 +14,7 @@ export type ChannelDescriptor = {
   readonly catalog?: BuiltinProfileDef['catalog']; readonly enrollment?: BuiltinProfileDef['enrollment']
   readonly overageWarning?: BuiltinProfileDef['overageWarning']
   readonly requiredModelPrefixes?: readonly string[]; readonly flashAliases?: readonly string[]
-  readonly modelPrefixHint?: string
+  readonly modelPrefixHint?: string; readonly strictMeter?: boolean; readonly planErrorHints?: boolean
 }
 export type StoredProviderProfile = {
   name?: unknown; displayName?: unknown; api?: unknown; baseURL?: unknown

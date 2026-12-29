@@ -54,6 +54,7 @@ export type LiveRouteReason=
   |'unavailable'
 /** Observed real-request timing metrics passed from the adapter on completion (numbers only, never content). */
 export type LiveRequestMetrics={ttftMs?:number;genMs?:number;totalMs?:number;outputTokens?:number;stripped?:number}
+export type SendAuthorization=(headers:Headers,lease:LiveLease)=>boolean
 export type LiveLease={
   endpointId:string;provider:string;model:string;route:LiveRoute;baseURL:string;replayEpoch?:string
   /** 当前持有的席位能否回放另一个仍在使用的账号的同模型历史；`canReplaySame` 为同账号轮换核验。 */
@@ -69,8 +70,10 @@ export type LiveLease={
     metrics?:LiveRequestMetrics
     /** The refusal is about the model that was asked. The account may still serve others. */
     ofModel?:true
+    /** The connected tool that asked, or '' if its token is gone. Absent: DSH itself. */
+    client?:string
   })=>void
-  verifyPlanKey?:()=>Promise<boolean>
+  verifyPlanKey?:(bind:(check:SendAuthorization)=>void)=>Promise<boolean>
   admit:()=>boolean
   /** A per-call identity shared by retries, only for counting steps recovered on another account. */
   bindStep?:(step:object)=>void
@@ -207,7 +210,7 @@ export type LiveChannelInfo={
   quota:QuotaKind
   overageWarning?:DiscoveredChannel['overageWarning']
   /** This plan can also bill. `confirmed`: the endpoints the user said it does not do that for; the others are not used. */
-  overageConsent?:{kind:'minimax-credit-pack'|'tencent-personal-plan';confirmed:readonly string[]}
+  overageConsent?:{kind:'minimax-credit-pack'|'tencent-personal-plan'|'bailian-personal-plan'|'qianfan-personal-plan'|'zenmux-extra-usage';confirmed:readonly string[]}
   enrollment?:DiscoveredChannel['enrollment']
   /** Only during peak hours for this model. End is exclusive, in epoch milliseconds. */
   peakMultiplier?:number
@@ -286,7 +289,7 @@ export type LiveKeepWarm={
   offUnsaved?:string
   /** Some line's cache lifetime is measured; until then nothing is ever sent. */
   measured:boolean
-  /** Sessions kept warm now. */
+  /** Sessions kept warm now, including those in connected tools. */
   sessions:number;maxSessions:number;minContextTokens:number;maxIdleMs:number
   warms:number;lastWarmAt?:number
   /** Successful warms with reported usage. A host can omit the cache field for a miss. */
@@ -296,6 +299,8 @@ export type LiveKeepWarm={
   skipped?:Partial<Record<KeepWarmSkip,number>>
   /** The viewed session is kept warm now. */
   here?:true
+  /** How much of "sessions" and "warms" belongs to chats in connected tools. */
+  tools?:{sessions:number;warms:number}
 }
 /** The owner's cap on the context window declared to DSH: an earlier auto-compaction re-reads less on a cache miss. */
 export type CompactionPreset='balanced'|'full'|'compact'
@@ -330,7 +335,14 @@ export type LiveFollowers={readonly total:number;readonly waiting:number;readonl
  * `groups`: the account groups that have it or can. */
 export type LiveModelRow={id:string;name:string;on:boolean;groups:string[]}
 export type SavingsRow={provider:string;read:number;saved:number;warm:number;rescued:number}
-export type LiveSavings={month:SavingsRow[];week:SavingsRow[]}
+export type LiveSavings={month:SavingsRow[];week:SavingsRow[];tools?:ToolUsage[]}
+/** Requests only, keep-warm is not in it. `input`: all that was read, `read`: the part of it from the cache.
+ * `cost`: at DeepSeek's own off-peak price. Nobody was charged this. */
+export type UsageCount={input:number;read:number;output:number;cost:number}
+/** Without `account`: it is not in the plan any more. */
+export type UsageAccount={provider:string;account?:{id:string;route:string;group:string;label:string};today:UsageCount;month:UsageCount}
+/** `tool`: connected now. `gone`: every tool that was disconnected. `before`: counted before 0.9.2, so only `read` is known. */
+export type ToolUsage={kind:'tool'|'dsh'|'gone'|'before';tools:string[];today:UsageCount;month:UsageCount;accounts:UsageAccount[]}
 export type ModelChoice={provider:string;model:string;reasoningEffort?:string}
 /** What new chats start with once this plugin is off: the default stays, the one from before returns, or the user picks.
  * `paid`: there is one from before, but it may charge, so it is not put back by itself. */

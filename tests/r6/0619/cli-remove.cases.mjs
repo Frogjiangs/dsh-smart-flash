@@ -10,11 +10,12 @@ import { DEFAULT_MODEL, formats } from '../../../scripts/cli/usage.mjs'
 import { runCli } from '../../../scripts/smart-flash-cli.mjs'
 import { getHarness, isWrite30, renderHarnessPlan } from '../../../subscription/harness/templates/index.mjs'
 
-const ids = Object.keys(formats).filter(id => !isWrite30(id)), whole = ['goose', 'junie-cli', 'mistral-vibe', 'cline'], lists = ['qwen-code', 'droid', 'codebuddy', 'nanocoder', 'copilot-byok']
+const ids = Object.keys(formats).filter(id => !isWrite30(id)), whole = ['goose', 'junie-cli', 'mistral-vibe', 'cline', 'mini-swe-agent'], lists = ['qwen-code', 'droid', 'codebuddy', 'nanocoder', 'copilot-byok', 'octofriend']
 const secret = 'private-fixture-值', connector = 'C:/Apps/DSH-Smart-Flash-Lab/connector/current/dsh-bridge.mjs'
 const container = {
   opencode: 'providers', pi: 'providers', crush: 'providers', 'kilo-code': 'provider', 'mimo-code': 'provider', 'command-code': 'provider',
   'qwen-code': 'modelProviders.openai', droid: 'customModels', codebuddy: 'models', nanocoder: 'nanocoder.providers',
+  octofriend: 'models', nullclaw: 'models.providers',
   // VS Code keeps a bare list.
   'copilot-byok': '',
 }
@@ -27,6 +28,8 @@ const later = {
   'open-interpreter': tables('model_providers'), deepagents: tables('models.providers'), jcode: tables('providers'),
   hermes: ['  other:\n    api_key: "' + secret + '" # mine\nmcp_servers:\n' + servers, 'providers:\n'],
   'oh-my-pi': ['  other:\n    apiKey: "' + secret + '"\n    models: []\nmcp_servers:\n' + servers, 'providers:\n'],
+  'gajae-code': ['  other:\n    apiKey: "' + secret + '" # mine\nmcp_servers:\n' + servers, 'providers:\n'],
+  'docker-agent': ['  other:\n    token_key: "' + secret + '" # mine\nmcp_servers:\n' + servers, 'providers:\n'],
   continue: ['  - name: Other\n    apiKey: "' + secret + '"\nmcpServers:\n  - name: dsh-bridge\n    command: "node"\n',
     'name: Smart Flash\nversion: 1.0.0\nschema: v1\nmodels:\n'],
 }
@@ -35,7 +38,7 @@ function set(value, path, leaf) {
   keys.reduce((box, key) => box[key] ??= {}, value)[last] = leaf
   return value
 }
-const mine = key => ({ id: key, name: key, model: key, models: [key], note: secret })
+const mine = key => ({ id: key, name: key, nickname: key, model: key, models: [key], note: secret })
 const box = (id, rows) => lists.includes(id) ? rows.map(row => row[1]) : Object.fromEntries(rows)
 /** User and Bridge settings around the entry (if any), which sits `before` places into its container. */
 function surround(id, entry, before) {
@@ -77,8 +80,8 @@ async function sandbox(fn) {
 }
 
 export function registerCliRemove(test) {
-  test('remove covers the 25 clients outside write30 of init --write', () => {
-    assert.deepEqual([removable.length, removable.toSorted()], [25, ids.toSorted()])
+  test('remove covers the 30 clients outside write30 of init --write', () => {
+    assert.deepEqual([removable.length, removable.toSorted()], [30, ids.toSorted()])
     for (const id of ids) assert.deepEqual(planRemoval({ id }, undefined), { status: 'absent', nextBytes: undefined, changed: false, paths: [] })
     assert.throws(() => planRemoval({ id: 'warp' }, undefined), { message: 'WRITE_UNSUPPORTED' })
   })
@@ -135,7 +138,7 @@ export function registerCliRemove(test) {
 
   test('an entry can be first, last or alone, edited, and in any indentation', () => {
     for (const id of Object.keys(container)) for (const indent of [0, 2, '\t']) for (const before of [0, 1, 2]) {
-      const [key, value] = entryOf(id), entry = [key, { ...value, note: 'edited', limit: { output: 1 } }], text = value => JSON.stringify(value, null, indent)
+      const [key, value] = entryOf(id), entry = [key, id === 'nullclaw' ? value : { ...value, note: 'edited', limit: { output: 1 } }], text = value => JSON.stringify(value, null, indent)
       assert.equal(removed(id, text(surround(id, entry, before))), text(surround(id)))
       assert.equal(removed(id, text(bare(id) ? box(id, [entry]) : set({ z: 0 }, container[id], box(id, [entry])))), text(bare(id) ? [] : { z: 0 }))
     }

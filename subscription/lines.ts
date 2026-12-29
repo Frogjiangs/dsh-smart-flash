@@ -3,12 +3,13 @@
 import { statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { LIMIT_GUARD, type EndpointConfig, type EndpointPlan, type LimitMode } from '../src/endpoints.ts'
-import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute, type BillingKind } from './channels.ts'
+import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute, needsPlanKey, type BillingKind } from './channels.ts'
 import { DEFAULT_WEIGHT } from './choose.ts'
-import type { LiveMeter, LivePick, LiveRoute, LiveSharePolicy, LiveWaitDetail } from './contracts.ts'
+import type { LiveMeter, LivePick, LiveRoute, LiveSharePolicy, LiveWaitDetail, SendAuthorization } from './contracts.ts'
 import { readState } from './files.ts'
-import { invalidateProviders, meterSource, reach, read, recheckConsent, refresh, saidBack, seen, verify } from './line-health.ts'
-import { acquire, closedErr, leave, serve, tryGatewaySeat, type GatewaySeatRequest } from './lines-queue.ts'
+import { invalidateProof, invalidateProviders, isOld, meterSource, reach, read, recheckConsent, refresh, saidBack, seen, verify } from './line-health.ts'
+import { tryGatewaySeat, type GatewaySeatRequest } from './lines-gateway-seat.ts'
+import { acquire, closedErr, leave, serve } from './lines-queue.ts'
 import { LinesState, WAIT, finite, offIn, workMeterVerified } from './lines-state.ts'
 import type { AccountBinding, AcquireOptions, Line, LinesDeps, LiveWait, Seat } from './lines-state.ts'
 import {
@@ -19,6 +20,7 @@ import { view, waitDetail, waiting, type LinesView } from './panel-view.ts'
 import { restoreReplay, syncReplay } from './replay-epoch.ts'
 import { detachDisposed, forgetSession, parsePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
 import { fileOf, flush, restoreSpent, save, type SavedLines } from './state-files.ts'
+import type { Account } from './tool-usage.ts'
 
 /** Its old name here, for the check that upgrades an older version's settings. */
 export { OFFICIAL_BALANCE_ROUTE as OFFICIAL_ROUTE } from './channels.ts'
@@ -44,7 +46,7 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
   const old = new Map(state.lines), rebound = new Set<string>(), now = Date.now()
   const prevEnabledGroups = new Set([...old.values()].filter(l => !state.paid(l) && state.on(l.ep)).map(l => l.ep.group))
   /** The owner changed a limit: written down, so that a restart does not bring back the one before. */
-  let limitChanged = false
+  let limitChanged = false, consentRevoked = false
   state.lines.clear()
   for (const ep of state.plan.endpoints) {
     const previous = old.get(ep.id)
@@ -84,6 +86,14 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
       line.meter = undefined
       line.readAt = 0
       line.lifted = ++state.lifts
+    }
+    if (!state.d.store.unreadable && !state.d.store.incomplete && DEFAULT_REGISTRY.get(ep.route)?.catalog?.overageConsent) {
+      if (!ep.enabled) {
+        state.consent.cancelPending(ep.id)
+        if (was?.ep.enabled || state.consent.has(ep.id)) { state.consent.take(ep.id, true); consentRevoked = true }
+      } else if (was && !was.ep.enabled && state.consent.has(ep.id)) {
+        state.consent.take(ep.id, true); consentRevoked = true
+      }
     }
     line.ep = ep
     // DeepSeek official balance is always fixed; a user-fixed group/key keeps the account-level cap.
@@ -166,7 +176,7 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
   if (!state.d.store.unreadable && !state.d.store.incomplete) {
     // A removed endpoint's id can be reused. Stamp its new binding before the first quota check, not when taking a seat.
     if ([...state.lines].some(([id, line]) => old.get(id) !== line)) syncReplay(state)
-    let removed = false
+    let removed = consentRevoked
     for (const [id, line] of old) if (state.lines.get(id) !== line && DEFAULT_REGISTRY.get(line.ep.route)?.catalog?.overageConsent) {
       state.consent.take(id)
       removed = true
@@ -188,6 +198,7 @@ export class Lines {
   /** What every file here works on. */
   readonly #state: LinesState
   readonly #planWatchers = new Set<() => void>()
+  #usageCache?: { plan: EndpointPlan; replay: number; rows: readonly Account[] }
 
   constructor(deps: LinesDeps) {
     // State files live together: limit-modes.json sits beside lines.json unless told otherwise.
@@ -241,6 +252,18 @@ export class Lines {
   billingOf(route: LiveRoute): BillingKind { return this.#state.billing(route) }
   /** The plan in force, as the panel shows it (normalized, with the default official row). */
   endpointPlan(): EndpointPlan { return structuredClone(this.#state.plan) }
+  /** Current endpoints with their account group's display name and binding identity, for usage attribution. */
+  usageAccounts(): readonly Account[] {
+    const { plan, replay } = this.#state
+    if (this.#usageCache?.plan === plan && this.#usageCache.replay === replay.last) return this.#usageCache.rows
+    const labels = new Map(plan.groups.map(g => [g.id, g.label]))
+    const rows = plan.endpoints.map(ep => ({
+      id: ep.id, route: ep.route, group: ep.group, label: labels.get(ep.group) ?? ep.label,
+      providerRef: ep.providerRef ?? this.#state.d.registry.get(ep.route)?.defaultProvider,
+      rekeyed: replay.seen.get(ep.id)?.rekeyed ?? 0,
+    }))
+    return (this.#usageCache = { plan, replay: replay.last, rows }).rows
+  }
   save(plan: EndpointPlan, official?: boolean, fixedGroups?: readonly string[]): EndpointPlan { return savePlan(this.#state, plan, official, fixedGroups) }
   reload(): void { reload(this.#state) }
   invalidateProviders(): void { invalidateProviders(this.#state) }
@@ -260,16 +283,70 @@ export class Lines {
     recheckConsent(state)
     if (changed) state.wake()
   }
+  /** Invalidate a single endpoint's proof/meter and schedule a fresh read (e.g. silent key rotation). */
+  invalidateProof(id: string, reread = true): void { invalidateProof(this.#state, id, reread) }
+  /** True when desktop & warm sends must verify the live credential before invoking transport. */
+  needsKeyCheck(route: LiveRoute): boolean {
+    return needsPlanKey(DEFAULT_REGISTRY.get(route) ?? this.#state.d.registry.get(route))
+  }
   /** The desktop adapter resolves credentials itself. Check again just before invoking it. */
-  async verifyPlanKey(id: string): Promise<boolean> {
-    const state = this.#state
-    if (await state.consent.check(id)) { save(state, 'consent'); state.wake() }
-    return !state.closed && state.consent.holds(id)
+  async verifyPlanKey(id: string, bind?: (check: SendAuthorization) => void): Promise<boolean> {
+    const state = this.#state, line = state.lines.get(id)
+    if (state.closed || !line || !line.ep.enabled) return false
+    const ch = DEFAULT_REGISTRY.get(line.ep.route) ?? state.d.registry.get(line.ep.route), cat = ch?.catalog
+    if (cat?.overageConsent) {
+      if (await state.consent.check(id)) { save(state, 'consent'); state.wake() }
+      if (state.closed || !state.consent.current(id)) return false
+    }
+    const proofBound = cat?.billingBoundary === 'requires-proof' || Boolean(ch?.strictMeter || cat?.strictMeter)
+      || cat?.requireFreshWindows
+    const strictKind = Boolean(cat?.credentialKind && cat.credentialKind !== 'bearer' && cat.credentialKind !== 'bearer-ark')
+    if (proofBound && (!line.meter || state.needsProof(line))) return false
+    if ((bind || proofBound) && !state.d.credentialCheck) return false
+    if ((bind || proofBound || strictKind) && state.d.credentialCheck) {
+      const checked = await state.d.credentialCheck(line.ep).catch(() => undefined)
+      if (state.closed || !state.current(line) || !line.ep.enabled) return false
+      if (!checked?.valid) {
+        line.acct.paused = 'auth'
+        invalidateProof(state, id, false)
+        return false
+      }
+      if (proofBound) {
+        const expected = line.meter ? meterSource(line.meter)?.account : undefined
+        if (!expected || !checked.account || checked.account !== expected) {
+          invalidateProof(state, id, true)
+          return false
+        }
+      }
+      if (bind) {
+        if (!checked.authorize) return false
+        bind((headers, lease) => {
+          if (!state.current(line) || !line.ep.enabled || state.needsProof(line)) return false
+          if (proofBound && (!line.meter || meterSource(line.meter)?.account !== checked.account)) return false
+          if (cat?.overageConsent && (!checked.stamp || !state.consent.matches(id, checked.stamp()))) return false
+          return checked.authorize!(headers, lease)
+        })
+      }
+    }
+    return !state.closed
   }
   /** The gateway already has the exact credential for this send. */
   matchesPlanKey(id: string, stamp: string): boolean {
     if (this.#state.consent.matches(id, stamp)) return true
     void this.verifyPlanKey(id)
+    return false
+  }
+  /** Gateway requires-proof credential check: verifies the exact key being sent matches the active proof's identity. */
+  matchesProofKey(id: string, value: string, expectedAccount?: string): boolean {
+    const state = this.#state, line = state.lines.get(id)
+    if (state.closed || !line || !line.ep.enabled || !line.meter) return false
+    const sourceAccount = meterSource(line.meter)?.account
+    if (expectedAccount !== undefined && sourceAccount !== expectedAccount) {
+      invalidateProof(state, id, true)
+      return false
+    }
+    if (sourceAccount && state.d.identifyCredential?.(value) === sourceAccount) return true
+    invalidateProof(state, id, true)
     return false
   }
   /** The user says whether this account bills nothing beyond its plan. A no counts at once, whatever the disk does. */
@@ -374,11 +451,12 @@ export class Lines {
     return newest
   }
   /** Whether an enabled line for `(route, provider, baseURL)` currently holds a live, non-stale, unrekeyed eligible meter. */
-  hasVerifiedMeter(route: LiveRoute, provider: string, baseURL: string): boolean {
+  hasVerifiedMeter(route: LiveRoute, provider: string, baseURL: string, token?: string): boolean {
     const state = this.#state
     for (const line of state.lines.values()) {
       const m = line.meter
-      if (!line.ep.enabled || line.ep.route !== route || !m || !workMeterVerified(m)) continue
+      if (!line.ep.enabled || line.ep.route !== route || !m || !workMeterVerified(m) || isOld(m, Date.now()) || state.needsProof(line)) continue
+      if (token !== undefined && (!meterSource(m)?.account || state.d.identifyCredential?.(token) !== meterSource(m)?.account)) continue
       const src = meterSource(m)
       const rekeyed = state.replay.seen.get(line.ep.id)?.rekeyed ?? 0
       if (src && src.route === route && src.provider === provider && src.baseURL === baseURL && src.rekeyed === rekeyed) return true

@@ -157,9 +157,9 @@ export class LocalEndpointStore implements EndpointStore {
       }
       db.exec('PRAGMA synchronous=FULL;')
       const tables=db.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('endpoint_config','endpoint_config_kept','endpoint_config_v2')",
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('endpoint_config','endpoint_config_kept','endpoint_config_v2','endpoint_consent_epoch')",
       ).all()
-      if(tables.length<3){
+      if(tables.length<4){
         db.exec(`CREATE TABLE IF NOT EXISTS endpoint_config (
           singleton INTEGER PRIMARY KEY CHECK(singleton=1),
           rev INTEGER NOT NULL CHECK(rev>=0),
@@ -169,6 +169,10 @@ export class LocalEndpointStore implements EndpointStore {
           at INTEGER NOT NULL,
           rev INTEGER NOT NULL,
           body TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS endpoint_consent_epoch (
+          id TEXT PRIMARY KEY,
+          generation INTEGER NOT NULL CHECK(generation>0)
         ) STRICT;
         CREATE TABLE IF NOT EXISTS endpoint_config_v2 (
           singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -349,6 +353,14 @@ export class LocalEndpointStore implements EndpointStore {
     if(!this.db)throw Error(this.locked?.kind==='busy'?ENDPOINTS_BUSY:ENDPOINTS_KEPT)
     return this.db
   }
+  /** Separate from both strict JSON schemas so older builds can still read and save the plan. */
+  consentEpoch(id:string):number{
+    if(!this.db?.isOpen||this.locked)throw Error(ENDPOINTS_READONLY)
+    const row=this.db.prepare('SELECT generation FROM endpoint_consent_epoch WHERE id=?').get(id)
+    if(!row)return 0
+    if(!Number.isSafeInteger(row.generation)||Number(row.generation)<1)throw Error(ENDPOINTS_READONLY)
+    return Number(row.generation)
+  }
   /** Serialize changes to plan-consent.json across desktop processes using the existing account database lock. */
   withConsentLock(write:()=>boolean):boolean{
     const db=this.ensureWritableForMutation()
@@ -356,16 +368,24 @@ export class LocalEndpointStore implements EndpointStore {
     try{return write()}finally{db.exec('ROLLBACK')}
   }
   /** Both tables in one transaction: an older version reads `endpoint_config`, this one the whole plan beside it.
-   * `was`: only over that revision (another window may have saved since). */
-  private put(db:DatabaseSync,stored:EndpointPlan,was?:number):void {
+   * `previous`: only over that revision (another window may have saved since). */
+  private put(db:DatabaseSync,stored:EndpointPlan,previous?:EndpointPlan):void {
     // Another program holding the write lock is told in words the owner reads, never SQLite's own.
     try{db.exec('BEGIN IMMEDIATE')}catch(e){throw isBusyDb(sqlitePrimaryCode(e))?Error(ENDPOINTS_BUSY):e}
     try{
       const {changes}=db.prepare(`INSERT INTO endpoint_config(singleton,rev,body) VALUES (1,?,?)
         ON CONFLICT(singleton) DO UPDATE SET rev=excluded.rev,body=excluded.body
         WHERE endpoint_config.rev=coalesce(?,endpoint_config.rev)`)
-        .run(stored.revision,JSON.stringify(projectLegacy(stored)),was??null)
-      if(was!==undefined&&changes!==1)throw Error('设置没存上：别处刚改过设置。请再试一次。')
+        .run(stored.revision,JSON.stringify(projectLegacy(stored)),previous?.revision??null)
+      if(previous&&changes!==1)throw Error('设置没存上：别处刚改过设置。请再试一次。')
+      // Advance in the same transaction as the switch. A failed consent-file write cannot undo it.
+      const next=new Map(stored.endpoints.map(e=>[e.id,e]))
+      for(const ep of previous?.endpoints??[]){
+        const after=next.get(ep.id)
+        if(after&&ep.enabled===after.enabled&&ep.route===after.route&&ep.providerRef===after.providerRef)continue
+        db.prepare(`INSERT INTO endpoint_consent_epoch VALUES (?,1) ON CONFLICT(id)
+          DO UPDATE SET generation=generation+1`).run(ep.id)
+      }
       if(isLegacyPlan(stored))db.prepare('DELETE FROM endpoint_config_v2 WHERE singleton=1').run()
       else db.prepare('INSERT INTO endpoint_config_v2 VALUES (1,?,?) ON CONFLICT(singleton) DO UPDATE SET rev=excluded.rev, body=excluded.body')
         .run(stored.revision,JSON.stringify(stored))
@@ -376,14 +396,15 @@ export class LocalEndpointStore implements EndpointStore {
     }
   }
   save(plan:EndpointPlan):EndpointPlan{
-    this.read()
+    const previous=this.read()
     if(this.locked)throw Error(this.locked.kind==='busy'?ENDPOINTS_BUSY:ENDPOINTS_KEPT)
     const db=this.ensureWritableForMutation()
     const value=validateEndpoints(plan)
     // Strip limitMode and monthlyResetDay before writing to SQLite: they persist separately (limit-modes.json, the
     // reset-day file) so downgrading to 0.2.16 or 0.2.25/0.2.26 never meets an unknown strict field in endpoints.sqlite.
     const stored=stripLimitModes(validateEndpoints({...value,revision:value.revision+1}))
-    this.put(db,stored,value.revision)
+    if(previous.revision!==value.revision)throw Error('设置没存上：别处刚改过设置。请再试一次。')
+    this.put(db,stored,previous)
     this.keepResetDays(resetDaysOf(value))
     return withResetDays(stored,this.days)
   }

@@ -1,7 +1,7 @@
 /** The small JSON files in the state directory: every one is read and written here (0.4.24's names and bytes).
  * Writes go through a temp file + `fsyncSync` + atomic `.bak` backup of prior valid JSON + 5× Windows retry backoff
  * on `renameSync`, never truncating in place; reads automatically fall back to `${path}.bak` if the primary file is
- * missing or corrupt. Optional `maxWaitMs` bounds combined retry wait across nested operations (used during shutdown). */
+ * missing or corrupt, except when reading bindings. Optional `maxWaitMs` bounds combined retry wait across nested operations (used during shutdown). */
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { ensurePrivateFile, POSIX_DIR_MODE, POSIX_FILE_MODE, shouldRetryFileError } from './posix-perms.mjs'
@@ -123,7 +123,7 @@ function setAsideCorrupt(file: string, budget?: RetryBudget): void {
   renameWithRetryInner(file, aside, budget)
 }
 
-function readJsonWithStatus(path: string, budget?: RetryBudget): { value: unknown; unreadable: boolean } {
+function readJsonWithStatus(path: string, budget?: RetryBudget, backup = true): { value: unknown; unreadable: boolean } {
   let primaryUnreadable = false
   try {
     const primary = inspectJsonFile(path, budget)
@@ -132,6 +132,7 @@ function readJsonWithStatus(path: string, budget?: RetryBudget): { value: unknow
   } catch {
     primaryUnreadable = true
   }
+  if (!backup) return { value: undefined, unreadable: primaryUnreadable }
   try {
     const bak = inspectJsonFile(`${path}.bak`, budget)
     if (bak.ok) return { value: bak.value, unreadable: false }
@@ -141,13 +142,9 @@ function readJsonWithStatus(path: string, budget?: RetryBudget): { value: unknow
   }
 }
 
-function readJsonFileInner(path: string, budget?: RetryBudget): unknown {
-  return readJsonWithStatus(path, budget).value
-}
-
 /** Read JSON from `path`; if missing or corrupt (e.g. truncated after power loss), automatically fall back to `${path}.bak`. */
-export function readJsonFile(path: string, opts?: FileRetryOptions): unknown {
-  return readJsonFileInner(path, startBudget(opts))
+export function readJsonFile(path: string, opts?: FileRetryOptions & { backup?: boolean }): unknown {
+  return readJsonWithStatus(path, startBudget(opts), opts?.backup).value
 }
 
 let seq = 0
@@ -171,23 +168,43 @@ function preparePair(file: string, budget?: RetryBudget): void {
   }, budget)
 }
 
-function writeJsonFileInner(file: string, value: unknown, indent: number | undefined, budget?: RetryBudget, versioned = false): boolean {
+/** Evidence of a previous binding, never a source of approval. Exclusive creation preserves any existing backup. */
+export function ensureBindingMarker(file: string, budget?: RetryBudget): boolean {
+  const marker = file + '.bak'
+  if (existsSync(marker)) return true
+  try {
+    writeDurableFileInner(marker, '{}', budget)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EEXIST' && existsSync(marker)
+  }
+}
+
+function writeJsonFileInner(file: string, value: unknown, indent: number | undefined, budget?: RetryBudget, format?: 'v1' | 'binding'): boolean {
   try {
     const payload = JSON.stringify(value, null, indent)
     if (payload === undefined) return false
     withFileRetry(() => mkdirSync(dirname(file), { recursive: true, mode: POSIX_DIR_MODE }), budget)
     preparePair(file, budget)
-    if (versioned) {
-      const prior = parseJsonFile(file, budget) ?? parseJsonFile(file + '.bak', budget)
-      if (isNewer(prior?.value)) {
+    if (format) {
+      const previous = () => (parseJsonFile(file, budget) ?? parseJsonFile(file + '.bak', budget))?.value
+      const prior = previous()
+      if (isNewer(prior)) {
         file = beside(file)
         preparePair(file, budget)
+        if (isNewer(previous())) return false
       }
     }
     replaceFile(file, payload, budget, () => {
       const prev = inspectJsonFile(file, budget)
+      if (prev.ok && format && isNewer(prev.value)) {
+        throw Error('Unsupported state format')
+      }
       if (prev.ok) replaceFile(`${file}.bak`, prev.raw, budget)
-      else if (prev.kind === 'corrupt') setAsideCorrupt(file, budget)
+      else {
+        if (format === 'binding' && !ensureBindingMarker(file, budget)) throw Error('Cannot protect binding state')
+        if (prev.kind === 'corrupt') setAsideCorrupt(file, budget)
+      }
     })
     return true
   } catch {
@@ -209,14 +226,21 @@ const beside = (file: string): string => file.replace(/\.json$/i, '') + '.v1.jso
 
 /** `ours`: what this version left there, wherever it is; `newer`: the newer version's, if that is what the file holds;
  * `unreadable`: true when the file (or backup) existed on disk but could not be parsed and no valid `.bak` recovered it. */
-export function readState(file: string | undefined, opts?: FileRetryOptions): {
+export function readState(file: string | undefined, opts?: FileRetryOptions & { backup?: boolean }): {
   ours?: Record<string, unknown>; newer?: Record<string, unknown>; unreadable?: true
 } {
   if (file === undefined) return {}
   const budget = startBudget(opts)
-  const primary = readJsonWithStatus(file, budget)
+  const primary = readJsonWithStatus(file, budget, opts?.backup)
+  // A newer backup selects the v1 side file just as it does for writeState. Its bindings never count.
+  if (opts?.backup === false && primary.value === undefined) {
+    const prior = readJsonWithStatus(file + '.bak', budget, false)
+    if (isNewer(prior.value)) primary.value = { version: asObject(prior.value)!.version }
+    else if (prior.value !== undefined || prior.unreadable) primary.unreadable = true
+  }
   if (isNewer(primary.value)) {
-    const v1 = readJsonWithStatus(beside(file), budget)
+    const v1 = readJsonWithStatus(beside(file), budget, opts?.backup)
+    if (isNewer(v1.value)) return { newer: asObject(primary.value), unreadable: true }
     return {
       ours: asObject(v1.value),
       newer: asObject(primary.value),
@@ -229,6 +253,9 @@ export function readState(file: string | undefined, opts?: FileRetryOptions): {
     ...(primary.unreadable || (primary.value !== undefined && ours === undefined)) ? { unreadable: true as const } : {},
   }
 }
+export function writeBindingState(file: string, value: unknown): boolean {
+  return writeJsonFileInner(file, value, undefined, undefined, 'binding')
+}
 export function writeState(file: string, value: unknown, indent?: number, opts?: FileRetryOptions): boolean {
-  return writeJsonFileInner(file, value, indent, startBudget(opts), true)
+  return writeJsonFileInner(file, value, indent, startBudget(opts), 'v1')
 }

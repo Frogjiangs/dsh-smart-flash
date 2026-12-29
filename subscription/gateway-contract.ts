@@ -1,3 +1,4 @@
+import type { ToolUsage } from './contracts.ts'
 import type { GatewayTelemetrySnapshot } from './gateway-telemetry.mjs'
 
 /** Frozen shared host/UI contract for the 0.6.19 Multi-Harness loopback gateway (browser-safe, zero Node imports). */
@@ -88,6 +89,8 @@ export interface GatewayStatus {
   readonly activeClients: number
   readonly leases: GatewayLeaseCounts
   readonly telemetry?: GatewayTelemetrySnapshot
+  /** This month, kept over restarts. */
+  readonly usage?: readonly ToolUsage[]
   readonly capStore?: { readonly unreadable: boolean, readonly rejected: number }
   readonly models: readonly GatewayModelSummary[]
   readonly clients: readonly GatewayClientSummary[]

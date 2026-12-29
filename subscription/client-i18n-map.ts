@@ -133,6 +133,7 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
   [/^(官方余额这条线路|订阅线路|这条线路|\{line\})被安全校验或代理拦截，已暂停$/, (_, l) => `${translateLineSubject(l!).text} was blocked by a security check or proxy and is paused`],
   [/^(官方余额这条线路|订阅线路|这条线路|\{line\})找不到模型，已暂停$/, (_, l) => `${translateLineSubject(l!).text} could not find the model and is paused`],
   [/^(官方余额这条线路|订阅线路|这条线路|\{line\})要新版 DSH 才能用，已暂停$/, (_, l) => `${translateLineSubject(l!).text} requires a newer version of DSH and is paused`],
+  [/^(官方余额这条线路|订阅线路|这条线路|\{line\})当前套餐不支持 API，已暂停$/, (_, l) => `${translateLineSubject(l!).text} plan does not support the API and is paused`],
   [/^(官方余额这条线路|订阅线路|这条线路|\{line\})限流中，多半是请求太频繁$/, (_, l) => `${translateLineSubject(l!).text} is rate limited, likely due to too many requests`],
   [/^(官方余额这条线路|订阅线路|这条线路|\{line\})暂时出了故障$/, (_, l) => `${translateLineSubject(l!).text} encountered a temporary error`],
   [/^(官方余额这条线路|订阅线路|这条线路|\{line\})连不上服务商$/, (_, l) => `${translateLineSubject(l!).text} cannot reach the provider`],

@@ -1,3 +1,5 @@
+import type { CatalogIntro, CatalogModelSpec } from './catalog-0615.mjs'
+
 export type BailianProfileId =
   | 'bailian-coding-plan'
   | 'bailian-coding-cn'
@@ -6,7 +8,7 @@ export type BailianProfileId =
 
 export type BailianOverageWarning =
   | 'interactive-coding-tools-only'
-  | 'paid-addon-packs-auto-deducted'
+  | 'bailian-personal-unmetered'
 
 export type PeakRule = readonly [fromUtcHour: number, toUtcHour: number]
 
@@ -26,12 +28,15 @@ export interface BailianCatalogProfile {
   readonly allowBuiltinBare: boolean
   readonly supportedModelIds: readonly string[]
   readonly flash1214Ids: readonly string[]
+  readonly modelSpecs?: Readonly<Record<string, CatalogModelSpec>>
   readonly meterMode: 'none'
   readonly quota: 'none'
-  readonly billingBoundary: 'requires-proof'
+  readonly billingBoundary: 'requires-proof' | 'mixed'
+  readonly overageConsent?: 'bailian-personal-plan'
   readonly overageWarning: BailianOverageWarning
+  readonly quotaErrorCodes?: readonly string[]
   readonly supportsDeveloperRole: false
-  readonly interactiveOnly: true
+  readonly interactiveOnly?: true
   readonly paidAddonPacks: boolean
   readonly scope: 'account'
   readonly peakRules: readonly PeakRule[]
@@ -40,6 +45,7 @@ export interface BailianCatalogProfile {
   readonly quotaDisplay: 'none'
   readonly keyPage?: string
   readonly maxOutputCap?: number
+  readonly intro?: CatalogIntro
 }
 
 export interface BailianBindingInput {
@@ -71,7 +77,7 @@ export type BailianBindingResult =
       model: string
       bare: boolean
       isFlash1214: boolean
-      classification: 'unverified'
+      classification: 'unverified' | 'mixed'
     }>
   | Readonly<{
       ok: false
@@ -108,6 +114,12 @@ export declare const BAILIAN_TOKEN_INDIVIDUAL_MODELS: readonly string[]
 export declare const BAILIAN_EXCLUDED_REINSTATED_IDS: readonly [
   'qwen-token-plan-individual',
   'qwen-token-plan-individual-cn',
+]
+export declare const BAILIAN_TEAM_PROVIDER_IDS: readonly [
+  'qwen-token-plan',
+  'qwen-token-plan-cn',
+  'qwen-bailian-token-global',
+  'qwen-bailian-token-cn',
 ]
 export declare const BAILIAN_PROFILES_0618: readonly BailianCatalogProfile[]
 

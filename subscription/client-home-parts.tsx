@@ -1,7 +1,7 @@
 /** Presentational subcomponents extracted from `client-home.tsx` (QuotaBlock, GlobalBar, ShareMode, CredentialSettings). */
 import {useId,useLayoutEffect,useRef,useState,type CSSProperties,type JSX} from 'react'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
-import {remainNow,remainText,shortWindow,type CapacitySummary,type LiveViewExt} from './client-live.tsx'
+import {lineAccount,remainNow,remainText,shortWindow,type CapacitySummary,type LiveViewExt} from './client-live.tsx'
 import type {OpenManage,PanelProps} from './client-panel-types.ts'
 import {IDLE_LABEL,IDLE_WHY,NOT_READ,UNREAD_CELL,credentialProblem,type CellKind,type QuotaLine} from './client-quota.ts'
 import {shareModeLabel} from './client-share.tsx'
@@ -161,7 +161,7 @@ export const TWO_LINES={display:'grid',flex:'1 1 0',minWidth:0,lineHeight:'15px'
 /** 一格放并发，一格放保温，各占一半。窄窗装不下两格时一直是上下两行，和字数无关，所以到了上限也不会突然变高。 */
 const BAR_CELL={display:'flex',flex:'1 1 180px',alignItems:'center',gap:8,flexWrap:'nowrap'} as const
 export function GlobalBar({props,cap}:{props:PanelProps&{view:LiveViewExt;openManage:OpenManage};cap:CapacitySummary}):JSX.Element {
-  const {view,openManage,onSetKeepWarm}=props,warm=view.keepWarm
+  const {view,openManage,onSetKeepWarm}=props,warm=view.keepWarm,inTools=warm?.tools?.sessions
   const {totalInFlight:running,totalEffectiveLimit:limit,userTotalLimit,atTotalCap,queuedByTotalCap:queued}=cap
   const over=running>limit&&t(`等 ${running-limit} 条结束`,`Waiting for ${running-limit} to finish`)
   return <section className="sfl-global-bar" aria-label={t('全局控制','Global controls')} data-sfl="global-controls" data-sfl-base="" style={{minHeight:36,padding:'2px 10px',gap:'4px 14px'}}>
@@ -174,9 +174,9 @@ export function GlobalBar({props,cap}:{props:PanelProps&{view:LiveViewExt;openMa
     </div>
     {warm&&<div data-sfl="keep-warm-quick" style={BAR_CELL}>
       <span style={TWO_LINES}><b style={truncate}>{t('缓存保温','Cache keep-warm')}</b>
-        <span className="sfl-note" style={truncate}>{!warm.on?t('没开','Off'):warm.sessions>0?t(`照看 ${warm.sessions} 个会话 · 仅用订阅`,`Warming ${warm.sessions} ${warm.sessions===1?'chat':'chats'} · Subscriptions only`):t('待机，说句话就接着续','Standby until you chat')}</span></span>
+        <span className="sfl-note" style={truncate}>{!warm.on?t('没开','Off'):warm.sessions>0?t(`照看 ${warm.sessions} 个会话 · ${inTools?`工具里 ${inTools} 个`:'仅用订阅'}`,`Warming ${warm.sessions} ${warm.sessions===1?'chat':'chats'} · ${inTools?`${inTools} in tools`:'Subscriptions only'}`):t('待机，说句话就接着续','Standby until you chat')}</span></span>
       <Switch checked={warm.on} busy={!onSetKeepWarm||props.busy!==null} label={t('缓存保温，仅用订阅','Cache keep-warm, subscriptions only')} onChange={on=>onSetKeepWarm?.(on)}/>
     </div>}
-    {view.savings&&<Savings data={view.savings}/>}
+    {view.savings&&<Savings data={view.savings} accountOf={a=>lineAccount(a,view)}/>}
   </section>
 }

@@ -6,6 +6,7 @@ import { keepSecret, oldCodexRows, planPatch } from '../scripts/cli/config-patch
 import { planRemoval } from '../scripts/cli/config-remove.mjs'
 import { snapshot } from '../scripts/cli/config-targets.mjs'
 import { inspectWrite25Entry } from '../scripts/cli/write25-remove.mjs'
+import { planVscodeByokDisable, planVscodeByokEnable, vscodeSettingsTarget } from '../scripts/cli/vscode-settings.mjs'
 import { renameWithRetry, writeDurableFile } from './files.ts'
 import type { GatewayModelSummary } from './gateway-contract.ts'
 import { added, besideState, contentDigest, extraState, installExtra, matchesProfile, picked, removeExtra, written, type Beside, type Extra, type Written } from './gateway-launch.ts'
@@ -14,6 +15,7 @@ import { previousLaunch, shPath } from './harness/templates/launchers.mjs'
 
 export type Receipt = Pick<GatewayModelSummary, 'contextWindow' | 'maxOutputTokens'> & Written & {
   images?: boolean
+  byokSetting?: 'created' | 'updated'
   port: number
   target?: string
   owned: boolean
@@ -35,15 +37,15 @@ export function saveReceipt(file: string, receipt: Receipt) {
 export function entry(id: WritableClient, settings: Settings, bytes: Buffer) {
   const parts: [string, string][] = []
   const record = (path: string, text: string) => { parts.push([path, text]) }
-  const plan = isWrite30(id) ? inspectWrite25Entry(bytes, id, settings, record) : planRemoval({ id }, bytes, record)
+  const plan = isWrite30(id) ? inspectWrite25Entry(bytes, id, settings, record) : planRemoval({ id, port: settings.port }, bytes, record)
   if (!plan.changed || !parts.length) throw Error('CONFIG_CHANGED')
   return { digest: contentDigest(JSON.stringify(parts)), remaining: plan.nextBytes }
 }
 
-type Edit = { target: ConfigTarget; original: Snapshot; bytes?: Buffer; executable?: boolean }
+type Edit = { target: ConfigTarget; original: Snapshot; bytes?: Buffer; executable?: boolean; optional?: boolean }
 
 async function apply({ target, original, bytes, executable }: Edit, deps: Dependencies) {
-  if (!original.stat || !(original.stat.mode & 0o200n)) throw Error('CONFIG_UNSAFE')
+  if (original.stat ? !(original.stat.mode & 0o200n) : !bytes) throw Error('CONFIG_UNSAFE')
   await publish(target, original, bytes, {}, { beforePublish: deps.beforePublish, executable, panelBackup: true }, final => {
     if (bytes ? !final || !bytes.equals(final) : final) throw Error('CONFIG_CHANGED')
   })
@@ -54,8 +56,21 @@ export async function removeEntry(id: WritableClient, settings: Settings, target
   if (!original.bytes) return
   const { digest, remaining } = entry(id, settings, original.bytes)
   if (digest !== r.mainDigest) throw Error('CONFIG_CHANGED')
+  if (!original.stat || !(original.stat.mode & 0o200n)) throw Error('CONFIG_UNSAFE')
   const pristine = r.created && contentDigest(original.bytes) === r.createdDigest
+  // Remove our primary config entry first so a malformed or locked settings.json never strands it after receipt deletion.
   await apply({ target, original, bytes: pristine ? undefined : remaining }, deps)
+  if (id === 'copilot-byok' && r.byokSetting) {
+    const vsTarget = vscodeSettingsTarget(target, deps.platform)
+    try {
+      const vsOriginal = snapshot(vsTarget)
+      const vsPlan = planVscodeByokDisable(vsOriginal.bytes, r.byokSetting === 'created')
+      if (vsPlan.changed) await apply({ target: vsTarget, original: vsOriginal, bytes: vsPlan.nextBytes }, deps)
+    } catch (err) {
+      const display = r.target ? r.target.replace(/[^/]+$/, 'settings.json') : vsTarget.display
+      throw Object.assign(err instanceof Error ? err : Error('WRITE_FAILED'), { target: display })
+    }
+  }
 }
 
 // Codex writes these two by itself the first time it opens.
@@ -107,10 +122,24 @@ function legacyEntry({ id, settings, patch }: Pick<Main, 'id' | 'settings' | 'pa
   for (const base of candidates) {
     const { bytes } = planPatch(base, id, patch, settings)
     const versions = [bytes]
-    // Only releases without digests wrote these retry limits.
+    // Only releases without digests wrote these retry limits, or pre-0.9.2 schema shapes.
     if (id === 'codex-cli' && !mainDigest) {
       const nl = bytes.includes('\r\n') ? '\r\n' : '\n'
-      versions.push(Buffer.concat([bytes, Buffer.from([...oldCodexRows, ''].join(nl))]))
+      const legacy5 = Buffer.from(bytes.toString('utf8')
+        .replace(/^(?:supports_standalone_web_search = false|capabilities\.(?:remote_compaction = "unsupported"|external_web_access = false))\r?\n/gm, ''))
+      versions.push(legacy5, Buffer.concat([bytes, Buffer.from([...oldCodexRows, ''].join(nl))]),
+        Buffer.concat([legacy5, Buffer.from([...oldCodexRows, ''].join(nl))]))
+    }
+    if (id === 'hermes' && !mainDigest) {
+      versions.push(Buffer.from(bytes.toString('utf8').replace('api_mode: "chat_completions"', 'transport: "chat_completions"')))
+    }
+    if (id === 'opencode' && !mainDigest) {
+      const noCaps = bytes.toString('utf8').replace(/,\r?\n +"capabilities": \{[^}]*\}/, '')
+      if (noCaps !== bytes.toString('utf8')) versions.push(Buffer.from(noCaps))
+    }
+    if (id === 'copilot-byok' && !mainDigest) {
+      const noWin = bytes.toString('utf8').replace(/,\r?\n +"contextWindow": \d+/, '')
+      if (noWin !== bytes.toString('utf8')) versions.push(Buffer.from(noWin))
     }
     for (const written of versions) {
       if (entry(id, settings, written).digest === digest) {
@@ -135,7 +164,8 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
     const original = snapshot(start.target), next = written(start)
     const holds = (was: Written) => ['ours', 'grown'].includes(extraState(start, was, original))
     if (r.extraDigest === undefined) {
-      const known = [next, written({ body: previousScript((old ?? former?.extra ?? start).body) })].find(holds)
+      const baseBody = (old ?? former?.extra ?? start).body
+      const known = [next, written({ body: previousScript(baseBody) })].find(holds)
       if (!known) return 'changed'
       Object.assign(r, { extraDigest: known.extraDigest, extraBytes: known.extraBytes })
       backfill = true
@@ -203,6 +233,18 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
       edits.push({ target, original, bytes, update: { mainDigest: next.digest,
         createdDigest: pristine ? contentDigest(bytes) : undefined } })
     }
+    if (id === 'copilot-byok' && !r.byokSetting) {
+      try {
+        const vsTarget = vscodeSettingsTarget(target, deps.platform)
+        const vsOriginal = snapshot(vsTarget)
+        const vsPlan = planVscodeByokEnable(vsOriginal.bytes)
+        if (vsPlan.status !== 'unchanged') {
+          edits.push({ target: vsTarget, original: vsOriginal, bytes: vsPlan.bytes, optional: true, update: { byokSetting: vsPlan.status } })
+        }
+      } catch {
+        // Explicit false or malformed settings.json must not mark an already-connected 0.9.1 Copilot entry as changed.
+      }
+    }
   }
   if (fresh) {
     await deps.beforePublish?.()
@@ -215,7 +257,12 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
   if (backfill) saveReceipt(file, r)
   if (old) unlinkSync(old.target.file)
   for (const edit of edits) {
-    await apply(edit, deps)
+    try {
+      await apply(edit, deps)
+    } catch (error) {
+      if (edit.optional) continue
+      throw error
+    }
     Object.assign(r, edit.update)
     saveReceipt(file, r)
   }

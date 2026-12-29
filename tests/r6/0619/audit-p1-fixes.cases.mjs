@@ -94,7 +94,7 @@ export function registerAuditP1Fixes(test) {
   test('P1-7: the output limit hint agrees with takesOutputLimit for every client', async () => {
     for (const { id, wires } of listHarnesses()) {
       const { command } = formatGatewayErrorHint('INVALID_MAX_TOKENS', { cap: 8192, client: id })
-      const launchOnly = ['copilot-cli', 'claude-code'].includes(id)
+      const launchOnly = ['copilot-cli', 'claude-code', 'openclaude'].includes(id)
       assert.equal(command.includes('--max-output-tokens 8192' + (launchOnly ? '' : ' --write')), wires.some(w => takesOutputLimit(id, w)) || FIVE.includes(id), id)
     }
   })

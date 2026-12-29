@@ -22,11 +22,12 @@ const LANGS = ['en', 'zh'] as const
 const words = {
   ark: { en: /Ark may switch to postpaid billing.*cannot be confirmed online, so neither automatic nor manual routing will use it/, zh: /火山方舟.*后付费.*无法在线确认，因此自动和手动选路都不会使用它/ },
   pack: { en: /paid add-on packs.*neither automatic nor manual routing/, zh: /付费附加包.*自动和手动选路都不会使用/ },
+  bailianPersonal: { en: /Bailian Token Plan Personal.*only after you confirm it/, zh: /阿里云百炼个人套餐.*勾上确认，才会用它/ },
   credit: { en: /MiniMax takes from your paid credit packs.*used only after you confirm it/, zh: /MiniMax.*接着扣你买的积分包.*勾上确认，才会用它/ },
   tools: { en: /Bailian Coding Plan is for interactive coding tools only/, zh: /百炼编程套餐仅限在交互式编程工具中使用/ },
 }
 type Notice = keyof typeof words
-const marker = { ark: 'plan-warning', pack: 'paid-pack-warning', credit: 'plan-warning', tools: 'plan-warning' }
+const marker = { ark: 'plan-warning', pack: 'paid-pack-warning', bailianPersonal: 'plan-warning', credit: 'plan-warning', tools: 'plan-warning' }
 const CODES = ['paid-addon-packs-auto-deducted', 'verify-paid-addon-packs', 'verify-overage-postpaid', 'interactive-coding-tools-only',
   'paid-credit-packs-auto-deducted', RAW]
 
@@ -59,7 +60,7 @@ it('maps every catalog code to one notice and ignores anything else', () => {
 })
 
 it.each<[id: string, want: Notice]>([
-  [ARK, 'ark'], ['qwen-token-plan-cn', 'pack'], ['qwen-bailian-token-global', 'pack'], ['qwen-token-plan-individual', 'pack'],
+  [ARK, 'ark'], ['qwen-token-plan-cn', 'pack'], ['qwen-bailian-token-global', 'pack'], ['qwen-token-plan-individual', 'bailianPersonal'],
   // The catalog code must win over the paid pack fallback for Bailian names.
   ['bailian-coding-cn', 'tools'],
 ])('%s gets the same notice in the CLI and the card, without a request', async (id, want) => {
@@ -115,8 +116,8 @@ it('labels each discovered provider by its own plan', () => {
 })
 
 it('keeps quota checks separate from Flash routing on discovered cards', () => {
-  const ids = ['qwen-token-plan-cn', 'qwen-token-plan-individual', 'qwen-bailian-token-global', ARK,
-    'mimo-cn-personal', 'nanogpt-subscription', 'minimax-m-plan-global']
+  const ids = ['qwen-token-plan-cn', 'qwen-bailian-token-global', ARK,
+    'qwen-token-plan-individual', 'mimo-cn-personal', 'nanogpt-subscription', 'minimax-m-plan-global']
   const rows = Object.fromEntries(ids.map(id => [id, savedRow(id)]))
   const found = discoverChannels(rows, createChannelRegistry(() => rows))
   const coding = { ...found[0]!, providerId: 'legacy', route: 'bailian-coding-cn', model: 'glm-5',
@@ -131,8 +132,8 @@ it('keeps quota checks separate from Flash routing on discovered cards', () => {
     expect(el.querySelector('[data-sfl="join-provider"]')).toBeNull()
     expect(el.textContent).not.toMatch(/Add to routing|发出去才知道|until a request is sent|启用选路前|before enabling routing/)
     expect(el.querySelector('[data-sfl-discovered="legacy"]')!.textContent).toContain('Flash 1214')
-    for (const id of ids.slice(0, 4)) expect(el.querySelector('[data-sfl-discovered="' + id + '"] [data-sfl="add-provider"]')).toBeNull()
-    for (const id of ids.slice(4)) expect(el.querySelector('[data-sfl-discovered="' + id + '"] [data-sfl="add-provider"]')).toBeTruthy()
+    for (const id of ids.slice(0, 3)) expect(el.querySelector('[data-sfl-discovered="' + id + '"] [data-sfl="add-provider"]')).toBeNull()
+    for (const id of ids.slice(3)) expect(el.querySelector('[data-sfl-discovered="' + id + '"] [data-sfl="add-provider"]')).toBeTruthy()
     if (lang === 'en') expect(el.textContent).not.toMatch(/[\u3400-\u9fff]/)
   }
 })
@@ -172,7 +173,7 @@ it.each<[providerRef: string, route: string | undefined, want: Notice | undefine
   ['qwen-lab', ARK, 'ark'], [ARK, 'qwen-token-plan-cn', 'pack'], ['qwen-lab', 'nanogpt-subscription', undefined],
   // Similar names are not catalog plans.
   ['qwen-lab', undefined, undefined], ['volcengine', undefined, undefined], ['minimax', undefined, undefined],
-  ['qwen-token-plan-individual', undefined, 'pack'], ['minimax-m-plan-cn-2', undefined, 'credit'],
+  ['qwen-token-plan-individual', undefined, 'bailianPersonal'], ['minimax-m-plan-cn-2', undefined, 'credit'],
 ])('saved name %s on route %s picks only the matching notice', (providerRef, route, want) => {
   const api = { host: vi.fn(), remotes: { settings: { describe: vi.fn() }, llm: { listConfigurableProviders: vi.fn() } } }
   for (const lang of LANGS) {

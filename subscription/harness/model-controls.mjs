@@ -84,7 +84,11 @@ export function checkModelControls(input, row) {
     // All decoded choices have the flat Responses shape, including Chat and Messages.
     const choice = normalizeToolChoice('responses', c.toolChoice, tools)
     const mode = choice.type ?? choice
-    if (!['auto', 'none'].includes(mode) && !allows(policy.toolChoices, mode)) invalid('UNSUPPORTED_TOOL_CHOICE')
+    if (mode === 'none') {
+      if (Array.isArray(policy.toolChoices) && policy.toolChoices.includes('auto') && !policy.toolChoices.includes('none')) {
+        invalid('UNSUPPORTED_TOOL_CHOICE')
+      }
+    } else if (mode !== 'auto' && !allows(policy.toolChoices, mode)) invalid('UNSUPPORTED_TOOL_CHOICE')
   }
   if (c.parallelToolCalls !== undefined) {
     if (typeof c.parallelToolCalls !== 'boolean') invalid('INVALID_PARALLEL_TOOL_CALLS')

@@ -64,7 +64,7 @@ export function registerCliCompletion(test) {
       assert.ok(text.includes(signature))
       assert.equal(runCompletion(shell, 'zh').text, text)
       assert.doesNotMatch(text, /[^\x20-\x7e\n]/)
-      assert.equal(new Set(clients.map(row => row.id)).size, 61)
+      assert.equal(new Set(clients.map(row => row.id)).size, 72)
       const tokens = new Set(text.match(/[a-z0-9][a-z0-9._-]*/g))
       for (const token of [...clients.map(row => row.id), ...names(clients), ...providers]) assert.ok(tokens.has(token), token)
       for (const list of [commands, 'chat responses messages gemini', 'sh pwsh', 'en zh', 'bash zsh pwsh fish', writable.join(' ')])

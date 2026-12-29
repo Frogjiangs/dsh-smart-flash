@@ -176,7 +176,7 @@ export type LiveView = {
     on: boolean, offUnsaved?: string, measured: boolean, sessions: number, maxSessions: number,
     minContextTokens: number, maxIdleMs: number, warms: number, lastWarmAt?: number, lastHit?: number,
     usage?: { samples: number, cacheSamples: number, input: number, cacheRead: number, output: number },
-    skipped?: Partial<Record<WarmSkip, number>>, here?: true
+    skipped?: Partial<Record<WarmSkip, number>>, here?: true, tools?: { sessions: number, warms: number }
   }
   compaction?: {
     preset: 'balanced' | 'full' | 'compact', declaredWindow: number, lineWindow: number, triggerTokens: number

@@ -22,10 +22,12 @@ function readTables(snippet) {
       current = tables[name] = {}
       continue
     }
-    const pair = /^([a-z_]+) = ("[^"\\]*"|\d+|true|false)$/.exec(line)
+    const pair = /^([a-z_]+(?:\.[a-z_]+)*) = ("[^"\\]*"|\d+|true|false)$/.exec(line)
     assert.ok(pair, line)
-    assert.ok(!Object.hasOwn(current, pair[1]))
-    current[pair[1]] = JSON.parse(pair[2])
+    const keys = pair[1].split('.'), leaf = keys.pop()
+    const target = keys.reduce((box, key) => box[key] ??= {}, current)
+    assert.ok(!Object.hasOwn(target, leaf))
+    target[leaf] = JSON.parse(pair[2])
   }
   return tables
 }
@@ -65,6 +67,8 @@ export function registerRecipes(test) {
     assert.equal(patch.ownedPath, 'model_providers.smart_flash')
     assert.deepEqual(patch.value, {
       name: 'Smart Flash', base_url: base + '/v1', env_key: 'TEST_TOKEN', wire_api: 'responses',
+      supports_standalone_web_search: false,
+      capabilities: { remote_compaction: 'unsupported', external_web_access: false },
       supports_websockets: false,
     })
     assert.match(guide.launch, /codex -c 'model_provider="smart_flash"' -m 'flash:1214'/)
@@ -119,12 +123,12 @@ export function registerRecipes(test) {
     const { guide, patch } = plan('赫尔墨斯')
     assert.deepEqual(guide.snippet.split('\n'), [
       'providers:', '  smart_flash:', '    base_url: "' + base + '/v1"', '    key_env: "TEST_TOKEN"',
-      '    transport: "chat_completions"', '    models:', '      "flash:1214": {}', 'model:',
+      '    api_mode: "chat_completions"', '    models:', '      "flash:1214": {}', 'model:',
       '  default: "flash:1214"', '  provider: "custom:smart_flash"',
     ])
     assert.equal(patch.ownedPath, 'providers.smart_flash')
     assert.deepEqual(patch.value, {
-      base_url: base + '/v1', key_env: 'TEST_TOKEN', transport: 'chat_completions', models: { [model]: {} },
+      base_url: base + '/v1', key_env: 'TEST_TOKEN', api_mode: 'chat_completions', models: { [model]: {} },
     })
     assert.match(guide.text, /hermes mcp add dsh-bridge/)
   })

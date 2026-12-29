@@ -7,6 +7,7 @@ export type ProbeDetailReason = 'SUBSCRIPTION_UNPROVEN' | 'DEGRADED' | 'STALE_PE
   | 'INVALID_RESPONSE' | 'BILLING_DENIED' | 'RATE_LIMITED' | 'UNSUPPORTED_QUOTA_KIND'
   | 'CHUTES_NO_SUBSCRIPTION' | 'CHUTES_TIER_TOO_LOW' | 'CHUTES_BALANCE_POSITIVE'
   | 'CHUTES_INVOICE_ENABLED' | 'CHUTES_ME_FORBIDDEN'
+  | 'VENICE_USD_BALANCE_POSITIVE'
   | ProbeChoiceReason
 /** Details that come with a list of catalog IDs to use instead. */
 export type ProbeChoiceReason = 'PLAN_REGION_REQUIRED' | 'MODEL_NOT_ALLOWED'
@@ -14,6 +15,7 @@ export type ProbeLang = 'en' | 'zh'
 /** One fixed notice per kind of plan risk. */
 export type PlanNoticeKey = 'paidPack' | 'overagePostpaid' | 'codingToolsOnly' | 'paidCreditPack' | 'kimiExtraUsage'
   | 'stepfunGlobalUnmetered' | 'tencentPersonalUnmetered' | 'qianfanNoFlash1214'
+  | 'bailianPersonalUnmetered' | 'qianfanPersonalUnmetered' | 'zenmuxExtraUsageUnmetered'
 export type ProbeI18nKey =
   | 'probeTitle' | 'readOnlyNote' | 'statusOk' | 'statusFailed' | 'goTeamsBalance'
   | 'guardSubOnly' | 'guardWarnHybrid' | 'guardPostpaid' | 'guardCodingHardStop' | PlanNoticeKey

@@ -13,12 +13,14 @@ const maps = {
   crush: ['providers.smart-flash'], codewhale: ['providers.smart-flash'], 'grok-build': ['model.smart-flash'],
   'kimi-cli': ['providers.smart-flash', 'models.smart-flash'],
   'open-interpreter': ['model_providers.smart_flash'], cline: ['providers.openai-compatible'], deepagents: ['models.providers.smart_flash'], jcode: ['providers.smart-flash'],
+  'gajae-code': ['providers.smart-flash'], 'docker-agent': ['providers.smart_flash'], nullclaw: ['models.providers.anthropic'],
 }
 const lists = {
   continue: ['models'], droid: ['customModels'], codebuddy: ['models'], nanocoder: ['nanocoder.providers', 'providers'],
   'qwen-code': ['modelProviders.openai', 'modelProviders.anthropic', 'modelProviders.gemini'],
   // The file itself is the list.
   'copilot-byok': [''],
+  octofriend: ['models'],
 }
 // The whole file belongs to Smart Flash, but only while its content still says so.
 const files = {
@@ -26,6 +28,7 @@ const files = {
   'junie-cli': root => root.displayName === 'Smart Flash' && local(root),
   'mistral-vibe': ({ providers, models, ...rest }) => same(rest, {}) && [providers, models].every(list => Array.isArray(list) && list.length === 1) &&
     providers[0].name === 'smart-flash' && local(providers[0]) && models[0].provider === 'smart-flash',
+  'mini-swe-agent': ({ model, ...rest }) => same(rest, {}) && mapping(model) && model.cost_tracking === 'ignore_errors' && local(model.model_kwargs),
 }
 export const removable = Object.freeze([...Object.keys(maps), ...Object.keys(lists), ...Object.keys(files)])
 
@@ -38,11 +41,13 @@ function local(entry) {
   return urls.length > 0 && urls.every(url => /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(url))
 }
 
-const named = (id, item) => mapping(item) && (id === 'copilot-byok' ? item.name === 'Smart Flash' : item.id === 'custom:smart-flash' || [item.name, item.displayName].some(name =>
-  name === 'Smart Flash' || (id === 'nanocoder' && typeof name === 'string' && name.toLowerCase() === 'smart flash')))
+const named = (id, item) => mapping(item) && (id === 'copilot-byok' ? item.name === 'Smart Flash'
+  : id === 'octofriend' ? item.nickname === 'Smart Flash'
+    : item.id === 'custom:smart-flash' || [item.name, item.displayName].some(name =>
+      name === 'Smart Flash' || (id === 'nanocoder' && typeof name === 'string' && name.toLowerCase() === 'smart flash')))
 
 /** The next Smart Flash entry with the path of its container and its key or index there. */
-function find(root, id) {
+function find(root, id, port) {
   for (const path of maps[id] ?? []) {
     const keys = path.split('.'), entry = keys.reduce((box, key) => own(box, key) ? box[key] : undefined, root), key = keys.pop()
     if (entry === undefined) continue
@@ -50,6 +55,9 @@ function find(root, id) {
     consistent(path === 'models.smart-flash' ? entry?.provider === key : local(entry))
     // A key typed into our entry is the user's.
     consistent(id !== 'cline' || !own(entry.settings, 'apiKey'))
+    // NullClaw shares the generic "anthropic" name: require an exact base_url-only loopback entry on our port.
+    consistent(id !== 'nullclaw' || (mapping(entry) && Object.keys(entry).length === 1 &&
+      entry.base_url === 'http://127.0.0.1:' + (port ?? 18432)))
     return { path: keys, key, label: path, entry }
   }
   for (const path of lists[id] ?? []) {
@@ -177,7 +185,7 @@ const ownContinue = ({ models, ...rest }, source) => models.length === 1 && !sou
  * `record` gets the meaning of the entry, not its text: some clients write the whole file anew, which is no edit by the user.
  */
 export function planRemoval(target, existingBytes, record) {
-  const { id } = target
+  const { id, port } = target
   requireOption(removable.includes(id), 'WRITE_UNSUPPORTED')
   const absent = { status: 'absent', nextBytes: existingBytes, changed: false, paths: [] }
   const whole = { status: 'would-delete-whole-file', nextBytes: undefined, changed: true, paths: [] }
@@ -196,12 +204,12 @@ export function planRemoval(target, existingBytes, record) {
       record?.(id, sorted(expected))
       return whole
     }
-    for (let hit; (hit = find(expected, id)); hits.push(hit)) expected = without(expected, hit)
+    for (let hit; (hit = find(expected, id, port)); hits.push(hit)) expected = without(expected, hit)
     if (!hits.length) return absent
     for (const { label, entry } of hits) record?.(label, sorted(settled(id, entry)))
     if (id === 'continue' && ownContinue(document.root, source)) return whole
     if (id === 'cline' && same(expected, { version: 1, lastUsedProvider: 'openai-compatible', modes: {} })) return whole
-    for (let hit; (hit = find(document.root, id)); document = parse(source)) {
+    for (let hit; (hit = find(document.root, id, port)); document = parse(source)) {
       source = apply(source, format === 'json' ? cutJson(source, document, hit)
         : format === 'toml' ? cutToml(source, id, record) : cutYaml(source, document, hit))
     }

@@ -4,6 +4,7 @@ import { planRemoval } from './config-remove.mjs'
 import { configTarget, inspect, snapshot } from './config-targets.mjs'
 import { blockingFiles } from './doctor-skip-policy.mjs'
 import { errorText, publicCode, requireOption } from './usage.mjs'
+import { BYOK_SETTING_KEY, planVscodeByokDisable, vscodeSettingsTarget } from './vscode-settings.mjs'
 
 // init refuses to run while its own .bak exists, so a removal keeps a separate one.
 export const BACKUP_SUFFIX = '.remove.bak'
@@ -35,6 +36,14 @@ const notes = {
   selected: ['The file still refers to Smart Flash, for example as the default model. Select another model.',
     '文件中仍引用了 Smart Flash，例如默认模型。请改选其他模型。'],
   others: ['Also mentioned in ', '以下文件也提到了 Smart Flash '],
+  byokKept: [
+    `Kept "${BYOK_SETTING_KEY}": true in `,
+    `已保留 `,
+  ],
+  byokKeptTail: [
+    '. Remove it manually if no other BYOK models need it.',
+    ` 中的 "${BYOK_SETTING_KEY}": true。如无其他 BYOK 模型需要，可自行删除。`,
+  ],
 }
 
 // The provider key, the model alias or the display name. A path such as dsh-smart-flash/ is not a reference.
@@ -45,7 +54,7 @@ const refers = bytes => bytes !== undefined &&
  * Remove what init --write added for one client. Nothing is written for a dry run, a missing entry or an error.
  * The current file is edited in place of restoring a backup, so later changes by the user survive.
  */
-export async function runRemove({ client, dryRun, lang, env, home, platform, beforePublish } = {}) {
+export async function runRemove({ client, port, dryRun, lang, env, home, platform, beforePublish } = {}) {
   const say = pair => pair[lang === 'zh' ? 1 : 0]
   const write = { status: 'failed', target: '', paths: [] }
   const lines = []
@@ -58,8 +67,9 @@ export async function runRemove({ client, dryRun, lang, env, home, platform, bef
     const original = snapshot(alone)
     others = blockingFiles(target, () => original.bytes !== undefined).filter(file => refers(snapshot(alone, file).bytes))
       .map(file => '~/' + relative(target.directories[0], file).split(sep).join('/'))
-    const plan = planRemoval(target, original.bytes)
+    const plan = planRemoval({ ...target, port }, original.bytes)
     write.paths = plan.paths
+    const vsTarget = client === 'copilot-byok' ? vscodeSettingsTarget(alone, platform) : undefined
     if (!plan.changed) {
       requireOption(!others.length, 'CONFIG_CONFLICT')
       write.status = 'absent'
@@ -76,9 +86,19 @@ export async function runRemove({ client, dryRun, lang, env, home, platform, bef
         }, BACKUP_SUFFIX)
         write.status = action
       }
+      // CLI remove has no panel receipt, so never edit or delete VS Code settings.json.
+      if (vsTarget) {
+        try {
+          const vsOriginal = snapshot(vsTarget)
+          if (planVscodeByokDisable(vsOriginal.bytes, false).changed) {
+            lines.push(say(notes.byokKept) + vsTarget.display + say(notes.byokKeptTail))
+          }
+        } catch { /* Never block removing chatLanguageModels.json because of settings.json. */ }
+      }
     }
     if (refers(plan.nextBytes)) lines.push(say(notes.selected))
     if (inspect(target.file + '.bak')) lines.push(say(notes.earlier) + target.display + '.bak')
+    if (vsTarget && inspect(vsTarget.file + '.bak')) lines.push(say(notes.earlier) + vsTarget.display + '.bak')
   } catch (cause) {
     error = publicCode(cause, cause.code === 'EEXIST' ? 'CONFIG_CHANGED' : 'WRITE_FAILED')
     lines.push(say(write.published ? notes.published : notes.untouched))

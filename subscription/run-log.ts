@@ -56,7 +56,7 @@ const listed = (allowed: ReadonlySet<string>, fallback = '?') => (raw: unknown):
   return typeof raw === 'string' && allowed.has(raw) ? raw : fallback
 }
 export const safeEffort = listed(new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']))
-export const safeWho = listed(new Set(['user', 't3', 'bg']))
+export const safeWho = listed(new Set(['user', 't3', 'bg', 'tool']))
 export const safeReason = listed(new Set(LINE_REASONS), '[文本]')
 const WORDS: ReadonlySet<string> = new Set([
   ...RUN_LOG_KNOWN_WORDS,
@@ -178,7 +178,7 @@ const RESULT: Readonly<Record<string, StepResult>> = { ok: 'ok', refused: 'fail'
 const MERGED = new Set<StepResult>(['fail', 'unsent', 'unknown', 'noline'])
 const LINE_STATE: Readonly<Record<string, string>> = { ok: 'ok', cooldown: 'rest', fail: 'pause', expired: 'pause', off: 'off' }
 
-export type Who = 'user' | 't3' | 'bg'
+export type Who = 'user' | 't3' | 'bg' | 'tool'
 type LeaseLike = { route?: unknown; endpointId?: unknown; billing?: unknown; receipt?: () => { label?: unknown; effort?: unknown }; level?: () => unknown }
 type FinishLike = {
   state?: unknown; reason?: unknown
@@ -392,8 +392,9 @@ export function createRunLog(opts: {
       done = true; probeWanted = true
       const res = row.res as StepResult
       row = { t: localStamp(now()), ...row }
-      if (MERGED.has(res)) hold(mergeKey(['req', res, row.ep, row.why, row.code, row.who, row.purpose, row.m]), row)
-      else push(row)
+      if (MERGED.has(res) && !(row.purpose === 'cache-warm' && row.in !== undefined && row.out !== undefined)) {
+        hold(mergeKey(['req', res, row.ep, row.why, row.code, row.who, row.purpose, row.m]), row)
+      } else push(row)
     }
     return {
       leased: l => safe(() => { if (lease === undefined && !done) { lease = l; leasedAt = now() } }),

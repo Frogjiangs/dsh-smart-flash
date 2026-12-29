@@ -2,7 +2,7 @@
 // Console, PAYG, an unrelated provider, or the simulator.
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
-  DEFAULT_REGISTRY, customBaseURL, isAllowedChannel, isLiveRouteId, isSafePublicHttpsUrl, keyNamed, providerNamed, readProfile, unsafeHeaders,
+  DEFAULT_REGISTRY, customBaseURL, isAllowedChannel, isLiveRouteId, isSafePublicHttpsUrl, isSubscriptionChannel, keyNamed, needsPlanKey, providerNamed, readProfile, stripTrailingSlashes, unsafeHeaders,
 } from './channels.ts'
 import { matchPlan } from './profiles/resolve.ts'
 import { isValidCredentialForKind } from './profiles/catalog-0615.mjs'
@@ -45,7 +45,7 @@ export function subscriptionProfile(route, ref, profile, registry = DEFAULT_REGI
  * Unknown QuotaKind fails closed without issuing any external network request (INV-06.1). */
 async function readSubscription(ctx, target, profile, signal, identify, registry = DEFAULT_REGISTRY, confirmCatalog = confirmGoCatalog, onDiff) {
   const channel = registry.get(target.route)
-  const configured = channel?.billing === 'subscription' && Array.isArray(profile?.models)
+  const configured = isSubscriptionChannel(channel) && Array.isArray(profile?.models)
     && profile.models.some(m => typeof m?.id === 'string' && m.id.trim() && m.id.trim() === target.model)
   const binding = subscriptionProfile(target.route, target.ref, profile, registry, configured ? target.model : undefined)
   if (binding.model !== target.model || binding.baseURL !== target.baseURL) throw Error('PROVIDER_CHANGED')
@@ -59,7 +59,7 @@ async function readSubscription(ctx, target, profile, signal, identify, registry
     cred = await ctx.credentials.resolve(profile.apiKeyEnv)
   } catch (e) {
     if (e instanceof TypeError) onDiff?.('host_api_changed', 'dsh', 'ctx.credentials.resolve', 'TypeError')
-    throw e
+    throw Error('CREDENTIAL_UNAVAILABLE')
   }
   const raw = typeof cred?.value === 'string' ? cred.value : ''
   const token = channel?.catalog ? raw : raw.trim()
@@ -116,6 +116,10 @@ export function createSubscriptionReader(ctx, registry = DEFAULT_REGISTRY, onDif
     })
   }
   return {
+    identify(token) {
+      if (typeof token !== 'string' || !token) return undefined
+      return identities.get(createHmac('sha256', key).update(token).digest('hex'))
+    },
     async read(target, profile, signal) {
       const ref = profile.apiKeyEnv
       let current = references.get(ref)
@@ -146,6 +150,15 @@ export function createSubscriptionReader(ctx, registry = DEFAULT_REGISTRY, onDif
   }
 }
 
+// Both supported DSH versions pass the SDK key separately. The OpenAI-compatible adapter
+// merges request headers last. Do not overwrite a different credential supplied by another hook.
+export function bindAuthorization(headers, token) {
+  const auth = 'Bearer ' + token
+  if (headers.has('x-api-key') || (headers.has('authorization') && headers.get('authorization') !== auth)) return false
+  headers.set('authorization', auth)
+  return true
+}
+
 /** Limit each explicit check to one tiny text turn. No tools, project context,
  * prior messages, assistant attachments, or agent-level retry policy. */
 export async function confirmSubscription(ctx, profile, route, provider, report, run, registry = DEFAULT_REGISTRY) {
@@ -154,7 +167,12 @@ export async function confirmSubscription(ctx, profile, route, provider, report,
   report.provider = provider
   report.model = target.model
   report.phase = 'check-entitlement'
-  report.entitlement = await subscriptionStatus(ctx, target, profile, AbortSignal.timeout(15000), registry)
+  const guarded = needsPlanKey(registry.get(route))
+  let token
+  const result = await readSubscription(ctx, target, profile, AbortSignal.timeout(15000), value => {
+    if (run && guarded) token = value
+  }, registry)
+  report.entitlement = result.meter
   // A stale (expired) window says nothing about what is left: report it apart from an exhausted plan.
   if (!report.entitlement.eligible) {
     throw Error(report.entitlement.windows?.some(isWindowExpired) ? 'METER_EXPIRED' : 'INSUFFICIENT_INCLUDED_ALLOWANCE')
@@ -176,15 +194,21 @@ export async function confirmSubscription(ctx, profile, route, provider, report,
   let response = '', reason
   const started = performance.now()
   const sessionHeader = registry.get(route)?.sessionHeader
-  const offHeader = sessionHeader && typeof ctx.on === 'function'
+  if (guarded && (!token || typeof ctx.on !== 'function')) throw Error('SUBSCRIPTION_UNPROVEN')
+  const offHeader = (guarded || sessionHeader) && typeof ctx.on === 'function'
     ? ctx.on('llm-pi-ai/request-headers', (request, headers, next) => {
         const out = next() ?? headers
-        if (request.provider === provider && request.model === target.model
-            && String(request.sessionId) === sessionId && !out.has(sessionHeader)) {
+        if (String(request.sessionId) !== sessionId) return out
+        if (guarded) {
+          if (request.provider !== provider || request.model !== target.model || !token ||
+            stripTrailingSlashes(request.baseURL) !== target.baseURL || !bindAuthorization(out, token)) throw Error('INVALID_PROVIDER_BINDING')
+          token = undefined
+        }
+        if (sessionHeader && request.provider === provider && request.model === target.model && !out.has(sessionHeader)) {
           out.set(sessionHeader, 'dsh-' + createHash('sha256').update('smart-flash-live\u0000' + sessionId).digest('hex').slice(0, 32))
         }
         return out
-      })
+      }, { prepend: true })
     : undefined
   report.phase = 'stream'
   try {

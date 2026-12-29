@@ -5,6 +5,7 @@ import { createPrecommitBuffer } from './precommit-buffer.mjs'
 import { decodeHeaders } from './gateway-codecs.mjs'
 import { checkModelControls } from './model-controls.mjs'
 import { contextError } from './openai-responses.mjs'
+import { shortens, whoAsks } from './who-asks.mjs'
 
 const requestCodes = new Set([
   'UNSUPPORTED_CONVERSATION', 'UNSUPPORTED_PREVIOUS_RESPONSE_ID', 'UNSUPPORTED_PARAMETER', 'UNSUPPORTED_TOOL_TYPE',
@@ -99,7 +100,7 @@ export function badRequest(res, wire, error, message) {
 
 export async function runInference(engine, { body, codec, wire, framing, row, requestId, scope, affinity, incoming, history, refused, harness, words, free }, res, signal) {
   const session = Object.freeze({ id: randomUUID(), scope: scope.clientId, generation: 1, source: 'gateway',
-    subscriptionOnly: true, background: false, unattended: false })
+    subscriptionOnly: true, ...whoAsks(incoming) })
   const ctx = { requestId, session, step: requestId, deadline: Date.now() + 30 * 60_000 }
   const { metadata, ...input } = body
   let checked, priorLength = 0
@@ -123,7 +124,8 @@ export async function runInference(engine, { body, codec, wire, framing, row, re
     if (incoming[key] !== undefined) headers[key] = incoming[key]
   }
   const hint = affinity.resolve({ scope, headers, metadata: { user_id: metadata?.user_id }, turn: checked.turn })
-  const turn = { ...checked.turn, ...ctx, model: body.model, wire, affinity: hint }
+  const turn = { ...checked.turn, ...ctx, model: body.model, wire, affinity: hint,
+    ...(shortens(incoming, checked.turn) && { purpose: 'compaction' }) }
   const options = { model: turn.model, includeUsage: body.stream_options?.include_usage === true, framing }
   if (wire === 'chat' && ['reasoning_content', 'reasoning'].includes(checked.reasoningField)) {
     options.reasoningField = checked.reasoningField

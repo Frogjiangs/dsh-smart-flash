@@ -14,6 +14,15 @@ export const STEPFUN_REJECTED_PAYG_BASES = Object.freeze([
 ])
 
 const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
+const VISION = Object.freeze(['text', 'image'])
+const TEXT_ONLY = Object.freeze(['text'])
+const STEPFUN_MODEL_SPECS = Object.freeze({
+  'deepseek-v4.1-flash': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 384_000 }),
+  'step-5': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 65_536 }),
+  'step-3.7-flash': Object.freeze({ input: VISION, contextWindow: 262_144 }),
+  'step-3.5-flash': Object.freeze({ input: TEXT_ONLY, contextWindow: 262_144 }),
+  'step-3.5-flash-2603': Object.freeze({ input: TEXT_ONLY, contextWindow: 262_144 }),
+})
 const SHARED = {
   api: 'openai-completions',
   credentialKind: 'bearer',
@@ -21,6 +30,7 @@ const SHARED = {
   allowBuiltinBare: false,
   supportedModelIds: STEPFUN_MODELS,
   flash1214Ids: STEPFUN_FLASH_1214_IDS,
+  modelSpecs: STEPFUN_MODEL_SPECS,
   scope: 'account',
   peakRules: PEAK_STD,
   defaultLimit: 2,

@@ -1,10 +1,12 @@
 import { renderJsonClient } from './community-json.mjs'
+import { renderNextCommunityClient } from './community-next.mjs'
 import { renderTomlClient } from './community-toml.mjs'
 
 const chat = Object.freeze(['chat'])
 const responses = Object.freeze(['chat', 'responses'])
 const messages = Object.freeze(['chat', 'messages'])
 const openai = Object.freeze(['chat', 'responses', 'messages'])
+const all = Object.freeze(['chat', 'responses', 'messages', 'gemini'])
 
 /**
  * Wires checked against official docs or source on 2026-12-28. The first entry is the default.
@@ -15,6 +17,7 @@ export const COMMUNITY_WIRES = Object.freeze({
   'command-code': responses, crush: messages, 'mimo-code': messages, 'kimi-cli': chat, codewhale: openai,
   'qwen-code': Object.freeze(['chat', 'messages', 'gemini']), droid: openai, codebuddy: chat, nanocoder: chat,
   cline: chat, 'copilot-byok': openai, 'open-interpreter': Object.freeze(['responses', 'chat']), deepagents: messages, jcode: chat,
+  'gajae-code': all, 'docker-agent': all, octofriend: openai, 'mini-swe-agent': all, nullclaw: Object.freeze(['messages']),
 })
 
 /**
@@ -28,5 +31,5 @@ export function renderCommunity(options) {
     const message = lang === 'zh' ? '此客户端不支持所选协议。' : 'Unsupported wire for this client'
     throw Object.assign(new RangeError('UNSUPPORTED_WIRE: ' + message), { code: 'UNSUPPORTED_WIRE' })
   }
-  return renderTomlClient(options) ?? renderJsonClient(options)
+  return renderTomlClient(options) ?? renderJsonClient(options) ?? renderNextCommunityClient(options)
 }

@@ -7,6 +7,7 @@ const paths = {
   codebuddy: ['models'],
   nanocoder: ['nanocoder.providers', 'providers'],
   'copilot-byok': ['$root'],
+  octofriend: ['models'],
 }
 
 const label = text => typeof text === 'string' && text.trim().length > 0
@@ -19,6 +20,10 @@ function matches(id, item, value) {
   }
   // VS Code lists its other providers here too. Some have no name.
   if (id === 'copilot-byok') return item.name === value.name
+  if (id === 'octofriend') {
+    consistent(label(item.nickname))
+    return item.nickname === value.nickname
+  }
   if (id === 'droid') {
     // Older entries can omit both id and displayName. The upstream model need not be unique.
     consistent(label(item.model) && (item.id === undefined || label(item.id)) &&
@@ -53,7 +58,7 @@ function append(offsets, entries, id, value, depth, nl) {
 
 export function appendClientArray({ root, offsets }, id, ownedPath, value, nl) {
   valid(Object.hasOwn(paths, id) && paths[id].includes(ownedPath))
-  valid(mapping(value) && label(value.id ?? value.name))
+  valid(mapping(value) && label(value.id ?? value.name ?? value.nickname))
   if (ownedPath === '$root') return append(offsets, root, id, value, 0, nl)
   consistent(mapping(root))
   if (id === 'codebuddy' && Object.hasOwn(root, 'availableModels')) {

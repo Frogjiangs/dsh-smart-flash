@@ -48,13 +48,14 @@ function visible(root) {
     (off === undefined || (Array.isArray(off) && !off.includes('smart_flash')))
 }
 
-function wholeFile(id, root, value, nl, fresh) {
+function wholeFile(id, root, value, snippet, format, nl, fresh) {
   // The name of its provider in Cline is fixed. Compare only that entry, because Cline adds others to the file.
   if (id === 'cline' && !fresh) return consistent(same(settled(id, at(root, clineEntry)), settled(id, at(value, clineEntry))))
   const content = typeof value === 'string' ? { text: value } : value
   if (!fresh) return consistent(same(root, content))
   Object.assign(root, content)
-  return { offset: 0, text: typeof value === 'string' ? value.replaceAll('\n', nl) + nl : '' }
+  const text = typeof value === 'string' ? value : format === 'yaml' ? snippet : ''
+  return { offset: 0, text: text ? text.replaceAll('\n', nl) + nl : '' }
 }
 
 /** Where Cline keeps the one service it calls "OpenAI Compatible". */
@@ -76,10 +77,10 @@ function appendTables({ root, offset }, { value, snippet }, nl) {
 
 /** Return one insertion, or undefined if the exact entry already exists. Everything else conflicts. */
 export function communityEdit(document, id, settings, nl, fresh, insertProvider) {
-  const recipe = trusted(id, settings), { ownedPath, value } = recipe
-  const { operation } = communityIntent(id, recipe)
+  const recipe = trusted(id, settings), { ownedPath, value, snippet } = recipe
+  const { operation, format } = communityIntent(id, recipe)
   if (id === 'cline' && !fresh && !at(document.root, clineEntry)) return insertProvider(document, clineEntry, at(value, clineEntry), nl)
-  if (operation === 'create-file') return wholeFile(id, document.root, value, nl, fresh)
+  if (operation === 'create-file') return wholeFile(id, document.root, value, snippet, format, nl, fresh)
   if (operation === 'append-tables') return appendTables(document, recipe, nl)
   if (operation === 'append-item') return appendClientArray(document, id, ownedPath, value, nl)
   if (id === 'kilo-code' || id === 'mimo-code') consistent(visible(document.root))
@@ -233,6 +234,19 @@ export function ownedSizes(id, { wire, model } = {}, bytes) {
         : undefined
       return pair(field(item, 'contextWindow'))
     }
+    case 'gajae-code': {
+      const item = at(root, 'providers.smart-flash.models')?.[0]
+      return pair(field(item, 'contextWindow'), field(item, 'maxTokens'))
+    }
+    case 'docker-agent':
+      return pair(undefined, field(at(root, 'providers.smart_flash'), 'max_tokens'))
+    case 'octofriend': {
+      const list = field(root, 'models')
+      const item = Array.isArray(list) ? list.find(m => mapping(m) && m.nickname === 'Smart Flash') : undefined
+      return pair(field(item, 'context'))
+    }
+    case 'mini-swe-agent':
+      return pair(undefined, field(at(root, 'model.model_kwargs'), 'max_tokens'))
     default: return []
   }
 }

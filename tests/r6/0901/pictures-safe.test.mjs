@@ -126,7 +126,7 @@ test('P2-2: engine route switch on the third attempt sends zero pictures despite
       yield Buffer.from(frame({ content: 'ok' }) + done)
     },
   }
-  const routes = { valid: () => true, candidates: () => [rowsById[pick]], recheck: () => true, renewing: () => false }
+  const routes = { valid: () => true, matchesCredential: (_row, token) => token === 'offline-key', candidates: () => [rowsById[pick]], recheck: () => true, renewing: () => false }
   const { engine } = createGatewayEngine(deps, routes, { cooling: () => false, reserve: () => lease },
     new AbortController().signal, () => true, () => {})
   const ask = async (branch, ...data) => {

@@ -112,7 +112,7 @@ async function network(row, settings, token, check) {
 
 async function local(row, settings, required, deps, clients, check) {
   try {
-    const code = !required && skipCode(() => configTarget(row.id, deps), snapshot)
+    const code = !required && skipCode(() => configTarget(row.id, deps), snapshot, settings.port)
     if (code) return check(row.id, 'skip', code)
     const { bytes } = snapshot(configTarget(row.id, deps))
     if (!bytes) return check(row.id, required ? 'fail' : 'skip', 'CONFIG_MISSING')
@@ -131,7 +131,13 @@ async function local(row, settings, required, deps, clients, check) {
         try {
           const { patch } = await clients.plan(row, opts)
           const plan = planPatch(bytes, row.id, patch, opts)
-          if (plan.old) return check(row.id, 'pass', 'CONFIG_OLD')
+          if (plan.old) {
+            const action = row.id === 'codex-cli' ? undefined
+              : (settings.lang === 'zh'
+                ? '这份配置是旧版写的。运行 init ' + row.id + ' --write 即可更新。'
+                : 'Written by an older version. Update it with init ' + row.id + ' --write.')
+            return check(row.id, 'pass', 'CONFIG_OLD', action)
+          }
           if (plan.status === 'unchanged') return check(row.id, 'pass', 'OK')
           results.push('missing')
         } catch (error) {

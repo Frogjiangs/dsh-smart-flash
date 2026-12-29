@@ -60,7 +60,7 @@ export async function createGateway(engine, {
   port = 0, maxBodyBytes = 64 * 1024 * 1024, maxHeldBytes = 2 * maxBodyBytes, heldWaitMs = 30_000,
   listModels = () => [], codecs = {}, mode, onShutdownUnsettled,
   poolSecret = randomBytes(32), ownerId = 'local', grantId = 'gateway',
-  issuer = createTokenIssuer(), history, signal: startup, allows, harnessFor, explain, onDenied,
+  issuer = createTokenIssuer(), history, signal: startup, allows, harnessFor, explain, onDenied, onInvalidate,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new RangeError('Invalid port')
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) throw new RangeError('Invalid body limit')
@@ -190,6 +190,7 @@ export async function createGateway(engine, {
     for (const entry of activeResponses) if (entry.clientId === clientId) cancel(entry)
     history?.drop(clientId)
     refused.delete(clientId)
+    onInvalidate?.(clientId)
   }
   function revokeToken(clientId) {
     if (!issuer.revoke(clientId)) return false

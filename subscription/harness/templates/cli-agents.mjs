@@ -1,33 +1,43 @@
 import { json, compatibleProvider, modelProvider } from './providers.mjs'
 import { launch, renderAgentLaunch, renderCodexLaunch } from './launchers.mjs'
 
+export function codexLines(value) {
+  return [
+    '[model_providers.smart_flash]',
+    ...Object.entries(value).flatMap(([key, v]) => v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.entries(v).map(([sub, val]) => key + '.' + sub + ' = ' + JSON.stringify(val))
+      : [key + ' = ' + JSON.stringify(v)]),
+  ]
+}
+
 function codex(options) {
   const { base, model, tokenEnv, lang } = options
   const value = {
     name: 'Smart Flash', base_url: base, env_key: tokenEnv,
-    wire_api: 'responses', supports_websockets: false,
+    wire_api: 'responses', supports_standalone_web_search: false,
+    capabilities: { remote_compaction: 'unsupported', external_web_access: false },
+    supports_websockets: false,
   }
   const snippet = [
     (lang === 'zh' ? '# 启动时选择模型 ' : '# Model selected at launch: ') + model,
-    '[model_providers.smart_flash]',
-    ...Object.entries(value).map(([key, v]) => key + ' = ' + JSON.stringify(v)),
+    ...codexLines(value),
   ].join('\n')
   return { snippet, launch: renderCodexLaunch(options), ownedPath: 'model_providers.smart_flash', value }
 }
 
 function opencode(options) {
-  const { wire, base, model, tokenEnv, opencodeVersion, knownWindow, maxOutputTokens, lang } = options
+  const { wire, base, model, tokenEnv, opencodeVersion, knownWindow, maxOutputTokens, images, lang } = options
   const legacy = opencodeVersion === 1
   const key = legacy ? 'provider' : 'providers'
   const pkg = { chat: 'openai-compatible', responses: 'openai-compatible/responses', messages: 'anthropic' }[wire]
   // OpenCode takes both numbers together. Without them it assumes 200000 and 32000.
   const limit = knownWindow && { limit: { context: knownWindow, output: maxOutputTokens ?? Math.min(32000, Math.ceil(knownWindow / 2)) } }
   const former = legacy && compatibleProvider(options)
-  // Version 2 sends pictures to every model it does not know.
+  const capabilities = { input: images ? ['text', 'image'] : ['text'], output: ['text'] }
   const value = legacy ? { ...former, name: 'Smart Flash (OpenCode v1)', models: { [model]: { ...former.models[model], ...limit } } } : {
     name: 'Smart Flash (OpenCode v2)',
     package: '@opencode/ai/providers/' + pkg, settings: { baseURL: wire === 'messages' ? base + '/v1' : base },
-    env: [tokenEnv], models: { [model]: { name: model, ...limit } },
+    env: [tokenEnv], models: { [model]: { name: model, capabilities, ...limit } },
   }
   return {
     snippet: json({ [key]: { smart_flash: value } }),
@@ -54,25 +64,39 @@ function pi(options) {
 
 // A list of plain words, as people write it. The parser of the writer reads no quotes in there.
 const yamlValue = v => Array.isArray(v) ? '[' + v.join(', ') + ']' : JSON.stringify(v)
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 
-// Both the preview and writer use the client's model shape (an OMP list or a Hermes map).
+function yamlEntry(k, v, pad, firstPad = pad) {
+  if (!isObj(v)) return [firstPad + k + ': ' + yamlValue(v)]
+  const entries = Object.entries(v)
+  if (!entries.length) return [firstPad + k + ': {}']
+  return [firstPad + k + ':', ...entries.flatMap(([ck, cv]) => yamlEntry(ck, cv, pad + '  '))]
+}
+
+// Both the preview and writer use the client's model shape (an OMP/Gajae list, a Hermes map, or a plain provider map).
 export function yamlProvider(name, value, indent = '  ') {
   const { models, ...fields } = value
-  const lines = [name + ':', ...Object.entries(fields).map(([k, v]) => '  ' + k + ': ' + JSON.stringify(v)), '  models:']
-  if (Array.isArray(models)) {
-    for (const item of models) lines.push(...Object.entries(item).map(([k, v], i) => (i ? '      ' : '    - ') + k + ': ' + yamlValue(v)))
-  } else {
-    for (const [model, item] of Object.entries(models)) {
-      const rows = Object.entries(item).map(([k, v]) => '      ' + k + ': ' + JSON.stringify(v))
-      lines.push('    ' + JSON.stringify(model) + (rows.length ? ':' : ': {}'), ...rows)
+  const lines = [name + ':', ...Object.entries(fields).flatMap(([k, v]) => yamlEntry(k, v, '  '))]
+  if (models !== undefined) {
+    lines.push('  models:')
+    if (Array.isArray(models)) {
+      for (const item of models) {
+        lines.push(...Object.entries(item).flatMap(([k, v], i) => yamlEntry(k, v, '      ', i ? '      ' : '    - ')))
+      }
+    } else {
+      for (const [model, item] of Object.entries(models)) {
+        const rows = Object.entries(item).flatMap(([k, v]) => yamlEntry(k, v, '      '))
+        lines.push('    ' + JSON.stringify(model) + (rows.length ? ':' : ': {}'), ...rows)
+      }
     }
   }
   return lines.map(line => indent + line)
 }
 
 function hermes(options) {
-  const { base, model, tokenEnv, knownWindow, maxOutputTokens, images, lang } = options
-  const value = { base_url: base, key_env: tokenEnv, transport: 'chat_completions',
+  const { wire, base, model, tokenEnv, knownWindow, maxOutputTokens, images, lang } = options
+  const api_mode = { chat: 'chat_completions', responses: 'codex_responses', messages: 'anthropic_messages' }[wire]
+  const value = { base_url: base, key_env: tokenEnv, api_mode,
     models: { [model]: { ...(knownWindow && { context_length: knownWindow }), ...(images && { supports_vision: true }) } } }
   // Model selection is a preview for manual setup. The writer owns only the provider.
   const snippet = [
@@ -96,6 +120,7 @@ export function renderCliAgent(options) {
     case 'aider':
     case 'openhands':
     case 'copilot-cli':
+    case 'openclaude':
       return { snippet: renderAgentLaunch(options) }
     case 'letta-code':
       return {

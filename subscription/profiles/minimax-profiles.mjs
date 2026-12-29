@@ -4,7 +4,22 @@ export const MINIMAX_REJECTED_PAYG_BASES = Object.freeze(['https://api-us.minima
 export const MINIMAX_REJECTED_PAYG_MODELS = Object.freeze(['MiniMax-M4-Highspeed'])
 
 const EXCLUDED_PAYG_IDS = new Set(['minimax', 'minimax-cn'])
-const EMPTY = Object.freeze([])
+const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
+const VISION = Object.freeze(['text', 'image'])
+const MINIMAX_MODEL_SPECS = Object.freeze({
+  'DeepSeek-Flash': Object.freeze({
+    input: VISION, contextWindow: 1_000_000, maxTokens: 384_000,
+    responseFormats: Object.freeze(['text']), toolChoices: Object.freeze(['auto']), parallelToolCalls: false,
+  }),
+  'MiniMax-M4': Object.freeze({
+    input: VISION, contextWindow: 1_000_000, maxTokens: 262_144,
+    responseFormats: Object.freeze(['text', 'json_object']),
+  }),
+  'MiniMax-M3.1-Flash': Object.freeze({
+    input: VISION, contextWindow: 1_000_000, maxTokens: 524_288,
+    responseFormats: Object.freeze(['text']), toolChoices: Object.freeze(['auto']), parallelToolCalls: false,
+  }),
+})
 
 /** Accepts ONLY `sk-cp-` subscription keys with printable ASCII non-space bytes; rejects `sk-api-`. */
 export function isValidMiniMaxSubscriptionKey(secret) {
@@ -13,10 +28,10 @@ export function isValidMiniMaxSubscriptionKey(secret) {
 
 const SHARED = {
   api: 'openai-completions', credentialKind: 'bearer-sk-cp', enrollment: 'opt-in', allowBuiltinBare: false,
-  supportedModelIds: MINIMAX_M_PLAN_MODELS, flash1214Ids: MINIMAX_FLASH_1214_IDS, meterMode: 'http',
-  quota: 'minimax', billingBoundary: 'mixed', overageConsent: 'minimax-credit-pack',
+  supportedModelIds: MINIMAX_M_PLAN_MODELS, flash1214Ids: MINIMAX_FLASH_1214_IDS, modelSpecs: MINIMAX_MODEL_SPECS,
+  meterMode: 'http', quota: 'minimax', billingBoundary: 'mixed', overageConsent: 'minimax-credit-pack',
   overageWarning: 'paid-credit-packs-auto-deducted',
-  scope: 'account', peakRules: EMPTY, defaultLimit: 2, sharedAccountCache: false, quotaDisplay: 'windows', tier: 'A',
+  scope: 'account', peakRules: PEAK_STD, defaultLimit: 2, sharedAccountCache: false, quotaDisplay: 'windows', tier: 'A',
 }
 
 const COPY = {

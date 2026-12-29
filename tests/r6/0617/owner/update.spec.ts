@@ -224,7 +224,7 @@ it.each([codex, claude])('recognizes pre-digest $harnessId output from before th
     writeFileSync(start, read(start).replace(newLines, ''))
     const current = read(path)
     const legacy = cmd === codex ? current + 'request_max_retries = 0\nstream_max_retries = 0\n'
-      : current.replace(/^p=\$PATH:;.*\n/m, '').replace(/^(?:export |unset )(?:CLAUDE_CODE_(?:PROVIDER_|SUBAGENT_|AUTO_MODE_|WEB_SEARCH_)|ANTHROPIC_DEFAULT_(?:FABLE_)?MODEL).*\n/gm, '')
+      : current.replace(/^p=\$PATH:;.*\n/m, '').replace(/^(?:export |unset )(?:CLAUDE_CODE_(?:PROVIDER_|SUBAGENT_|AUTO_MODE_|WEB_SEARCH_|DISABLE_1M_CONTEXT|DISABLE_MODEL_ACCESS_FALLBACK|DISABLE_AGENT_PROGRESS_SUMMARIES|SUBPROCESS_ENV_SCRUB)|ANTHROPIC_DEFAULT_(?:FABLE_)?MODEL).*\n/gm, '')
     expect(legacy).not.toBe(current)
     writeFileSync(path, legacy)
     const receipt = join(f.root, 'gateway/connection-' + clientId + '.json')
@@ -297,7 +297,7 @@ const untold: [string, RegExp?, string?][] = [
   ['qwen-code', /,\n *"samplingParams": \{[^}]*\}/], ['codebuddy', /\n *"maxOutputTokens": \d+,/], ['kimi-cli', /\nmax_output_size = \d+/],
   ['codex-cli'], ['claude-code'], ['codewhale'], ['copilot-cli'],
 ]
-const newLines = /^(?:export (?:CLAUDE_CODE_MAX|KIMI_MODEL_MAX|HERMES_MAX|CODEWHALE_MAX|COPILOT_PROVIDER_MAX_PROMPT)_.*|model_context_window = .*)\n/gm
+const newLines = /^(?:export (?:CLAUDE_CODE_(?:MAX|DISABLE_1M_CONTEXT)|KIMI_MODEL_MAX|HERMES_MAX|CODEWHALE_MAX|COPILOT_PROVIDER_MAX_PROMPT)(?:_|=).*|model_context_window = .*)\n/gm
 function oldStart(id: string, script: string) {
   const old = previousLaunch(script).replace(/^p=\$PATH:;.*\n/m, '').replace(newLines, '')
   // A command without any setting of its own had no second look at the token either.

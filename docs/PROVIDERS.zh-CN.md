@@ -9,19 +9,22 @@
 | OpenCode Go | ✅ | ✅ | ✅ 要先确认超额扣费已关 |
 | Ollama Cloud | ✅ | ✅ | ✅ 要先确认超额扣费已关 |
 | NanoGPT 订阅 | ✅ | ✅ 核实后 | ✅ 核实后 |
-| 小米 MiMo 中国区个人版 | ✅ | ✅ MiMo 模型 | ✅ MiMo 模型 |
-| Command Code | ✅ | ✅ | — |
+| 小米 MiMo 个人版（中国区、新加坡、阿姆斯特丹） | ✅ | ✅ MiMo 模型 | ✅ MiMo 模型 |
+| Command Code（GOAT 及以上） | ✅ | ✅ | — |
 | Synthetic | ✅ | ✅ | — |
 | 阶跃星辰 Step Plan 中国区 | ✅ | ✅ | ✅ |
 | Chutes 订阅 | ✅ | ✅ 核实后 | ✅ 核实后 |
+| Venice.ai 订阅（Pro Plus / Max / DIEM） | ✅ | ✅ 核实后 | ✅ 核实后 |
 | MiniMax M（中国区、国际区） | ✅ | ✅ 你确认后 | ✅ 同一次确认 |
 | 腾讯云 Token Plan 个人版 | — | ✅ 你确认后 | ✅ 同一次确认 |
+| 阿里云百炼 / Qwen Token Plan 个人版（中国区、国际区） | — | ✅ 你确认后 | ✅ 同一次确认 |
+| 百度千帆 Token Plan 个人版 | — | ✅ 你确认后 | ✅ 同一次确认 |
+| ZenMux Builder Plan | — | ✅ 你确认后 | ✅ 同一次确认 |
 | Kimi Code（中国区、国际区） | ✅ | — | — |
-| 通义千问 Token Plan、百炼、火山方舟、百度千帆 | — | — | — |
+| 千问 / 百炼团队版、百炼 Coding、火山方舟 Coding / Agent | — | — | — |
 | 阶跃星辰 Step Plan 国际区 | — | — | — |
-| 小米 MiMo 新加坡、阿姆斯特丹 | — | — | — |
 
-「—」表示查不到，或者能认出这份套餐但现在不用它。NanoGPT、小米 MiMo、Synthetic、阶跃星辰、Chutes、MiniMax 和腾讯云是照官方文档接的，还没用真账号验过。智谱 GLM Coding Plan 只允许在指定工具里用，DSH 不在名单里，所以没有加入。没列出来的按量计费接口也不会参与选路。
+「—」表示查不到，或者能认出这份套餐但现在不用它。NanoGPT、小米 MiMo（中国区/新加坡/阿姆斯特丹）、Synthetic、阶跃星辰、Chutes、Venice.ai、MiniMax、腾讯云、阿里云百炼个人版、百度千帆个人版和 ZenMux 均照官方文档接入，还没用真账号验过。智谱 GLM Coding Plan 只允许在指定工具里用，DSH 不在名单里，所以没有加入。没列出来的按量计费接口也不会参与选路。
 
 ## 每家要注意什么
 
@@ -43,14 +46,19 @@
 
 每次都会核实：订阅有效，而且没有开超额扣费。核实不了，或者结果过期了，就不用它。
 
-### 小米 MiMo 中国区个人版
+### 小米 MiMo 个人版（中国区、新加坡、阿姆斯特丹）
 
 - 套餐用完就停，不会另外扣费。
-- 不提供 Flash 1214，只跑 MiMo 自己的模型，要在模型菜单里手动选。
+- 只收 `tp-` 开头的个人版密钥，拒收 `ttp-` 团队密钥、`sk-` 按量密钥和按量域 `api.xiaomimimo.com`。
+- 不提供 Flash 1214，只跑 MiMo V2.6 模型（支持图片），要在模型菜单里手动选。
+- 新加坡（SGP）和阿姆斯特丹（AMS）复用 `/v1/platform/token_plan` 查余量，尚未用真海外账号实测。
 
 ### Command Code
 
-套餐取消了，或者只剩充值余额时，都按额度用完处理，不会去动充值的钱。预约到期取消、但还在有效期内的，可以继续用。
+- Go 套餐（$1）不支持 Provider API（会返回 `403 upgrade_required`），需要 GOAT（$10）及以上套餐。
+- 请求必须携带 Session ID（`CommandCode-Session-Id`），Smart Flash 会自动透传。
+- 请在控制台关掉 `Auto reload`（自动充值），并保持无预充余额。套餐取消了，或者只剩充值余额时，都按额度用完处理，不会动充值的钱。
+- 首选 Flash 模型 ID 为 `deepseek/deepseek-v4.1-flash`（继续兼容旧 ID `deepseek/deepseek-v4.1-flash-1214`）。
 
 ### Synthetic
 
@@ -68,29 +76,49 @@
 - 月费满 10 美元、预充余额是 0、没开后付费账单，而且密钥能读账户信息，四样都符合才用。缺一样就拦住，并写明原因。
 - 如果中途充了值，最多两分钟后才会发现。
 
+### Venice.ai 订阅（Pro Plus / Max / DIEM）
+
+- 用普通推理密钥调 `GET /api/v1/api_keys/rate_limits` 查余量。支持 `deepseek-v4-1-flash-1214`（看图、1M 上下文、262K 输出、零数据留存）及套餐内其他视觉模型。
+- 必须同时满足 `accessPermitted === true`、密钥未过期、**预充 `balances.USD === 0`**、`BUNDLED_CREDITS` 与 `DIEM` 均不为负且合计至少 `$1`，并且 `nextEpochBegins` 为有效的未来时间才放行；只要账户有预充 USD（`> 0`）、欠费或负余额（`< 0`）或字段缺失/过期一律直接拦住。
+- 尚未用真实付费账号实测。
+
 ### MiniMax M
 
 - 默认不用。套餐额度用完后，MiniMax 会接着扣你买的积分包，这里查不到有没有关掉。先到 MiniMax 后台关掉自动扣除，再到「管理线路和账号」，在它的账号卡片里打勾确认。
 - 确认按账号记，重启后仍有效。换密钥或服务商要重新确认，取消打勾马上停用。
 - 要选对地区，中国区和国际区的密钥不能混用。
+- `DeepSeek-Flash` 支持图片输入并遵循 DeepSeek 标准峰时；网关会自动限制为 `response_format: text`、`tool_choice: auto` 且不发 `parallel_tool_calls`。
 
 ### 腾讯云 Token Plan 个人版
 
 - 只支持中国区通用 Token Plan 的个人版。企业版可以开超额按量付费，地址和密钥都一样，分不出来，所以要你在账号卡片里确认是个人版。
 - 它没有查余量的接口，剩多少请到腾讯云控制台看。
 
+### 阿里云百炼 / Qwen Token Plan 个人版（中国区、国际区）
+
+- 只收 `sk-sp-` 密钥和专属 Token Plan 地址（拒收 `dashscope.aliyuncs.com` 按量域和 `coding*` 域）。支持 `deepseek-v4.1-flash-1214`（看图）与标准峰时。
+- 用完不会静默转按量（返回 `429 insufficient_quota`），但已购用量包会自动抵扣且无开关，且个人版与团队版共用地址。加完后到「管理线路和账号」逐号确认是个人版才会启用。
+- `sk-sp-` 查不到余量，请到百炼控制台看；团队版和 Coding Plan 继续停用。尚未用真实账号实测。
+
+### 百度千帆 Token Plan 个人版
+
+- 已含 `deepseek-v4.1-flash-1214`（看图）。只收个人版专属地址（`/v2/tokenplan/personal`），拒收企业版（`/v2/tokenplan/team`）和按量地址（`/v2`）。
+- 查不到余量，请到千帆控制台「我的订阅」看。套餐用完后若买过加油包会自动扣减，加完后到「管理线路和账号」逐号确认才会启用。尚未用真实账号实测。
+
+### ZenMux Builder Plan
+
+- 只收 `sk-ss-v1-` 订阅密钥，拒收 `sk-ai-v1-` 按量密钥和 `sk-mg-v1-` 管理密钥。支持 `deepseek/deepseek-v4.1-flash`（看图），识别 `402 quote_exceeded` 和 `404 model_not_available`。
+- 请先到 `zenmux.ai/platform/subscription` 关掉 **Extra Usage（Automatic overage switching）**，再到「管理线路和账号」逐号确认才会启用。当前 `sk-ss-v1-` 查不到余量，尚未用真实账号实测。
+
 ### Kimi Code
 
 只看余量。它的接口没有说明额外用量是不是关着，所以不拿来跑对话。
 
-### 通义千问、百炼、火山方舟和百度千帆
+### 百炼团队版、百炼 Coding 与火山方舟
 
-- **通义千问和百炼 Token Plan** 可能自动扣已购的加油包。
+- **千问 / 百炼团队版 Token Plan** 继续停用（个人账号请选用个人版）。
 - **百炼 Coding Plan** 用完即停，但只允许在交互式编程工具里用，也不含 Flash 1214。
-- **火山方舟 Coding Plan** 用完后，同一把密钥可能转为后付费。
-- **百度千帆 Token Plan 个人版** 不含 Flash 1214，也查不到余量。
-
-前三家现在都没有接口能查清楚，所以先不用。
+- **火山方舟 Coding Plan（`/api/coding/v3`）与 Agent Plan（`/api/plan/v3`）** 用完后，同一地址同一密钥可能开启超额后付费，且查余量需要 IAM 密钥，所以两者都不使用。
 
 ## 怎么保证不会多扣钱
 
@@ -98,15 +126,15 @@ Smart Flash 按套餐的性质，把它们分成五类：
 
 | 性质 | 怎么处理 | 有哪些 |
 | --- | --- | --- |
-| 用完就停 | 直接可用 | 小米 MiMo 中国区、阶跃星辰中国区 |
-| 能当场查清楚 | 查到「没开超额」才用 | NanoGPT、Chutes |
+| 用完就停 | 直接可用 | 小米 MiMo 中国区 / 新加坡 / 阿姆斯特丹、阶跃星辰中国区 |
+| 能当场查清楚 | 查到「没开超额」才用 | NanoGPT、Chutes、Venice.ai |
 | 可能超额，但能自己关 | DSH 对话可用。给其他工具用之前，要你确认已经关掉 | OpenCode Go、Ollama Cloud |
-| 可能超额，查不到关没关 | 你在账号卡片里确认后才用。确认一次，DSH 对话和其他工具都算数 | MiniMax M、腾讯云个人版 |
-| 查不清楚 | 不用，或只看余量 | Kimi Code、千问、百炼、方舟 |
+| 可能超额，查不到关没关 | 你在账号卡片里确认后才用。确认一次，DSH 对话和其他工具都算数 | MiniMax M、腾讯云个人版、百炼个人版、百度千帆个人版、ZenMux Builder |
+| 查不清楚 | 不用，或只看余量 | Kimi Code、千问/百炼团队版、百炼 Coding、火山方舟 Coding/Agent |
 
 给其他工具用时，还会多查几件事：
 
-1. 余量读数必须是 2 分钟以内的，过期、读失败或用完都不行。腾讯云查不到余量，只看你的确认和它返回的报错。
+1. 余量读数必须是 2 分钟以内的，过期、读失败或用完都不行。腾讯云、百炼个人版、百度千帆个人版和 ZenMux Builder 查不到余量，只看你的逐号确认和它们返回的报错。
 2. 你的同意按账号算。新加、重新启用或换过密钥的账号，要单独确认，确认前不会用它。停用一个账号，只停这一个，其他的照常。重开 DSH 后，同意仍然有效。
 3. 发出前再核对一遍账号、密钥和余量。一次放行只发一次，不会自动重发，也不跟随跳转。
 
@@ -136,6 +164,11 @@ Smart Flash 主要是把**不同服务商**的订阅合在一起。在同一家�
 | [Chutes](https://chutes.ai/terms/) | 不许用多个账号或多份订阅绕开限制，不得共享账号或密钥。订阅只供直接交互和少量 API 调用 |
 | [阶跃星辰](https://platform.stepfun.com/docs/zh/agreement/step-plan) | 套餐只限本账户自用。不得用脚本、代理、令牌轮换或批量注册绕过限额 |
 | [腾讯云](https://cloud.tencent.com/document/product/1823/130060) | 只限订阅人本人在 AI 工具里用，严禁账号共享。禁止用于自动化脚本、应用后端或非交互式批量调用 |
+| [Venice.ai](https://venice.ai/legal/tos) | 允许个人和第三方 API 接入，承诺零数据留存（不用于训练）；禁止滥用或绕过限制，打包额度不可退现 |
+| [小米 MiMo](https://mimo.mi.com/docs/zh-CN/price/token-plan) | 套餐额度仅限编程工具与开发辅助场景使用，禁止用于自动化非编程脚本和应用后端 |
+| [阿里云百炼](https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal) | 支持在 DeepSeek Harness 等编程工具中使用；个人版不得违规分发或用作非授权后端 |
+| [百度千帆](https://console.bce.baidu.com/qianfan/) | 个人版仅限在兼容 AI 工具内交互式使用，禁止用于自动化脚本、应用后端或非交互式批量调用 |
+| [ZenMux](https://zenmux.ai/docs/terms-of-service.html) | 仅限个人开发、学习与非商业项目；严禁生产环境、商业产品、多账号轮换与多人共享账号 |
 
 Synthetic 的条款要登录才能看，MiniMax 的用户协议页打不开，这两家我们没有核对。
 
@@ -145,7 +178,7 @@ Synthetic 的条款要登录才能看，MiniMax 的用户协议页打不开，�
 
 | 套餐 | 高峰时段（UTC，周一到周五） | 换成北京时间 |
 | --- | --- | --- |
-| OpenCode Go、Command Code、阶跃星辰、腾讯云、DeepSeek 官方 | 01:00–04:00、06:00–10:00 | 09:00–12:00、14:00–18:00 |
+| OpenCode Go、Command Code、阶跃星辰、MiniMax、腾讯云、百炼个人版、DeepSeek 官方 | 01:00–04:00、06:00–10:00 | 09:00–12:00、14:00–18:00 |
 | Ollama Cloud | 12:00–18:00 | 20:00–次日 02:00 |
 
 DeepSeek 官方的高峰不含中国法定节假日。时段由服务商决定，可能会调整。
@@ -160,11 +193,18 @@ DeepSeek 官方的高峰不含中国法定节假日。时段由服务商决定�
 | Ollama Cloud | `https://ollama.com/v1` | 不限 |
 | NanoGPT 订阅 | `https://api.nano-gpt.com/api/v1` | 不限 |
 | 小米 MiMo 中国区 | `https://token-plan-cn.xiaomimimo.com/v1` | `tp-` |
+| 小米 MiMo 新加坡 | `https://token-plan-sgp.xiaomimimo.com/v1` | `tp-` |
+| 小米 MiMo 阿姆斯特丹 | `https://token-plan-ams.xiaomimimo.com/v1` | `tp-` |
 | Command Code | `https://api.commandcode.ai/provider/v1` | 不限 |
 | Synthetic | `https://api.synthetic.new/v1` | 不限 |
 | 阶跃星辰中国区 | `https://api.stepfun.com/step_plan/v1` | 不限 |
 | Chutes 订阅 | `https://llm.chutes.ai/v1` | 不限 |
+| Venice.ai 订阅 | `https://api.venice.ai/api/v1` | 不限 |
 | 腾讯云个人版 | `https://tokenhub.tencentmaas.com/plan/v3` | `sk-tp-` |
+| 阿里云百炼个人版（中国区） | `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` | `sk-sp-` |
+| 阿里云百炼个人版（国际区） | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | `sk-sp-` |
+| 百度千帆个人版 | `https://qianfan.baidubce.com/v2/tokenplan/personal` | 不限 |
+| ZenMux Builder Plan | `https://zenmux.ai/api/v1` | `sk-ss-v1-` |
 | Kimi Code 中国区 | `https://api.kimi.com/coding/v1` | `sk-kimi-` |
 | Kimi Code 国际区 | `https://api.kimi.ai/coding/v1` | `sk-kimi-` |
 | MiniMax M 中国区 | `https://api.minimax.cn/v1` | `sk-cp-` |

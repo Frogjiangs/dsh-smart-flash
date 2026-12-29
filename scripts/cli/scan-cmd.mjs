@@ -100,6 +100,16 @@ function inspectContained(p, root, canRoot, target, wantDir) {
   return { kind: 'absent' }
 }
 
+function isNullclawSf(text) {
+  try {
+    const root = JSON.parse(text.replace(/^\uFEFF/, ''))
+    const entry = root?.models?.providers?.anthropic
+    return Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry) &&
+      Object.keys(entry).length === 1 && typeof entry.base_url === 'string' &&
+      /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(entry.base_url)
+  } catch { return false }
+}
+
 function scanMarkers(file, expectedStat, id) {
   let fd
   try {
@@ -116,7 +126,10 @@ function scanMarkers(file, expectedStat, id) {
     const sf = id === 'aider'
       ? parseYamlSeq(text).root.some(item => typeof item?.name === 'string' && /^openai\/\S+/.test(item.name) &&
         /^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/v1)?$/.test(item.extra_params?.api_base))
-      : SF_RE.test(text) || (id === 'cline' && /"baseUrl":\s*"http:\/\/127\.0\.0\.1:/.test(text))
+      : SF_RE.test(text)
+        || (id === 'cline' && /"baseUrl":\s*"http:\/\/127\.0\.0\.1:/.test(text))
+        || (id === 'mini-swe-agent' && /api_base:\s*"http:\/\/127\.0\.0\.1:/.test(text))
+        || (id === 'nullclaw' && isNullclawSf(text))
     return { unsafe: false, sf, bridge: BRIDGE_RE.test(text) }
   } catch (err) {
     return { unsafe: err?.code === 'ELOOP', sf: false, bridge: false }

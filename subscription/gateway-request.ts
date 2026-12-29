@@ -125,10 +125,14 @@ export function toChatRequest(turn: GatewayTurn, binding: GatewayBinding, note: 
       ...(strict !== undefined && { strict }) } }
   })
   const choice = controls.toolChoice
-  if (choice !== undefined) request.tool_choice = typeof choice === 'string' ? choice : {
-    type: 'function', function: { name: asObject(choice)?.name },
+  if (choice !== undefined) {
+    const mode = typeof choice === 'string' ? choice : 'function'
+    if (caps && ((mode === 'none' && caps.toolChoices.includes('auto') && !caps.toolChoices.includes('none' as never))
+      || (mode !== 'auto' && mode !== 'none' && !caps.toolChoices.includes(mode as never)))) invalid('UNSUPPORTED_TOOL_CHOICE')
+    request.tool_choice = typeof choice === 'string' ? choice : { type: 'function', function: { name: asObject(choice)?.name } }
   }
   const format = asObject(controls.responseFormat)
+  if (format?.type && format.type !== 'text' && caps && !caps.responseFormats.includes(format.type as never)) invalid('UNSUPPORTED_RESPONSE_FORMAT')
   if (format?.type === 'json_schema') {
     const { type, ...spec } = format
     request.response_format = { type, json_schema: { name: 'response', ...spec } }
@@ -155,6 +159,7 @@ export function toChatRequest(turn: GatewayTurn, binding: GatewayBinding, note: 
     temperature: 'temperature', topP: 'top_p', maxTokens: 'max_tokens', stopSequences: 'stop', stop: 'stop',
     frequencyPenalty: 'frequency_penalty', presencePenalty: 'presence_penalty', seed: 'seed', parallelToolCalls: 'parallel_tool_calls',
   })) if (controls[key] !== undefined) request[name] = controls[key]
+  if (caps?.parallelToolCalls === false && request.parallel_tool_calls !== undefined) invalid('UNSUPPORTED_PARALLEL_TOOL_CALLS')
   if (binding.maxOutputTokens && Number(request.max_tokens) > binding.maxOutputTokens) invalid('INVALID_MAX_TOKENS')
   return request
 }
