@@ -2,9 +2,9 @@
  * Writes go through a temp file + `fsyncSync` + atomic `.bak` backup of prior valid JSON + 5× Windows retry backoff
  * on `renameSync`, never truncating in place; reads automatically fall back to `${path}.bak` if the primary file is
  * missing or corrupt, except when reading bindings. Optional `maxWaitMs` bounds combined retry wait across nested operations (used during shutdown). */
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { ensurePrivateFile, POSIX_DIR_MODE, POSIX_FILE_MODE, shouldRetryFileError } from './posix-perms.mjs'
+import { ensurePrivateFile, ensurePrivateSqliteFile, POSIX_DIR_MODE, POSIX_FILE_MODE, shouldRetryFileError } from './posix-perms.mjs'
 
 const BACKOFF_MS = [2, 5, 10, 20, 40] as const
 const CLEANUP_BACKOFF_MS = [2, 5] as const
@@ -32,6 +32,24 @@ function remainingBudgetMs(budget: RetryBudget): number {
 function sleepSync(ms: number): void {
   if (ms <= 0 || SLEEP_BUF === undefined) return
   try { Atomics.wait(SLEEP_BUF, 0, 0, ms) } catch { /* ignore if wait unavailable */ }
+}
+
+/** Serialize writers even when the file is replaced or the account database is busy.
+ * The OS drops the SQLite lock on exit. Never unlink the shared inode. */
+export function withJournalLock(file: string, update: () => boolean, noWait = false): boolean {
+  const path = file + '.lock'
+  try {
+    const sqlite = process.getBuiltinModule('node:sqlite')
+    if (!sqlite) return false
+    ensurePrivateSqliteFile(path)
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.nlink !== 1) return false
+    const db = new sqlite.DatabaseSync(path)
+    try {
+      db.exec(noWait ? 'PRAGMA busy_timeout=0; BEGIN IMMEDIATE' : 'PRAGMA busy_timeout=250; BEGIN IMMEDIATE')
+      return update()
+    } finally { db.close() }
+  } catch { return false }
 }
 
 /** Retry only operations safe to repeat (never an append). */
@@ -180,24 +198,27 @@ export function ensureBindingMarker(file: string, budget?: RetryBudget): boolean
   }
 }
 
-function writeJsonFileInner(file: string, value: unknown, indent: number | undefined, budget?: RetryBudget, format?: 'v1' | 'binding'): boolean {
+type StateUpdate = (now?: Record<string, unknown>) => unknown
+function writeJsonFileInner(file: string, value: unknown, indent: number | undefined, budget?: RetryBudget, format?: 'v1' | 'plain' | 'binding', update?: StateUpdate): boolean {
   try {
-    const payload = JSON.stringify(value, null, indent)
-    if (payload === undefined) return false
     withFileRetry(() => mkdirSync(dirname(file), { recursive: true, mode: POSIX_DIR_MODE }), budget)
     preparePair(file, budget)
     if (format) {
       const previous = () => (parseJsonFile(file, budget) ?? parseJsonFile(file + '.bak', budget))?.value
       const prior = previous()
-      if (isNewer(prior)) {
+      if (format === 'plain' && hasVersion(prior)) return false
+      if (format !== 'plain' && isNewer(prior)) {
         file = beside(file)
         preparePair(file, budget)
         if (isNewer(previous())) return false
       }
     }
+    const next = update ? update(asObject(parseJsonFile(file, budget)?.value)) : value
+    const payload = JSON.stringify(next, null, indent)
+    if (payload === undefined) return false
     replaceFile(file, payload, budget, () => {
       const prev = inspectJsonFile(file, budget)
-      if (prev.ok && format && isNewer(prev.value)) {
+      if (prev.ok && format && (format === 'plain' ? hasVersion(prev.value) : isNewer(prev.value))) {
         throw Error('Unsupported state format')
       }
       if (prev.ok) replaceFile(`${file}.bak`, prev.raw, budget)
@@ -215,6 +236,19 @@ function writeJsonFileInner(file: string, value: unknown, indent: number | undef
 /** Commit the previous valid bytes to .bak before publishing the new file. */
 export function writeJsonFile(file: string, value: unknown, indent?: number, opts?: FileRetryOptions): boolean {
   return writeJsonFileInner(file, value, indent, startBudget(opts))
+}
+
+// Model IDs can themselves be called "version". Only numeric markers identify a different format.
+function hasVersion(raw: unknown): boolean {
+  const obj = asObject(raw)
+  return typeof obj?.version === 'number' || typeof obj?.schemaVersion === 'number'
+}
+export function readUnversioned(file: string): Record<string, unknown> | undefined {
+  const raw = readJsonFile(file)
+  return hasVersion(raw) ? undefined : asObject(raw)
+}
+export function writeUnversioned(file: string, value: unknown): boolean {
+  return writeJsonFileInner(file, value, undefined, undefined, 'plain')
 }
 
 /** Files with a `version`: one a newer version wrote (above 1) is read, never written over; ours goes beside it. */
@@ -258,4 +292,40 @@ export function writeBindingState(file: string, value: unknown): boolean {
 }
 export function writeState(file: string, value: unknown, indent?: number, opts?: FileRetryOptions): boolean {
   return writeJsonFileInner(file, value, indent, startBudget(opts), 'v1')
+}
+function stampOf(path: string): string {
+  try {
+    const s = statSync(path, { bigint: true, throwIfNoEntry: false })
+    return s ? `${s.ino}:${s.mtimeNs}:${s.size}` : ''
+  } catch { return 'busy' }
+}
+/** For settings every DSH on this folder writes. Each call: what the file itself holds, if it was replaced since the last
+ * one. Undefined when it was not, and when it is missing, damaged or busy; then the next call looks again. A backup is
+ * older than what is in force, so it is not used. */
+export function follower(file: string | undefined): () => Record<string, unknown> | undefined {
+  let seen: string | undefined
+  return () => {
+    if (file === undefined) return undefined
+    const stamp = stampOf(file) + ',' + stampOf(beside(file))
+    if (stamp === seen) return undefined
+    const { ours, unreadable } = readState(file, { backup: false, maxWaitMs: 0 })
+    seen = unreadable ? undefined : stamp
+    return ours
+  }
+}
+/** The write that goes with it. `next` is given what the file itself holds now, never its backup:
+ * undefined when that is missing or damaged. A file that cannot be read is not written, and the caller tries again. */
+export function updateState(file: string, next: StateUpdate, indent?: number, opts?: FileRetryOptions): boolean {
+  return writeJsonFileInner(file, undefined, indent, startBudget(opts), 'v1', next)
+}
+/** Two sides changed one table since `base`: `later` counts where it differs from `base`, `other` everywhere else. */
+export function layOver<T>(base: ReadonlyMap<string, T>, later: ReadonlyMap<string, T>, other: ReadonlyMap<string, T>): Map<string, T> {
+  const out = new Map(other)
+  for (const id of new Set([...base.keys(), ...later.keys()])) {
+    const value = later.get(id)
+    if (value === base.get(id)) continue
+    if (value === undefined) out.delete(id)
+    else out.set(id, value)
+  }
+  return out
 }

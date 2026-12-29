@@ -1,3 +1,4 @@
+import { validateQuotaCredential } from './quota-adapters/credential-kind.mjs'
 import { QUOTA_TARGETS, approvedTarget, createDiffCollector, createQuotaGet, readQuotaResponse, targetScope } from './quota-adapters/http.mjs'
 import { MeterFailure, parseIso, readingToMeterReasonCode, validateCredentialPrefix } from './quota-adapters/window.mjs'
 import { CATALOG_PROFILES_0615, getCatalogProfile, normalizeExactBase } from './profiles/catalog-0615.mjs'
@@ -152,7 +153,9 @@ export async function runQuotaReadProbe(options = {}) {
   const model = config.model ?? profile?.supportedModelIds[0]
   if (!profile?.supportedModelIds.includes(model) || (config.requireFlash1214 && !profile.flash1214Ids.includes(model)))
     return fail('unsupported', 'MODEL_NOT_FOUND', 'MODEL_NOT_ALLOWED', profile?.supportedModelIds)
-  if (!validateCredentialPrefix(profile.credentialKind, apiKey))
+  if (profile.quotaCredential?.optional && apiKey === undefined)
+    return fail('unmetered', 'UNSUPPORTED_QUOTA_KIND', 'QUOTA_KEY_NOT_CONFIGURED')
+  if (profile.quotaCredential ? !validateQuotaCredential(profile.quotaCredential.kind, apiKey) : !validateCredentialPrefix(profile.credentialKind, apiKey))
     return fail('auth', 'AUTH_INVALID', 'INVALID_CREDENTIAL')
   const limitMs = Number.isFinite(timeoutMs) && timeoutMs > 0
     ? Math.min(MAX_PROBE_TIMEOUT_MS, Math.max(1, Math.floor(timeoutMs))) : DEFAULT_PROBE_TIMEOUT_MS
@@ -180,9 +183,11 @@ export async function runQuotaReadProbe(options = {}) {
   signal.addEventListener('abort', stop, { once: true })
   try {
     const r = await Promise.race([cancelled.promise, adapter.read({ model, variant, signal, now: observedAt, get, diff })])
+    const prepaid = profile.requirePrepaid && r.state === 'unmetered' && r.prepaid === true
     return buildResult({
-      ...identity, model, ok: r.state === 'measured', state: r.state,
-      reasonCode: mapReasonCode(r, httpStatus), detailReason: r.reason,
+      ...identity, model, ok: profile.requirePrepaid ? prepaid : r.state === 'measured', state: r.state,
+      reasonCode: prepaid ? undefined : profile.requirePrepaid && r.reason === 'BILLING_DENIED' ? 'METER_UNAVAILABLE' : mapReasonCode(r, httpStatus),
+      detailReason: r.reason,
       httpStatus, latencyMs: elapsed(), windows: r.windows, billingGuard: resolveBillingGuard(r, profile),
       includedUsd: r.includedUsd, allowanceUsd: r.allowanceUsd, balanceCny: r.balanceCny,
       balanceUsd: r.balanceUsd, resetsAt: r.resetsAt, retryAfterMs: r.retryAfterMs,

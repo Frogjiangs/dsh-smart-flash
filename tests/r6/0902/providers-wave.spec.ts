@@ -414,7 +414,7 @@ describe('Batch 2 · 4-tier overageConsent promotions (Bailian Personal, Baidu Q
     const p = getCatalogProfile('zenmux-builder')!
     expect(p).toBeDefined()
     expect([p.tier, p.credentialKind, p.billingBoundary, p.overageConsent, p.flash1214Ids])
-      .toEqual(['B', 'bearer-sk-ss-v1', 'mixed', 'zenmux-extra-usage', ['deepseek/deepseek-v4.1-flash']])
+      .toEqual(['A', 'bearer-sk-ss-v1', 'mixed', 'zenmux-extra-usage', ['deepseek/deepseek-v4.1-flash']])
     expect(gatewayProduct('zenmux-builder')?.id).toBe('zenmux-builder')
     expect(planNoticeKey(p.overageWarning)).toBe('zenmuxExtraUsageUnmetered')
     expect(matchesProviderQuery('zenmux-builder', p.name, 'zenmux builder')).toBe(true)
@@ -427,11 +427,12 @@ describe('Batch 2 · 4-tier overageConsent promotions (Bailian Personal, Baidu Q
     for (const badKey of ['sk-ai-v1-test1', 'sk-mg-v1-test1', 'sk-ss-v1-', 'sk-test1', '']) {
       expect(isValidCredentialForKind('bearer-sk-ss-v1', badKey), badKey).toBe(false)
       expect(resolveProfileBinding({ baseURL: 'https://zenmux.ai/api/v1', api: 'openai-completions', model: 'deepseek/deepseek-v4.1-flash', token: badKey }).ok, badKey).toBe(false)
+      if (badKey === 'sk-mg-v1-test1') continue // Accepted only for the separate management probe.
       const probe = await runQuotaReadProbe({ adapterId: 'zenmux-builder', apiKey: badKey, now: T0, fetchImpl: noNet })
       expect([probe.ok, probe.reasonCode], badKey).toEqual([false, 'AUTH_INVALID'])
     }
     const okProbe = await runQuotaReadProbe({ adapterId: 'zenmux-builder', apiKey: 'sk-ss-v1-test1', now: T0, fetchImpl: noNet })
-    expect([okProbe.ok, okProbe.state, calls]).toEqual([false, 'unmetered', 0])
+    expect([okProbe.ok, okProbe.state, calls]).toEqual([false, 'auth', 0])
 
     // Unapproved endpoints rejected
     for (const badBase of ['https://zenmux.ai/api/anthropic', 'https://zenmux.ai/api/vertex-ai', 'https://api.zenmux.ai/v1']) {

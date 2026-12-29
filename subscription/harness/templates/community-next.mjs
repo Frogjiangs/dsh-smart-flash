@@ -1,5 +1,5 @@
 import { yamlProvider } from './cli-agents.mjs'
-import { launch } from './launchers.mjs'
+import { dockerLaunch, launch } from './launchers.mjs'
 import { json } from './providers.mjs'
 
 const API_IDS = Object.freeze({
@@ -32,11 +32,12 @@ function gajae({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, im
   }
 }
 
-function dockerAgent({ wire, base, model, tokenEnv, maxOutputTokens }, zh) {
-  const provider = wire === 'messages' ? 'anthropic' : wire === 'gemini' ? 'google' : 'openai'
+function dockerAgent(options, zh) {
+  const { wire, base, model, tokenEnv, maxOutputTokens } = options
   const api_type = wire === 'chat' ? 'openai_chatcompletions' : wire === 'responses' ? 'openai_responses' : undefined
+  if (!api_type && wire !== 'messages') return
   const value = {
-    provider,
+    provider: api_type ? 'openai' : 'anthropic',
     ...(api_type && { api_type }),
     base_url: base,
     token_key: tokenEnv,
@@ -47,12 +48,15 @@ function dockerAgent({ wire, base, model, tokenEnv, maxOutputTokens }, zh) {
     snippet: ['providers:', ...yamlProvider('smart_flash', value)].join('\n'),
     ownedPath: 'providers.smart_flash',
     value,
-    launch: 'docker agent run --model smart_flash/' + model,
+    launch: dockerLaunch(options),
     instructions: [zh
       ? '在智能体 YAML 中将 compaction_model 设为 smart_flash/' + model + '，避免压缩摘要走云端模型。'
       : 'Set compaction_model: smart_flash/' + model + ' in your agent YAML so compaction stays local.'],
   }
 }
+
+// Required by Octofriend even for non-interactive prompts. Never copy a local login name.
+export const OCTO_DEFAULT_NAME = 'unknown'
 
 function octofriend({ wire, base, model, tokenEnv, contextWindow, images }, zh) {
   const value = {
@@ -69,7 +73,7 @@ function octofriend({ wire, base, model, tokenEnv, contextWindow, images }, zh) 
     },
   }
   return {
-    snippet: json({ models: [value] }),
+    snippet: json({ yourName: OCTO_DEFAULT_NAME, models: [value] }),
     ownedPath: 'models',
     value,
     launch: 'octo',
@@ -78,22 +82,26 @@ function octofriend({ wire, base, model, tokenEnv, contextWindow, images }, zh) 
 }
 
 function miniSweAgent(options, zh) {
-  const { wire, base, model, maxOutputTokens } = options
+  const { wire, base, model, contextWindow, maxOutputTokens } = options
+  // No Gemini: LiteLLM sends the history of tool calls with field names only Google itself accepts, and no setting changes them.
   const [prefix, provider, modelClass, keyVar, clear] = {
     chat: ['openai/', 'openai', 'litellm', 'OPENAI_API_KEY', ['OPENAI_BASE_URL']],
     responses: ['openai/', 'openai', 'litellm_response', 'OPENAI_API_KEY', ['OPENAI_BASE_URL']],
     messages: ['anthropic/', 'anthropic', 'litellm', 'ANTHROPIC_API_KEY', ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL']],
-    gemini: ['gemini/', 'gemini', 'litellm', 'GEMINI_API_KEY', ['GOOGLE_API_KEY']],
   }[wire]
+  // Its Responses class drops the Chat name of the limit without a word.
+  const limit = wire === 'responses' ? 'max_output_tokens' : 'max_tokens'
   const value = {
     model: {
       model_name: prefix + model,
       model_class: modelClass,
       cost_tracking: 'ignore_errors',
+      // It looks the window up by name and quits before the first request if it does not know the model.
+      context_window: contextWindow,
       model_kwargs: {
         api_base: base,
         custom_llm_provider: provider,
-        ...(maxOutputTokens && { max_tokens: maxOutputTokens }),
+        ...(maxOutputTokens && { [limit]: maxOutputTokens }),
       },
     },
   }
@@ -102,10 +110,11 @@ function miniSweAgent(options, zh) {
     '  model_name: ' + JSON.stringify(value.model.model_name),
     '  model_class: ' + JSON.stringify(value.model.model_class),
     '  cost_tracking: "ignore_errors"',
+    '  context_window: ' + contextWindow,
     '  model_kwargs:',
     '    api_base: ' + JSON.stringify(base),
     '    custom_llm_provider: ' + JSON.stringify(provider),
-    ...(maxOutputTokens ? ['    max_tokens: ' + maxOutputTokens] : []),
+    ...(maxOutputTokens ? ['    ' + limit + ': ' + maxOutputTokens] : []),
   ].join('\n')
   const configArg = options.shell === 'pwsh'
     ? "(Join-Path $HOME '.config/mini-swe-agent/smart-flash.yaml')"

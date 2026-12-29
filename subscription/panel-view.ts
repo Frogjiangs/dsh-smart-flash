@@ -2,12 +2,12 @@
 import type { LimitSource } from '../src/endpoints.ts'
 import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isAllowedChannel, isOfficialBalanceRoute } from './channels.ts'
 import { DEFAULT_WEIGHT, backOf, homeOf, leaves, noneOf, placesOf, preview, refused, works, type Decision, type LineNow, type None, type Place, type Preview } from './choose.ts'
-import { OFFICIAL_UNSET } from './contracts.ts'
+import { OFFICIAL_UNSET, PAYMENT_RECOVERY } from './contracts.ts'
 import type {
   LiveAccountMeter, LiveChannelInfo, LiveEndpointStatus, LiveGroupCache, LiveGroupStatus, LiveMeter, LiveSharePolicy, LiveStatus, LiveStatusKind, LiveView, LiveWaitDetail,
 } from './contracts.ts'
 import { doubleNow } from './double-hours.ts'
-import { NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, RESTING, type NoLine, type Pause, type Rest } from './failures.ts'
+import { NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_SOURCE_UNAVAILABLE, RESTING, type NoLine, type Pause, type Rest } from './failures.ts'
 import { READ_REFUSED, isOld, saidBack, type LineFacts } from './line-health.ts'
 import { CACHE_WINDOW, type Line, type LinesState, type LiveWait, type Waiter, type Want } from './lines-state.ts'
 import { sharePolicy } from './owner-settings.ts'
@@ -112,7 +112,9 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     const resting = inUse && paused === undefined && (l.restUntil > now || l.spent !== undefined)
     const retryAt = backOf(l, now)
     const offInsuff = state.paid(l) && state.insufficient !== undefined
-    const reason = offInsuff ? OFFICIAL_EMPTY : notSetUp ? statuses.get(l)!.kind === 'model' ? undefined : NOT_IN_DSH
+    const status = statuses.get(l)!
+    const reason = status.paymentSourceUnavailable ? PAYMENT_SOURCE_UNAVAILABLE
+      : offInsuff ? OFFICIAL_EMPTY : notSetUp ? status.kind === 'model' ? undefined : NOT_IN_DSH
       : paused ? PAUSED[paused] : resting ? RESTING[l.spent ? 'quota' : l.restKind ?? 'fault'] : undefined
     const gl = effGroup(l.ep.group), groupInFlight = state.groupBusy(l.ep.group)
     return {
@@ -120,7 +122,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
       inFlight: l.slots.busy, groupInFlight, groupLimit: gl,
       state: notSetUp || paused || resting || held ? 'cooldown' : !usable ? 'disabled' : l.slots.busy >= state.limit(l) || (gl > 0 && groupInFlight >= gl) ? 'full' : 'ready',
       ...resting && retryAt !== undefined && retryAt > now ? { retryAtMs: retryAt } : {},
-      status: statuses.get(l)!,
+      status,
       checkState: notSetUp || paused ? 'fail' : !inUse ? 'off' : resting || held ? 'cooldown' : 'ok',
       ...reason ? { reason } : {},
     }
@@ -165,10 +167,12 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     const own = lines.filter(l => l.ep.route === route)
     const on = own.filter(l => state.usable(l, model))
     const enabled = own.some(l => state.on(l.ep))
+    const pending = ch.catalog?.overageConsent ? own.filter(l => state.consent.pending(l.ep.id)).map(l => l.ep.id) : []
     return [{
       id: route, name: ch.name, shortName: ch.shortName, billing: state.billing(route), quota: ch.quota,
       ...(ch.enrollment ? { enrollment: ch.enrollment } : {}), ...(ch.overageWarning ? { overageWarning: ch.overageWarning } : {}),
-      ...(ch.catalog?.overageConsent ? { overageConsent: { kind: ch.catalog.overageConsent, confirmed: own.filter(l => state.consent.has(l.ep.id)).map(l => l.ep.id) } } : {}),
+      ...(ch.catalog?.overageConsent ? { overageConsent: { kind: ch.catalog.overageConsent,
+        confirmed: own.filter(l => state.consent.has(l.ep.id)).map(l => l.ep.id), ...pending.length ? { pending } : {} } } : {}),
       ...peakInfo(route, ch.quota, now, model),
       enabled, ...route === OFFICIAL_BALANCE_ROUTE && enabled ? { paidApproved: true } : {},
       limit: sumCap(on) || sumCap(own) || ch.defaultLimit,
@@ -229,7 +233,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
       totalLimit, totalInFlight, totalEffectiveLimit: userTotal === undefined ? totalLimit : Math.min(totalLimit, userTotal),
       ...userTotal === undefined ? {} : { userTotalLimit: userTotal },
     },
-    ...state.d.store.unreadable ? { endpointsLocked: true } : {},
+    ...(state.d.store.unreadable || state.d.store.needsRebuild) ? { endpointsLocked: true } : {},
     ...settingsNotice ? { settingsNotice } : {},
     ...message ? { message } : {},
     sharePolicy: policy,
@@ -247,6 +251,7 @@ const REST_KIND = { rate: 'rate', fault: 'fault', quota: 'quota', billing: 'bala
 /** The one judgement of a line's state, from what the router already knows: what only a person can fix, then what comes
  * back by itself, then work, then the reading. It decides nothing: choose.ts never looks at it. */
 export function statusOf(l: LineFacts, now: number): LiveStatus {
+  if (l.on && l.problem === 'PAYMENT_SOURCE_UNAVAILABLE') return { kind: 'unset', paymentSourceUnavailable: true }
   if (l.insufficient) return { kind: 'balance' }
   const missing = l.problem === undefined ? undefined : PROBLEM_KIND[l.problem] ?? 'unset'
   if (!l.on) return { kind: missing === 'login' || l.problem === 'PROVIDER_NOT_CONFIGURED' ? missing! : 'off' }
@@ -392,6 +397,13 @@ export function noLineFacts(
   state: LinesState, who: ReturnType<LinesState['who']>, facts: readonly LineNow[], want: Want, now: number,
 ): NoLine {
   const none = noneOf(who, facts)
+  if (none.why === 'signin' && want.model === undefined) {
+    for (const f of facts) {
+      if (!f.on || !f.paid || who.avoid.has(f.id) || (who.pick !== 'auto' && who.pick !== f.route)) continue
+      const line = state.lines.get(f.id)
+      if (line && state.problem(line) === 'PAYMENT_SOURCE_UNAVAILABLE') return { say: [PAYMENT_SOURCE_UNAVAILABLE, PAYMENT_RECOVERY] }
+    }
+  }
   if (none.why === 'unfit' && want.timedOutOthers?.length) {
     return {
       lines: want.timedOutOthers.length, full: 0, out: ['fault'],

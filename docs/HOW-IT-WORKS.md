@@ -140,7 +140,7 @@ Other coding tools talk to an endpoint on `127.0.0.1` that only this computer ca
 - Free seats are shared like this. DSH chats go first. When there is no free seat, external tools give up one request. While DSH is using a seat, the other free seats go to external tools. After 5 minutes without activity in DSH, external tools can use every seat.
 - A conversation from an external tool stays on one account until that account is full, so its cache is kept.
 - If it was on when you closed DSH, it comes back by itself. If you turned it off by hand, it stays off.
-- OpenCode Go and Ollama Cloud need your permission, recorded per account. External tools never touch an account you have not confirmed. For MiniMax, Tencent Cloud, Bailian, Qianfan and ZenMux, confirmation on the account card covers both DSH and the gateway.
+- OpenCode Go and Ollama Cloud need your permission, recorded per account. External tools never touch an account you have not confirmed. For MiniMax, Tencent Cloud, Bailian, Qianfan, ZenMux and StepFun Global, confirmation on the account card covers both DSH and the gateway. StepFun Global also needs a recent prepaid account check.
 - Each tool has its own token. The gateway keeps only a fingerprint to check it against, not the token itself.
 
 To connect a tool, see [Connecting other coding tools](./CLIENTS.md).

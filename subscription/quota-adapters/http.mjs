@@ -1,3 +1,6 @@
+import { STEPFUN_ACCOUNT_TARGET } from './stepfun-account.mjs'
+import { ZENMUX_TARGETS } from './zenmux.mjs'
+import { validateQuotaCredential } from './credential-kind.mjs'
 import { lookup } from 'node:dns/promises'
 import { request } from 'node:https'
 import { BlockList, isIP } from 'node:net'
@@ -52,6 +55,10 @@ const products = {
       cn: { bases: ['https://api.kimi.com/coding/v1'], endpoints: { usages: 'https://api.kimi.com/coding/v1/usages' } },
       global: { bases: ['https://api.kimi.ai/coding/v1'], endpoints: { usages: 'https://api.kimi.ai/coding/v1/usages' } },
     } },
+  'stepfun-account': { variant: 'global', bases: [STEPFUN_ACCOUNT_TARGET.baseURL],
+    endpoints: { accounts: STEPFUN_ACCOUNT_TARGET.endpoint } },
+  zenmux: { variant: 'default', bases: [ZENMUX_TARGETS.default.baseURL],
+    endpoints: { detail: ZENMUX_TARGETS.default.endpoint } },
   stepfun: { variant: 'cn', bases: ['https://api.stepfun.com/step_plan/v1'],
     endpoints: { usage: 'https://api.stepfun.com/step_plan/v1/usage' } },
   chutes: { variant: 'default', bases: ['https://llm.chutes.ai/v1'],
@@ -249,7 +256,7 @@ export function createQuotaGet(binding, io = { lookup, transport }) {
     const token = binding.token
     const kind = binding.adapterId === 'mimo' ? 'bearer-tp' : binding.adapterId === 'minimax' ? 'bearer-sk-cp'
       : binding.adapterId === 'kimi' ? 'bearer-sk-kimi' : 'bearer'
-    if (!validateCredentialPrefix(kind, token))
+    if (binding.adapterId === 'zenmux' ? !validateQuotaCredential('bearer-sk-mg-v1', token) : !validateCredentialPrefix(kind, token))
       throw new MeterFailure('auth', 'INVALID_CREDENTIAL')
     const records = await io.lookup(servername, { all: true, verbatim: true })
     signal.throwIfAborted()

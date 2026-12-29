@@ -21,6 +21,7 @@ const NEW_LAUNCH = ['openclaude', 'ironclaw']
 const NEW_STEPS = ['zoo-code', 'qwenpaw', 'workbuddy']
 const NEW_ACP = ['toad']
 const ALL_NEW = [...NEW_WRITE, ...NEW_LAUNCH, ...NEW_STEPS, ...NEW_ACP]
+const TESTED_CLIENTS = new Set(['gajae-code', 'docker-agent', 'octofriend', 'mini-swe-agent', 'nullclaw', 'openclaude'])
 
 const plan = (id, extra = {}) => {
   const row = getHarness(id)
@@ -53,7 +54,8 @@ test('all 11 new harnesses exist in catalog with localized guides, zero plaintex
   for (const id of ALL_NEW) {
     const en = getHarness(id, 'en'), zh = getHarness(id, 'zh')
     assert.ok(en && zh, id)
-    assert.equal(en.realClientTested, false, id + ' must not claim real-client test')
+    assert.equal(en.realClientTested, TESTED_CLIENTS.has(id), id)
+    assert.equal(zh.realClientTested, en.realClientTested, id)
     for (const lang of ['en', 'zh']) {
       const wires = en.wires.length ? en.wires : [undefined]
       for (const wire of wires) {
@@ -81,8 +83,88 @@ test('all 11 new harnesses exist in catalog with localized guides, zero plaintex
   assert.match(getHarness('roo-code', 'zh').note, /zoo-code|Zoo Code/i)
 })
 
+test('Octofriend can open a fresh file and an upgraded Smart Flash-only file on all three protocols', async () => {
+  for (const wire of ['chat', 'responses', 'messages']) {
+    await withHome(async ({ deps, cli }) => {
+      const { file } = configTarget('octofriend', deps)
+      const connect = () => cli('init', 'octofriend', '--write', '--wire', wire)
+      assert.equal((await connect()).write.status, 'created')
+      const fresh = JSON.parse(readFileSync(file, 'utf8'))
+      assert.equal(fresh.yourName, 'unknown')
+      assert.equal(JSON.parse(plan('octofriend', { wire }).guide.snippet).yourName, 'unknown')
+      const old = '\uFEFF' + JSON.stringify({ models: fresh.models }, null, 2).replaceAll('\n', '\r\n') + '\r\n'
+      writeFileSync(file, old)
+      assert.equal((await connect()).write.status, 'updated')
+      const updated = readFileSync(file, 'utf8')
+      assert.equal(updated.charCodeAt(0), 0xfeff)
+      assert.doesNotMatch(updated, /(?<!\r)\n/)
+      assert.deepEqual(JSON.parse(updated.slice(1)), fresh)
+      assert.equal((await connect()).write.status, 'unchanged')
+      assert.equal((await cli('remove', 'octofriend')).ok, true)
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')), { yourName: 'unknown', models: [] })
+    })
+  }
+})
+
+test('Octofriend keeps an existing name and empty model list and rejects invalid names without writing', async () => {
+  await withHome(async ({ deps, cli }) => {
+    const { file } = configTarget('octofriend', deps)
+    mkdirSync(dirname(file), { recursive: true })
+    const existing = { yourName: '小林', models: [], vimEmulation: { enabled: true } }
+    writeFileSync(file, JSON.stringify(existing))
+    assert.equal((await cli('init', 'octofriend', '--write')).ok, true)
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).yourName, '小林')
+    assert.equal((await cli('remove', 'octofriend')).ok, true)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), existing)
+    const malformed = '{"yourName":23,"models":[]}'
+    writeFileSync(file, malformed)
+    assert.equal((await cli('init', 'octofriend', '--write')).ok, false)
+    assert.equal(readFileSync(file, 'utf8'), malformed)
+  })
+})
+
+test('Octofriend 0.0.60 can rewrite its file as JSON5 before doctor, reconnect and disconnect', async () => {
+  await withHome(async ({ deps, cli }) => {
+    const { file } = configTarget('octofriend', deps)
+    const connect = () => cli('init', 'octofriend', '--write', '--context-window', '128000')
+    assert.equal((await connect()).ok, true)
+    const entry = JSON.parse(readFileSync(file, 'utf8')).models[0]
+    const body = JSON.stringify(entry, null, 2).replace(/"(\w+)":/g, '$1:').replaceAll('"', "'")
+      .replace(/(\]|'|\d|false)\n(\s*})/g, '$1,\n$2')
+    const prefix = "{\n  configVersion: 2,\n  // a user's note\n  yourName: 'Sam',\n  models: ["
+    const after = prefix + '\n' + body + ',\n  ],\n}'
+    writeFileSync(file, after)
+    assert.equal((await connect()).write.status, 'unchanged')
+    assert.equal(readFileSync(file, 'utf8'), after)
+    assert.equal((await cli('doctor', 'octofriend', '--offline')).ok, true)
+    assert.equal((await cli('remove', 'octofriend')).ok, true)
+    const cleared = readFileSync(file, 'utf8')
+    assert.match(cleared, /models:\s*\[\s*\]/)
+    assert.ok(cleared.startsWith(prefix))
+    assert.equal((await connect()).write.status, 'updated')
+  })
+})
+
+test('Octofriend preserves JSON5 comments and other models, and rejects duplicate or malformed fields', async () => {
+  await withHome(async ({ deps, cli }) => {
+    const { file } = configTarget('octofriend', deps)
+    mkdirSync(dirname(file), { recursive: true })
+    const seed = "\uFEFF{yourName: 'A\\'B', /* keep */ models: [\r\n  {nickname: 'Mine', model: 'other'} , // still mine\r\n],}\r\n"
+    writeFileSync(file, seed)
+    assert.equal((await cli('init','octofriend','--write')).ok, true)
+    assert.equal((await cli('remove','octofriend')).ok, true)
+    assert.equal(readFileSync(file,'utf8'), seed)
+    for (const bad of ["{yourName: 'Sam', models: [], 'models': []}", "{yourName: 'Sam', models: [,,]}",
+      "{yourName: 'Sam', models: [], /*", "{yourName: 'Sam', models: [], a: NaN}", "{models: [], yourName: 'cut}"]) {
+      writeFileSync(file, bad)
+      assert.equal((await cli('init', 'octofriend','--write')).ok, false)
+      assert.equal(readFileSync(file,'utf8'), bad)
+    }
+  })
+})
+
 test('OpenClaude and IronClaw render zero-disk launch files for sh, pwsh, and panel', () => {
-  for (const wire of ['messages', 'chat', 'responses', 'gemini']) {
+  for (const wire of ['messages', 'chat', 'responses']) {
     for (const shell of ['sh', 'pwsh']) {
       const { guide } = plan('openclaude', { wire, shell, contextWindow: 200000, maxOutputTokens: 16384 })
       assert.match(guide.snippet, /OPENCLAUDE_DISABLE_TERMINAL_TITLE/)
@@ -93,8 +175,7 @@ test('OpenClaude and IronClaw render zero-disk launch files for sh, pwsh, and pa
         assert.match(guide.snippet, /OPENCLAUDE_OPENAI_MAX_OUTPUT_TOKENS/)
       }
       if (wire === 'responses') assert.match(guide.snippet, /OPENAI_API_FORMAT/)
-      if (wire === 'messages') assert.match(guide.snippet, /CLAUDE_CODE_MAX_CONTEXT_TOKENS/)
-      if (wire === 'gemini') assert.match(guide.snippet, /OPENCLAUDE_USE_GEMINI/)
+      if (wire === 'messages') assert.match(guide.snippet, /OPENCLAUDE_MAX_CONTEXT_TOKENS/)
     }
     for (const windows of [false, true]) {
       const { script } = panelLaunch('openclaude', plan('openclaude', { wire, shell: 'sh', contextWindow: 200000, maxOutputTokens: 16384 }).guide, MODEL, TOKEN_ENV, windows)
@@ -352,9 +433,9 @@ test('2027 compatibility hardening for Claude Code, Codex CLI, Hermes, Zed, and 
   // Zed: Responses wire uses openai_compatible with capabilities.chat_completions: false
   const zedResp = plan('zed', { wire: 'responses' })
   assert.equal(zedResp.patch.ownedPath, 'language_models.openai_compatible.smart_flash')
-  assert.deepEqual(zedResp.patch.value.available_models[0].capabilities, { tools: true, images: false, chat_completions: false })
+  assert.deepEqual(zedResp.patch.value.available_models[0].capabilities, { tools: true, images: false, parallel_tool_calls: false, prompt_cache_key: false, chat_completions: false })
   const zedRespImg = plan('zed', { wire: 'responses', images: true })
-  assert.deepEqual(zedRespImg.patch.value.available_models[0].capabilities, { tools: true, images: true, chat_completions: false })
+  assert.deepEqual(zedRespImg.patch.value.available_models[0].capabilities, { tools: true, images: true, parallel_tool_calls: false, prompt_cache_key: false, chat_completions: false })
 
   // NanoClaw v2: nanocoai/nanoclaw with chat (opencode backend) and messages (claude backend)
   const ncChat = plan('nanoclaw', { wire: 'chat' })

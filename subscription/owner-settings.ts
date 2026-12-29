@@ -2,11 +2,13 @@
  * shared out, the day a quota starts again. Only their switch turns the official balance on; a 402 turns it off too. */
 import { LIMIT_GUARD, isValidMonthlyResetDay, type EndpointPlan, type LimitMode } from '../src/endpoints.ts'
 import { OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute } from './channels.ts'
-import { DEFAULT_WEIGHT, stepWeight } from './choose.ts'
-import type { LiveSharePolicy, ShareMode } from './contracts.ts'
-import { asObject } from './files.ts'
-import { CLOSED, finite, officialOnIn, type LinesState, type ModesSnapshot, type OfficialOffBy, type SharePolicySnapshot } from './lines-state.ts'
-import { flush, save, saveStore, write } from './state-files.ts'
+import { DEFAULT_WEIGHT } from './choose.ts'
+import type { LiveSharePolicy } from './contracts.ts'
+import { CLOSED, officialOnIn, type LinesState, type ModesSnapshot, type OfficialOffBy } from './lines-state.ts'
+import { applyShareEdit, followModes, followShare, isLimitMode, type SharePolicyInput } from './shared-settings.ts'
+import { flush, pendingOff, save, saveStore, write } from './state-files.ts'
+
+export { parseModes, parseShareSnap, validateSharePolicyInput, type SharePolicyInput } from './shared-settings.ts'
 
 const OFFICIAL_OFF_NOTE = '官方余额不足，已自动关闭。这个会话已改回「自动」'
 /** Only the switch (setOfficial) turns the official balance on or off: any other save keeps every official row's switch
@@ -69,20 +71,16 @@ export function savePlan(state: LinesState, plan: EndpointPlan, official = false
     if (onlySwitch) return state.plan
     throw Error(`官方余额已关闭。其他改动没存上：${error instanceof Error ? error.message : String(error)}`)
   }
-  if (toFix.size > 0) {
-    const groups = { ...state.modes.groups }
-    const endpoints = { ...state.modes.endpoints }
+  if (toFix.size > 0) changeModes(state, modes => {
+    const groups = { ...modes.groups }
+    const endpoints = { ...modes.endpoints }
     let changed = false
     for (const gid of toFix) {
       if (groups[gid] !== 'fixed') { groups[gid] = 'fixed'; changed = true }
       for (const e of next.endpoints) if (e.group === gid && endpoints[e.id] !== undefined) { delete endpoints[e.id]; changed = true }
     }
-    if (changed) {
-      state.modes = { ...state.modes, groups, endpoints }
-      state.unreadableSettings.delete('modes')
-      save(state, 'modes')
-    }
-  }
+    return changed ? { ...modes, groups, endpoints } : modes
+  })
   // An official switched on again leaves an earlier 402 behind, and re-reads the newly bound source on next view.
   if (official && on && (!wasOn || state.insufficient)) {
     const insufficient = state.insufficient
@@ -104,10 +102,30 @@ export function reload(state: LinesState): void {
   try { stored = state.d.store.read() } catch { return }
   // 这一下没读到，拿回来的是替身：手里的方案照用（“已用完”也在里面），读得到时 syncDiscovery 会再来一次。
   if (state.d.store.unreadable === true) return
+  const peer = stored.revision !== state.storedPlan.revision
+  if (peer) state.observeEdit(stored)
+  // Another DSH writes its reset days just after its plan. This read may have come between the two.
+  state.rereadAt = peer ? Date.now() + 1_000 : 0
   state.storedPlan = state.normalized(stored)
   // An off not on disk yet (402 or the owner's) stays off (lines.ts apply), and goes there now if the store takes it.
   if (state.offPending) flush(state, true)
   state.apply()
+}
+
+/** Read the two shared switches, and the settings beside them, before using a cached plan. A reload wakes the queue synchronously. */
+export function syncPlan(state: LinesState): void {
+  const store = state.d.store
+  if (state.closed || !store?.planStamp || state.syncingPlan) return
+  state.syncingPlan = true
+  try {
+    const moved = followModes(state)
+    followShare(state)
+    if (store.planStamp()?.revision !== state.storedPlan.revision || (state.rereadAt && Date.now() >= state.rereadAt)) reload(state)
+    else if (moved) state.apply()
+    if (state.offPending || !state.isOfficialEnabled()) return
+    const by = pendingOff(state)
+    if (by) stopOfficial(state, by, true)
+  } finally { state.syncingPlan = false }
 }
 
 /** A 402, or a reading that says the official balance is gone: off at once (rule 5). */
@@ -157,15 +175,23 @@ export function syncOfficialDefault(state: LinesState, providerRef = 'deepseek')
   state.apply()
 }
 
+/** The owner's change goes on top of what the file says now. True: another DSH's was taken over with it (state.apply). */
+function changeModes(state: LinesState, change: (now: ModesSnapshot) => ModesSnapshot): boolean {
+  const moved = followModes(state), next = change(state.modes)
+  if (next === state.modes) return moved
+  state.modes = next
+  state.unreadableSettings.delete('modes')
+  save(state, 'modes')
+  return moved
+}
+
 export function setTotalLimit(state: LinesState, limit: number | null | undefined): void {
   if (state.closed) throw Error(CLOSED)
   const ok = typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1 && limit <= LIMIT_GUARD
   if (limit !== null && limit !== undefined && !ok) throw Error('合计上限请填正整数，或选自动。')
-  const { totalLimit: _old, ...rest } = state.modes
-  state.modes = ok ? { ...rest, totalLimit: limit as number } : rest
-  state.unreadableSettings.delete('modes')
-  save(state, 'modes')
-  state.wake()
+  const moved = changeModes(state, ({ totalLimit: _old, ...rest }) => ok ? { ...rest, totalLimit: limit as number } : rest)
+  if (moved) state.apply()
+  else state.wake()
 }
 
 /** 「自动 / 固定 N 条」 for one account. As in 0.2.25/0.2.26: the mode goes to limit-modes.json and a fixed value
@@ -182,13 +208,11 @@ export function setLimitMode(state: LinesState, groupId: string, mode: LimitMode
   const value = fixedLimit ?? Math.max(1, ...own.map(l => state.limit(l)))
   const official = isOfficialBalanceRoute(group.route)
   if (mode === 'fixed' || official) saveGroupLimit(state, groupId, value)
-  if (!official) {
-    const endpoints = { ...state.modes.endpoints }
+  if (!official) changeModes(state, modes => {
+    const endpoints = { ...modes.endpoints }
     for (const l of own) delete endpoints[l.ep.id]
-    state.modes = { ...state.modes, groups: { ...state.modes.groups, [groupId]: mode }, endpoints }
-    state.unreadableSettings.delete('modes')
-    save(state, 'modes')
-  }
+    return { ...modes, groups: { ...modes.groups, [groupId]: mode }, endpoints }
+  })
   state.apply()
 }
 
@@ -226,65 +250,6 @@ export function setMonthlyResetDay(state: LinesState, groupId: string, day: numb
   state.apply()
 }
 
-/** Accounts a state file may name: the technical bound only, never a cap on how many accounts are stacked. */
-const MAX_SHARE_ENTRIES = LIMIT_GUARD
-const isShareMode = (v: unknown): v is ShareMode => v === 'balance' || v === 'ratio' || v === 'order'
-const validGroupId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64 && !/[\p{C}]/u.test(v)
-const isLimitMode = (v: unknown): v is LimitMode => v === 'auto' || v === 'fixed'
-/** What `read` makes of each account's number, for as many accounts as a file may name; undefined leaves one out. */
-const byId = (raw: unknown, read: (v: unknown) => number | undefined): Record<string, number> => {
-  const out: Record<string, number> = {}
-  for (const [id, v] of Object.entries(asObject(raw) ?? {}).filter(([id]) => validGroupId(id)).slice(0, MAX_SHARE_ENTRIES)) {
-    const n = read(v)
-    if (n !== undefined) out[id] = n
-  }
-  return out
-}
-/** Accounts in the order given, each once. */
-const idsIn = (raw: readonly unknown[]): string[] => [...new Set(raw.filter(validGroupId))].slice(0, MAX_SHARE_ENTRIES)
-
-export function parseModes(raw: unknown): ModesSnapshot | undefined {
-  const o = asObject(raw)
-  if (o?.version !== 1) return undefined
-  const pick = (v: unknown): Record<string, LimitMode> => {
-    const out: Record<string, LimitMode> = {}
-    for (const [id, mode] of Object.entries(asObject(v) ?? {}).slice(0, MAX_SHARE_ENTRIES)) {
-      if (validGroupId(id) && isLimitMode(mode)) out[id] = mode
-    }
-    return out
-  }
-  // The owner's number as written: no cap of its own (0.2.27 reads a larger one back as 12, and one above 64 as 自动).
-  const total = typeof o.totalLimit === 'number' && Number.isSafeInteger(o.totalLimit) && o.totalLimit >= 1
-    ? Math.min(LIMIT_GUARD, o.totalLimit) : undefined
-  return { version: 1, groups: pick(o.groups), endpoints: pick(o.endpoints), ...total === undefined ? {} : { totalLimit: total } }
-}
-
-export function parseShareSnap(raw: unknown): SharePolicySnapshot | undefined {
-  const o = asObject(raw)
-  if (o?.version !== 1 || !isShareMode(o.mode)) return undefined
-  return {
-    version: 1, mode: o.mode, weights: byId(o.weights, stepWeight), order: Array.isArray(o.order) ? idsIn(o.order) : [],
-    counts: byId(o.counts, v => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined),
-    countsSince: finite(o.countsSince) && o.countsSince >= 0 ? o.countsSince : 0,
-  }
-}
-
-export interface SharePolicyInput { mode: ShareMode; weights?: Readonly<Record<string, number>>; order?: readonly string[] }
-
-export function validateSharePolicyInput(raw: unknown): { mode: ShareMode; weights: Record<string, number>; order: string[] } {
-  const obj = asObject(raw)
-  if (!obj) throw Error('分配方式参数无效')
-  if (!isShareMode(obj.mode)) throw Error('不支持的分配方式')
-  if (obj.weights !== undefined && !asObject(obj.weights)) throw Error('分配比例参数无效')
-  const weights = byId(obj.weights, v => {
-    const w = stepWeight(v)
-    if (w === undefined) throw Error('分配比例必须在 0 到 100 之间')
-    return w
-  })
-  if (obj.order !== undefined && !Array.isArray(obj.order)) throw Error('分配顺序参数无效')
-  return { mode: obj.mode, weights, order: idsIn(obj.order ?? []) }
-}
-
 export function sharePolicy(state: LinesState): LiveSharePolicy {
   const { version: _v, countsSince, ...p } = state.share
   return { ...p, weights: { ...p.weights }, order: [...p.order], counts: { ...p.counts }, ...countsSince > 0 ? { countsSince } : {} }
@@ -292,7 +257,9 @@ export function sharePolicy(state: LinesState): LiveSharePolicy {
 
 export function setSharePolicy(state: LinesState, input: SharePolicyInput): LiveSharePolicy {
   if (state.closed) throw Error(CLOSED)
-  const validated = validateSharePolicyInput(input), was = state.share
+  followShare(state)
+  const validated = applyShareEdit(state, input)
+  const was = state.share
   const diff = (validated.mode === 'ratio' && was.mode !== 'ratio') || Object.keys({ ...was.weights, ...validated.weights })
     .some(k => (was.weights[k] ?? DEFAULT_WEIGHT) !== (validated.weights[k] ?? DEFAULT_WEIGHT))
   state.share = { version: 1, ...validated, counts: diff ? {} : { ...was.counts }, countsSince: diff ? Date.now() : was.countsSince }

@@ -373,9 +373,10 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       timer.unref()
     } catch (error) {
       if (signal.aborted || generation !== life) return
-      const code = (error as NodeJS.ErrnoException)?.code
+      const { code, syscall } = (error??{}) as NodeJS.ErrnoException
+      const portUnavailable = code === 'EADDRINUSE' || (code === 'EACCES' && syscall === 'listen')
       // Two DSH that start together meet at the ledger. Nothing is broken then, so it is tried again like a lock.
-      errorCode = code === 'EADDRINUSE' ? 'PORT_IN_USE' : code === 'SQLITE_BUSY' ? 'OWNER_LOCKED' : 'STORE_ERROR'
+      errorCode = portUnavailable ? 'PORT_IN_USE' : code === 'SQLITE_BUSY' ? 'OWNER_LOCKED' : 'STORE_ERROR'
       if (errorCode !== 'STORE_ERROR' || !state.unsaved) stopError = errorCode
       await stop()
     } finally { caller.removeEventListener('abort', abort) }

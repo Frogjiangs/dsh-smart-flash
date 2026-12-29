@@ -57,7 +57,7 @@ Most plans have several limits: 5 hours, weekly and monthly. Reaching any of the
 Its API does not show whether extra charges are off, so it stays unused. See [supported subscriptions](./PROVIDERS.md).
 
 **An account says "Not confirmed"**<br />
-MiniMax, Tencent Cloud, Bailian, Baidu Qianfan and ZenMux are used only after you confirm them. Open ⚡ → **Manage routes and accounts** and tick the box on the account's card. A new key needs a new confirmation, and so does an account you turned off and on again. [What you confirm](./INSTALL.md#these-five-need-one-more-step)
+MiniMax, Tencent Cloud, Bailian, Baidu Qianfan, ZenMux and StepFun Global are used only after you confirm them. Open ⚡ → **Manage routes and accounts** and tick the box on the account's card. A new key needs a new confirmation, and so does an account you turned off and on again. [What you confirm](./INSTALL.md#plans-that-need-confirmation)
 
 **Cannot read route settings**<br />
 The settings file is damaged or was written by a newer version. Open ⚡ → **Manage routes and accounts** and click **Restore defaults** at the top. Your old settings are saved to a separate file, and keys are not affected.
@@ -94,7 +94,7 @@ Click **Test connection** in the panel first. It tells you which step is not rea
 
 | You see | Cause and fix |
 | --- | --- |
-| Connection refused, or it worked yesterday but not today | The local gateway is not running. Check that DSH is open. If it is, look at the switch under **Connect other coding tools**. If you turned it off by hand, it stays off. If it says the port is taken or another DSH window is using it, close that one first. Connected tools do not need to be connected again |
+| Connection refused, or it worked yesterday but not today | Check that DSH is open and **Connect other coding tools** is on. A gateway you turned off stays off. If another DSH is using the port, turn off its gateway first. A system reservation can also block the port. Keep your tool connections and retry when the port is available |
 | `401` | The token is wrong or was revoked. Try a new terminal. If that does not help, disconnect the tool and connect it again |
 | `400 INVALID_HOST` | The address says `localhost` or a network address. Use `127.0.0.1` |
 | `403` with “Smart Flash only serves …” | The tool switched to a model that is not connected. Switch back with `/model` in the tool, or restart it |

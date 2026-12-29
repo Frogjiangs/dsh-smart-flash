@@ -46,6 +46,27 @@ function unconfirmed(): LiveViewExt {
 }
 
 describe('An account nobody confirmed', () => {
+  it.each(LANGS)('a withdrawal waiting for disk is visible on its own account in %s, with no saved announcement', async lang => {
+    setLocale(lang)
+    const id = 'mm-key-1'
+    const setup = (pending: boolean) => {
+      const view = unconfirmed()
+      return { ...view, channels: view.channels.map(c => c.id === MINIMAX ? { ...c,
+        overageConsent: { ...c.overageConsent!, confirmed: pending ? [] : [id], pending: pending ? [id] : [] },
+      } : c) }
+    }
+    const dock = await mountDock(container, setup(false), { handler: (cmd, cur) => cmd.kind === 'setOverageConsent' ? setup(true) : cur })
+    await click(dock.trigger())
+    await click(dock.panel()!.querySelector<HTMLButtonElement>('[data-sfl="endpoints"]')!)
+    const card = () => dock.panel()!.querySelector<HTMLElement>('[data-sfl-group-edit="mm-a"]')!
+    const toggle = () => card().querySelector<HTMLInputElement>('[data-sfl="overage-consent-check"]')!
+    expect(toggle().checked).toBe(true)
+    await click(toggle())
+    expect([toggle().checked, toggle().disabled]).toEqual([false, true])
+    expect(card().querySelector('[data-sfl="overage-consent-note"]')?.textContent).toMatch(lang === 'zh' ? /取消确认.*没存上/ : /removed.*retry/i)
+    expect([...dock.panel()!.querySelectorAll('[role="status"]')].map(e => e.textContent)).not.toContain(lang === 'zh' ? '已保存' : 'Saved')
+    expect(dock.panel()!.querySelector<HTMLInputElement>('[data-sfl-group-edit="mm-b"] [data-sfl="overage-consent-check"]')?.disabled).toBe(false)
+  })
   it.each([['mm-a', 1], ['mm-b', 2]] as const)('%s: one click on its card opens the boxes that confirm it', async (group, boxes) => {
     const dock = await mountDock(container, unconfirmed())
     await click(dock.trigger())

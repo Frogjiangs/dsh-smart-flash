@@ -1,5 +1,6 @@
 // Browser-safe 0.6.19 auto-write recipes. Credentials stay in the environment.
 import { launch, renderAgentLaunch } from './launchers.mjs'
+import { json, zedCapabilities } from './providers.mjs'
 
 export const WRITE30_FORMATS = Object.freeze({
   zed: 'json', openclaw: 'json', nanobot: 'json', zeroclaw: 'toml', aider: 'yaml',
@@ -24,7 +25,6 @@ const OPENCLAW_API = Object.freeze({
   chat: 'openai-completions', responses: 'openai-responses',
   messages: 'anthropic-messages', gemini: 'google-generative-ai',
 })
-const json = value => JSON.stringify(value, null, 2)
 
 function fail(code, message) {
   return Object.assign(new RangeError(code + ': ' + message), { code })
@@ -75,9 +75,7 @@ export function normalizeWrite30Options(id, opts = {}) {
 function zedRecipe({ wire, base, model, tokenEnv, contextWindow, maxOutputTokens, images, shell, lang }) {
   const bucket = wire === 'messages' ? 'anthropic_compatible' : 'openai_compatible'
   const ownedPath = 'language_models.' + bucket + '.smart_flash'
-  const capabilities = wire === 'messages'
-    ? { tools: true, images, prompt_caching: false }
-    : { tools: true, images, ...(wire === 'responses' && { chat_completions: false }) }
+  const capabilities = zedCapabilities(wire, images)
   const entry = {
     name: model, display_name: model, max_tokens: contextWindow,
     ...(maxOutputTokens !== undefined && { max_output_tokens: maxOutputTokens }), capabilities,

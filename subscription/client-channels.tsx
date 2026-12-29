@@ -4,6 +4,7 @@
  * - DiscoveredChannels：DSH 里已有、还没加入选路的供应商。
  * 上限都按账号算，几把密钥共用一个数。官方余额只有固定，没有自动。
  * 这里只用已有的 `.sfl-*` 样式，不引 `node:*`。 */
+import {observedAccount,type EditSource} from './account-edit.ts'
 import {useEffect,useId,useLayoutEffect,useRef,useState,type FocusEvent,type JSX,type KeyboardEvent} from 'react'
 import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
 import {QUOTA_UNKNOWN_TEXT,capacityOf,isLiveRoute,isUnnamed,limitSourceText,limitSummaryText,routeName,type DiscoveredChannel,type LimitMode,type LiveChannelInfo,type LiveGroupStatus,type LiveViewExt} from './client-live.tsx'
@@ -25,7 +26,7 @@ export function ConcurrencyControl({view,groups,channels,busy,note,onSetLimitMod
   channels?:readonly LiveChannelInfo[]
   busy:boolean
   note?:Note
-  onSetLimitMode?:(groupId:string,mode:LimitMode,limit?:number)=>void
+  onSetLimitMode?:(groupId:string,mode:LimitMode,limit?:number,observed?:string)=>void
   onSetTotalLimit?:(limit:number|null)=>void
 }):JSX.Element|null {
   useLocale()
@@ -43,7 +44,11 @@ export function ConcurrencyControl({view,groups,channels,busy,note,onSetLimitMod
       return <GroupLimitDetails key={g.id} id={g.id} name={limitName(routeName(g.route,view),g.label,g)}
         limit={g.limit} mode={official?'fixed':g.limitMode} canAuto={!official} official={official}
         stopped={members.length>0&&members.every(e=>e.enabled===false)} source={g.limitSource} speed={g.speed} busy={busy}
-        onSet={onSetLimitMode&&((mode,limit)=>onSetLimitMode(g.id,mode,limit))}/>
+        basis={view} onSet={onSetLimitMode&&((mode,limit,typedOn)=>{
+          const observed=observedAccount({kind:'setLimitMode',groupId:g.id,mode},typedOn??view)
+          if(observed)onSetLimitMode(g.id,mode,limit,observed)
+          else onSetLimitMode(g.id,mode,limit)
+        })}/>
     })}
     {note&&<p className={note.tone==='error'?'sfl-field-error':'sfl-note'} role={note.tone==='error'?'alert':'status'}
       data-sfl="limit-note">{tr(note.text)}</p>}
@@ -57,11 +62,11 @@ export function limitName(line:string,label:string,group?:{id:string;route:strin
 
 /** 「自动 / 几条」共用的一格。`shown`：没打字时框里写什么。`blank`：留空算不算自动。
  * `send(null)` 是改回自动；`sure`：按了回车或按钮，不是随手离开。和存着的一样就由它自己不发。 */
-function useLimitBox({shown,busy,blank,send}:{
-  shown:string;busy:boolean;blank:boolean;send:(limit:number|null,sure:boolean,from:string)=>void
+function useLimitBox({shown,busy,blank,send,basis}:{
+  shown:string;busy:boolean;blank:boolean;send:(limit:number|null,sure:boolean,from:string,basis?:EditSource)=>void;basis?:EditSource|undefined
 }) {
   // typed 是打过、还没存的字；wrong 表示输入不对，还没改好。
-  const [typed,setTyped]=useState<{text:string;from:string}|null>(null),[wrong,setWrong]=useState(false)
+  const [typed,setTyped]=useState<{text:string;from:string;basis?:EditSource|undefined}|null>(null),[wrong,setWrong]=useState(false)
   // null 没有待存项，false 只失焦，true 已明确确认。后来的失焦沿用回车的决定。
   const input=useRef<HTMLInputElement>(null),late=useRef<boolean|null>(null)
   const reset=()=>{late.current=null;setTyped(null);setWrong(false)}
@@ -78,7 +83,7 @@ function useLimitBox({shown,busy,blank,send}:{
       return
     }
     reset()
-    send(n,sure,typed.from)
+    send(n,sure,typed.from,typed.basis)
   }
   const now=useRef(commit)
   now.current=commit
@@ -86,7 +91,7 @@ function useLimitBox({shown,busy,blank,send}:{
   // 面板当场收起时等不到「离开」，收起的时候存。
   useEffect(()=>()=>now.current(),[])
   return {input,value:typed?.text??shown,wrong,dirty:typed!==null,reset,commit,
-    type:(text:string)=>{setTyped(prev=>({text,from:prev?.from??shown}));setWrong(false)},
+    type:(text:string)=>{setTyped(prev=>({text,from:prev?.from??shown,basis:prev?prev.basis:basis}));setWrong(false)},
     // 挂在整组控件外面：焦点真的离开这一组才存，点同组的按钮不算；回车存，Esc 先撤掉没存的字。
     group:{
       onBlur:(e:FocusEvent<HTMLElement>)=>{if(!e.currentTarget.contains(e.relatedTarget))commit()},
@@ -173,23 +178,25 @@ export interface GroupLimitProps {
   speed?:LiveGroupStatus['speed']
   busy:boolean
   save?:Save|undefined
-  onSet?:((mode:LimitMode,limit?:number)=>void)|undefined
+  onSet?:((mode:LimitMode,limit?:number,basis?:EditSource)=>void)|undefined
+  /** The screen the owner is looking at; a number typed on it belongs to that account. */
+  basis?:EditSource|undefined
 }
 
 /** 一个账号最多同时几条。只此一处能改，多把密钥也只有这一个数。
  * 框里始终是现在生效的数；「自动」「固定」哪个亮着，就是谁定的。 */
-export function GroupLimitDetails({id,name,card=false,open,limit,mode,canAuto,official,stopped,source,speed,busy,save,onSet}:GroupLimitProps):JSX.Element {
+export function GroupLimitDetails({id,name,card=false,open,limit,mode,canAuto,official,stopped,source,speed,busy,save,onSet,basis}:GroupLimitProps):JSX.Element {
   useLocale()
   const uid=useId(),root=useRef<HTMLDetailsElement>(null)
   const stored=mode==='auto'?'':String(limit),wait=busy||save?.state==='saving'
   // 正在存的先显示要存的那个（自动是空字）；没存上就回到存着的，旁边说一声（NotSaved）。
   const want=save?.state==='saving'?save.want:stored,fixed=want!=='',shown=want||String(limit)
-  const send=(next:number|null,sure:boolean,from=shown)=>{
-    if(next===null){if(fixed)onSet?.('auto')}
+  const send=(next:number|null,sure:boolean,from=shown,typedOn?:EditSource)=>{
+    if(next===null){if(fixed)onSet?.('auto',undefined,typedOn)}
     // 自动上限会在打字时变。离开时和动手前的数比；回车或点「固定」则以输入为准。
-    else if(fixed?String(next)!==shown:sure||String(next)!==from)onSet?.('fixed',next)
+    else if(fixed?String(next)!==shown:sure||String(next)!==from)onSet?.('fixed',next,typedOn)
   }
-  const box=useLimitBox({shown,busy:wait,blank:canAuto,send})
+  const box=useLimitBox({shown,busy:wait,blank:canAuto,send,basis})
   const auto=()=>{if(wait)return;box.reset();send(null,true)}
   // 框里空着或没打字就点「固定」：按现在这个数固定下来。
   const pin=()=>{if(wait)return;if(box.dirty&&box.value.trim()){box.commit(true);return}box.reset();send(limit,true)}

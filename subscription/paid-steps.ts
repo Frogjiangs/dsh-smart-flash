@@ -12,8 +12,8 @@
  * leaves the mark in place. Only memory-only scopes evict old steps without a cancellation. */
 import { closeSync, constants, fdatasyncSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { writeDurableFile } from './files.ts'
-import { canonicalizePaidScope, ensurePrivateFile, ensurePrivateSqliteFile } from './posix-perms.mjs'
+import { withJournalLock, writeDurableFile } from './files.ts'
+import { canonicalizePaidScope, ensurePrivateFile } from './posix-perms.mjs'
 
 const MEMORY_MAX = 1_024
 const COMPACT_EVERY = 4_096
@@ -115,22 +115,6 @@ function marked(marks: Marks, sessionId: string, step: string) {
   if (step !== '') return marks.has(key)
   for (const mark of marks.keys()) if (mark.startsWith(key)) return true
   return false
-}
-
-// BEGIN IMMEDIATE on a separate, empty file serializes writers even across replacement
-// of the journal. The OS drops the lock on process exit. Never unlink the shared inode.
-function withJournalLock(file: string, update: () => boolean): boolean {
-  const path = file + '.lock'
-  try {
-    const sqlite = process.getBuiltinModule('node:sqlite')
-    if (!sqlite) return false
-    ensurePrivateSqliteFile(path)
-    const db = new sqlite.DatabaseSync(path)
-    try {
-      db.exec('PRAGMA busy_timeout=250; BEGIN IMMEDIATE')
-      return update()
-    } finally { db.close() }
-  } catch { return false }
 }
 
 function stamp(file: string): string {

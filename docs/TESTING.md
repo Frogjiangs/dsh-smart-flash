@@ -56,6 +56,20 @@ December 28, 2026, a development build of 0.9.2, two real OpenCode Go accounts s
 - Eight chats in one run is a small sample. Other providers, other tools and longer breaks were not tested.
 - Replies were not faster: 0.9 to 1.5 seconds with keep-warm on, 0.9 to 1.4 with it off. All 48 requests ran on the subscriptions at no extra cost, but refreshes do use quota.
 
+### A second run on a single account
+
+Two chats switched accounts in the first run. On December 29, 2026 we repeated the eight chats on one OpenCode Go account, using the same tools and model with a development build of 0.9.2. All eight received a reply to the third question after a break of 126.8 to 126.9 minutes.
+
+| Cached / total input tokens on the third question | Keep-warm on | Keep-warm off |
+| --- | ---: | ---: |
+| Claude Code, two chats per group | 72,192 / 72,683 (99.3%) | 0 / 72,638 (0%) |
+| Codex CLI, two chats per group | 44,032 / 44,585 (98.8%) | 7,168 / 44,636 (16.1%) |
+| Total, four chats per group | 116,224 / 117,268 (99.1%) | 7,168 / 117,274 (6.1%) |
+
+Each warmed chat made three extra requests. Together they used 350,133 input tokens, including 346,368 cache hits, and 12 output tokens. Counting the 3,765 extra misses, the warmed group still used 105,297 fewer uncached input tokens. The four control chats and two separate one-shot calls triggered no refreshes.
+
+All 48 requests ran on the subscription. Refreshes use quota, so the cache hit rates cannot tell you how much money you would save. This sample covers one account and two tools.
+
 ## What one more question on 200,000 tokens is worth
 
 One more question on a 200,000-token chat, input only. Prices are from the [DeepSeek pricing page](https://api-docs.deepseek.com/quick_start/pricing) on December 28, 2026, off-peak, per 1 million tokens: $0.003 for a cache hit and $0.15 for a miss.
@@ -136,7 +150,11 @@ Memory grows because DSH keeps past chats in memory. It does so with or without 
 - Eight requests at once: 7 used to get "too busy". Now all of them wait for a seat.
 - While DSH wrote one long 8-second answer, requests finished by an external tool on the free seat next to it rose from 1 to 11.
 
-**Connection only.** 29 official command-line tools connected to the local gateway on Linux, with simulated replies. They were tested in several batches, not all on the same version.
+**Connection tests.** An earlier series connected 29 official command-line tools to the local gateway on Linux, in several batches with simulated replies.
+
+On December 29, 2026 we used a development build of 0.9.3 with the official clients and simulated model replies. Docker Agent connected over Chat, Responses and Messages on both Windows and Linux. We tested Gajae-Code, mini-SWE-agent and Hermes 0.19.0 on Windows, and Octofriend, NullClaw and OpenClaude on Linux. Hermes 1.1.2 also passed all three APIs on Windows with a test substitute for the Windows service lookup. The [client list](./CLIENTS.md) gives the versions and protocols.
+
+In the Zed 1.33.0 editor on Linux, we selected the model and saw a reply in the Agent panel on Chat, Responses and Messages. We used the Minimal profile with no tools. Each connection passed its checks after Zed saved its settings, and the gateway rejected each old token after disconnect.
 
 **Real Windows and macOS.** December 28, 2026, version 0.9.1 with the real DSH 0.4.0-rc.1 desktop app and real command-line tools, on hosted test machines with simulated replies. All 36 checks passed on Windows Server 2025, and all 39 on macOS 26.7.3 with Apple silicon. They cover installing, updating from 0.9.0, connecting and chatting in Claude Code 2.1.358, Codex CLI 0.180.0 and OpenCode 2.6.7, reopening DSH, disconnecting, disabling and going back to 0.9.0.
 
@@ -145,7 +163,7 @@ For each tool's version and notes, see [Connecting other coding tools](./CLIENTS
 ## Not tested yet
 
 - Intel Macs, DSH 0.3 on a Mac, and real provider accounts on a Mac.
-- Real chats inside Zed and other graphical editors.
+- Tool calls and live provider accounts in Zed.
 - Real accounts for Kimi Code and for the 11 providers listed as unchecked under [From real use](#from-real-use). Quota readings and error handling follow the official documentation and were checked against simulated replies.
 - Long-term data from other people's computers.
 

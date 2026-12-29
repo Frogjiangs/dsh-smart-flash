@@ -5,7 +5,7 @@ import {LOGIN_CANNOT_PAY,OFFICIAL_UNSET,SIGN_IN} from './contracts.ts'
 import {QUOTA_UNKNOWN_TEXT,isOfficialBalanceRoute} from './channels.ts'
 import type {SettingsPage} from './client-open-settings.ts'
 import type {Tone} from './client-ui.tsx'
-import {UNREAD_NOTE,WORDS,backTime,clock,statusHealth} from './client-health.ts'
+import {UNREAD_NOTE,WORDS,backTime,clock,paymentGuide,statusHealth} from './client-health.ts'
 import {
   PAYS_NEXT,REFRESH_HINT,accountShort,cutOffText,isPaygRoute,pickShort,routeName,troubleFor,type LiveViewExt,
 } from './client-live-helpers.ts'
@@ -74,6 +74,9 @@ export function routeIssue(
   }
   if(diag.state==='unknown')return undefined
   const kind=diag.status?.kind
+  if(diag.status?.paymentSourceUnavailable&&isOfficialBalanceRoute(route)){
+    return {kind:'unavailable',tone:'warn',summary:tr('付款来源待确认'),next:paymentGuide(),action:toAuto?auto:manageAction()}
+  }
   if(diag.state==='exhausted'){
     if(isOfficialBalanceRoute(route)){
       return {
@@ -263,11 +266,17 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
   const faultRoutes=new Set(shownEntries.filter(([r,d])=>r!==told&&!old(d)&&d.tone==='bad').map(([r])=>r))
   const staleNames=[...staleRoutes].map(r=>pickShort(r,view))
   const faultParts=[...faultRoutes].map(r=>pickShort(r,view)+' '+tr(diags[r]!.tag))
-  for(const [r] of shownEntries){
+  // Default routes can stay in the picker without an account. Refresh cannot add a key or a quota API.
+  const configured=shownEntries.filter(([r,d])=>!notSetUp(d)&&(d.status||view.endpointPlan.endpoints.some(e=>e.route===r&&e.enabled))).map(([,d])=>d)
+  for(const [r,d] of shownEntries){
     if(r===told)continue
     const accts=accountsOf(view,r,now)
     if(accts.length<2)continue
     for(const a of accts){
+      if(d.quotaNote&&a.diag.state!=='disabled'&&!notSetUp(a.diag)){
+        configured.push(a.diag)
+        if(a.diag.checkedAt!==undefined)read.push(a.diag)
+      }
       const name=a.unnamed?routeName(r,view):accountShort(view,{route:r,label:a.label})
       if(old(a.diag)){if(!staleRoutes.has(r))staleNames.push(name)}
       else if(a.diag.tone==='bad'&&!faultRoutes.has(r))faultParts.push(name+' '+tr(a.diag.tag))
@@ -276,7 +285,8 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
   const issueText=[...faultParts,staleNames.length?staleNames.join(t('、',', '))+' '+WORDS.unread.word:''].filter(Boolean).join(' · ')
   const issueTone:Tone=faultParts.length>0?'warn':'mute'
   if(!read.length){
-    if(shown.length>0&&shown.every(d=>d.quotaUnknown&&d.tone!=='bad'))return {text:t(QUOTA_UNKNOWN_TEXT,'Quota unknown. Send a request to check availability.'),tone:'mute'}
+    if(!issueText&&configured.length&&configured.every(d=>d.quotaNote))return {text:t('暂无可用的余量读数','No quota readings available'),tone:'mute'}
+    if(!issueText&&shown.length>0&&shown.every(d=>d.quotaUnknown&&d.tone!=='bad'))return {text:t(QUOTA_UNKNOWN_TEXT,'Quota unknown. Send a request to check availability.'),tone:'mute'}
     if(faultParts.length){
       const readyCount=shown.filter(d=>d.state==='ready').length
       return {text:faultParts.join(' · ')+(readyCount>0?t(' · 另有 '+readyCount+' 条线路可用',` · ${readyCount} other ${readyCount===1?'route':'routes'} available`):''),tone:'bad'}

@@ -34,6 +34,10 @@ const fixtures: Record<HttpQuotaKind, unknown> = {
   mimo: { object: 'token_plan', plan_code: 'cn', auto_renew: false, claw_enabled: false,
     period: { start_at: '2026-12-28 00:00:00', end_at: '2027-01-28 00:00:00' },
     quota: { total_credits: 100, used_credits: 25, remaining_credits: 75 } },
+  zenmux: { data: { account_status: 'healthy', plan: { tier: 'max', expires_at: resetsAt },
+    quota_5_hour: { usage_percentage: 0, remaining_flows: 5, resets_at: null },
+    quota_7_day: { usage_percentage: 0, remaining_flows: 10, resets_at: null } } },
+  'stepfun-account': { object: 'account', type: 'prepaid' },
   stepfun: { schema_version: 1, scope: 'personal_account', plan: { state: 'known', subscription: { expires_at_ms: resetAt } },
     quota: { state: 'known', allowed: true, credit_buckets: [{ type: 'subscription', total: 1000, remaining: 750, resets_at_ms: resetAt }] } },
   chutes: {
@@ -49,7 +53,7 @@ const fixtures: Record<HttpQuotaKind, unknown> = {
 }
 function read(kind: HttpQuotaKind, data: unknown) {
   const id = kind === 'kimi' ? 'kimi-code-plan-cn' : kind === 'minimax' ? 'minimax-m-plan-cn'
-    : kind === 'stepfun' ? 'stepfun-step-plan-cn' : kind === 'chutes' ? 'chutes-subscription'
+    : kind === 'stepfun-account' ? 'stepfun-step-plan-global' : kind === 'stepfun' ? 'stepfun-step-plan-cn' : kind === 'chutes' ? 'chutes-subscription'
     : kind === 'venice' ? 'venice-subscription' : kind
   const profile = getCatalogProfile(id)!
   return dispatchQuotaRead(kind, { model: profile.supportedModelIds[0], now,
@@ -58,13 +62,14 @@ function read(kind: HttpQuotaKind, data: unknown) {
 }
 
 export function adapterCases(test: Register) {
-  test('complete twelve-adapter registry and zero empty reset strings', async () => {
+  test('complete fourteen-adapter registry and zero empty reset strings', async () => {
     assert.deepEqual(listRegisteredQuotaKinds(), Object.keys(fixtures).sort())
     for (const kind of listRegisteredQuotaKinds()) {
       const reading = await read(kind, fixtures[kind])
-      assert.equal(reading.state, kind === 'go' ? 'rate' : kind === 'ollama' ? 'exhausted' : 'measured', kind)
+      assert.equal(reading.state, kind === 'go' ? 'rate' : kind === 'ollama' ? 'exhausted' : kind === 'stepfun-account' ? 'unmetered' : 'measured', kind)
       assert.doesNotMatch(JSON.stringify(reading), /"resetsAt":""/)
       if (kind === 'deepseek') assert.equal(reading.balanceCny, 1.25)
+      else if (kind === 'stepfun-account') assert.equal(reading.prepaid, true)
       else if (kind === 'venice') assert.equal(reading.includedUsd, 75)
       else assert.ok(reading.windows?.length)
     }

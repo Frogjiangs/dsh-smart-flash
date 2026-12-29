@@ -58,6 +58,11 @@ function profile(settings: Settings) {
   ].join('\n')
 }
 
+export function startTarget(dir: string, id: string, ending: string): ConfigTarget {
+  const file = join(dir, 'sf-' + id.replace(/-(?:cli|code)$/, '') + ending)
+  return { directories: [dir], directory: dir, file, display: basename(file), competing: [] }
+}
+
 export function launcher(dir: string, deps: Dependencies, windows: boolean, row: HarnessRow, settings: Settings):
   { launch: string; extra?: Extra } {
   const { guide } = renderHarnessPlan(row.id, { ...settings, ...(row.shells.length && { shell: 'sh' as const }) })
@@ -73,8 +78,7 @@ export function launcher(dir: string, deps: Dependencies, windows: boolean, row:
   if (!script) return { launch: direct(command!, deps, windows) }
   const beside = besideText(row.id, settings.model, guide.beside)
   const start = (ending: string, body: string, executable: boolean, companion?: string): Extra => {
-    const file = join(dir, 'sf-' + row.id.replace(/-(?:cli|code)$/, '') + ending)
-    const target: ConfigTarget = { directories: [dir], directory: dir, file, display: basename(file), competing: [] }
+    const target = startTarget(dir, row.id, ending), { file } = target
     return { target, body, executable, ...(companion && { beside: {
       target: { directories: [dir], directory: dir, file: file + '.json', display: basename(file) + '.json', competing: [] },
       body: companion + (windows ? '\r\n' : '\n'),

@@ -17,6 +17,42 @@ const req = (model, extra = {}) => ({
 })
 
 export function registerContinueCopilotFix(test) {
+  test('Flash accepts the Messages headers sent by Docker Agent, Hermes and Gajae without relaxing request checks', async () => {
+    const product = getCatalogProfile('go')
+    const row = (id, model) => describeModel(id, [{ product, model, target: { model } }], ['messages'])
+    const flash = row(FLASH_PUBLIC, 'deepseek-v4.1-flash'), plain = row('kimi-k2.5', 'kimi-k2.5')
+    const streaming = 'fine-grained-tool-streaming-2025-05-14'
+    const scoped = 'prompt-caching-scope-2026-01-05'
+    const thinking = 'interleaved-thinking-2025-05-14'
+    const context = 'context-management-2025-06-27'
+    const engine = { async *run() {
+      calls++
+      yield { kind: 'open', index: 0, block: { kind: 'text', value: 'ok' } }
+      yield { kind: 'close', index: 0 }
+      yield { kind: 'finish', reason: 'stop' }
+    } }
+    let calls = 0
+    const gw = await createGateway(engine, createFullGatewayOptions({ listModels: () => [flash, plain] }))
+    try {
+      const token = gw.issueToken('docker-agent')
+      const post = async (beta, extra = {}, model = FLASH_PUBLIC) => {
+        const res = await fetch(gw.baseUrl + '/v1/messages', {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': token, 'anthropic-beta': beta },
+          body: JSON.stringify(req(model, { stream: false, ...extra })),
+        })
+        return [res.status, (await res.json()).error?.code]
+      }
+      for (const flags of [streaming, [thinking, streaming].join(','), [context, scoped, thinking].join(',')]) {
+        assert.deepEqual(await post(flags), [200, undefined])
+      }
+      assert.deepEqual(await post(scoped, { cache_control: { type: 'ephemeral', scope: 'other' } }), [400, 'INVALID_CACHE_CONTROL'])
+      assert.deepEqual(await post(context + ',' + scoped, { context_management: { edits: [{ type: 'clear_tool_uses_20250919' }] } }), [400, 'UNSUPPORTED_PARAMETER'])
+      assert.deepEqual(await post(streaming + ',future-2099-01-01'), [400, 'UNSUPPORTED_BETA'])
+      for (const flags of [streaming, scoped]) assert.deepEqual(await post(flags, {}, plain.id), [400, 'UNSUPPORTED_BETA'])
+      assert.equal(calls, 3)
+    } finally { await gw.close() }
+  })
+
   test('Continue messages prompt-caching-2024-07-31 passes while unsupported betas still return 400 UNSUPPORTED_BETA', () => {
     const go = getCatalogProfile('go'), mimo = getCatalogProfile('mimo')
     const goFlash = describeModel(FLASH_PUBLIC, [{ product: go, target: { model: 'deepseek-v4.1-flash' } }], ['messages'])

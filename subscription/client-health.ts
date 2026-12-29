@@ -1,6 +1,6 @@
 /** 状态的唯一词表：服务报一种状态（panel-view.ts statusOf），这里查出一个代号、一个词和一种颜色，每个地方都用它，不再看原因文字。
  * 判断只看代号，词只拿来显示，改词不会改行为。绿能用，蓝在干活，橙等等会好（「待确认」等你勾一下），红要你处理，灰是你关的或没接。原因和恢复时刻写进 note，不靠悬停。 */
-import type {LiveStatus,LiveStatusKind} from './contracts.ts'
+import {PAYMENT_RECOVERY,type LiveStatus,type LiveStatusKind} from './contracts.ts'
 import type {Tone} from './client-ui.tsx'
 import {isEn,t,tr} from './client-i18n.ts'
 
@@ -47,8 +47,14 @@ export const dayText=(day:number|undefined)=>{
   const suffix=day>=11&&day<=13?'th':({1:'st',2:'nd',3:'rd'} as Record<number,string>)[day%10]??'th'
   return `Resets on the ${day}${suffix} of each month`
 }
+export const paymentGuide=()=>tr(PAYMENT_RECOVERY)+t('。','.')
+
 /** 服务报的状态。now 给了就在小字里写恢复时刻，用完了又没人说过几点恢复就直说；不认识的状态不画标签。 */
 export function statusHealth(status:LiveStatus|undefined,now?:number):Health {
+  if(status?.kind==='unset'&&status.paymentSourceUnavailable){
+    const text=tr('付款来源待确认')
+    return {...healthOf('unset',undefined,'unavailable'),word:text,text,tone:'warn'}
+  }
   if(status?.confirm)return healthOf('confirm',undefined,'disabled')
   const k=status&&Object.hasOwn(KIND,status.kind)?KIND[status.kind]:undefined
   if(!k)return healthOf('none')

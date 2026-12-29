@@ -19,10 +19,10 @@
 | 腾讯云 Token Plan 个人版 | — | ✅ 你确认后 | ✅ 同一次确认 |
 | 阿里云百炼 / Qwen Token Plan 个人版（中国区、国际区） | — | ✅ 你确认后 | ✅ 同一次确认 |
 | 百度千帆 Token Plan 个人版 | — | ✅ 你确认后 | ✅ 同一次确认 |
-| ZenMux Builder Plan | — | ✅ 你确认后 | ✅ 同一次确认 |
+| ZenMux Builder Plan | 可选管理密钥 | ✅ 你确认后 | ✅ 同一次确认 |
 | Kimi Code（中国区、国际区） | ✅ | — | — |
 | 千问 / 百炼团队版、百炼 Coding、火山方舟 Coding / Agent | — | — | — |
-| 阶跃星辰 Step Plan 国际区 | — | — | — |
+| 阶跃星辰 Step Plan 国际区 | 只查账号类型 | ✅ 预付费且已确认 | ✅ 同样查验 |
 
 「—」表示查不到，或者能认出这份套餐但现在不用它。NanoGPT、小米 MiMo（中国区/新加坡/阿姆斯特丹）、Synthetic、阶跃星辰、Chutes、Venice.ai、MiniMax、腾讯云、阿里云百炼个人版、百度千帆个人版和 ZenMux 均照官方文档接入，还没用真账号验过。智谱 GLM Coding Plan 只允许在指定工具里用，DSH 不在名单里，所以没有加入。没列出来的按量计费接口也不会参与选路。
 
@@ -68,8 +68,13 @@
 
 - Flash 每月最多用套餐总额度的 10%。用满后当天不再用这个账号跑 Flash，第二天再试，别的模型照常。
 - 套餐自己的额度用完就停，不会去用加油包。不过你另买的加油包如果比套餐先到期，阶跃会先扣它。
-- 只认个人账号的密钥。企业密钥可以后付费，会被拦住。
-- 国际区没有公开查余量的接口，所以不用。
+- 每把密钥都要先查到有效的个人套餐和剩余额度。企业账号可能后付费，不能使用。查量失败、套餐到期或读数超过两分钟，就会停发，直到重新查到可用额度。
+
+### 阶跃星辰 Step Plan 国际区
+
+- 对话只用 `https://api.stepfun.ai/step_plan/v1`，拒绝按量地址 `https://api.stepfun.ai/v1`。
+- Smart Flash 通过 `GET https://api.stepfun.ai/v1/accounts` 核实预付费账号，还需要你在账号卡片逐号确认。后付费、未查验、查验失败或结果过期时，对话、保温和网关都停用。停用插件时不会自动切回这个套餐。
+- 接口查不到套餐余量和加油包。先到期的加油包可能先扣。Flash 每月限用套餐额度的 10%，用满只停 Flash。 `step-5` 最多输出 65,536 个 token。尚未用真实海外账号实测。
 
 ### Chutes 订阅
 
@@ -107,8 +112,10 @@
 
 ### ZenMux Builder Plan
 
-- 只收 `sk-ss-v1-` 订阅密钥，拒收 `sk-ai-v1-` 按量密钥和 `sk-mg-v1-` 管理密钥。支持 `deepseek/deepseek-v4.1-flash`（看图），识别 `402 quote_exceeded` 和 `404 model_not_available`。
-- 请先到 `zenmux.ai/platform/subscription` 关掉 **Extra Usage（Automatic overage switching）**，再到「管理线路和账号」逐号确认才会启用。当前 `sk-ss-v1-` 查不到余量，尚未用真实账号实测。
+- 对话只收 `sk-ss-v1-` 订阅密钥，拒收 `sk-ai-v1-` 按量密钥和 `sk-mg-v1-` 管理密钥。支持 `deepseek/deepseek-v4.1-flash`（看图），识别 `402 quote_exceeded` 和 `404 model_not_available`。
+- 请先到 `zenmux.ai/platform/subscription` 关掉 **Extra Usage（Automatic overage switching）**，再到「管理线路和账号」逐号确认才会启用。即使配了管理密钥，也查不到这个开关。
+- 想看 5 小时和 7 天用量，可用同一账号到 `zenmux.ai/platform/management` 创建管理密钥（`sk-mg-v1-`），在账号卡片配置、更换或清除。DSH 凭据库分开保存两把密钥。不配管理密钥也能在确认后使用，靠服务商返回的错误停用。
+- 配置后，任一窗口耗尽、账号冻结、接口返回 422 或读取失败时都会停用。命令行可设置环境变量 `ZENMUX_MANAGEMENT_KEY`，再运行 `smart-flash probe zenmux`，也可用 `--key-env NAME` 指定其他变量。尚未用真实账号实测。
 
 ### Kimi Code
 
@@ -129,12 +136,12 @@ Smart Flash 按套餐的性质，把它们分成五类：
 | 用完就停 | 直接可用 | 小米 MiMo 中国区 / 新加坡 / 阿姆斯特丹、阶跃星辰中国区 |
 | 能当场查清楚 | 查到「没开超额」才用 | NanoGPT、Chutes、Venice.ai |
 | 可能超额，但能自己关 | DSH 对话可用。给其他工具用之前，要你确认已经关掉 | OpenCode Go、Ollama Cloud |
-| 可能超额，查不到关没关 | 你在账号卡片里确认后才用。确认一次，DSH 对话和其他工具都算数 | MiniMax M、腾讯云个人版、百炼个人版、百度千帆个人版、ZenMux Builder |
+| 可能超额，查不到关没关 | 你在账号卡片里确认后才用。确认一次，DSH 对话和其他工具都算数 | MiniMax M、腾讯云个人版、百炼个人版、百度千帆个人版、ZenMux Builder、阶跃星辰国际区 |
 | 查不清楚 | 不用，或只看余量 | Kimi Code、千问/百炼团队版、百炼 Coding、火山方舟 Coding/Agent |
 
 给其他工具用时，还会多查几件事：
 
-1. 余量读数必须是 2 分钟以内的，过期、读失败或用完都不行。腾讯云、百炼个人版、百度千帆个人版和 ZenMux Builder 查不到余量，只看你的逐号确认和它们返回的报错。
+1. 余量读数必须是 2 分钟以内的，过期、读失败或用完都不行。腾讯云、百炼个人版、百度千帆个人版和未配管理密钥的 ZenMux Builder 查不到余量，只看你的逐号确认和它们返回的报错。
 2. 你的同意按账号算。新加、重新启用或换过密钥的账号，要单独确认，确认前不会用它。停用一个账号，只停这一个，其他的照常。重开 DSH 后，同意仍然有效。
 3. 发出前再核对一遍账号、密钥和余量。一次放行只发一次，不会自动重发，也不跟随跳转。
 
@@ -198,6 +205,7 @@ DeepSeek 官方的高峰不含中国法定节假日。时段由服务商决定�
 | Command Code | `https://api.commandcode.ai/provider/v1` | 不限 |
 | Synthetic | `https://api.synthetic.new/v1` | 不限 |
 | 阶跃星辰中国区 | `https://api.stepfun.com/step_plan/v1` | 不限 |
+| 阶跃星辰国际区 | `https://api.stepfun.ai/step_plan/v1` | 不限（仅预付费） |
 | Chutes 订阅 | `https://llm.chutes.ai/v1` | 不限 |
 | Venice.ai 订阅 | `https://api.venice.ai/api/v1` | 不限 |
 | 腾讯云个人版 | `https://tokenhub.tencentmaas.com/plan/v3` | `sk-tp-` |

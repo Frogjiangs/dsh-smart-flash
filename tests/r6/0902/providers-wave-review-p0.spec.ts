@@ -176,7 +176,7 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
         store: store as never, registry, file: join(root, 'lines.json'),
         target: () => target,
         keyStamp: async () => `${routeId}:${token}`,
-        check: async () => ({ ...target, account: 'g1', checkedAt: Date.now(), eligible: true, quotaUnknown: true, reason: 'UNSUPPORTED_QUOTA_KIND' }),
+        check: async () => ({ ...target, account: 'g1', checkedAt: Date.now(), eligible: true, quotaUnknown: true, reason: p.quotaCredential ? 'QUOTA_KEY_NOT_CONFIGURED' : 'UNSUPPORTED_QUOTA_KIND' }),
       })
       disposers.push(() => lines.dispose())
       const gwRoutes = createGatewayRoutes({

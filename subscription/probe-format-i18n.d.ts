@@ -17,6 +17,7 @@ export type PlanNoticeKey = 'paidPack' | 'overagePostpaid' | 'codingToolsOnly' |
   | 'stepfunGlobalUnmetered' | 'tencentPersonalUnmetered' | 'qianfanNoFlash1214'
   | 'bailianPersonalUnmetered' | 'qianfanPersonalUnmetered' | 'zenmuxExtraUsageUnmetered'
 export type ProbeI18nKey =
+  | 'noQuotaKey' | 'prepaid' | 'denied'
   | 'probeTitle' | 'readOnlyNote' | 'statusOk' | 'statusFailed' | 'goTeamsBalance'
   | 'guardSubOnly' | 'guardWarnHybrid' | 'guardPostpaid' | 'guardCodingHardStop' | PlanNoticeKey
   | 'reason_METER_UNAVAILABLE' | 'reason_AUTH_INVALID' | 'reason_QUOTA_EXHAUSTED'
@@ -58,6 +59,7 @@ export interface QuotaProbeFormatInput {
     readonly key: string
     readonly status: string
     readonly unit?: string
+    readonly durationMs?: number
     readonly remaining?: number
     readonly limit?: number
     readonly percent?: number

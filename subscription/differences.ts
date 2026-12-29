@@ -160,15 +160,18 @@ export function createDifferences(opts: { file: string; pluginVersion: string; d
   const { file, pluginVersion, dshVersion = detectDshVersion(), now = Date.now } = opts
   const safeDsh = safeVer(dshVersion)
   let savedAt = -Infinity
+  const read = () => readJsonFile(file) as { schemaVersion?: unknown; pluginVersion?: unknown; items?: unknown } | undefined
+  const newer = (p: ReturnType<typeof read>) => typeof p?.schemaVersion === 'number' && p.schemaVersion > 1
   let items: DifferenceItem[] = []
   const save = () => {
     savedAt = now()
+    if (newer(read())) return
     writeJsonFile(file, { schemaVersion: 1, pluginVersion, dshVersion: safeDsh, items }, 2)
   }
   try {
-    const p = readJsonFile(file) as { pluginVersion?: unknown; items?: unknown }
-    if (p.pluginVersion !== pluginVersion) save()
-    else if (Array.isArray(p.items)) {
+    const p = read()
+    if (p && !newer(p) && p.pluginVersion !== pluginVersion) save()
+    else if (!newer(p) && Array.isArray(p?.items)) {
       items = p.items.map(i => cleanItem(i, pluginVersion, safeDsh)).filter((i): i is DifferenceItem => i !== undefined).slice(0, MAX_ITEMS)
       if (JSON.stringify(items) !== JSON.stringify(p.items)) save()
     }

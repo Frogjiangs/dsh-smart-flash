@@ -1,7 +1,7 @@
 // Host side of a second account: Smart Flash binding, the pi-ai catalog and account completion.
 // The planning the settings-page form also uses lives in account-plan.ts and is re-exported here
 // unchanged, so the client bundle never reaches the Host loader below.
-import type {EndpointConfig,EndpointPlan} from '../src/endpoints.ts'
+import type {EndpointConfig,EndpointPlan,PlanStamp} from '../src/endpoints.ts'
 import {DEFAULT_REGISTRY,isLiveRouteId,isOfficialBalanceRoute} from './channels.ts'
 import {ROUTE_DEFAULT_PROVIDERS,coreSubscriptionOf} from './profiles/builtin.ts'
 import {filterOfferedCompat,isChatCatalogModel,normalizeOfferedEfforts} from './dsh-compat.mjs'
@@ -17,7 +17,7 @@ export type {AccountPlan,AccountSource,CatalogModel,DirectoryRow,Unavailable}
 
 // ---- Smart Flash binding (Host side) ----
 
-export type BindAccount={kind:'bindAccount';route:AccountRoute;ref:string;label:string;source:string;share:boolean}
+export type BindAccount={kind:'bindAccount';route:AccountRoute;ref:string;label:string;source:string;share:boolean;expectedEndpoint?:string;preserveDisabled?:true}
 export type AccountCatalog={kind:'accountCatalog';provider:string}
 export type AccountCommand=BindAccount|AccountCatalog
 
@@ -26,7 +26,9 @@ export function isAccountCommand(v:unknown):v is AccountCommand {
   if(v.kind==='accountCatalog')return typeof v.provider==='string'&&/^[a-z0-9._-]{1,64}$/i.test(v.provider)
   // A second account is a subscription: the official balance is turned on only by its own switch.
   return v.kind==='bindAccount'&&isLiveRouteId(v.route)&&!isOfficialBalanceRoute(v.route)&&typeof v.ref==='string'&&
-    typeof v.label==='string'&&typeof v.source==='string'&&typeof v.share==='boolean'
+    typeof v.label==='string'&&typeof v.source==='string'&&typeof v.share==='boolean'&&
+    (v.expectedEndpoint===undefined||typeof v.expectedEndpoint==='string'&&v.expectedEndpoint.length>0)&&
+    (v.preserveDisabled===undefined||v.preserveDisabled===true)
 }
 
 const refOf=(e:EndpointConfig)=>(e.providerRef??ROUTE_DEFAULT_PROVIDERS[e.route]??DEFAULT_REGISTRY.get(e.route)?.defaultProvider??'').toLowerCase()
@@ -57,6 +59,7 @@ export function bindEndpoint(plan:EndpointPlan,cmd:BindAccount):EndpointPlan {
 
 export type AccountHost={
   read():EndpointPlan;check(ep:EndpointConfig):void;save(plan:EndpointPlan):void
+  stamp?(endpoint:string):PlanStamp|undefined
   /** One quota read with the stored key, so the form reports what the key does rather than promises. */
   verify?(ep:EndpointConfig):Promise<{eligible?:boolean;quotaUnknown?:boolean;transientError?:boolean;reason?:string}|unknown>
 }
@@ -204,16 +207,29 @@ const boundRefs=(host:AccountHost):string[]=>{
 export async function runAccountCommand(cmd:AccountCommand,host:AccountHost):Promise<unknown> {
   if(cmd.kind==='accountCatalog')return {models:await catalogOf(cmd.provider)??null,taken:boundRefs(host)}
   const inForce=host.read(),used=inForce.endpoints.find(e=>e.route===cmd.route&&refOf(e)===cmd.ref.toLowerCase())
+  // A retry verifies an existing link. It cannot recreate a removed link or override a later switch-off.
+  if(cmd.expectedEndpoint!==undefined&&(!used?.enabled||used.id!==cmd.expectedEndpoint))throw Error('ACCOUNT_LINK_CHANGED')
+  // A lost reply cannot authorize creation. A new secondary account must not reopen a link saved elsewhere.
+  if((cmd.preserveDisabled&&!used?.enabled)||(used&&!used.enabled&&cmd.ref!==cmd.source))throw Error('ACCOUNT_LINK_CHANGED')
   const plan=!used?bindEndpoint(inForce,cmd)
     :used.enabled?inForce:{...inForce,endpoints:inForce.endpoints.map(e=>e===used?{...e,enabled:true}:e)}
   const ep=used?plan.endpoints.find(e=>e.id===used.id)!:plan.endpoints.at(-1)!
   host.check(ep)
   if(plan!==inForce)host.save(plan)
+  if(!host.verify)return {endpointId:ep.id}
+  // Never apply a reply (including a refused key) to an account switched off or replaced during verification.
+  const before=host.stamp?.(ep.id)
+  if(host.stamp&&(!before||before.revision!==host.read().revision))throw Error('ACCOUNT_LINK_CHANGED')
+  const result=await verifySaved(ep,host.verify)
+  if(before&&host.stamp?.(ep.id)?.generation!==before.generation)throw Error('ACCOUNT_LINK_CHANGED')
+  return result
+}
+
+async function verifySaved(ep:EndpointConfig,verify:NonNullable<AccountHost['verify']>){
   const done={endpointId:ep.id}
-  if(!host.verify)return done
   try{
-    const r=await host.verify(ep) as {eligible?:boolean;quotaUnknown?:boolean;transientError?:boolean;reason?:string;windows?:{status?:unknown;percent?:unknown}[]}|undefined
-    if(r?.transientError===true||r?.quotaUnknown===true)return {...done,verified:false,reason:hideSecrets(str(r.reason)??'QUOTA_UNAVAILABLE')}
+    const r=await verify(ep) as {eligible?:boolean;prepaid?:boolean;quotaUnknown?:boolean;transientError?:boolean;reason?:string;windows?:{status?:unknown;percent?:unknown}[]}|undefined
+    if(r?.transientError===true||(r?.quotaUnknown===true&&!(r.prepaid===true&&r.eligible===true)))return {...done,verified:false,reason:hideSecrets(str(r.reason)??'QUOTA_UNAVAILABLE')}
     // Expired-only windows (all ok and <100%) are still routable, not exhausted.
     const staleOnly=r?.eligible===false&&!r.reason&&Array.isArray(r.windows)&&r.windows.length>0
       &&r.windows.every(w=>w?.status==='ok'&&typeof w.percent==='number'&&w.percent<100)

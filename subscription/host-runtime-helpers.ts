@@ -3,7 +3,7 @@
  * work-routes restriction reader, activation recorder, keep-warm persistence,
  * and session/observer lifecycle tracker.
  */
-import { existsSync, lstatSync, readFileSync, rmdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, rmdirSync, statSync, unwatchFile, watchFile } from 'node:fs'
 import { join } from 'node:path'
 import type { LiveRoute } from './contracts.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
@@ -13,7 +13,7 @@ import type { RemoteHandlerDeps } from './host-commands.ts'
 import { WORK_SESSION_PREFIX, isChildSession, type Lines } from './lines.ts'
 import { ensurePrivateDirectory } from './posix-perms.mjs'
 import { CORE_ROUTE_IDS } from './profiles/builtin.ts'
-import { readV2Config, resolveV2Paths, writeKeepWarm } from './storage/v2-store.ts'
+import { parseV2Config, resolveV2Paths, writeKeepWarm } from './storage/v2-store.ts'
 
 /** A local caller can narrow T3 work without changing account switches or the owner's pick.
  * Missing means normal operation. An unreadable or invalid restriction grants no routes. */
@@ -48,6 +48,7 @@ export function createActivationRecorder(root: string, buildVersion: string): (p
 export function createKeepWarmConfig(root: string, stateDir: string): {
   initialEnabled: boolean | undefined; saveKeepWarm: (on: boolean) => void
   keepWarmFile: string; keepWarmOffFile: string
+  watchKeepWarm: (changed: () => void) => () => void
   readKeepWarm: () => boolean | undefined; readKeepWarmState: () => { on: boolean | undefined; offEpoch: number }
 } {
   // Do not create v2 files or take a second instance lock on a read-only startup.
@@ -59,23 +60,31 @@ export function createKeepWarmConfig(root: string, stateDir: string): {
     const raw = readJsonFile(legacyFile)
     return typeof (raw as { on?: unknown } | undefined)?.on === 'boolean' ? (raw as { on: boolean }).on : undefined
   }
-  const readOffEpoch = (): number => {
-    // The backup can be the exact generation another gateway still holds.
+  // Only the primary can enable warming. Unreadable paths and future formats are not repairable here.
+  const readEpoch = (path: string): number | undefined => {
     try {
-      const file = lstatSync(offFile, { throwIfNoEntry: false })
-      if (!file) return lstatSync(offFile + '.bak', { throwIfNoEntry: false }) ? -1 : 0
-      if (!file.isFile()) return -1
-      const epoch = JSON.parse(readFileSync(offFile, 'utf8'))?.offEpoch
+      const file = lstatSync(path, { throwIfNoEntry: false })
+      if (!file) return path === offFile && lstatSync(path + '.bak', { throwIfNoEntry: false }) ? -1 : 0
+      if (!file.isFile()) return
+      const doc = JSON.parse(readFileSync(path, 'utf8'))
+      if (doc?.version !== undefined || doc?.schemaVersion !== undefined) return
+      const epoch = doc?.offEpoch
       return Number.isSafeInteger(epoch) && epoch > 0 ? epoch : -1
-    } catch { return -1 }
+    } catch (error) { return error instanceof SyntaxError ? -1 : undefined }
+  }
+  const publish = (offEpoch: number) => {
+    if (!Number.isSafeInteger(offEpoch) || !writeJsonFile(offFile, { offEpoch }, 2))
+      throw Error('保温设置没存上，关闭记录写不进去。')
   }
   const readKeepWarmState = (): { on: boolean | undefined; offEpoch: number } => {
-    const offEpoch = readOffEpoch()
-    if (offEpoch < 0 || existsSync(pending)) return { on: false, offEpoch: -1 }
-    if (existsSync(warmFile) || existsSync(warmFile + '.bak')) {
-      const doc = readV2Config(warmFile)
-      if (!doc) return { on: false, offEpoch: -1 }
-      if (doc.keepWarm !== undefined) return { on: doc.keepWarm.on, offEpoch }
+    const offEpoch = readEpoch(offFile)
+    if (offEpoch === undefined || offEpoch < 0 || existsSync(pending)) return { on: false, offEpoch: -1 }
+    if (offEpoch > 0 || existsSync(warmFile) || existsSync(warmFile + '.bak')) {
+      // A backup can predate the last OFF. Use it for explicit repair only.
+      const config = parseV2Config(readJsonFile(warmFile, { backup: false }))
+      if (!config.ok) return { on: false, offEpoch: -1 }
+      if (config.doc.keepWarm !== undefined) return { on: config.doc.keepWarm.on, offEpoch }
+      if (offEpoch > 0) return { on: false, offEpoch }
     }
     return { on: readLegacy(), offEpoch }
   }
@@ -87,17 +96,37 @@ export function createKeepWarmConfig(root: string, stateDir: string): {
       ensurePrivateDirectory(pending)
       writeKeepWarm(warmFile, false)
     }
-    const epoch = readOffEpoch()
-    if (epoch < 0) throw Error('保温设置没存上，关闭记录读不了。')
-    if (!on || existsSync(pending)) {
-      if (!Number.isSafeInteger(epoch + 1) || !writeJsonFile(offFile, { offEpoch: epoch + 1 }, 2)) {
-        throw Error('保温设置没存上，关闭记录写不进去。')
+    let epoch = readEpoch(offFile)
+    if (epoch === undefined) throw Error('保温设置没存上，关闭记录读不了。')
+    const repairing = epoch < 0
+    if (repairing) {
+      ensurePrivateDirectory(pending)
+      // A backup is a lower bound only. Skip its successor (the lost primary) and leave a
+      // fresh lower bound for a second repair, even if the clock has stopped or moved back.
+      const previous = readEpoch(offFile + '.bak')
+      if (previous === undefined) throw Error('保温设置没存上，关闭记录读不了。')
+      epoch = Math.max(1, Date.now(), previous + 1)
+      publish(epoch)
+    }
+    if (!on || repairing || existsSync(pending)) {
+      publish(epoch + 1)
+      try { rmdirSync(pending) } catch (error) {
+        // Windows can report EPERM while another DSH finishes removing the marker.
+        // Only a confirmed absence counts as success; a blocked or unreadable marker stays an error.
+        if (lstatSync(pending, { throwIfNoEntry: false })) throw error
       }
-      rmdirSync(pending)
     }
     if (on) writeKeepWarm(warmFile, true)
   }
-  return { initialEnabled: readKeepWarm(), saveKeepWarm, keepWarmFile: warmFile, keepWarmOffFile: offFile, readKeepWarm, readKeepWarmState }
+  // Poll only for the lifetime of an active chat ping. Admission checks the files synchronously too.
+  const watchKeepWarm = (changed: () => void) => {
+    const files = [offFile, warmFile]
+    const stop = () => { for (const file of files) unwatchFile(file, changed) }
+    try { for (const file of files) watchFile(file, { interval: 250, persistent: false }, changed) }
+    catch { stop() }
+    return stop
+  }
+  return { initialEnabled: readKeepWarm(), saveKeepWarm, keepWarmFile: warmFile, keepWarmOffFile: offFile, readKeepWarm, readKeepWarmState, watchKeepWarm }
 }
 
 export interface SessionTrackerDeps {

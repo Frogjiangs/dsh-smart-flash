@@ -4,7 +4,7 @@ import {useState,type JSX} from 'react'
 import {cleanErrorCode,type GatewayTelemetryErrorCode,type GatewayTelemetryRefusal,type GatewayTelemetrySnapshot,type GatewayTelemetryWire} from './gateway-telemetry.mjs'
 
 export type TelemetryLocale='zh'|'en'
-export interface TelemetryClientMeta {readonly tokenEnv?:string;readonly label?:string;readonly harnessId?:string;readonly model?:string;readonly maskedPrefix?:string}
+export interface TelemetryClientMeta {readonly removalOnly?:boolean;readonly tokenEnv?:string;readonly label?:string;readonly harnessId?:string;readonly model?:string;readonly maskedPrefix?:string}
 export interface TelemetryHintContext {readonly lang?:TelemetryLocale;readonly cap?:number;readonly client?:string;readonly model?:string;readonly port?:number;readonly tokenEnv?:string}
 export interface TelemetryErrorHint {readonly code:string;readonly hint:string;readonly command?:string}
 export type FormatGatewayErrorHint=(code:unknown,context?:TelemetryHintContext)=>TelemetryErrorHint
@@ -155,7 +155,7 @@ export function GatewayTelemetryPanel({
             </div>}
           </div>
           {(onRotate||onRevoke)&&<div className="sfl-gateway-row">
-            {onRotate&&<button type="button" className="sfl-btn" data-sfl="gateway-telemetry-rotate" disabled={busy} aria-busy={busyClientId===c.clientId||undefined}
+            {onRotate&&!meta?.removalOnly&&<button type="button" className="sfl-btn" data-sfl="gateway-telemetry-rotate" disabled={busy} aria-busy={busyClientId===c.clientId||undefined}
               aria-pressed={asking==='rotate'||undefined} onClick={()=>setConfirm(s=>nextTelemetryConfirm(s,{type:'ask',clientId:c.clientId,action:'rotate'}))}>{tx('rotate')}</button>}
             {onRevoke&&<button type="button" className="sfl-btn" data-sfl="gateway-telemetry-revoke" disabled={busy} aria-busy={busyClientId===c.clientId||undefined}
               aria-pressed={asking==='revoke'||undefined} onClick={()=>setConfirm(s=>nextTelemetryConfirm(s,{type:'ask',clientId:c.clientId,action:'revoke'}))}>{tx('revoke')}</button>}

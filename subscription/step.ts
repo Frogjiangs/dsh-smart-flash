@@ -175,6 +175,8 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   let lifts: number | undefined
   /** Lines that failed this step more than once, and until when it leaves them all alone. */
   const failedAgain = new Set<string>()
+  // A first refusal can name an exact retry time. Only the queue decides whether that line can take the retry.
+  const retryAt = new Map<string, number>()
   let restMs = WAIT.restMs / 4
   let restUntil = 0
   /** A provider would not have the request as it is. Often that is its own trouble (Command Code answers a bare 400 to long
@@ -249,7 +251,8 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         yield paidRedo && !scope.signal.aborted ? continuable(acquired.finish) : acquired.finish
         return
       }
-      if (attended && offlineAt() === Infinity) quietSince = Date.now()
+      const attemptAt = Date.now()
+      if (attended && offlineAt() === Infinity) quietSince = attemptAt
       const facts = {
         key,
         ...quietSince === undefined ? {} : { silence: { since: quietSince, by: quietSince + silentMs } },
@@ -290,6 +293,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         for (const [id, route] of failed) if (!isOfficialBalanceRoute(route)) {
           failed.delete(id)
           failedAgain.delete(id)
+          retryAt.delete(id)
         }
         restMs = WAIT.restMs / 4
       }
@@ -326,8 +330,13 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         yield aborted(scope.signal)
         return
       }
-      // The queue handles the growing delay per endpoint. A longer pause here would hide free alternatives.
-      if (sameEndpoint) await waitFor(undefined, { ms: 50, signal: scope.signal })
+      const now = Date.now(), after = failure?.providerRetryAfterMs
+      retryAt.delete(deferred.endpointId)
+      // Preserve the usual spin guard unless a different subscription's Retry-After expired during this attempt.
+      if (sameEndpoint && ![...retryAt.values()].some(at => at >= attemptAt && at <= now))
+        await waitFor(undefined, { ms: 50, signal: scope.signal })
+      if (after && Number.isFinite(after) && after > 0 && !deferred.exclude && !isPaid(acquired.lease) && !failedAgain.has(deferred.endpointId))
+        retryAt.set(deferred.endpointId, now + after)
     }
   } finally {
     scope.close(closedError('logical call ended'))

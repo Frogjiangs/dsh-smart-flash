@@ -152,11 +152,17 @@ async function readPlan({ binding, token, signal, catalog }) {
   if (!catalog || catalog.tier !== 'A' || catalog.id !== binding.route || !catalog.supportedModelIds.includes(binding.model))
     throw Error('UNAPPROVED_PROVIDER_TARGET')
   const { quota, variant } = catalog
+  if (catalog.quotaCredential?.optional && token === undefined)
+    return { eligible: true, quotaUnknown: true, reason: 'QUOTA_KEY_NOT_CONFIGURED' }
   const get = createQuotaGet({ adapterId: quota, variant, baseURL: binding.baseURL, token, signal })
   const reading = await dispatchQuotaRead(quota, { variant, model: binding.model, now: Date.now(), get, signal })
   signal.throwIfAborted()
   const { state, reason, windows, proof, includedUsd, allowanceUsd, resetsAt } = reading
-  if (state === 'auth') throw Error('INVALID_CREDENTIAL')
+  if (state === 'auth') throw Error(catalog.quotaCredential ? 'AUTH_INVALID' : 'INVALID_CREDENTIAL')
+  if (catalog.requirePrepaid) {
+    if (state !== 'unmetered' || reading.prepaid !== true) throw Error(reason ?? 'SUBSCRIPTION_UNPROVEN')
+    return { eligible: true, quotaUnknown: true, prepaid: true }
+  }
   if (state !== 'measured' && state !== 'exhausted') throw Error(reason ?? 'METER_UNAVAILABLE')
   const spendAllowed = reading.spendPolicy === 'balance-denied'
     || (catalog.billingBoundary === 'mixed' && Boolean(catalog.overageConsent) && reading.spendPolicy === 'unknown')
@@ -187,6 +193,8 @@ export const QUOTA_READERS = Object.freeze(Object.assign(Object.create(null), {
   nanogpt: readPlan,
   mimo: readPlan,
   stepfun: readPlan,
+  'stepfun-account': readPlan,
+  zenmux: readPlan,
   chutes: readPlan,
   venice: readPlan,
   // Shows the windows. Kimi stays ineligible; MiniMax requires explicit user overageConsent in LinesState.

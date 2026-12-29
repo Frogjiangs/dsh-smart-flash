@@ -88,7 +88,7 @@ export function validatePeerEnvelope(value, context) {
 // Accept only a direct ingress. Never turn public headers into trusted peer or router state.
 export function validateGatewayHop(rawHeaders, physical) {
   if (!Array.isArray(rawHeaders) || rawHeaders.length % 2 !== 0) reject('INVALID_HEADERS')
-  let hop
+  let hop, outputSeen = false
   for (let i = 0; i < rawHeaders.length; i += 2) {
     const name = rawHeaders[i]
     const value = rawHeaders[i + 1]
@@ -98,6 +98,9 @@ export function validateGatewayHop(rawHeaders, physical) {
     if (key === 'x-smart-flash-hop') {
       if (hop !== undefined) reject('INVALID_HOP')
       hop = value
+    } else if (key === 'x-smart-flash-max-output-tokens') {
+      if (outputSeen || !/^[1-9]\d{0,15}$/.test(value) || !Number.isSafeInteger(Number(value))) reject('INVALID_HEADERS')
+      outputSeen = true
     } else if (key.startsWith('x-smart-flash-') && key !== 'x-smart-flash-session') {
       reject('INVALID_TRACE')
     }

@@ -11,12 +11,13 @@ import {
   type OfficialOffBy, type Own, type Result, type SavedLines, type Sess, type SharePolicySnapshot,
   type StateFile, type Target, type Waiter, type Want,
 } from './lines-types.ts'
+import { consentMeterAllows } from './profiles/consent-meter.ts'
 import { PlanConsent } from './plan-consent.ts'
 import { hasSharedAccountCache } from './profiles/builtin.ts'
 import { sessionTag } from './run-log.ts'
 
 export {
-  ACTIVE_HOME_MS, CACHE_WINDOW, CLOSED, SLEPT_MS, WAIT, finite, lostAt, offIn, officialOnIn, owns, silent,
+  ACTIVE_HOME_MS, CACHE_WINDOW, CLOSED, SLEPT_MS, WAIT, finite, lostAt, meterReadDue, offIn, officialOnIn, owns, silent,
   withinWorkRoutes, workFacts, workMeterVerified,
   type AccountBinding, type AccountHealth, type AcquireOptions, type Choice, type Line, type LinesDeps, type LiveWait,
   type ModesSnapshot, type OfficialOffBy, type Own, type Receipt, type Result, type SavedLines, type Seat, type Sess,
@@ -24,6 +25,8 @@ export {
 } from './lines-types.ts'
 
 export type GatewayOccupant = { readonly committed: boolean; preempt(): void }
+type NextSetting = () => Record<string, unknown> | undefined
+export type SharedSettings = { modes: ModesSnapshot; share: SharePolicySnapshot; newModes: NextSetting; newShare: NextSetting }
 type ActiveSeat = { sessionId: string; warmEndpoint?: string; release: (r: Result) => void
   /** The line, when someone at the desktop waits for this answer. */
   desk?: string
@@ -90,12 +93,29 @@ export class LinesState {
   /** The official balance is off in memory but not in endpoints.sqlite yet (a 402, or the owner's off the store refused):
    * the plan in force has it off (lines.ts apply), lines.json marks it so a restart keeps it off, and state-files.ts flush retries it. */
   offPending: OfficialOffBy | false = false
+  syncingPlan = false
+  /** Only consecutive label-only edits by a peer preserve an already checked gateway binding. */
+  private renamed?: { revision: number; binding: number }
+  get bindingRevision(): number { return this.renamed?.revision === this.storedPlan.revision ? this.renamed.binding : this.storedPlan.revision }
+  observeEdit(next: EndpointPlan): void {
+    const old = this.storedPlan
+    const namesChanged = next.groups.some((g, i) => g.label !== old.groups[i]?.label)
+      || next.endpoints.some((e, i) => e.label !== old.endpoints[i]?.label)
+    const withoutNames = (plan: EndpointPlan) => JSON.stringify([plan.groups, plan.endpoints], (k, v) => k === 'label' ? undefined : v)
+    this.renamed = next.revision === old.revision + 1 && namesChanged && withoutNames(next) === withoutNames(old)
+      ? { revision: next.revision, binding: this.bindingRevision } : undefined
+    this.d.onExternalPlan?.(next.endpoints, !!this.renamed)
+  }
   /** Preserved lines.json entries while endpoints.sqlite is unreadable at boot, so flushes do not wipe extra accounts. */
   bootLines?: SavedLines['lines']
   /** State files the disk has not taken yet (state-files.ts flush retries them: 1 s, doubling, at most a minute; once more at the end). */
   readonly unsaved = new Set<StateFile>()
   /** Small settings files that were corrupt on startup with no valid `.bak`, cleared once the owner re-saves them. */
   readonly unreadableSettings = new Set<'share' | 'modes'>()
+  /** limit-modes.json and share-policy.json as last read or written, once followed (shared-settings.ts). */
+  shared?: SharedSettings
+  /** When to read the plan once more after another DSH's edit (owner-settings.ts reload). 0: no need. */
+  rereadAt = 0
   retries = 0
   retryTimer: ReturnType<typeof setTimeout> | undefined
   /** When a lowered limit last went up on any line: one line at a time. */
@@ -153,8 +173,9 @@ export class LinesState {
       return false
     }
     if (this.needsConsent(line)) return false
-    return !this.consent.holds(line.ep.id)
-      || (catalog.meterMode === 'http' ? !freshWindows(line.meter) : this.d.check !== undefined && (!line.meter || line.meter.readFailed === true))
+    if (!this.consent.holds(line.ep.id)) return true
+    if (catalog.requirePrepaid || catalog.quotaCredential) return !consentMeterAllows(catalog, line.meter, Date.now())
+    return catalog.meterMode === 'http' ? !freshWindows(line.meter) : this.d.check !== undefined && (!line.meter || line.meter.readFailed === true)
   }
   cap(route: LiveRoute): number { return this.d.registry.get(route)?.safetyLimit ?? DEFAULT_ROUTE_SAFETY }
   allowedRoute(route: LiveRoute): boolean { return isAllowedChannel(this.d.registry.get(route)) }

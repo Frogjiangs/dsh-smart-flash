@@ -100,7 +100,7 @@ const chat = {
   }],
   'mini-swe-agent': ['$file', {
     model: {
-      model_name: 'openai/' + model, model_class: 'litellm', cost_tracking: 'ignore_errors',
+      model_name: 'openai/' + model, model_class: 'litellm', cost_tracking: 'ignore_errors', context_window: contextWindow,
       model_kwargs: { api_base: base, custom_llm_provider: 'openai' },
     },
   }],
@@ -129,9 +129,9 @@ const requests = {
   'open-interpreter': [v => v['model_providers.smart_flash'].base_url, versioned],
   deepagents: [v => v['models.providers.smart_flash'].base_url, sdk], jcode: [v => v['providers.smart-flash'].base_url, versioned],
   'gajae-code': [v => v.baseUrl, (url, wire) => wire === 'gemini' ? url + '/models/' + idFor(wire) + ':generateContent' : sdk(url, wire)],
-  'docker-agent': [v => v.base_url, (url, wire) => wire === 'gemini' ? url + '/v1beta/models/' + idFor(wire) + ':generateContent' : sdk(url, wire)],
+  'docker-agent': [v => v.base_url, sdk],
   octofriend: [v => v.baseUrl, sdk],
-  'mini-swe-agent': [v => v.model.model_kwargs.api_base, (url, wire) => wire === 'gemini' ? url + '/v1beta/models/' + idFor(wire) + ':generateContent' : sdk(url, wire)],
+  'mini-swe-agent': [v => v.model.model_kwargs.api_base, sdk],
   nullclaw: [v => v.base_url, sdk],
 }
 
@@ -164,7 +164,9 @@ export function registerRecipes(test) {
         assert.deepEqual(parseYaml(result.snippet, id).root, ownedPath === '$file' ? value : nested(ownedPath, value))
       } else {
         const leaf = arrays.includes(id) ? [value] : value
-        assert.deepEqual(JSON.parse(result.snippet), ownedPath === '$file' ? value : nested(ownedPath, leaf))
+        const expected = ownedPath === '$file' ? value : nested(ownedPath, leaf)
+        if (id === 'octofriend') expected.yourName = 'unknown'
+        assert.deepEqual(JSON.parse(result.snippet), expected)
       }
     })
   }

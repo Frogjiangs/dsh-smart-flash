@@ -7,6 +7,44 @@
 
 Only changes you can notice are listed. 0.6.13 was the first public release. 0.6.14 to 0.8.0 were development builds, and everything in them goes into the next public release.
 
+## [0.9.3] - 2026-12-29
+
+### 中文
+
+**ZenMux 能查两个时段的用量，阶跃星辰国际区预付费账号可以接入。修复了多款工具在首次启动和升级时连不上网关的问题。**
+
+- **同时开着多个 DSH 时，更新完成后请全部退出再打开。** 共用设置的窗口会在发送前重新核对账号和付款来源。在一个窗口关闭账号、关掉官方余额或取消额外计费确认，其他已更新的窗口也会停用它。
+- 修复了阶跃星辰中国区在查不到有效个人套餐时仍可能发出请求的问题。换密钥后会重新查验，查量失败或读数超过两分钟时暂停发送。
+- 系统时间往回调后，阶跃星辰中国区和小米 MiMo 海外账号会重新查量，不用等时钟追上原来的时间。
+- 在一个窗口关掉「缓存保温」，其他窗口里的对话也会停止续缓存。即使很快又打开，其他窗口先前排好的保温请求也会取消。继续对话后，才会为新一轮安排保温。
+- 另一个窗口换了账号，旧窗口还没填完的名字和上限不会写到新账号上。改分配比例、并发上限和重置日也会保留其他账号的设置。
+- 网关收到完整回答后，即使用量数字有误，也会把回答交给工具，避免工具因报错重复请求。分多次返回的缓存命中数也不会再重复计入输入。
+- 在 ZenMux 账号卡片单独添加管理密钥，可看 5 小时和 7 天用量。对话仍用订阅密钥。请先在 ZenMux 关掉 Extra Usage，再在卡片上确认。
+- 阶跃星辰国际区 Step Plan 仅在查验为预付费且你确认后启用。插件能查账号类型，查不到套餐余量。
+- 授权记录缺失时，面板和对话会提示怎样重新确认。升级时如果保存失败，重启后仍会保留原来的付款选择。
+- 添加账号时，换供应商会清空还没提交的密钥。第一次输错后可以直接重试，已经关闭的线路会保持关闭。
+- 网关会区分端口不可用和设置文件读写失败。修复了端口被占用时立即关掉网关可能导致的报错。
+- 修复 Zed 打不开模型列表、Octofriend 首次启动缺少姓名、mini-SWE-agent 缺少上下文窗口的问题。Hermes 的配置锁不会再挡住接入和断开，独立安装的 Docker Agent 也能启动。
+- Docker Agent、OpenClaude 和 mini-SWE-agent 的旧 Gemini 连接已停用。请断开旧连接，改用 Chat、Responses 或 Messages。其他 Gemini 工具不受影响。
+
+### English
+
+**See ZenMux usage in two windows and connect prepaid StepFun Global accounts. Several tools now connect successfully on first launch and after upgrades.**
+
+- **If you run multiple instances of DSH, quit all of them after the update finishes, then reopen them.** Updated instances that share settings recheck the account and payment source before sending. Disabling an account or Official Balance, or withdrawing a billing confirmation, takes effect across those instances.
+- Fixed a case where StepFun China could receive requests without a verified personal plan. Switching keys now triggers a new check. Requests pause if the check fails or the last reading is over two minutes old.
+- After the system clock moves back, StepFun China and overseas MiMo accounts recheck their quota without waiting for the clock to catch up.
+- Turning off Cache keep-warm in one window stops chat refreshes in other windows. Turning it back on right away cancels their old schedule. A new turn in those chats can start a fresh schedule.
+- A name or limit you started typing stays with the original account if another window replaces it. Changes to ratios, concurrency limits and reset dates preserve settings for other accounts.
+- The gateway delivers complete answers even when the provider reports inconsistent token counts. This prevents clients from retrying a successful request. Cache hits reported across multiple updates are counted once.
+- Add a separate management key on a ZenMux account card to see 5-hour and 7-day usage. Keep the subscription key for chat. Turn off Extra Usage in ZenMux before confirming the account.
+- StepFun Global requires a verified prepaid account and your confirmation. Smart Flash can check the account type but cannot read the remaining plan credits.
+- The panel and chat explain how to restore missing payment approval. If an upgrade cannot save a change, a restart preserves the original payment choice.
+- Switching providers clears the unsaved key. If the first key is rejected, retrying with a new one keeps the existing link and respects any later switch-off.
+- The gateway distinguishes unavailable ports from settings errors. Fixed an error when stopping the gateway while it was trying to open a busy port.
+- Fixed the missing model list in Zed, the missing name on first launch in Octofriend and the missing context window in mini-SWE-agent. The Hermes lock file no longer blocks setup or removal. Standalone Docker Agent installations can now launch.
+- Old Gemini connections for Docker Agent, OpenClaude and mini-SWE-agent are disabled. Disconnect and reconnect using Chat, Responses or Messages. Other Gemini clients are unaffected.
+
 ## [0.9.2] - 2026-12-29
 
 ### 中文

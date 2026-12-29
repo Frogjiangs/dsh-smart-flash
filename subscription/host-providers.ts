@@ -20,13 +20,14 @@ import { LIVE_CONTEXT_WINDOW, LIVE_DEFAULT_MAX_TOKENS } from './compaction.ts'
 import { LIVE_MODEL, LIVE_PROVIDER, type LiveBinding, type LiveModelRow, type LiveView, type ModelChoice, type SendAuthorization } from './contracts.ts'
 import { isRestorableSubscription, type DefaultModelHost } from './default-model.ts'
 import { describeShape, type NoteDifference } from './differences.ts'
-import { asObject, readJsonFile, writeJsonFile } from './files.ts'
+import { asObject, readUnversioned, writeUnversioned } from './files.ts'
 import { lineLevels } from './flash-model.ts'
 import { localeFromSections, type HostLocale } from './host-locale.ts'
 import {
   DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, effectiveProfileMatches, readLiveSnapshot, routeProfile, withTimeoutSignal,
   type DefaultModel, type EffectiveProfiles, type ImageLine, type Providers, type Windows,
 } from './host-providers-helpers.ts'
+import { watchQuotaCredentials } from './host-quota-credential.ts'
 import type { Lines } from './lines.ts'
 import { bindAuthorization, createSubscriptionReader, type Profile, type Target } from './native.mjs'
 import { BUILTIN_PROFILE_DEFS, DEEPSEEK_PROVIDER, GO_PROVIDER, OFFICIAL_BALANCE_ROUTE, OLLAMA_PROVIDER } from './profiles/builtin.ts'
@@ -186,7 +187,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
   let linesRef: Lines | undefined
 
   const modelsFile = join(root, 'models.json')
-  let ticked = new Map(Object.entries(asObject(readJsonFile(modelsFile)) ?? {}).filter((row): row is [string, string] => typeof row[1] === 'string'))
+  let ticked = new Map(Object.entries(readUnversioned(modelsFile) ?? {}).filter((row): row is [string, string] => typeof row[1] === 'string'))
   let goModels: Map<string, CatalogModel> | undefined
   let goOffer: ReadonlyMap<string, CatalogModel> = new Map()
   let ollamaOffer: ReadonlyMap<string, CatalogModel> | undefined
@@ -210,7 +211,9 @@ export function createHostProviders(deps: HostProvidersDeps) {
   }
   const profileOf = (ep: EndpointConfig, model = LIVE_MODEL, strict = false) => {
     const locked = isOfficialBalanceRoute(ep.route) ? officialLocks.get(ep.id) : undefined
-    if (isOfficialBalanceRoute(ep.route) && ep.paidApproved && !locked && officialLocks.attach) throw Error('PROVIDER_NOT_CONFIGURED')
+    if (isOfficialBalanceRoute(ep.route) && ep.paidApproved && !locked && officialLocks.attach) {
+      throw Error(officialLocks.needsApproval?.(ep.id) ? 'PAYMENT_SOURCE_UNAVAILABLE' : 'PROVIDER_NOT_CONFIGURED')
+    }
     return routeProfile(
       providers, ep, registry, account,
       model === LIVE_MODEL ? undefined : (profile, ref) => othersIn(profile, ref).get(model), locked,
@@ -257,7 +260,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
   }
 
   let windowSeq = 0
-  ctx.on('llm/adapters-updated', () => { windowSeq++; linesRef?.invalidateQuotaProofs() })
+  ctx.on('llm/adapters-updated', () => { windowSeq++; linesRef?.invalidateQuotaProofs('adapters') })
   ctx.on('loader/volatile-update' as never, (() => linesRef?.invalidateQuotaProofs()) as never, { global: true })
   const cachedWindows = new Map<string, Windows>()
   let discoveryDirty = true
@@ -326,6 +329,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
   }
 
   const syncDiscovery = (force = false): DiscoveredChannel[] => {
+    linesRef?.syncPlan()
     const rows = providers() as Record<string, StoredProviderProfile> | undefined
     if (!force && !discoveryDirty && cachedDiscovery && !store.unreadable && cachedDiscovery.rows === rows) return cachedDiscovery.discovered
     if (store.unreadable) { setBindings(store.read().endpoints); if (!store.unreadable) linesRef?.reload() }
@@ -437,7 +441,29 @@ export function createHostProviders(deps: HostProvidersDeps) {
   const completeQuietly = () => { void completeProfiles().catch(() => { ctx.logger.warn('smart-flash: could not complete older second accounts; they keep working as before') }) }
 
   return {
-    attachLines(lines: Lines) { linesRef = lines; attachWarmLines(ctx, lines) },
+    attachLines(lines: Lines) {
+      linesRef = lines
+      attachWarmLines(ctx, lines)
+      if (!ctx.credentials?.readRecord) return
+      const quota = watchQuotaCredentials(ctx.credentials, lines, () => {
+        const endpoints = lines.endpointPlan().endpoints.filter(ep => registry.get(ep.route)?.catalog?.quotaCredential)
+        if (store.unreadable || store.incomplete) return
+        const rows = providers(), effective = effectiveProfiles?.()
+        if (!rows) return
+        return endpoints.flatMap(ep => {
+          const provider = actualRef(ep, registry), ref = provider && (effectiveProfiles ? effective?.get(provider) : rows[provider])?.apiKeyEnv
+          return provider ? [{ id: ep.id, provider, ref: typeof ref === 'string' ? ref : undefined }] : []
+        })
+      }, () => {
+        const rows = providers(), effective = effectiveProfiles?.()
+        // An empty directory during adapter startup cannot prove an unplanned account was removed.
+        if (!rows || !Object.keys(rows).length || (effectiveProfiles && !effective?.size)) return
+        return [...Object.keys(rows), ...(effective?.keys() ?? [])]
+      })
+      ctx.on('settings/document-updated', quota.sync)
+      ctx.on('credentials/record-updated', key => quota.changed(key))
+      ctx.on('credentials/reference-updated', ref => { void quota.referenceChanged(ref) })
+    },
     check, keyStamp, credentialCheck, identifyCredential: (v: string) => reader.identify(v), canRestoreDefault, verifyRestoreDefault,
     profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, invalidateDiscovery, completeProfiles, completeQuietly,
     resetModelsCache() { modelsIn = new WeakMap() },
@@ -462,7 +488,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
       const next = new Map(ticked)
       if (on) next.set(id, name)
       else next.delete(id)
-      if (!writeJsonFile(modelsFile, Object.fromEntries(next))) throw Error('设置没存上：磁盘写不进去。请稍后再点一次')
+      if (!writeUnversioned(modelsFile, Object.fromEntries(next))) throw Error('设置没存上：磁盘写不进去。请稍后再点一次')
       ticked = next
       ctx.emit('llm/models-updated', LIVE_PROVIDER)
     },

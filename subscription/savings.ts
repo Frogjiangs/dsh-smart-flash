@@ -18,6 +18,8 @@ function dayOf(at: number, offset = 0): number {
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + offset) / 86_400_000
 }
 
+// savings.v1.json rows contain only nonnegative safe integers, including counters for unknown providers.
+// Text, fractional or nested fields require a separate versioned file. Never write account names here.
 // Versions before 0.9.2 read these rows too. They skip what they do not know and add up the rows of a day and a provider.
 type Bucket = UsageRow & { rescued: number; warmRead: number; warmMiss: number; warmOutput: number }
 type Totals = Map<string, Bucket>
@@ -37,17 +39,22 @@ function add(totals: Totals, row: Bucket) {
   return prior
 }
 
-function restore(rows: unknown, day: number): Totals {
-  const totals: Totals = new Map()
+function restore(rows: unknown, day: number) {
+  const totals: Totals = new Map(), unrecognized: { day: number }[] = []
   if (Array.isArray(rows)) for (const raw of rows) {
     const { day: d, provider, read, rescued, warmRead, warmMiss, warmOutput, miss, output, who, acct } = asObject(raw) ?? {}
-    if (valid(d) && d <= day && d > day - KEEP && valid(provider) && providerName(provider) &&
+    if (valid(d) && d <= day && d > day - KEEP && valid(provider) &&
       valid(read) && valid(rescued) && valid(warmRead) && valid(warmMiss) && valid(warmOutput)) {
+      // A newer catalog may own this row. Keep its numeric counters out of v1 totals and tool folding.
+      if (!providerName(provider)) {
+        unrecognized.push({ ...Object.fromEntries(Object.entries(raw).filter(([, n]) => valid(n))), day: d })
+        continue
+      }
       const split = valid(who) && valid(acct) && valid(miss) && valid(output)
       add(totals, { day: d, provider, read, rescued, warmRead, warmMiss, warmOutput, ...split && { miss, output, who, acct } })
     }
   }
-  return totals
+  return { totals, unrecognized }
 }
 
 function period(totals: Totals, from: number, today: number): SavingsRow[] {
@@ -98,7 +105,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
   bindings: () => readonly Account[] = () => [], readLedger: typeof pastRequests = pastRequests) {
   const file = join(root, 'savings.v1.json'), started = Date.now()
   const { ours } = readState(file, { maxWaitMs: 0 })
-  const totals = restore(ours?.rows, dayOf(started))
+  const { totals, unrecognized } = restore(ours?.rows, dayOf(started))
   // Persist the original cut-off even on a quick exit. Only merge a completed import.
   let before = valid(ours?.before) ? ours.before : started
   /** Rows without a tool end here. 0: they have been looked into. An older version leaves this out, and then it is done again. */
@@ -120,7 +127,8 @@ export function createSavings(root: string, quota?: (route: string) => string | 
     const now = Date.now(), today = dayOf(now)
     for (const [key, row] of totals) if (row.day <= today - KEEP) totals.delete(key)
     fold(totals, monthStart(now))
-    if (writeState(file, { version: 1, before, told, rows: [...totals.values()] }, undefined, { maxWaitMs: 0 })) dirty = false
+    const rows = [...totals.values(), ...unrecognized.filter(r => r.day > today - KEEP)]
+    if (writeState(file, { version: 1, before, told, rows }, undefined, { maxWaitMs: 0 })) dirty = false
   }
   function changed() {
     dirty = true
@@ -250,7 +258,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
     if (files.length || imported.size || cold.size || ours) changed()
   }
   const ready = backfill().catch(() => {})
-  if (ours && Array.isArray(ours.rows) && totals.size !== ours.rows.length) changed()
+  if (ours && Array.isArray(ours.rows) && totals.size + unrecognized.length !== ours.rows.length) changed()
   return {
     settle, ready,
     /** `connected`: the tools that hold a token now. */

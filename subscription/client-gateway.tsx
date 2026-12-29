@@ -6,7 +6,7 @@ import {errorKey,gt,type GatewayText} from './client-gateway-i18n.ts'
 import {CLI_PORT,GatewayPicker,TOKEN_ENV,WIRE_NAMES,copyText,setupError,type ToolInfo} from './client-gateway-picker.tsx'
 import {isEn,useLocale} from './client-i18n.ts'
 import {Switch,Tag,type Tone} from './client-ui.tsx'
-import {GATEWAY_ERROR_CODES,GATEWAY_WIRES,tokenVariable,type GatewayAccount,type GatewayPreview,type GatewayCall,type GatewayCommand,type GatewayIssuedToken,type GatewayPhase,type GatewayStatus} from './gateway-contract.ts'
+import {GATEWAY_ERROR_CODES,GATEWAY_WIRES,isRetiredGemini,tokenVariable,type GatewayAccount,type GatewayPreview,type GatewayCall,type GatewayCommand,type GatewayIssuedToken,type GatewayPhase,type GatewayStatus} from './gateway-contract.ts'
 import {GatewayTelemetryPanel,type FormatGatewayRefusal} from './client-gateway-telemetry.tsx'
 import {ToolUsagePart,isToolUsage,usedByTools} from './client-tool-usage.tsx'
 import {isGatewayTelemetrySnapshot} from './gateway-telemetry.mjs'
@@ -42,6 +42,7 @@ export function asGatewayStatus(v:unknown):GatewayStatus|undefined {
     &&rec(v.leases)&&nat(v.leases.held)&&nat(v.leases.active)&&nat(v.leases.uncertain)
     &&every(v.models,m=>str(m.id)&&Array.isArray(m.wires)&&m.wires.every(isWire)&&opt(m.contextWindow,nat)&&opt(m.maxOutputTokens,nat))
     &&every(v.clients,c=>str(c.clientId)&&str(c.harnessId)&&str(c.model)&&isWire(c.wire)&&str(c.maskedPrefix,16)
+      &&opt(c.removalOnly,x=>x===true&&isRetiredGemini(c))
       &&opt(c.connection,a=>rec(a)&&str(a.env,80)&&flag(a.windows)&&str(a.launch,4096)&&opt(a.changed,flag)&&opt(a.updateFailed,flag)
         &&opt(a.elsewhere,l=>Array.isArray(l)&&l.length>0&&l.every(n=>str(n,60)))))
     &&opt(v.reopens,flag)&&opt(v.unsaved,oneOf(['off','consent']))&&opt(v.errorCode,oneOf(GATEWAY_ERROR_CODES))&&opt(v.telemetry,isGatewayTelemetrySnapshot)&&opt(v.usage,isToolUsage)
@@ -268,7 +269,7 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
     ['active',status.leases.active],...(status.leases.held?[['held',status.leases.held] as [GatewayText,number]]:[]),...(status.leases.uncertain?[['uncertain',status.leases.uncertain] as [GatewayText,number]]:[])]:[]
   const label=(id:string)=>getHarness(id,lang)?.label??id
   const clientMeta=Object.fromEntries((status?.clients??[]).map(c=>[c.clientId,
-    {label:label(c.harnessId),harnessId:c.harnessId,model:c.model,maskedPrefix:c.maskedPrefix,tokenEnv:c.connection?.env}]))
+    {label:label(c.harnessId),harnessId:c.harnessId,model:c.model,maskedPrefix:c.maskedPrefix,tokenEnv:c.connection?.env,removalOnly:isRetiredGemini(c)}]))
   return <div ref={card} tabIndex={arrive?-1:undefined} className="sfl-settings-card sfl-gateway" role="group" aria-labelledby={uid+'t'} data-sfl="gateway-card">
     <div className="sfl-settings-head">
       <div className="sfl-settings-status"><b id={uid+'t'}>{gt('title')}</b>
@@ -301,7 +302,7 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
         <p className="sfl-note" id={uid+'n'} data-sfl={noMetered?'gateway-metered-empty':undefined}>{gt(noMetered?'meteredEmpty':'meteredNote')}</p>
       </div>
       <GatewayPicker models={status.models} port={status.port} running={running} issuing={!!minting} onChange={()=>wipe()}
-        tools={tools} connected={status.clients.filter(c=>c.connection).map(c=>c.harnessId)}
+        tools={tools} connected={status.clients.filter(c=>c.connection||c.removalOnly).map(c=>c.harnessId)}
         preview={scope=>ask({kind:'gatewayPreview',...scope})}
         confirm={(plan,id)=>void manage({kind:'gatewayConnect',ticket:plan.ticket},id,plan)}
         onIssue={(harnessId,model,wire)=>void mint({kind:'gatewayCreateClient',harnessId,model,wire},harnessId)}/>
@@ -346,17 +347,21 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
         :'Some limits could not be loaded. Check client-caps.v1.json and restart the gateway.'}</p>}
       <GatewayTelemetryPanel cli={tools?.cli} used={usedByTools(status.usage)} snapshot={status.telemetry} lang={lang} port={status.port} clientMeta={clientMeta}
         formatErrorHint={formatGatewayErrorHint} formatRefusal={refusalText} disabled={!running} busyClientId={minting||revoking[0]}
-        onRotate={id=>{const c=status.clients.find(x=>x.clientId===id);if(c)void mint({kind:'gatewayRotateClient',clientId:id},c.harnessId)}}
+        onRotate={id=>{const c=status.clients.find(x=>x.clientId===id);if(c&&!isRetiredGemini(c))void mint({kind:'gatewayRotateClient',clientId:id},c.harnessId)}}
         onRevoke={id=>{if(heading.current)void revoke(id,heading.current)}}/>
       {status.usage&&<ToolUsagePart rows={status.usage} accountOf={accountOf}/>}
       <div className="sfl-gateway-part" data-sfl="gateway-grants">
         <b ref={heading} tabIndex={-1}>{gt('grants')}</b>
         {status.clients.length?<ul>{status.clients.map(c=>{
           const who=label(c.harnessId)+' '+c.maskedPrefix,rotating=minting===c.clientId,gone=revoking.includes(c.clientId)
-          return <li key={c.clientId} data-sfl="gateway-grant"><div><b>{label(c.harnessId)}</b> <span className="sfl-mono">{c.maskedPrefix}</span>
-            <div className="sfl-note">{c.model} · {WIRE_NAMES[c.wire]}</div></div>
-            <div className="sfl-gateway-row"><button type="button" className="sfl-btn" data-sfl="gateway-rotate" title={gt('rotateTip')} aria-label={gt('rotate')+' · '+who} disabled={!running}
-              aria-disabled={minting!==''||gone||undefined} aria-busy={rotating||undefined} onClick={()=>{if(!gone)void mint({kind:'gatewayRotateClient',clientId:c.clientId},c.harnessId)}}>{gt('rotate')}</button>
+          return <li key={c.clientId} data-sfl="gateway-grant" data-sfl-id={c.harnessId}><div><b>{label(c.harnessId)}</b> <span className="sfl-mono">{c.maskedPrefix}</span>
+            <div className="sfl-note">{c.model} · {WIRE_NAMES[c.wire]}</div>
+            {isRetiredGemini(c)&&<p className="sfl-warn-text" data-sfl="gateway-dropped">{gt('connectionDropped',{name:label(c.harnessId)})}</p>}</div>
+            <div className="sfl-gateway-row">
+            {c.removalOnly&&<button type="button" className="sfl-btn" data-sfl="gateway-disconnect" disabled={!running||gone}
+              onClick={e=>void revoke(c.clientId,e.currentTarget,true)}>{gt('disconnect')}</button>}
+            {!isRetiredGemini(c)&&<button type="button" className="sfl-btn" data-sfl="gateway-rotate" title={gt('rotateTip')} aria-label={gt('rotate')+' · '+who} disabled={!running}
+              aria-disabled={minting!==''||gone||undefined} aria-busy={rotating||undefined} onClick={()=>{if(!gone)void mint({kind:'gatewayRotateClient',clientId:c.clientId},c.harnessId)}}>{gt('rotate')}</button>}
             <button type="button" className="sfl-btn" data-sfl="gateway-revoke" title={gt('revokeTip')} aria-label={gt('revoke')+' · '+who} disabled={!running}
               aria-disabled={rotating||gone||undefined} aria-busy={gone||undefined} onClick={e=>void revoke(c.clientId,e.currentTarget)}>{gt('revoke')}</button></div></li>
         })}</ul>:<p className="sfl-note">{gt('noGrants')}</p>}

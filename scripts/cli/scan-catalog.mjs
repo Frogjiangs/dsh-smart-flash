@@ -105,7 +105,7 @@ function buildProbeSpecs(root, env, platform) {
     jcode: dot(['jcode'], '.jcode', 'config.toml'),
     openclaude: pack(['openclaude'], [at(home, '.openclaude', 'settings.json'), at(home, '.openclaude.json')], [at(home, '.openclaude')]),
     'gajae-code': pack(['gjc', 'gajae-code'], [at(home, '.gjc', 'agent', 'models.yml'), at(home, '.gjc', 'agent', 'config.yml')], [at(home, '.gjc', 'agent')]),
-    'docker-agent': baseFile(['cagent'], sub(home, '.config', 'cagent'), 'config.yaml'),
+    'docker-agent': baseFile(['docker-agent', 'cagent'], sub(home, '.config', 'cagent'), 'config.yaml'),
     octofriend: pack(['octo', 'octofriend'], [at(home, '.config', 'octofriend', 'octofriend.json5')], [at(home, '.config', 'octofriend')]),
     'mini-swe-agent': pack(['mini', 'mini-extra'], [at(home, '.config', 'mini-swe-agent', 'smart-flash.yaml'), at(home, '.config', 'mini-swe-agent', '.env')], [at(home, '.config', 'mini-swe-agent')]),
     'roo-code': pack([], [], [at(home, '.roo'), at(app, 'Code', 'User', 'globalStorage', 'rooveterinaryinc.roo-cline')]),

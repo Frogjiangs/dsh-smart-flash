@@ -16,12 +16,14 @@ const fixtureWires = {
   'avante-nvim': compatible, 'codecompanion-nvim': compatible,
 }
 
-// Real client runs in docs/MULTI-HARNESS-58.md. This is distinct from per-wire protocol fixtures.
+// docs/CLIENTS.md lists the client versions used to exchange messages with the gateway.
+// A protocol fixture on its own does not qualify a client for this badge.
 const realClients = new Set([
   'claude-code', 'codex-cli', 'opencode', 'gemini-cli', 'pi', 'oh-my-pi', 'hermes', 'goose', 'kimi-cli', 'crush',
   'kilo-code', 'qwen-code', 'droid', 'mimo-code', 'codewhale', 'codebuddy', 'nanocoder', 'grok-build', 'command-code',
   'junie-cli', 'openclaw', 'zeroclaw', 'mistral-vibe', 'nanobot', 'aider', 'picoclaw', 'forgecode', 'copilot-cli', 'continue',
   'openhands', 'letta-code', 'cline', 'copilot-byok', 'open-interpreter', 'deepagents', 'jcode',
+  'gajae-code', 'docker-agent', 'octofriend', 'mini-swe-agent', 'nullclaw', 'zed', 'openclaude',
 ])
 
 // The service ended or the project stopped. Kept for people who still have one installed.
@@ -61,11 +63,12 @@ const clients = [
   ['open-interpreter', 'Open Interpreter', 'cli', ['responses', 'chat'], ['interpreter'], [], 'toml'],
   ['deepagents', 'Deep Agents Code', 'cli', compatible, ['dcode', 'deepagents-code'], [], 'toml'],
   ['jcode', 'jcode', 'cli', chat, [], [], 'toml'],
-  ['openclaude', 'OpenClaude', 'cli', ['messages', 'chat', 'responses', 'gemini'], ['open-claude'], shells],
+  // The OpenClaude Gemini provider speaks OpenAI Chat, not generateContent.
+  ['openclaude', 'OpenClaude', 'cli', ['messages', 'chat', 'responses'], ['open-claude'], shells],
   ['gajae-code', 'Gajae-Code', 'cli', all, ['gjc', 'gajae'], [], 'yaml'],
-  ['docker-agent', 'Docker Agent', 'cli', all, ['cagent'], [], 'yaml'],
+  ['docker-agent', 'Docker Agent', 'cli', openai, ['cagent'], shells, 'yaml'],
   ['octofriend', 'Octofriend', 'cli', openai, ['octo'], [], 'json'],
-  ['mini-swe-agent', 'mini-SWE-agent', 'cli', all, ['mini', 'mswea'], shells, 'yaml'],
+  ['mini-swe-agent', 'mini-SWE-agent', 'cli', openai, ['mini', 'mswea'], shells, 'yaml'],
 
   ['roo-code', 'Roo Code', 'ext', compatible, ['roo']],
   ['zoo-code', 'Zoo Code', 'ext', compatible, ['zoo', 'zoocode']],
@@ -170,8 +173,8 @@ const notes = {
   kiro: ['Enable the server in ~/.kiro/settings/mcp.json.', '在 ~/.kiro/settings/mcp.json 中启用服务。'],
   antigravity: ['Use ~/.gemini/config/mcp_config.json. Only stdio and Streamable HTTP are supported.',
     '使用 ~/.gemini/config/mcp_config.json。仅支持 stdio 和 Streamable HTTP。'],
-  hermes: ['Use ~/.hermes/config.yaml or %LOCALAPPDATA%/hermes/config.yaml on native Windows (api_mode supports chat_completions, codex_responses and anthropic_messages). Choose custom:smart_flash for this session. For native MCP use hermes mcp add dsh-bridge -- ... or mcp_servers: in the same file.',
-    '在 ~/.hermes/config.yaml 中添加提供商（原生 Windows 为 %LOCALAPPDATA%/hermes/config.yaml，api_mode 支持 chat_completions、codex_responses 和 anthropic_messages）。本次会话选择 custom:smart_flash。原生 MCP 使用 hermes mcp add dsh-bridge -- ... 或同一文件的 mcp_servers:。'],
+  hermes: ['Use ~/.hermes/config.yaml or %LOCALAPPDATA%/hermes/config.yaml on Windows. Select custom:smart_flash. If a new token gets a 401, wait for Hermes to finish, run hermes gateway stop, then relaunch from this terminal. For MCP use hermes mcp add dsh-bridge -- ... or mcp_servers: in the same file.',
+    '配置在 ~/.hermes/config.yaml，Windows 在 %LOCALAPPDATA%/hermes/config.yaml。选 custom:smart_flash。如果换令牌后报 401，等 Hermes 的任务完成，运行 hermes gateway stop，再从当前终端启动。MCP 可用 hermes mcp add dsh-bridge -- ... 或同一文件里的 mcp_servers:。'],
   'oh-my-pi': ['Use ~/.omp/agent/models.yml in the default profile. Set the named environment variable before starting omp. Check the entry with omp models smart-flash.',
     '默认配置文件为 ~/.omp/agent/models.yml。启动 omp 前先设置令牌环境变量，用 omp models smart-flash 检查模型。'],
   'kimi-cli': ['Add both tables to ~/.kimi-code/config.toml.', '把两张表都添加到 ~/.kimi-code/config.toml。'],

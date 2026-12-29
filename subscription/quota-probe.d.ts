@@ -9,7 +9,7 @@ export type ProbeReasonCode =
   | 'UNSUPPORTED_QUOTA_KIND'
 
 /** Decided locally, before any request. No adapter returns these. */
-export type ProbeOnlyReason = 'PLAN_REGION_REQUIRED' | 'MODEL_NOT_ALLOWED'
+export type ProbeOnlyReason = 'PLAN_REGION_REQUIRED' | 'MODEL_NOT_ALLOWED' | 'QUOTA_KEY_NOT_CONFIGURED'
 
 export type BillingGuard = 'subscription-only' | 'warn-hybrid'
 

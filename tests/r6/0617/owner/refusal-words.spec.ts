@@ -21,6 +21,9 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('what a tool prints when no account can answer', () => {
   it('names the reason in the language of DSH and keeps every status and code', async () => {
+    // This assertion is for a same-day reset. A real evening run would include tomorrow's date.
+    const noon = new Date(2026, 11, 20, 12).getTime()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(noon)
     let lang: 'zh' | 'en' | undefined
     const f = await ownerFixture({ locale: () => lang })
     try {
@@ -45,8 +48,7 @@ describe('what a tool prints when no account can answer', () => {
       const back = Date.now() + 2 * 3_600_000
       f.meters.nanoPlan = nanoMeter(100, true, Date.now())
       f.meters.nanoPlan.windows![0]!.resetsAt = new Date(back).toISOString()
-      const now = Date.now
-      Date.now = () => now() + 61_000
+      now.mockReturnValue(noon + 61_000)
       await f.lines.verify('nanoPlan')
       const used = await both(ask)
       expect(used.slice(0, 2)).toEqual([503, 'model_unavailable'])
@@ -55,7 +57,7 @@ describe('what a tool prints when no account can answer', () => {
       // The card in DSH is told the same reason and time.
       const { reason, at } = (await f.command({ kind: 'gatewayStatus' }) as GatewayStatus).telemetry!.clients[0]!.lastRefusal!
       expect([gatewayRefusal(reason as 'limits', { lang: 'zh', at }), gatewayRefusal(reason as 'limits', { at })]).toEqual([used[2], used[3]])
-      Date.now = now
+      now.mockReturnValue(noon)
 
       // Only accounts that wait for the user's word are left.
       edit(f, ep => { if (ep.id.startsWith('nano')) ep.enabled = false })

@@ -246,7 +246,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         const result = await waitFor(deps.resolveCredential(row.ref), { signal: stop })
         const apiKey = typeof result === 'symbol' ? undefined : result?.value
         if (!available() || !isValidCredentialForKind(row.product.credentialKind, apiKey)) throw unavailable()
-        const checkKey = row.mixed || row.product.overageConsent || row.product.billingBoundary === 'requires-proof'
+        const checkKey = row.mixed || row.product.overageConsent || row.product.requireFreshWindows || row.product.billingBoundary === 'requires-proof'
         const approved = () => !checkKey || routes.matchesCredential(row, apiKey)
         if (!approved() || !routes.recheck(row, seat)) throw unavailable()
         // DNS lookup can outlast a change of key and a new confirmation.

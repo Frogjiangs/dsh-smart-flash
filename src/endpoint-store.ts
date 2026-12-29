@@ -1,17 +1,20 @@
 import { existsSync, renameSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { asObject, readState, writeState } from '../subscription/files.ts'
+import { asObject } from '../subscription/files.ts'
 import { prepareWritableSqlite, sqliteFilePath, verifyPrivateSqliteFiles } from '../subscription/posix-perms.mjs'
 import { ROUTES } from './contracts.ts'
 import {
-  LIMIT_GUARD, defaultEndpoints, isValidMonthlyResetDay, validateEndpoints, type EndpointConfig, type EndpointPlan, type EndpointStore,
-  type PoolGroup,
+  defaultEndpoints, validateEndpoints, type EndpointConfig, type EndpointPlan, type EndpointStore, type PoolGroup,
 } from './endpoints.ts'
+import { ResetDays } from './reset-days.ts'
 
 export const ENDPOINTS_KEPT='设置没存上：线路设置读不了。请先到「管理线路和账号」点「用默认重建」，原来的设置会另存一份。'
 const ENDPOINTS_BUSY='设置没存上：设置文件正被别的程序占用。请稍后再试，或先关掉那个程序。'
 const ENDPOINTS_READONLY='设置没存上：磁盘满了，或设置文件是只读的。请先清出磁盘空间，再试一次。'
 
+// All supported endpoint schemas use SQLite's original user_version (0).
+const supported=(db:DatabaseSync)=>db.prepare('PRAGMA user_version').get()?.user_version===0
+const ENDPOINTS_NEWER='设置没存上：无法识别这个版本的线路设置，已保留原文件。'
 const SQLITE_BUSY=5
 const SQLITE_LOCKED=6
 const SQLITE_READONLY=8
@@ -47,32 +50,6 @@ function stripLimitModes(plan:EndpointPlan):EndpointPlan {
   }
 }
 
-/** 0.2.27: each group's monthlyResetDay, by group id, in `<db>.monthly-resets.json` (version 1, files.ts). */
-const GROUP_ID=/^[a-zA-Z0-9._-]{1,64}$/
-function resetDaysFile(file:string,isMemory:boolean):string|undefined {
-  if(isMemory||file.startsWith('file:'))return undefined
-  return /\.sqlite$/i.test(file)?file.replace(/\.sqlite$/i,'.monthly-resets.json'):`${file}.monthly-resets.json`
-}
-function parseResetDays(raw:unknown):Map<string,number> {
-  const out=new Map<string,number>()
-  for(const [id,day] of Object.entries(asObject(asObject(raw)?.groups)??{})){
-    if(out.size>=LIMIT_GUARD)break
-    if(GROUP_ID.test(id)&&isValidMonthlyResetDay(day))out.set(id,day)
-  }
-  return out
-}
-function resetDaysOf(plan:EndpointPlan):Map<string,number> {
-  return new Map(plan.groups.flatMap(g=>g.monthlyResetDay!==undefined?[[g.id,g.monthlyResetDay] as const]:[]))
-}
-function sameResetDays(a:ReadonlyMap<string,number>,b:ReadonlyMap<string,number>):boolean {
-  return a.size===b.size&&[...a].every(([id,day])=>b.get(id)===day)
-}
-/** A day already on the group (a row an earlier 0.2.27 build wrote into SQLite) stays; the next save moves it out. */
-function withResetDays(plan:EndpointPlan,days:ReadonlyMap<string,number>):EndpointPlan {
-  if(!days.size)return plan
-  return {...plan,groups:plan.groups.map(g=>g.monthlyResetDay===undefined&&days.has(g.id)?{...g,monthlyResetDay:days.get(g.id)!}:g)}
-}
-
 function isLegacyPlan(plan:EndpointPlan):boolean {
   return plan.groups.every(g=>LEGACY_ROUTES.has(g.route)&&g.limitSource===undefined&&g.limitMode===undefined&&g.monthlyResetDay===undefined)
     &&plan.endpoints.every(e=>LEGACY_ROUTES.has(e.route)&&e.limitSource===undefined&&e.limitMode===undefined&&e.paidApproved===undefined)
@@ -105,20 +82,17 @@ export class LocalEndpointStore implements EndpointStore {
   private readonly file:string
   private readonly isMemory:boolean
   private initial:EndpointPlan
-  private locked:{rev:number;kind:'row'|'corrupt'|'busy'}|null=null
+  private locked:{rev:number;kind:'row'|'corrupt'|'busy'|'future'}|null=null
   private readOnly=false
   private legacyFallback=false
-  /** Reset days in force (this process); `daysDirty` while the file has not taken the latest. */
-  private readonly daysFile:string|undefined
-  private days=new Map<string,number>()
-  private daysDirty=false
+  private unsupportedExtension?:string
+  private readonly days:ResetDays
   private noWait=false
   constructor(file:string,initial:EndpointPlan=defaultEndpoints()){
     this.file=file
     this.isMemory=sqliteFilePath(file)===':memory:'
     this.initial=validateEndpoints({...initial,revision:0})
-    this.daysFile=resetDaysFile(file,this.isMemory)
-    this.days=parseResetDays(readState(this.daysFile).ours)
+    this.days=new ResetDays(this.isMemory?undefined:file)
     try{
       this.openWritable(2000)
       this.read()
@@ -147,6 +121,7 @@ export class LocalEndpointStore implements EndpointStore {
     const db=new DatabaseSync(this.file)
     try{
       db.exec(`PRAGMA busy_timeout=${busyTimeoutMs};`)
+      if(!supported(db)){db.close();this.locked={rev:0,kind:'future'};return}
       const modeRow=db.prepare('PRAGMA journal_mode').get() as {journal_mode?:unknown}|undefined
       if(String(modeRow?.journal_mode??'').toLowerCase()!=='wal'){
         const deadline=Date.now()+busyTimeoutMs
@@ -159,7 +134,10 @@ export class LocalEndpointStore implements EndpointStore {
       const tables=db.prepare(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('endpoint_config','endpoint_config_kept','endpoint_config_v2','endpoint_consent_epoch')",
       ).all()
-      if(tables.length<4){
+      const init=tables.length<4||!db.prepare('SELECT 1 FROM endpoint_config WHERE singleton=1').get()
+      if(init){
+        db.exec('BEGIN IMMEDIATE')
+        if(!supported(db)){db.exec('ROLLBACK');db.close();this.locked={rev:0,kind:'future'};return}
         db.exec(`CREATE TABLE IF NOT EXISTS endpoint_config (
           singleton INTEGER PRIMARY KEY CHECK(singleton=1),
           rev INTEGER NOT NULL CHECK(rev>=0),
@@ -179,14 +157,14 @@ export class LocalEndpointStore implements EndpointStore {
           rev INTEGER NOT NULL CHECK(rev>=0),
           body TEXT NOT NULL
         ) STRICT;`)
-      }
-      const existing=db.prepare('SELECT 1 FROM endpoint_config WHERE singleton=1').get()
-      if(!existing){
-        const cleanInitial=stripLimitModes(this.initial)
-        db.prepare('INSERT OR IGNORE INTO endpoint_config VALUES (1,0,?)').run(JSON.stringify(projectLegacy(cleanInitial)))
-        if(!isLegacyPlan(cleanInitial)){
-          db.prepare('INSERT OR IGNORE INTO endpoint_config_v2 VALUES (1,0,?)').run(JSON.stringify(cleanInitial))
+        if(!db.prepare('SELECT 1 FROM endpoint_config WHERE singleton=1').get()){
+          const cleanInitial=stripLimitModes(this.initial)
+          db.prepare('INSERT OR IGNORE INTO endpoint_config VALUES (1,0,?)').run(JSON.stringify(projectLegacy(cleanInitial)))
+          if(!isLegacyPlan(cleanInitial)){
+            db.prepare('INSERT OR IGNORE INTO endpoint_config_v2 VALUES (1,0,?)').run(JSON.stringify(cleanInitial))
+          }
         }
+        db.exec('COMMIT')
       }
       verifyPrivateSqliteFiles(path)
       this.db=db
@@ -226,6 +204,7 @@ export class LocalEndpointStore implements EndpointStore {
   get unreadable():boolean{return this.locked!==null}
   /** Desktop recovery can use the legacy rows. They omit billing fields needed by the gateway. */
   get incomplete():boolean{return this.legacyFallback}
+  get needsRebuild():boolean{return this.unsupportedExtension!==undefined}
   private keepUnreadable(rev:number,body:unknown):EndpointPlan {
     if(this.db&&!this.readOnly&&typeof body==='string'){
       try{
@@ -238,15 +217,11 @@ export class LocalEndpointStore implements EndpointStore {
   }
   read():EndpointPlan{
     this.legacyFallback=false
+    this.unsupportedExtension=undefined
     const plan=this.readStored()
-    return this.locked?plan:withResetDays(plan,this.days)
-  }
-  /** Keep `next` as the reset days in force and write them out. Never throws: a file that will not take them only
-   * loses them at the next restart (the 30-day fallback then applies; a reset day only orders subscription lines). */
-  private keepResetDays(next:Map<string,number>):void{
-    if(!sameResetDays(this.days,next)){this.days=next;this.daysDirty=true}
-    const opts=this.noWait?{maxWaitMs:0}:undefined
-    if(this.daysDirty&&this.daysFile&&writeState(this.daysFile,{version:1,groups:Object.fromEntries(next)},2,opts))this.daysDirty=false
+    if(this.locked)return plan
+    this.days.follow()
+    return this.days.on(plan)
   }
   /** One synchronous shutdown attempt. Do not reopen an unavailable store or wait on a writer. */
   withoutWait(write:()=>void):void{
@@ -285,6 +260,10 @@ export class LocalEndpointStore implements EndpointStore {
     }
     let row:Record<string,unknown>|undefined
     try{
+      if(!supported(this.db)){
+        this.locked={rev:0,kind:'future'}
+        return this.disabledPlan(0)
+      }
       row=this.db.prepare('SELECT rev,body FROM endpoint_config WHERE singleton=1').get() as Record<string,unknown>|undefined
     }catch(e){
       return this.readFailure(e,this.locked?.rev??0)
@@ -313,9 +292,11 @@ export class LocalEndpointStore implements EndpointStore {
       this.locked=null
       return legacy
     }
+    let raw:unknown
     try{
       if(typeof v2.body!=='string')throw Error()
-      const parsed=validateEndpoints(JSON.parse(v2.body))
+      raw=JSON.parse(v2.body)
+      const parsed=validateEndpoints(raw)
       if(parsed.revision!==v2.rev)throw Error()
       if(v2.rev===legacy.revision){
         this.locked=null
@@ -325,6 +306,9 @@ export class LocalEndpointStore implements EndpointStore {
     }catch{
       // Damaged extension row, or one 0.2.16 left behind: keep a verbatim copy and serve the legacy table, so every endpoint keeps working.
       this.legacyFallback=true
+      // A complete object at the current revision can belong to a newer writer. Never replace
+      // it with the legacy projection, even though the desktop can still read that projection.
+      if(v2.rev===legacy.revision&&asObject(raw)&&typeof v2.body==='string')this.unsupportedExtension=v2.body
       if(!this.readOnly){
         try{
           if(typeof v2.body==='string'){
@@ -353,19 +337,61 @@ export class LocalEndpointStore implements EndpointStore {
     if(!this.db)throw Error(this.locked?.kind==='busy'?ENDPOINTS_BUSY:ENDPOINTS_KEPT)
     return this.db
   }
+  /** Other DSH processes use the same database. A close followed by a reopen can have the same
+   * visible switch but a different generation. Read both numbers in one SQLite snapshot. */
+  planStamp(endpoint?:string){
+    const db=this.db
+    if(!db?.isOpen||this.locked)return
+    try{
+      if(!supported(db))return
+      const row=endpoint===undefined
+        ?db.prepare('SELECT rev,0 AS epoch FROM endpoint_config WHERE singleton=1').get()
+        :db.prepare('SELECT rev,coalesce((SELECT generation FROM endpoint_consent_epoch WHERE id=?),0) AS epoch FROM endpoint_config WHERE singleton=1').get(endpoint)
+      if(!row||!Number.isSafeInteger(row.rev)||!Number.isSafeInteger(row.epoch)||Number(row.rev)<0||Number(row.epoch)<0)return
+      return {revision:Number(row.rev),generation:Number(row.epoch)}
+    }catch{return}
+  }
   /** Separate from both strict JSON schemas so older builds can still read and save the plan. */
   consentEpoch(id:string):number{
-    if(!this.db?.isOpen||this.locked)throw Error(ENDPOINTS_READONLY)
+    if(!this.db?.isOpen||this.locked||!supported(this.db))throw Error(ENDPOINTS_READONLY)
     const row=this.db.prepare('SELECT generation FROM endpoint_consent_epoch WHERE id=?').get(id)
     if(!row)return 0
     if(!Number.isSafeInteger(row.generation)||Number(row.generation)<1)throw Error(ENDPOINTS_READONLY)
     return Number(row.generation)
   }
-  /** Serialize changes to plan-consent.json across desktop processes using the existing account database lock. */
-  withConsentLock(write:()=>boolean):boolean{
+  private advanceEpoch(db:DatabaseSync,id:string){
+    db.prepare(`INSERT INTO endpoint_consent_epoch VALUES (?,1) ON CONFLICT(id)
+      DO UPDATE SET generation=generation+1`).run(id)
+  }
+  /** A withdrawal invalidates earlier clicks, even if there was no saved word yet. Check the caller's
+   * generations and advance them under the same writer lock as changes to plan-consent.json. */
+  withConsentLock(write:()=>boolean,withdrawn?:()=>readonly string[],noWait=false):boolean{
+    return this.withWriter(write,withdrawn,noWait)
+  }
+  /** Shared files are replaced atomically, but a read and a later replace also need to be one operation. */
+  withSettingsLock(write:()=>boolean,noWait=false):boolean{
+    try{return this.withWriter(write,undefined,noWait)}catch{return false}
+  }
+  private withWriter(write:()=>boolean,withdrawn?:()=>readonly string[],noWait=false):boolean{
+    if(noWait&&!this.noWait){
+      let saved=false
+      this.withoutWait(()=>{saved=this.withWriter(write,withdrawn)})
+      return saved
+    }
     const db=this.ensureWritableForMutation()
     db.exec('BEGIN IMMEDIATE')
-    try{return write()}finally{db.exec('ROLLBACK')}
+    let committed=false
+    try{
+      if(!supported(db))throw Error(ENDPOINTS_READONLY)
+      const ids=withdrawn?.()??[]
+      const saved=write()
+      if(ids.length){
+        for(const id of ids)this.advanceEpoch(db,id)
+        db.exec('COMMIT')
+        committed=true
+      }
+      return saved
+    }finally{if(!committed)db.exec('ROLLBACK')}
   }
   /** Both tables in one transaction: an older version reads `endpoint_config`, this one the whole plan beside it.
    * `previous`: only over that revision (another window may have saved since). */
@@ -373,6 +399,14 @@ export class LocalEndpointStore implements EndpointStore {
     // Another program holding the write lock is told in words the owner reads, never SQLite's own.
     try{db.exec('BEGIN IMMEDIATE')}catch(e){throw isBusyDb(sqlitePrimaryCode(e))?Error(ENDPOINTS_BUSY):e}
     try{
+      if(!supported(db))throw Error(ENDPOINTS_READONLY)
+      if(this.unsupportedExtension!==undefined){
+        // Explicit rebuild only. Keep the exact extension in this transaction, or leave both tables alone.
+        const row=db.prepare('SELECT rev,body FROM endpoint_config_v2 WHERE singleton=1').get()
+        if(row?.rev!==previous?.revision||row?.body!==this.unsupportedExtension)throw Error(ENDPOINTS_NEWER)
+        db.prepare('INSERT INTO endpoint_config_kept SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM endpoint_config_kept WHERE body=?)')
+          .run(Date.now(),row.rev,this.unsupportedExtension,this.unsupportedExtension)
+      }
       const {changes}=db.prepare(`INSERT INTO endpoint_config(singleton,rev,body) VALUES (1,?,?)
         ON CONFLICT(singleton) DO UPDATE SET rev=excluded.rev,body=excluded.body
         WHERE endpoint_config.rev=coalesce(?,endpoint_config.rev)`)
@@ -383,8 +417,7 @@ export class LocalEndpointStore implements EndpointStore {
       for(const ep of previous?.endpoints??[]){
         const after=next.get(ep.id)
         if(after&&ep.enabled===after.enabled&&ep.route===after.route&&ep.providerRef===after.providerRef)continue
-        db.prepare(`INSERT INTO endpoint_consent_epoch VALUES (?,1) ON CONFLICT(id)
-          DO UPDATE SET generation=generation+1`).run(ep.id)
+        this.advanceEpoch(db,ep.id)
       }
       if(isLegacyPlan(stored))db.prepare('DELETE FROM endpoint_config_v2 WHERE singleton=1').run()
       else db.prepare('INSERT INTO endpoint_config_v2 VALUES (1,?,?) ON CONFLICT(singleton) DO UPDATE SET rev=excluded.rev, body=excluded.body')
@@ -395,8 +428,9 @@ export class LocalEndpointStore implements EndpointStore {
       throw e
     }
   }
-  save(plan:EndpointPlan):EndpointPlan{
+  save(plan:EndpointPlan,from?:EndpointPlan):EndpointPlan{
     const previous=this.read()
+    if(this.locked?.kind==='future'||this.needsRebuild)throw Error(ENDPOINTS_NEWER)
     if(this.locked)throw Error(this.locked.kind==='busy'?ENDPOINTS_BUSY:ENDPOINTS_KEPT)
     const db=this.ensureWritableForMutation()
     const value=validateEndpoints(plan)
@@ -405,16 +439,22 @@ export class LocalEndpointStore implements EndpointStore {
     const stored=stripLimitModes(validateEndpoints({...value,revision:value.revision+1}))
     if(previous.revision!==value.revision)throw Error('设置没存上：别处刚改过设置。请再试一次。')
     this.put(db,stored,previous)
-    this.keepResetDays(resetDaysOf(value))
-    return withResetDays(stored,this.days)
+    this.days.save(value,from??previous,previous,write=>this.withSettingsLock(write),this.noWait?{maxWaitMs:0}:undefined)
+    return this.days.on(stored)
   }
   /** 「用默认重建」, only on the user's word: the initial plan replaces an unreadable one, whose verbatim copy
    * stays in endpoint_config_kept (or moved aside to endpoints.sqlite.unreadable-* for a corrupt SQLite file).
    * A readable plan is left alone; a live locked file is never moved aside. */
   rebuild():EndpointPlan{
     const current=this.read()
+    if(this.needsRebuild){
+      const defaults=stripLimitModes(validateEndpoints({...this.initial,revision:current.revision+1}))
+      this.put(this.ensureWritableForMutation(),defaults,current)
+      return this.read()
+    }
     if(!this.locked)return current
     if(this.locked.kind==='busy')throw Error(ENDPOINTS_BUSY)
+    if(this.locked.kind==='future')throw Error(ENDPOINTS_NEWER)
     const rev=this.locked.rev+1
     if(this.locked.kind==='corrupt'){this.setAsideCorruptFile();this.openWritable(2000)}
     this.put(this.ensureWritableForMutation(),stripLimitModes(validateEndpoints({...this.initial,revision:rev})))

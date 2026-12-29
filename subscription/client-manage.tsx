@@ -151,19 +151,19 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.2',notes:[
-  '同时使用多个 DSH 时，更新后全部退出再重开，让它们共用新的防重复扣费记录。',
-  '用 OpenCode Go 时，Claude Code 和 Codex 的交互式长对话也能保温。',
-  '点「本月命中缓存」，分别查看每个工具的用量、缓存命中率和账号。',
-  '面板能接 41 款工具，另有通用 SDK 模板。',
-  '新增 Venice.ai、百炼和千帆个人版、ZenMux Builder Plan 和两个 MiMo 地区。',
+export const RELEASE={version:'0.9.3',notes:[
+  'ZenMux 可单独添加管理密钥，查看 5 小时和 7 天用量。',
+  '阶跃星辰国际区 Step Plan 查验为预付费并经你确认后可用。',
+  '付款来源缺少授权时，面板和对话会提示如何恢复。',
+  '修复 Zed、Hermes、Octofriend 和 mini-SWE-agent 的启动与配置问题。',
+  'Docker Agent、OpenClaude 和 mini-SWE-agent 的旧 Gemini 连接请断开，改用 Chat、Responses 或 Messages。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'If you run multiple DSH instances, update and restart all of them to use the shared billing lock.',
-  'Long interactive Claude Code and Codex chats on OpenCode Go can now stay warm.',
-  'Open the monthly cache total for token use, cache hits and accounts by tool.',
-  'Connect 41 tools from the panel, or use the SDK template for scripts.',
-  'New plans include Venice.ai, personal Bailian and Qianfan plans, ZenMux Builder and two more MiMo regions.',
+  'Add a separate ZenMux management key to see 5-hour and 7-day usage.',
+  'StepFun Global requires a verified prepaid account and your confirmation.',
+  'The panel and chat explain how to restore missing payment approval.',
+  'Fixed startup and settings for Zed, Hermes, Octofriend and mini-SWE-agent.',
+  'Disconnect old Gemini entries for Docker Agent, OpenClaude and mini-SWE-agent. Reconnect with Chat, Responses or Messages.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)

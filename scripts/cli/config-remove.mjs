@@ -1,6 +1,7 @@
 import { isDeepStrictEqual as same } from 'node:util'
 import { consistent, mapping, parseToml, parseYaml, safeKey, settled, sorted, tomlKeys, tomlRows, valid } from './config-blocks.mjs'
 import { maxBytes } from './config-patch.mjs'
+import { parseOctofriend } from './octofriend-json.mjs'
 import { CliError, formats, requireOption } from './usage.mjs'
 
 const own = (value, key) => mapping(value) && Object.hasOwn(value, key)
@@ -65,23 +66,31 @@ function find(root, id, port) {
     const key = Array.isArray(list) ? list.findIndex(item => named(id, item)) : -1
     if (key === -1) continue
     consistent(local(list[key]))
-    return { path: keys, key, label: path + '[Smart Flash]', entry: list[key] }
+    // Octofriend needs the models array even when its last model is disconnected.
+    const keepList = id === 'octofriend' && typeof root.yourName === 'string'
+    return { path: keys, key, label: path + '[Smart Flash]', entry: list[key], keepList }
   }
 }
 
 /** A copy without the entry and without containers left empty. Without a key only the containers are dropped. */
-function without(root, { path, key }) {
+function without(root, { path, key, keepList }) {
   const copy = structuredClone(root), chain = [copy]
   for (const part of path) if (own(chain.at(-1), part)) chain.push(chain.at(-1)[part])
   const box = chain.at(-1)
   if (key !== undefined) Array.isArray(box) ? box.splice(key, 1) : delete box[key]
+  if (keepList) return copy
   for (let i = chain.length - 1; i && !Object.keys(chain[i] ?? {}).length; i--) delete chain[i - 1][path[i - 1]]
   return copy
 }
 
 // The same checks as the writer, plus the position of every member so that one can be cut out of the text.
 function parseJson(source, id) {
-  const root = JSON.parse(source), nodes = new WeakMap()
+  let root
+  try { root = JSON.parse(source) } catch (e) {
+    if (id === 'octofriend') return parseOctofriend(source)
+    throw e
+  }
+  const nodes = new WeakMap()
   valid(id === 'copilot-byok' ? Array.isArray(root) : mapping(root))
   const tokens = source.matchAll(/"(?:[^"\\]|\\.)*"|[^\s,:\[\]{}"]+|[\[\]{}]/g)
   function visit(value, { 0: text, index: open }, depth) {
@@ -102,17 +111,26 @@ function parseJson(source, id) {
   return { root, nodes }
 }
 
-function cutJson(source, { root, nodes }, { path, key }) {
+function cutJson(source, { root, nodes, json5 }, { path, key, keepList }) {
   const chain = [root], keys = [...path, key]
   for (const part of path) chain.push(chain.at(-1)[part])
   let i = path.length
   // A container that is now empty goes too, unless init found it empty. Its closing brace then starts a line.
-  for (; i; i--) {
+  for (; i && !keepList; i--) {
     const { close, kids } = nodes.get(chain[i])
     if (kids.size > 1 || (mapping(chain[i]) && source.slice(kids.get(keys[i]).end, close).endsWith('\n'))) break
   }
   const { open, close, kids } = nodes.get(chain[i]), spans = [...kids.values()], at = [...kids.keys()].indexOf(keys[i])
   const { start, end } = spans[at]
+  if (json5) {
+    const prev = spans[at - 1], before = prev?.end ?? open + 1
+    const comma = spans[at].comma
+    if (at === spans.length - 1 && /^,?\s*$/.test(source.slice(before, start))) {
+      const own = { start: before, end }
+      return !at && comma !== undefined ? [own, { start: comma, end: comma + 1 }] : [own]
+    }
+    return comma === undefined ? [{ start, end }] : [{ start, end }, { start: comma, end: comma + 1 }]
+  }
   if (at < spans.length - 1) return [{ start, end: spans[at + 1].start }]
   if (!at) return [{ start: open + 1, end: close }]
   // init puts its comma after the original line break, or right after the value if everything was on one line.
@@ -214,7 +232,7 @@ export function planRemoval(target, existingBytes, record) {
         : format === 'toml' ? cutToml(source, id, record) : cutYaml(source, document, hit))
     }
     // Read the result again. Apart from the entry it must hold exactly what the original held.
-    valid(same(hits.reduce((root, { path }) => without(root, { path }), document.root), expected))
+    valid(same(hits.reduce((root, { path, keepList }) => without(root, { path, keepList }), document.root), expected))
     return { status: 'removed', nextBytes: Buffer.from(bom + source), changed: true, paths: hits.map(hit => hit.label) }
   } catch (error) {
     if (error instanceof CliError) throw error

@@ -16,7 +16,7 @@ Claude Code, Codex, OpenCode and others can use the same subscriptions as DSH. Y
 ## Connect a tool
 
 1. **Turn on the local gateway.** In DSH, open **Settings → Flash 1214 · Subscription Routes**, find **Connect other coding tools** and turn on **Local gateway**. It accepts connections from this computer only and is off by default.
-2. **Choose which accounts may be used.** For OpenCode Go or Ollama Cloud, turn off overage on the provider's site first, then turn on the confirmation. For OpenCode Go the switch is `Use balance`. For Ollama Cloud, see [what to check](./PROVIDERS.md#ollama-cloud). MiniMax, Tencent Cloud, Bailian, Baidu Qianfan and ZenMux are confirmed on their own account cards, and that is enough here too.
+2. **Choose which accounts may be used.** For OpenCode Go or Ollama Cloud, turn off overage on the provider's site first, then turn on the confirmation. For OpenCode Go the switch is `Use balance`. For Ollama Cloud, see [what to check](./PROVIDERS.md#ollama-cloud). MiniMax, Tencent Cloud, Bailian, Baidu Qianfan, ZenMux and StepFun Global are confirmed on their own account cards, and that is enough here too.
 3. **Pick a tool and click Connect.** The ones installed on this computer come first. It lists which file will change and where the token goes. Read it, then click **Confirm connection**.
 4. **Open a new terminal** and run the command shown in the panel. On Windows, use PowerShell. Terminals that were already open do not see the new settings.
 
@@ -44,6 +44,12 @@ If you would rather not have it saved, choose **Just give me a token** and place
 
 Settings you have not touched move to the new format by themselves. Settings you edited are left alone, and the panel says "You edited this configuration. Disconnect and reconnect to use the new format."
 
+Old Gemini connections for Docker Agent, OpenClaude and mini-SWE-agent are disabled. Disconnect them and reconnect using Chat, Responses or Messages. Other Gemini clients are unaffected.
+
+**If Hermes returns 401 after you replace a token**, its background process may still be using the old token. Let active jobs finish, run `hermes gateway stop`, then use the launch command from the panel in a terminal with the new token. Leave `config.yaml.lock` in place. Smart Flash has a separate lock file.
+
+On Messages, Hermes 1.1.2 requests 128,000 output tokens by default for an unfamiliar model. The gateway uses the lowest of the requested count, the model ceiling and your limit. If a lower ceiling leaves no room for an answer after thinking, the gateway reduces the thinking budget to half the new ceiling. If that gives it fewer than 1,024 tokens, it disables thinking for that request. Chat and Responses set the limit in the request body. Automatic titles can fail on Messages while the main reply still works.
+
 ### Disconnect
 
 Click **Disconnect**. The token stops working at once, and the config section, launch file and environment variable are removed. If a step fails, it tells you what is left.
@@ -66,7 +72,7 @@ Click **Disconnect**. The token stops working at once, and the config section, l
 - **Where to see activity.** Requests from external tools are listed on the gateway page under **Who's using it**, not in **This chat** in the ⚡ panel.
 - **Who used how much this month.** Look below **Who's using it**, or open the line with this month's cached tokens in the ⚡ panel. Each tool has a line with its tokens today and this month, its cache hit rate and roughly what they are worth. Open it to see which accounts it went through. Chats in DSH and disconnected tools have a line of their own. Dollar amounts use DeepSeek Flash off-peak rates. You were not charged them.
 - **Subscriptions only.** External tools can never use DeepSeek Official Balance.
-- **Plans that work here:** OpenCode Go, Ollama Cloud, NanoGPT subscription, Xiaomi MiMo Personal, StepFun CN, Chutes, Venice.ai, MiniMax M, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder, 12 in all. See [billing rules](./PROVIDERS.md) for why.
+- **Plans that work here:** OpenCode Go, Ollama Cloud, NanoGPT subscription, Xiaomi MiMo Personal, StepFun (CN and prepaid Global), Chutes, Venice.ai, MiniMax M, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder, 12 in all. See [billing rules](./PROVIDERS.md) for why.
 - **One question can mean several requests.** Some tools also write titles or short summaries, and those count too.
 
 ## How it holds up in real use
@@ -100,7 +106,7 @@ Three things differ:
 
 ## 35 tools whose settings are written in one click
 
-"Tested" means the official program really connected to the gateway. A ⭐ means it also ran on a real OpenCode Go account. The others received simulated replies. Entries marked "Docs/source only" were checked against official documentation or source code and have not been run against the real program yet. Except for Zed and the docs/source-only additions, the start commands in the panel were also run with the official programs on Linux: they start and pick Flash.
+"Tested" lists versions of the official programs that connected to the gateway. A ⭐ marks a chat that also ran on a real OpenCode Go account. Other tests used simulated replies. "Docs/source only" means we checked the documentation or source but haven't completed a chat with the official program.
 
 | Tool | APIs | Tested | Good to know |
 | --- | --- | --- | --- |
@@ -108,7 +114,7 @@ Three things differ:
 | OpenCode | Chat, Responses, Messages | 2.6.7 ⭐, 1.19.6 | The start command is for 2.x, declares `capabilities` (`input` / `output`) explicitly, and lists only the Smart Flash models. If you use the Oh My OpenAgent plugin, point its role models to `smart_flash/<model>` too. For 1.x follow the steps, its settings differ |
 | Pi | All four | 1.12.0 ⭐ | Uses `@earendil-works/pi-coding-agent` (`~/.pi/agent/models.json`) |
 | Oh My Pi | All four | 19.8.15 | With default tool settings, 5 of 8 file reads returned no result |
-| Hermes Agent | Chat, Responses, Messages | 1.1.1, 0.19.0 (Chat) | Uses `api_mode` (`chat_completions`, `codex_responses`, `anthropic_messages`; Responses and Messages are docs/source only). If you named another service under `auxiliary` or `fallback_providers`, titles, other small tasks and retries still go there; the panel lists which ones so you can remove them. It sends pictures only when Smart Flash is its default model |
+| Hermes Agent | Chat, Responses, Messages | 1.1.2 and 0.19.0 (all three), 1.1.1 (Chat) | Select `custom:smart_flash`. Services pinned in `auxiliary` or `fallback_providers` still handle those tasks or retries. The panel lists them. For images, set Smart Flash as the default model |
 | Continue | Chat, Messages | 1.5.47 | Tested with the `cn` command line. The panel starts it with a file that holds only this model, so MCP servers and rules from your own config.yaml are not loaded there |
 | Crush | Chat, Messages | 1.2.1 | Runs one task, written after the command. Sometimes sends an extra request for a title |
 | Goose | Chat, Messages | 1.64.0 | Sometimes sends an extra request for a title |
@@ -133,12 +139,12 @@ Three things differ:
 | Open Interpreter | Chat, Responses | 0.0.71 | |
 | Deep Agents Code | Chat, Messages | 0.2.30 | |
 | jcode | Chat | 1.12.0 | |
-| Zed | Chat, Responses, Messages | No chat tested yet | Graphical editor; only its settings file was verified. Responses uses `capabilities.chat_completions: false` (docs/source only) |
-| Gajae-Code (`gjc`) | All four | Docs/source only | Writes `~/.gjc/agent/models.yml` using an environment variable name only, with `input` matching model vision support |
-| Docker Agent | All four | Docs/source only | Writes `~/.config/cagent/config.yaml` (all platforms) with `token_key` only (zero plaintext). Set `compaction_model` in your agent YAML so summaries stay local |
-| Octofriend (`octo`) | Chat, Responses, Messages | Docs/source only | Appends Smart Flash to `~/.config/octofriend/octofriend.json5` with `auth: { type: "env" }` and `modalities.image.enabled` matching vision support |
-| mini-SWE-agent (`mini`) | All four | Docs/source only | Writes a key-free YAML to `~/.config/mini-swe-agent/smart-flash.yaml` (`litellm_response` on Responses, `cost_tracking: "ignore_errors"`), launches with `mini -c mini.yaml -c ...` and `MSWEA_CONFIGURED=true` to skip the first-run wizard, and passes the key only in the launch environment |
-| NullClaw | Messages | Docs/source only | Writes only the loopback `base_url` under `models.providers.anthropic` in `~/.nullclaw/config.json`; passes `ANTHROPIC_API_KEY` at launch |
+| Zed | Chat, Responses, Messages | 1.33.0 (Linux) | Choose the Smart Flash model in the Agent panel. All three APIs were tested in text chats with the Minimal profile. For a missing `parallel_tool_calls` field, restart the gateway to update an unmodified panel connection. For a CLI setup, run `smart-flash doctor zed --offline` and add `--wire responses` if applicable |
+| Gajae-Code (`gjc`) | All four | 0.24.1 (Windows) | Writes only the environment variable name to `~/.gjc/agent/models.yml`. If you changed the configuration directory, set up the connection manually there |
+| Docker Agent | Chat, Responses, Messages | 1.174.0 (Windows and Linux) | Supports the standalone `docker-agent`. Uses `token_key` in `~/.config/cagent/config.yaml`. Disconnect an old Gemini entry and reconnect with a protocol in this row. Set `compaction_model` to route summaries through the local gateway too |
+| Octofriend (`octo`) | Chat, Responses, Messages | 0.0.60 (Linux) | Select Smart Flash in the model list. A new `~/.config/octofriend/octofriend.json5` uses `unknown` for `yourName`. Existing names are preserved. You can check or disconnect after the first run rewrites the file |
+| mini-SWE-agent (`mini`) | Chat, Responses, Messages | 3.1.0 (Windows) | Uses `~/.config/mini-swe-agent/smart-flash.yaml` with a context window and a separate output limit. The launch command supplies the key. Reconnect old Gemini entries using a protocol listed here |
+| NullClaw | Messages | 2026.5.29 (Linux) | Stores the loopback address in `~/.nullclaw/config.json` and passes `ANTHROPIC_API_KEY` at launch. For a custom port, include the original port with `--port` when disconnecting from the CLI |
 
 **Connecting Copilot in VS Code**
 
@@ -154,7 +160,7 @@ VS Code stores the token encrypted. After you rotate the token, repeat step 4. D
 
 These seven entries cover six tools and one general SDK template.
 
-Claude Code (2.1.358 ⭐; the launch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which strips secret-like variables such as `NPM_TOKEN` from hooks and MCP child processes and hides host processes from `ps`/`kill` on Linux), Gemini CLI (tested with 0.74.1), Copilot CLI (tested with 1.0.129), OpenHands (tested with 1.16.0), OpenClaude (docs/source only; `@twigpine/openclaude`, all four APIs, isolated from `~/.claude`), IronClaw (docs/source only; Chat and Messages, needs its local database), and any OpenAI, Anthropic or Gemini SDK. They read these settings only at start, so their config is left alone and a launch file is added instead.
+Claude Code (2.1.358 ⭐; the launch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which strips secret-like variables such as `NPM_TOKEN` from hooks and MCP child processes and hides host processes from `ps`/`kill` on Linux), Gemini CLI (tested with 0.74.1), Copilot CLI (tested with 1.0.129), OpenHands (tested with 1.16.0), OpenClaude (`@twigpine/openclaude` 0.40.0 on Linux, Messages, Chat and Responses, separate from `~/.claude`), IronClaw (docs/source only; Chat and Messages, needs its local database), and any OpenAI, Anthropic or Gemini SDK. They read these settings only at start, so their config is left alone and a launch file is added instead.
 
 ## 14 tools with steps
 

@@ -201,9 +201,10 @@ export function createGatewayWarmer(d: GatewayWarmerDeps, routes: GatewayRoutes,
       trace?.leased(seat)
       const key = await waitFor(d.resolveCredential(row.ref), { signal: stop }), apiKey = typeof key === 'symbol' ? undefined : key?.value
       if (!alive() || !isValidCredentialForKind(row.product.credentialKind, apiKey)) return
-      const approved = () => !(row.mixed || row.product.overageConsent) || routes.matchesCredential(row, apiKey)
+      const checkKey = row.mixed || row.product.overageConsent || row.product.requireFreshWindows || row.product.billingBoundary === 'requires-proof'
+      const approved = () => !checkKey || routes.matchesCredential(row, apiKey)
       const admit = () => alive() && approved() && !nearlyUsed(find(chat)?.meter, Date.now()) && lease!.admit()
-      if (!chat.body) return
+      if (!chat.body || !approved()) return
       // Reconstruct the exact encoded body (identical to the last real request except max_tokens: 1).
       const payload = JSON.parse(chat.body.toString('utf8')) as Record<string, unknown>
       const bytes = d.transport(payload, { ...row, apiKey, sessionHeader: chat.sessionHeader }, admit, stop)

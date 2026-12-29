@@ -193,6 +193,10 @@ export const isOld = (m: LiveMeter, now: number): boolean => m.quotaUnknown !== 
   || Math.abs(now - m.checkedAt) > 2 * WAIT.readEveryMs || m.windows?.some(w => Date.parse(w.resetsAt ?? '') <= now) === true
   || (periodEnd(m) ?? Infinity) <= now)
 
+/** A read started before the system clock moved back cannot delay the next quota check. */
+export const meterReadDue = (readAt: number, now: number, interval: number): boolean =>
+  now < readAt || now - readAt >= interval
+
 export const workMeterVerified = (meter?: LiveMeter): boolean =>
   meter?.eligible === true && !meter.stale && !meter.readFailed && !meter.quotaUnknown
 /** Read within the last two minutes, and every window has something left and ends later. */
@@ -243,6 +247,9 @@ export type LinesDeps = {
   onSettlement?(route: string, group: string, result: Result, warm: boolean, step?: object, endpointId?: string): void
   store: EndpointStore
   registry: ChannelRegistry
+  /** Update the host's binding snapshot before a different window's plan can wake waiters. */
+  onExternalPlan?(endpoints: EndpointConfig[], namesOnly: boolean): void
+  paymentCurrent?(endpointId: string, provider: string): boolean
   /** The line's send target for Flash 1214 or another model, or throws when it is not configured.
    * When `strict` is true (cross-account replay), also verify the host's live effective config fail-closed. */
   target(ep: EndpointConfig, model?: string, strict?: boolean): Target

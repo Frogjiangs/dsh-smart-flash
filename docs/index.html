@@ -2152,7 +2152,7 @@
       <div class="container">
         <div class="hero-inner">
           <div class="version-bar" aria-label="Release and compatibility metadata">
-            <span class="v-pill pill-accent"><span class="dot"></span><span data-i18n="hero.version">v0.9.2</span></span>
+            <span class="v-pill pill-accent"><span class="dot"></span><span data-i18n="hero.version">v0.9.3</span></span>
             <span class="v-pill"><span class="dot"></span>DSH 0.3 &amp; 0.4</span>
             <span class="v-pill">Windows · macOS</span>
             <span class="v-pill" data-i18n="hero.license">Noncommercial</span>
@@ -2960,8 +2960,23 @@
           <li class="tl-item is-latest">
             <div class="tl-meta">
               <div class="tl-ver-row">
-                <span class="tl-ver">v0.9.2</span>
+                <span class="tl-ver">v0.9.3</span>
                 <span class="tl-latest-pill" data-i18n="tl.latest">Latest</span>
+              </div>
+              <time class="tl-date num" datetime="2026-12-29">2026-12-29</time>
+            </div>
+            <div class="tl-rail" aria-hidden="true"><span class="tl-dot"></span></div>
+            <div class="tl-card-wrap">
+              <article class="tl-card">
+                <h3 data-i18n="tl.v0.9.3">Smart Flash v0.9.3</h3>
+                <p><span data-page-lang="zh" lang="zh-CN" hidden>ZenMux 能查两个时段的用量，阶跃星辰国际区预付费账号可以接入。修复了多款工具在首次启动和升级时连不上网关的问题。</span><span data-page-lang="en" lang="en">See ZenMux usage in two windows and connect prepaid StepFun Global accounts. Several tools now connect successfully on first launch and after upgrades.</span></p>
+              </article>
+            </div>
+          </li>
+          <li class="tl-item">
+            <div class="tl-meta">
+              <div class="tl-ver-row">
+                <span class="tl-ver">v0.9.2</span>
               </div>
               <time class="tl-date num" datetime="2026-12-29">2026-12-29</time>
             </div>
@@ -2985,21 +3000,6 @@
               <article class="tl-card">
                 <h3 data-i18n="tl.v0.9.1">Smart Flash v0.9.1</h3>
                 <p><span data-page-lang="zh" lang="zh-CN" hidden>接上的编程工具能直接给模型看图片了。Codex 的子代理、目标和提问可用。停用插件后新对话自动换回原订阅模型。</span><span data-page-lang="en" lang="en">Connected coding tools can show pictures to the model. Codex subagents, goals and questions work. New chats keep working after you disable the plugin.</span></p>
-              </article>
-            </div>
-          </li>
-          <li class="tl-item">
-            <div class="tl-meta">
-              <div class="tl-ver-row">
-                <span class="tl-ver">v0.9.0</span>
-              </div>
-              <time class="tl-date num" datetime="2026-12-28">2026-12-28</time>
-            </div>
-            <div class="tl-rail" aria-hidden="true"><span class="tl-dot"></span></div>
-            <div class="tl-card-wrap">
-              <article class="tl-card">
-                <h3 data-i18n="tl.v0.9.0">Smart Flash v0.9.0</h3>
-                <p><span data-page-lang="zh" lang="zh-CN" hidden>点一下接好其他编程工具，重开 DSH 自动恢复。贴一个网址就能装，新版在面板里点一下就换好。</span><span data-page-lang="en" lang="en">One click connects other coding tools, and they keep working after DSH restarts. Paste one address to install, and update with one click in the panel.</span></p>
               </article>
             </div>
           </li>
@@ -3126,8 +3126,8 @@
                 <tr>
                   <td class="provider-name" data-i18n="mat.r5a">StepFun Step Plan</td>
                   <td><span class="kind-badge kind-builtin" data-i18n="mat.bBuiltin">DSH and tools</span></td>
-                  <td data-i18n="mat.r5c">China personal plan · Quota available</td>
-                  <td data-i18n="mat.r5d">Flash has a 10% monthly cap. An earlier-expiring add-on may be used first.</td>
+                  <td data-i18n="mat.r5c">China · Personal plan quota. Global · Account type only.</td>
+                  <td data-i18n="mat.r5d">Global requires a verified prepaid account and your approval. Flash has a 10% monthly cap. Earlier-expiring add-ons may be used first.</td>
                 </tr>
                 <tr>
                   <td class="provider-name" data-i18n="mat.r6a">Chutes subscription</td>
@@ -3168,7 +3168,7 @@
                 <tr>
                   <td class="provider-name" data-i18n="mat.r12a">ZenMux Builder Plan</td>
                   <td><span class="kind-badge kind-builtin" data-i18n="mat.bBuiltin">DSH and tools</span></td>
-                  <td data-i18n="mat.r12c">Check the ZenMux console</td>
+                  <td data-i18n="mat.r12c">Add a management key to see 5-hour and 7-day usage</td>
                   <td data-i18n="mat.r12d">Use a subscription key, turn off Extra Usage and confirm.</td>
                 </tr>
                 <tr>
@@ -3225,7 +3225,7 @@
         <div class="code-panel">
           <div class="code-bar">
             <div class="code-tabs" role="tablist" aria-label="Install URL and checksum">
-              <button type="button" class="code-tab is-active" data-cmd-tab="url" aria-selected="true" data-i18n="cmd.verifyTab">DSH install URL · v0.9.2</button>
+              <button type="button" class="code-tab is-active" data-cmd-tab="url" aria-selected="true" data-i18n="cmd.verifyTab">DSH install URL · v0.9.3</button>
               <button type="button" class="code-tab" data-cmd-tab="verify" aria-selected="false" data-i18n="cmd.installTab">Verify download · PowerShell</button>
             </div>
             <button type="button" class="copy-btn" id="copyCmdBtn">
@@ -3236,7 +3236,7 @@
               <span id="copyCmdLabel">Copy</span>
             </button>
           </div>
-          <pre class="code-pre" id="cmdCode">https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz</pre>
+          <pre class="code-pre" id="cmdCode">https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz</pre>
         </div>
       </div>
     </section>
@@ -3246,7 +3246,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-meta">
-        <div><strong>DSH Smart Flash</strong> (<span class="mono">dsh-smart-flash v0.9.2</span>) · <a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/LICENSE" data-doc="LICENSE" data-i18n="foot.lic">Personal license · Noncommercial use · No AI crawling</a></div>
+        <div><strong>DSH Smart Flash</strong> (<span class="mono">dsh-smart-flash v0.9.3</span>) · <a href="https://github.com/Frogjiangs/dsh-smart-flash/blob/main/LICENSE" data-doc="LICENSE" data-i18n="foot.lic">Personal license · Noncommercial use · No AI crawling</a></div>
         <div data-i18n="foot.uninstall">Disconnect tools before uninstalling. New chats go back to your old default model if that was a subscription.</div>
         <div data-i18n-html="foot.credit">The early implementation drew on <span class="mono">@liyuk/dsh-quota-router</span> (v2.0.1, MIT).</div>
       </div>
@@ -3294,7 +3294,7 @@
           "nav.install": "Install",
           "nav.cta": "Quick install",
           "hero.license": "Noncommercial",
-          "hero.version": "v0.9.2",
+          "hero.version": "v0.9.3",
           "hero.lead": "Share your coding plans across DeepSeek Harness, Claude Code and Codex.",
           "hero.sub": "Add OpenCode Go, Ollama Cloud and other plans in DSH. New tasks go to accounts with spare quota and fast responses. Long chats favor the same account to reuse cached code. <strong>Keep cache warm</strong> refreshes context while you’re away. <strong>DeepSeek Official Balance is off by default.</strong>",
           "hero.ctaInstall": "Install in DSH",
@@ -3519,7 +3519,7 @@
           "s2.d": "Select Install, then <strong>Enable now</strong>. Open a new chat and look for the lightning icon beside the model picker. If it’s missing, quit via the app menu and reopen DSH.",
           "s3.t": "Add an account and send a message",
           "s3.d": "Open the lightning panel, choose Add account, pick the plan and paste its key. Click Add and Select. Send a message, then check which account answered under This chat.",
-          "cmd.verifyTab": "DSH install URL · v0.9.2",
+          "cmd.verifyTab": "DSH install URL · v0.9.3",
           "cmd.installTab": "Verify download · PowerShell",
           "foot.lic": "Personal license · Noncommercial use · No AI crawling",
           "foot.credit": "The early implementation drew on <span class=\"mono\">@liyuk/dsh-quota-router</span> (v2.0.1, MIT).",
@@ -3530,6 +3530,7 @@
           "tl.latest": "Latest",
           "tl.preview": "Preview",
           "tl.pending": "In development",
+          "tl.v0.9.3": "ZenMux usage and prepaid StepFun Global accounts",
           "tl.v0.9.2": "Cache refreshes and usage by tool",
           "tl.v0.9.1": "Image input in coding tools",
           "tl.v0.9.0": "Connect tools and update from the panel",
@@ -3562,8 +3563,8 @@
           "mat.r4c": "China, Singapore, Amsterdam",
           "mat.r4d": "Use a personal key for your region and select MiMo V2.6.",
           "mat.r5a": "StepFun Step Plan",
-          "mat.r5c": "China personal plan · Quota available",
-          "mat.r5d": "Flash has a 10% monthly cap. An earlier-expiring add-on may be used first.",
+          "mat.r5c": "China · Personal plan quota. Global · Account type only.",
+          "mat.r5d": "Global requires a verified prepaid account and your approval. Flash has a 10% monthly cap. Earlier-expiring add-ons may be used first.",
           "mat.r6a": "Chutes subscription",
           "mat.r6c": "Key needs account read access",
           "mat.r6d": "Plans from $10/month. No prepaid balance or postpaid billing.",
@@ -3583,7 +3584,7 @@
           "mat.r11c": "Check the Qianfan console",
           "mat.r11d": "Confirm the personal endpoint. Add-on packs may be used automatically.",
           "mat.r12a": "ZenMux Builder Plan",
-          "mat.r12c": "Check the ZenMux console",
+          "mat.r12c": "Add a management key to see 5-hour and 7-day usage",
           "mat.r12d": "Use a subscription key, turn off Extra Usage and confirm.",
           "mat.r13a": "Command Code",
           "mat.r13c": "GOAT or higher · Quota available",
@@ -3617,7 +3618,7 @@
           "nav.install": "安装与兼容",
           "nav.cta": "快速安装",
           "hero.license": "个人非商用",
-          "hero.version": "v0.9.2",
+          "hero.version": "v0.9.3",
           "hero.lead": "让 DeepSeek Harness、Claude Code 和 Codex 共用你的编程订阅。",
           "hero.sub": "在 DSH 里添加 OpenCode Go、Ollama Cloud 等订阅。新任务按余量和响应速度分配，长对话优先沿用原账号，减少重复读取代码的开销。开启<strong>缓存保温</strong>后，插件会在你离开时定时续缓存。每个工具用了多少，都能在面板里查到。<strong>DeepSeek 官方余额默认关闭。</strong>",
           "hero.ctaInstall": "安装到 DSH",
@@ -3842,7 +3843,7 @@
           "s2.d": "点「安装」，完成后点<strong>「立即启用」</strong>。新建会话，模型菜单旁会出现闪电图标。如果没有，从「应用 → 退出」完全退出再重开。",
           "s3.t": "添加账号，发出第一条消息",
           "s3.d": "点闪电图标，选「加账号」，选套餐并贴入密钥。点「添加」和「选用」。发一条消息，到「本会话」里看哪个账号回答了你。",
-          "cmd.verifyTab": "DSH 安装网址 · v0.9.2",
+          "cmd.verifyTab": "DSH 安装网址 · v0.9.3",
           "cmd.installTab": "文件校验 · PowerShell",
           "foot.lic": "个人非商用许可 · 禁止 AI 爬虫采集",
           "foot.credit": "早期实现参考了 <span class=\"mono\">@liyuk/dsh-quota-router</span>（v2.0.1，MIT）。",
@@ -3853,6 +3854,7 @@
           "tl.latest": "最新",
           "tl.preview": "预览",
           "tl.pending": "开发中",
+          "tl.v0.9.3": "ZenMux 用量和阶跃国际区预付费账号",
           "tl.v0.9.2": "工具对话保温和用量明细",
           "tl.v0.9.1": "让编程工具读图",
           "tl.v0.9.0": "在面板里接工具、更新插件",
@@ -3885,8 +3887,8 @@
           "mat.r4c": "中国区、新加坡、阿姆斯特丹",
           "mat.r4d": "使用对应地区的个人版密钥，在模型菜单选 MiMo V2.6。",
           "mat.r5a": "阶跃星辰 Step Plan",
-          "mat.r5c": "中国区个人版 · 可查余量",
-          "mat.r5d": "Flash 每月限套餐总额的 10%。先到期的加油包可能先扣。",
+          "mat.r5c": "中国区个人版可查余量，国际区只查账号类型",
+          "mat.r5d": "国际区须核实预付费并由你确认。Flash 月上限为套餐的 10%。先到期的加油包可能先扣。",
           "mat.r6a": "Chutes 订阅",
           "mat.r6c": "密钥需要读取账号的权限",
           "mat.r6d": "月费至少 10 美元，预充余额为零，关闭后付费。",
@@ -3906,7 +3908,7 @@
           "mat.r11c": "到千帆控制台查余量",
           "mat.r11d": "使用个人版专属地址并确认。另购加油包可能自动扣减。",
           "mat.r12a": "ZenMux Builder Plan",
-          "mat.r12c": "到 ZenMux 控制台查余量",
+          "mat.r12c": "另填管理密钥可查 5 小时和 7 天用量",
           "mat.r12d": "用订阅密钥，关掉 Extra Usage 后确认。",
           "mat.r13a": "Command Code",
           "mat.r13c": "GOAT 及以上 · 可查余量",
@@ -4063,9 +4065,9 @@
         }
       };
 
-      var installUrl = 'https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz';
+      var installUrl = 'https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz';
       var verifyDownload = [
-        "$File = 'dsh-smart-flash-0.9.2.tgz'",
+        "$File = 'dsh-smart-flash-0.9.3.tgz'",
         "$Sum = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash",
         "if ((Get-Content -LiteralPath './SHA256SUMS' -Raw).Trim() -ine ($Sum + '  ' + $File)) {",
         "  throw 'SHA-256 mismatch'",

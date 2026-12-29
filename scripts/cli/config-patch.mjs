@@ -1,12 +1,14 @@
 import { isDeepStrictEqual as same } from 'node:util'
 import { codexLines, yamlProvider } from '../../subscription/harness/templates/cli-agents.mjs'
 import { isCommunity } from '../../subscription/harness/templates/community-plan.mjs'
+import { OCTO_DEFAULT_NAME } from '../../subscription/harness/templates/community-next.mjs'
 import { continueRows } from '../../subscription/harness/templates/ide-extensions.mjs'
 import { renderHarnessPlan } from '../../subscription/harness/templates/index.mjs'
 import { isWrite30 } from '../../subscription/harness/templates/write30-recipes.mjs'
 import { planWrite30Patch } from './write30-patch.mjs'
 import { CliError, formats, withWriteErrors } from './usage.mjs'
 import { communityEdit, communityParser, communityPaths } from './community-write.mjs'
+import { parseOctofriend } from './octofriend-json.mjs'
 import { consistent, isSecret, mapping, parseToml, parseYaml, safeKey, settled, tomlRows, valid } from './config-blocks.mjs'
 
 export const maxBytes = 1024 * 1024
@@ -17,7 +19,11 @@ export const oldCodexRows = ['request_max_retries = 0', 'stream_max_retries = 0'
 // JSON.parse verifies syntax. Walk its token stream in source order to find closing
 // braces and brackets and catch duplicate names, including names written with Unicode escapes.
 function parseJson(source, id) {
-  const root = JSON.parse(source)
+  let root
+  try { root = JSON.parse(source) } catch (e) {
+    if (id === 'octofriend') return parseOctofriend(source)
+    throw e
+  }
   // VS Code keeps a list. Every other client keeps an object.
   valid(id === 'copilot-byok' ? Array.isArray(root) : mapping(root))
   const tokens = source.matchAll(/"(?:[^"\\]|\\.)*"|[^\s,:\[\]{}"]+|[\[\]{}]/g)
@@ -165,12 +171,28 @@ function insertJsonField(source, close, key, val, nl) {
   return source.slice(0, at) + ',' + nl + base + block + source.slice(at)
 }
 
-/** Upgrade exact 0.9.1 entries for Hermes, OpenCode v2, and Copilot BYOK without adopting user-edited entries. */
-function upgradeLegacy(id, source, document, value, settings, nl) {
-  if (id === 'hermes' && value.api_mode === 'chat_completions') {
+/** Upgrade only matching generated entries, never user-edited values. */
+function upgradeLegacy(id, source, document, value, settings, nl, receiptMatches) {
+  if (id === 'mini-swe-agent') {
+    const { model: { context_window, model_kwargs: { max_tokens, max_output_tokens, ...kwargs }, ...rest } } = value
+    // 0.9.2 wrote no window, took half of 128000 at most for the limit and gave it the Chat name on every protocol.
+    const was = settings.maxOutputTokens && Math.min(settings.maxOutputTokens, 64000)
+    if (!same(document.root, { model: { ...rest, model_kwargs: { ...kwargs, ...(was && { max_tokens: was }) } } })) return
+    const next = source.replace(/^( +)(?="?model_kwargs"?:)/m, (_, pad) => pad + 'context_window: ' + context_window + nl + pad)
+      .replace(/^( +)"?max_tokens"?(: +)\d+/m, (_, pad, colon) => pad + (max_output_tokens ? 'max_output_tokens' : 'max_tokens') + colon + (max_output_tokens ?? max_tokens))
+    return next === source ? undefined : next
+  }
+
+  if (id === 'octofriend' && same(document.root, { models: [value] })) {
+    return insertJsonField(source, document.offsets.get(document.root), 'yourName', OCTO_DEFAULT_NAME, nl)
+  }
+  if (id === 'hermes') {
     const current = document.root?.providers?.smart_flash
-    const { api_mode: _, ...rest } = value
-    if (!same(current, { ...rest, transport: 'chat_completions' })) return
+    const { extra_body, extra_headers, ...prior } = value
+    const block = extra_headers ? 'extra_headers' : 'extra_body'
+    const { api_mode, ...rest } = prior
+    const transport = api_mode === 'chat_completions' && same(current, { ...rest, transport: api_mode })
+    if (!transport && !(value[block] && same(current, prior))) return
     let offset = 0, inProviders = false, provIndent = -1, inSf = false, sfIndent = -1
     for (const raw of source.split('\n')) {
       const line = raw.replace(/\r$/, ''), trimmed = line.trim(), depth = line.search(/\S/)
@@ -182,8 +204,13 @@ function upgradeLegacy(id, source, document, value, settings, nl) {
           else if (inSf) {
             if (sfIndent < 0) sfIndent = depth
             if (depth === sfIndent) {
-              const m = /^( +)transport(: +(?:"chat_completions"|'chat_completions'|chat_completions))(\r?)$/.exec(raw)
-              if (m) return source.slice(0, offset) + m[1] + 'api_mode' + m[2] + m[3] + source.slice(offset + raw.length)
+              const m = /^( +)(transport|api_mode)(: +(?:"[a-z_]+"|'[a-z_]+'|[a-z_]+)[ \t]*(?:#[^\r\n]*)?)(\r?)$/.exec(raw)
+              if (m && m[2] === (transport ? 'transport' : 'api_mode')) {
+                // Only the panel can prove ownership of a line annotated by the user.
+                if (!receiptMatches && m[3].includes('#')) return
+                const extra = value[block] ? nl + yamlProvider(block, value[block], m[1]).join(nl) : ''
+                return source.slice(0, offset) + m[1] + 'api_mode' + m[3] + extra + m[4] + source.slice(offset + raw.length)
+              }
             }
           }
         }
@@ -244,12 +271,12 @@ export function keepSecret(id, before, after) {
   return Buffer.concat([after.subarray(0, at), Buffer.from(names[0]), after.subarray(at + names[1].length)])
 }
 
-export function planPatch(original, id, patch, settings) {
+export function planPatch(original, id, patch, settings, receiptMatches = false) {
   try {
     if (isWrite30(id)) {
       const plan = withWriteErrors(() => planWrite30Patch(original, id, settings))
       valid(same(patch, plan.intent))
-      return { status: plan.status, bytes: plan.bytes }
+      return { status: plan.status, bytes: plan.bytes, ...(plan.old && { old: true }) }
     }
     const { format, value } = patch
     validateIntent(id, settings, patch)
@@ -270,8 +297,12 @@ export function planPatch(original, id, patch, settings) {
       return { status: 'updated', bytes: plan.bytes, old: true }
     }
     const document = parse(fresh && format === 'json' ? id === 'copilot-byok' ? '[]' : '{}' : source, id)
+    if (id === 'octofriend') {
+      if (fresh) document.root.yourName = OCTO_DEFAULT_NAME
+      else consistent(!Object.hasOwn(document.root, 'yourName') || typeof document.root.yourName === 'string')
+    }
     document.length = source.length
-    const upgraded = !fresh ? upgradeLegacy(id, source, document, value, settings, nl) : undefined
+    const upgraded = !fresh ? upgradeLegacy(id, source, document, value, settings, nl, receiptMatches) : undefined
     if (upgraded !== undefined) {
       const plan = planPatch(Buffer.from(bom + upgraded), id, patch, settings)
       consistent(plan.status === 'unchanged')
@@ -281,6 +312,7 @@ export function planPatch(original, id, patch, settings) {
       : id === 'continue' ? model(document, value, nl, fresh)
       : provider(document, ownedPath(id, settings), value, nl)
     if (!edit) return { status: 'unchanged', bytes: data }
+    if (document.json5) edit.text = edit.text.trimEnd()
     const bytes = fresh && format === 'json' ? Buffer.from(JSON.stringify(document.root, null, 2) + nl)
       : insert(data, source, edit, nl, bom)
     valid(bytes.length <= maxBytes && same(parse(bytes.toString('utf8').slice(bom.length), id).root, document.root))

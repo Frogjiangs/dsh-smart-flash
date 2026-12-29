@@ -102,9 +102,7 @@ export function apply(ctx: Context, options: {
   const registry = options.registry ?? createChannelRegistry(providers, () => bindings)
   const savings = createSavings(root, route => registry.get(route)?.quota, () => lines.usageAccounts())
   ctx.effect(() => () => savings.dispose(), 'smart-flash: save cache totals')
-  const officialLocks = createOfficialLocks()
-  const end = new AbortController()
-
+  const officialLocks = createOfficialLocks(), end = new AbortController()
   let onAccountChange = () => {}
   const messagesGate = new MessagesGate({ noteDiff, onChange: () => { onAccountChange() } })
   const account = createAccountLine(ctx, { gate: messagesGate, noteDiff, enabled: () => lines.isOfficialEnabled(), onChange: () => { onAccountChange() } })
@@ -114,6 +112,8 @@ export function apply(ctx: Context, options: {
   })
 
   const lines = new Lines({
+    onExternalPlan(next, namesOnly) { bindings = next; officialLocks.refresh?.(); if (!namesOnly) hp.invalidateDiscovery() },
+    paymentCurrent: officialLocks.current,
     onSettlement: savings.settle,
     store, registry, check: hp.check, keyStamp: hp.keyStamp, credentialCheck: hp.credentialCheck, identifyCredential: hp.identifyCredential,
     models: () => hp.otherModels().map(m => m.id),
@@ -191,12 +191,12 @@ export function apply(ctx: Context, options: {
   bootProfiles.unref?.()
   ctx.on('settings/document-updated', ns => { if (String(ns) === PROVIDERS_NS && !hp.hasProfilesRead()) hp.completeQuietly() })
 
-  const { initialEnabled: keepWarmInitial, saveKeepWarm, keepWarmFile, keepWarmOffFile, readKeepWarmState } = createKeepWarmConfig(root, dshPath('state', V2_STATE_DIR_NAME))
+  const warm = createKeepWarmConfig(root, dshPath('state', V2_STATE_DIR_NAME))
   const current = () => !end.signal.aborted && ctx.get(SUBSCRIPTIONS_SERVICE) === access
   const gateway = createSmartFlashOwner({
     root, lines, registry, store, current, endSignal: end.signal,
     profileOf: hp.profileOf, otherModels: hp.otherModels, getProviderSeq: hp.getProviderSeq, locale: () => hostLocale.get(), usage: tools => savings.view(tools).savings?.tools,
-    keepWarm: () => sessionWarmer.status().on && readKeepWarmState().on !== false, keepWarmOffEpoch: () => readKeepWarmState().offEpoch, keepWarmFiles: [keepWarmFile, keepWarmOffFile], onWarmChange: () => hostChanged(), traceWarm: chat => runLog.request({ session: chat, who: 'tool', aux: true, warm: true }),
+    keepWarm: () => sessionWarmer.status().on, keepWarmOffEpoch: () => warm.readKeepWarmState().offEpoch, keepWarmFiles: [warm.keepWarmFile, warm.keepWarmOffFile], onWarmChange: () => hostChanged(), traceWarm: chat => runLog.request({ session: chat, who: 'tool', aux: true, warm: true }),
     readSight: (model, signal) => hp.needsWindows(model) ? hp.ensureWindows(signal, model) : undefined,
     resolveCredential: ref => {
       if (updating()) throw Object.assign(Error('UPDATING'), { status: 429, code: 'RATE_LIMITED', reason: 'updating', retryAfterSec: 5 })
@@ -267,9 +267,9 @@ export function apply(ctx: Context, options: {
     }
     // Power, discovery and model/window reads can finish between RPCs without a command.
     if (previous?.revision === (base.revision ?? 0) + hostVersion && !isDeepStrictEqual(previous.fields, fields)) hostChanged()
-    const revision = (base.revision ?? 0) + hostVersion
+    const keepWarm = gateway.addWarmth(sessionWarmer.status(id || undefined)), revision = (base.revision ?? 0) + hostVersion
     previous = { revision, fields }
-    return { ...base, ...fields, revision, keepWarm: gateway.addWarmth(sessionWarmer.status(id || undefined)) }
+    return { ...base, ...fields, revision, keepWarm }
   }
 
   const access: SmartFlashSubscriptions = {
@@ -395,7 +395,7 @@ export function apply(ctx: Context, options: {
   }
   lines.trackBindings(endpoints => subscriptionAccounts(false, endpoints))
   const sessionWarmer = new SessionWarmer({
-    ctx, registry, onChange: hostChanged,
+    ctx, registry, onChange: hostChanged, sharedSwitch: warm,
     accounts: fresh => subscriptionAccounts(fresh),
     quotaOf: (sid, endpointId, model) => {
       const viewModel = model === undefined ? modelOf(sid) : model === LIVE_MODEL ? undefined : model
@@ -404,7 +404,7 @@ export function apply(ctx: Context, options: {
       return { spent: ep?.status?.kind === 'quota' || ep?.status?.kind === 'floor', meter }
     },
     acquire: (sid, sig, req, purpose, opts) => routes.acquire(sid, sig, req, purpose, opts),
-    options: { minPayloadChars: 3_000, enabled: keepWarmInitial ?? true, ...options.sessionWarmer },
+    options: { minPayloadChars: 3_000, ...options.sessionWarmer },
   })
   bindDshLifecycle(ctx, { end, hp, lines, sessionWarmer })
   ctx.effect(() => () => sessionWarmer.dispose(), 'smart-flash: stop session cache warmer')
@@ -486,7 +486,7 @@ export function apply(ctx: Context, options: {
     owner: gateway, updates,
     ctx, root, store, registry, lines, providers, account, officialLocks, keepAwake, sessionWarmer: { setEnabled(on) { sessionWarmer.setEnabled(on); gateway.warmSwitched() } }, diffs, dispatches,
     quotaFetch: options.quotaFetch, endSignal: end.signal, runtimeVersion: typeof __HB_VERSION__ === 'string' ? __HB_VERSION__ : undefined,
-    record, sessionOf, isSubagentSession, syncSubagentPick, isAllowedRoute, canPick, modelOf, fullView, hostChanged, saveKeepWarm,
+    record, sessionOf, isSubagentSession, syncSubagentPick, isAllowedRoute, canPick, modelOf, fullView, hostChanged, saveKeepWarm(on) { warm.saveKeepWarm(on); if (!on) sessionWarmer.savedOff() },
     syncDiscovery: hp.syncDiscovery, invalidateDiscovery: () => { hp.invalidateDiscovery(); sessionWarmer.accountsChanged() }, readGoModels: hp.readGoModels,
     askOllama: hp.askOllama, modelRows: hp.modelRows, setModelTicked: hp.setModelTicked, needsWindows: hp.needsWindows,
     ensureWindows: hp.ensureWindows, hasAskFill: pid => hp.getAskFill().has(pid),

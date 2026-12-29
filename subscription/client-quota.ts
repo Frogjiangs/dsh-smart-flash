@@ -44,6 +44,7 @@ export interface QuotaAccount {
   windows:QuotaWindow[]
   /** 在跑，但用量一次也没读到：余量那一格写 UNREAD_CELL，状态词仍是在跑。 */
   unread?:true
+  quotaNote?:string
   /** 按金额计的线：'$36.20' 和 '$50'（总额没有时只有前一个）。已失效、余额不足的号没有。 */
   money?:{now:string;of?:string;left?:number;kind:CellKind}
   /** 先用完的窗口。无法估算时省略。 */
@@ -141,7 +142,7 @@ const barKind=(left:number|undefined,row:CellKind,stale:boolean,spent=false):Cel
 function wordOf(a:AccountRemain,h:Health,kind:CellKind,next:boolean,resetDay:number|undefined):{text:string;tone:Tone}|undefined {
   const say=(...parts:(string|undefined)[])=>parts.filter(Boolean).join(' · ')
   if(kind==='low')return {text:say(WORDS.low.word,trOpt(a.reset)??dayText(resetDay),h.note),tone:WORDS.low.tone}
-  if(h.code==='confirm')return {text:say(h.text,t('确认后才会用它','Used only after you confirm it')),tone:h.tone}
+  if(h.code==='confirm')return {text:say(h.text,a.diag.quotaNote??t('确认后才会用它','Used only after you confirm it')),tone:h.tone}
   if(h.code==='ok'&&!h.note)return next?{text:WORDS.next.word,tone:WORDS.next.tone}:undefined
   return h.code==='none'?undefined:{text:say(h.text,h.note),tone:h.tone}
 }
@@ -207,6 +208,9 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
     // 表头只看还能显示数字的号：已失效、余额不足的号只剩旧窗口时不单独撑出一列。
     const names=new Set(rows.filter(r=>!blockedAccount(r.health)).flatMap(r=>r.a.meters.map(m=>m.name)))
     const columns=mode==='windows'?[...names].sort((x,y)=>windowRank(x)-windowRank(y)):[]
+    // The route meter belongs to the last account checked. Only a shared reason belongs in the header.
+    const firstNote=rows[0]?.a.diag.quotaNote
+    const commonNote=firstNote&&rows.every(r=>r.a.diag.quotaNote===firstNote)?firstNote:undefined
     const accounts=rows.map(({a,health,busy,inFlight,limit,grp,idle,resetDay}):QuotaAccount=>{
       const stale=a.diag.expired
       // 已失效、余额不足：上次的金额、百分比和细条都不再画、不再念，只留名字和原因（小条那格本来就是空红框）。
@@ -232,13 +236,14 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
       const inferred=zeroWeight?'weight-0':speed?.quality==='degraded'?'slow':undefined
       const idleReason:LiveIdleReason|undefined=busy?undefined:idle??(blocked||view.revision!==undefined?undefined:inferred)
       const unread=isBusy(health)&&a.meters.length===0&&!a.diag.quotaUnknown
-      const said=unread?t(UNREAD_CELL,'Remaining quota pending'):liveExhausted?'':a.meters.map(m=>tr(m.speech)).join(t('，',', '))
+      const said=unread?t(UNREAD_CELL,'Remaining quota pending'):liveExhausted?'':a.diag.quotaNote??a.meters.map(m=>tr(m.speech)).join(t('，',', '))
       const state=word?.text??(blocked?health.text:''),running=!inFlight?undefined:t('在跑 '+inFlight+' 条请求',`${inFlight} ${inFlight===1?'request':'requests'} running`)
       const sep=t('；','. '),label=a.label
       const activity=(running&&health.code==='running'&&kind!=='low'?[running,health.note]:[state,running]).filter(Boolean).join(sep)
       const speech=label+t('：',', ')+(blocked||liveExhausted||health.code==='confirm'?activity:(activity?activity+sep:'')+(said||notRead())+(stale?t(`（${WORDS.unread.word}）`,` (${WORDS.unread.word})`):''))
       const pace=paceOf(a,health,mode,resetDay,now)
       return {route,group:a.group,label,...a.unnamed?{unnamed:true}:{},...a.diag.overageHint?{overageHint:a.diag.overageHint}:{},...left!==undefined?{left}:{},kind,health,
+        ...!commonNote&&a.diag.quotaNote&&!blocked&&!liveExhausted?{quotaNote:a.diag.quotaNote}:{},
         ...word?{word}:{},busy,...inFlight!==undefined?{inFlight}:{},...limit!==undefined?{limit}:{},...speed?{speed}:{},...cache?{cache}:{},...idleReason?{idleReason}:{},
         next,stale,windows,...unread?{unread}:{},...money?{money}:{},...pace?{pace}:{},speech}
     })
@@ -255,6 +260,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
     const poolKind:CellKind=pool===undefined?'unknown':allOld?'stale':isLow(pool)?'low':old?'stale':on?'cur':'ok'
     const note=notSetUp(diag)?WORDS.unset.word
       :diag.state==='disabled'||accounts.length===0?WORDS[diag.code==='absent'||diag.code==='confirm'?diag.code:'off'].word
+      :commonNote?commonNote
       :diag.quotaUnknown?diag.code==='ok'&&!DEFAULT_REGISTRY.get(route)?tr(diag.tag):t(QUOTA_UNKNOWN,'Quota unknown')
       :diag.status?.reading?WORDS.reading.word
       :pool===undefined&&accounts.some(a=>a.money)?t('剩余金额','Amount left'):undefined

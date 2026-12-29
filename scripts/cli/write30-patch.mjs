@@ -4,6 +4,31 @@ import { MAX_BYTES, Write30Error, fail, isMap, parseJson, parseToml, parseYamlSe
 
 export { MAX_BYTES, Write30Error, parseJson, parseToml, parseYamlSeq }
 
+// Compare the entire provider, including the protocol, endpoint and token limits.
+export function isPreviousZedProvider(actual, expected) {
+  const model = expected.available_models?.[0]
+  if (expected.available_models?.length !== 1 || !model?.capabilities) return false
+  const { parallel_tool_calls, prompt_cache_key, ...capabilities } = model.capabilities
+  return parallel_tool_calls === false && prompt_cache_key === false &&
+    same(actual, { ...expected, available_models: [{ ...model, capabilities }] })
+}
+
+function appendJsonFields(text, id, closeAt, anchor, fields, depth, nl) {
+  const noComments = id === 'zed' ? stripJsoncComments(text) : text
+  let at = closeAt
+  while (at > 0 && /[ \t\r\n]/.test(text[at - 1])) at--
+  if (text[at - 1] === '{') at = closeAt
+  const pad = '  '.repeat(depth)
+  const member = JSON.stringify(fields, null, 2).slice(1, -1).trimEnd().replaceAll('\n', nl + pad)
+  const tail = (at === closeAt ? nl + pad : '') + text.slice(at)
+  if (!Object.keys(anchor).length) return text.slice(0, at) + member + tail
+  let lastCode = closeAt - 1
+  while (lastCode >= 0 && /[ \t\r\n]/.test(noComments[lastCode])) lastCode--
+  return noComments[lastCode] === ','
+    ? text.slice(0, at) + member + tail
+    : text.slice(0, lastCode + 1) + ',' + text.slice(lastCode + 1, at) + member + tail
+}
+
 function patchJson(source, id, recipe, nl, fresh) {
   const pairs = recipe.operation === 'insert-multi'
     ? recipe.ownedPaths.map(p => [p, recipe.value[p]]) : [[recipe.ownedPath, recipe.value]]
@@ -17,7 +42,7 @@ function patchJson(source, id, recipe, nl, fresh) {
     }
     return { text: JSON.stringify(out, null, 2).replaceAll('\n', nl) + nl, expected: out }
   }
-  const initial = parseJson(source, id).root
+  const { root: initial, offsets } = parseJson(source, id)
   if (id === 'openclaw') {
     fail(!Object.hasOwn(initial, '$include'), 'CONFIG_CONFLICT')
     if (isMap(initial.models)) {
@@ -35,7 +60,15 @@ function patchJson(source, id, recipe, nl, fresh) {
       cur = cur[k]
     }
     if (exists && Object.hasOwn(cur, parts.at(-1))) {
-      fail(same(cur[parts.at(-1)], val), 'CONFIG_CONFLICT')
+      const current = cur[parts.at(-1)]
+      if (id === 'zed' && isPreviousZedProvider(current, val)) {
+        const capabilities = current.available_models[0].capabilities
+        const fields = { parallel_tool_calls: false, prompt_cache_key: false }
+        const text = appendJsonFields(source, id, offsets.get(capabilities), capabilities, fields, parts.length + 3, nl)
+        Object.assign(capabilities, fields)
+        return { text, expected: initial, old: true }
+      }
+      fail(same(current, val), 'CONFIG_CONFLICT')
     } else pending.push([path, val])
   }
   if (!pending.length) return undefined
@@ -46,21 +79,7 @@ function patchJson(source, id, recipe, nl, fresh) {
     while (depth < parts.length - 1 && Object.hasOwn(anchor, parts[depth])) { anchor = anchor[parts[depth]]; depth++ }
     let nested = val
     for (let i = parts.length - 1; i > depth; i--) nested = { [parts[i]]: nested }
-    const closeAt = doc.offsets.get(anchor)
-    const noComments = id === 'zed' ? stripJsoncComments(text) : text
-    let at = closeAt
-    while (at > 0 && /[ \t\r\n]/.test(text[at - 1])) at--
-    if (text[at - 1] === '{') at = closeAt
-    const pad = '  '.repeat(depth), hasKeys = Object.keys(anchor).length > 0
-    const member = JSON.stringify({ [parts[depth]]: nested }, null, 2).slice(1, -1).trimEnd().replaceAll('\n', nl + pad)
-    const tail = (at === closeAt ? nl + pad : '') + text.slice(at)
-    if (hasKeys) {
-      let lastCode = closeAt - 1
-      while (lastCode >= 0 && /[ \t\r\n]/.test(noComments[lastCode])) lastCode--
-      text = noComments[lastCode] === ','
-        ? text.slice(0, at) + member + tail
-        : text.slice(0, lastCode + 1) + ',' + text.slice(lastCode + 1, at) + member + tail
-    } else text = text.slice(0, at) + member + tail
+    text = appendJsonFields(text, id, doc.offsets.get(anchor), anchor, { [parts[depth]]: nested }, depth, nl)
     anchor[parts[depth]] = nested
     expected = doc.root
   }
@@ -121,7 +140,7 @@ export function planWrite30Patch(original, id, opts = {}) {
     if (!patched) return { status: 'unchanged', bytes: data, intent }
     const bytes = Buffer.from(bom + patched.text, 'utf8')
     fail(bytes.length <= MAX_BYTES && same(parser(patched.text, id).root, patched.expected))
-    return { status: fresh ? 'created' : 'updated', bytes, intent }
+    return { status: fresh ? 'created' : 'updated', bytes, intent, ...(patched.old && { old: true }) }
   } catch (err) {
     if (err instanceof Write30Error) throw err
     throw new Write30Error('CONFIG_INVALID', err?.message ?? 'CONFIG_INVALID')

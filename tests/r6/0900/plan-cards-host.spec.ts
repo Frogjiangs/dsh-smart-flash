@@ -104,9 +104,8 @@ it('an old reading: the card stays, says that it is read again, and is right a m
   const real = Date.now
   vi.spyOn(Date, 'now').mockImplementation(() => real() + 10 * 60_000)
   const old = cards(await rpc({ kind: 'read' }))
-  // These three are not used until they are read again. The others may be.
-  for (const route of [MINIMAX, CHUTES, COMMAND]) expect(old[route], route).toBe('待更新 · 读数过期，正在重读')
-  expect(old[STEPFUN]).toBe('待更新')
+  // These accounts stay blocked until we have a current reading.
+  for (const route of [MINIMAX, CHUTES, COMMAND, STEPFUN]) expect(old[route], route).toBe('待更新 · 读数过期，正在重读')
   await vi.waitFor(async () => { expect(cards(await rpc({ kind: 'read' }))).toMatchObject({ [MINIMAX]: '可用', [CHUTES]: '可用' }) })
   page.down = true
   for (const [route, word] of Object.entries(cards(await refresh()))) if (route !== TENCENT) expect(word, route).toBe('待更新 · 没读到用量，会自动再查')

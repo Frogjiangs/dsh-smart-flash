@@ -2,7 +2,7 @@ import { get } from 'node:http'
 import { configTarget, snapshot } from './config-targets.mjs'
 import { planPatch } from './config-patch.mjs'
 import { skipCode, variants, verdict } from './doctor-skip-policy.mjs'
-import { errorText, formats, publicCode } from './usage.mjs'
+import { DEFAULT_MODEL, DEFAULT_PORT, DEFAULT_TOKEN_ENV, errorText, formats, publicCode } from './usage.mjs'
 
 const advice = {
   TOKEN_MISSING: ['Set the selected token variable for this session.', '请为本次会话设置指定的令牌变量。'],
@@ -132,10 +132,17 @@ async function local(row, settings, required, deps, clients, check) {
           const { patch } = await clients.plan(row, opts)
           const plan = planPatch(bytes, row.id, patch, opts)
           if (plan.old) {
+            // Replay the selected connection, including its limits. Never copy a token value.
+            const command = 'init ' + row.id + ' --write' + (wire === row.wires[0] ? '' : ' --wire ' + wire) +
+              (opts.port && opts.port !== DEFAULT_PORT ? ' --port ' + opts.port : '') +
+              (opts.model && opts.model !== DEFAULT_MODEL ? ' --model ' + opts.model : '') +
+              (opts.tokenEnvVar && opts.tokenEnvVar !== DEFAULT_TOKEN_ENV ? ' --token-env ' + opts.tokenEnvVar : '') +
+              (opts.images ? ' --images' : '') +
+              (opts.contextWindow ? ' --context-window ' + opts.contextWindow : '') + (opts.maxOutputTokens ? ' --max-output-tokens ' + opts.maxOutputTokens : '')
             const action = row.id === 'codex-cli' ? undefined
               : (settings.lang === 'zh'
-                ? '这份配置是旧版写的。运行 init ' + row.id + ' --write 即可更新。'
-                : 'Written by an older version. Update it with init ' + row.id + ' --write.')
+                ? '这份配置是旧版写的。运行 ' + command + ' 即可更新。'
+                : 'Written by an older version. Update it with ' + command + '.')
             return check(row.id, 'pass', 'CONFIG_OLD', action)
           }
           if (plan.status === 'unchanged') return check(row.id, 'pass', 'OK')

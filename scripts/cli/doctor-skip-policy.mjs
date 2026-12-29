@@ -49,7 +49,11 @@ export function skipCode(resolveTarget, snapshot, port) {
 
 /** The settings an existing entry may have been written with on this wire. */
 export function variants(id, settings, bytes) {
-  if (isWrite30(id)) return [{ ...settings, ...extractWrite30Sizes(id, settings.wire, bytes, settings.model) }]
+  if (isWrite30(id)) {
+    const opts = { ...settings, ...extractWrite30Sizes(id, settings.wire, bytes, settings.model) }
+    // doctor is read-only and has no --images flag. Both Zed templates are valid.
+    return id === 'zed' ? [opts, { ...opts, images: true }] : [opts]
+  }
   const versions = id === 'opencode' && settings.wire === 'chat' ? [settings, { ...settings, opencodeVersion: 1 }] : [settings]
   return versions.flatMap(base => [base, ...ownedSizes(id, base, bytes).map(extra => ({ ...base, ...extra }))])
 }

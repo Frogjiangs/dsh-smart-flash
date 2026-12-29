@@ -15,8 +15,10 @@ export type LiveMeter={
   stale?:boolean;lastAttemptAt?:number
   /** True when the channel has no quota API: availability is judged from real upstream responses. */
   quotaUnknown?:boolean
+  /** Account-type check only. Never a subscription-only spending proof. */
+  prepaid?:true
   /** Omit resetsAt when the provider gives no reset time for the window. */
-  windows?:{key:string;percent:number;resetsAt?:string;status:string;unit?:string;used?:number;limit?:number;remaining?:number}[]
+  windows?:{key:string;percent:number;resetsAt?:string;status:string;unit?:string;durationMs?:number;used?:number;limit?:number;remaining?:number}[]
   proof?:{state:'active';spendPolicy:'subscription-only';validUntil:number}
   includedUsd?:number;allowanceUsd?:number
   /** 0.6.7: when a balance with no windows starts again (Ollama's `included.period.until`, ISO, UTC). Shown and used to
@@ -171,6 +173,8 @@ export type LiveStatus={
   reading?:true
   /** For `off`: switched on, and not used until the user confirms that its plan bills nothing extra. */
   confirm?:true
+  /** For `unset`: the paid route has no usable approval for its funding source. */
+  paymentSourceUnavailable?:true
 }
 export type LiveEndpointStatus=EndpointStatus&{
   status?:LiveStatus
@@ -210,7 +214,7 @@ export type LiveChannelInfo={
   quota:QuotaKind
   overageWarning?:DiscoveredChannel['overageWarning']
   /** This plan can also bill. `confirmed`: the endpoints the user said it does not do that for; the others are not used. */
-  overageConsent?:{kind:'minimax-credit-pack'|'tencent-personal-plan'|'bailian-personal-plan'|'qianfan-personal-plan'|'zenmux-extra-usage';confirmed:readonly string[]}
+  overageConsent?:{kind:'minimax-credit-pack'|'tencent-personal-plan'|'bailian-personal-plan'|'qianfan-personal-plan'|'zenmux-extra-usage'|'stepfun-global-unmetered';confirmed:readonly string[];pending?:readonly string[]}
   enrollment?:DiscoveredChannel['enrollment']
   /** Only during peak hours for this model. End is exclusive, in epoch milliseconds. */
   peakMultiplier?:number
@@ -247,6 +251,8 @@ export type LiveAccountMeter={
   monthlyResetDay?:number
 }
 export type ShareMode='balance'|'ratio'|'order'
+/** Scope of a panel edit. An array names only the sliders the owner actually moved. */
+export type ShareEdit={revision:number;field:'mode'|'order'|string[]}
 export interface LiveSharePolicy{
   mode:ShareMode
   /** Per-account slider weight (0..100, step 10; omitted means default 50). Keyed by account group id. */
@@ -347,9 +353,14 @@ export type ModelChoice={provider:string;model:string;reasoningEffort?:string}
 /** What new chats start with once this plugin is off: the default stays, the one from before returns, or the user picks.
  * `paid`: there is one from before, but it may charge, so it is not put back by itself. */
 export type WhenOff={kind:'keep'|'back'|'paid'|'ask';model?:ModelChoice}
+export type EditRow={route:EndpointPlan['endpoints'][number]['route'];group:string;ref:string;epoch:number;on:boolean;paid:boolean}
 export type LiveView={
   /** Monotonic within this running service, independent of endpointPlan.revision. */
   revision?:number
+  /** Per-account switch generations for the panel. Never contains a credential or consent stamp. */
+  editEpochs?:Readonly<Record<string,number>>
+  /** Only a successful edit of the account the user saw may advance a queued click. */
+  editApplied?:{before:string;after:string;revision?:number;rows?:Readonly<Record<string,readonly [EditRow|null,EditRow|null]>>}
   capacity:LiveCapacityHint
   endpointPlan:EndpointPlan;endpoints:LiveEndpointStatus[];groups:LiveGroupStatus[];pick:LivePick;active?:string
   /** This conversation's model when it is not Flash 1214: every status here is about it. */
@@ -415,37 +426,40 @@ export type TestQuotaRead = {kind:'testQuotaRead';providerRef:string;revision:nu
 export type CancelQuotaRead = {kind:'cancelQuotaRead';requestId:string}
 export type LiveCommand=
   |TestQuotaRead|CancelQuotaRead
+  |{kind:'setQuotaCredential';providerRef:string;revision:number;value:string|null}
   |{kind:'read'|'refresh'|'rebuildEndpoints'}
   |{kind:'pick';value:LivePick}
   /** The whole plan at once, against the revision it was read at. The panel sends changePlan; the bridge's scripts still send this. */
   |{kind:'saveEndpoints';plan:EndpointPlan}
   /** One cell of 「管理线路和账号」, put into the plan in force and then saved like a whole one. */
-  |{kind:'changePlan';change:PlanChange}
+  |{kind:'changePlan';change:PlanChange;observed?:string}
   /** 0.3.5: the official balance's switch alone (panel foot, manage page). Off turns every official row of the plan in
    * force off at once and looks at nothing else; on turns on row `id` (default: the first official row) and is checked
    * like a save. `provider`: the one the owner sees beside the switch; on is refused when another is in force. */
-  |{kind:'setOfficial';on:boolean;id?:string;provider?:string}
-  |{kind:'setLimitMode';groupId:string;mode:LimitMode;limit?:number}
+  |{kind:'setOfficial';on:boolean;id?:string;provider?:string;observed?:string}
+  |{kind:'setLimitMode';groupId:string;mode:LimitMode;limit?:number;observed?:string}
   /** 0.2.26: cap on all lines at once (1..10000), or null for none. */
   |{kind:'setTotalLimit';limit:number|null}
   /** 0.2.27: one account's monthly reset day (1–31), or null for automatic. */
-  |{kind:'setMonthlyResetDay';groupId:string;monthlyResetDay:number|null}
+  |{kind:'setMonthlyResetDay';groupId:string;monthlyResetDay:number|null;observed?:string}
   |{kind:'setKeepAwake';enabled:boolean}
   /** Add the model details DSH's catalog has to a second account the user confirms (`providers[].fill`). */
   |{kind:'fillAccount';providerId:string}
-  |{kind:'setSharePolicy';policy:{mode:ShareMode;weights?:Record<string,number>;order?:string[]}}
+  |{kind:'setSharePolicy';policy:{mode:ShareMode;weights?:Record<string,number>;order?:string[];edit?:ShareEdit}}
   |{kind:'markDifferencesSeen';fingerprints?:string[]}
   |{kind:'setKeepWarm';on:boolean}
   |{kind:'setCompactionPreset';preset:CompactionPreset}
   |{kind:'setModel';id:string;on:boolean}
-  |{kind:'setOverageConsent';endpoint:string;allow:boolean}
+  |{kind:'setOverageConsent';endpoint:string;allow:boolean;observed?:string}
 /** Optional timeout context attached to router NoLine facts when prior subscriptions timed out silently (P2-24). */
 export type LiveNoLineTimedOut=Pick<LiveAcquireHandover,'timedOutOthers'>
 export const LIVE_PROVIDER='smart-flash-live'
+export const JOIN_REQUIRED='请先在「管理线路和账号」点「加入选路」。'
 /** Signed in to DSH, but this DSH version cannot pay with that account. The switch refuses with it, the account page explains with it. */
 export const LOGIN_CANNOT_PAY='这个版本的 DSH 还不能用登录账号付费，请到「设置 → 模型」添加 DeepSeek API 密钥'
 /** The one way in, for a login that expired as for none: DSH deletes an expired login at once, and its 「账号与余额」 page is there only while signed in. */
 export const SIGN_IN='请在 DSH 左下角「更多 → 登录」登录 DeepSeek'
 /** Neither a login nor a key for the official balance is in DSH. */
 export const OFFICIAL_UNSET=SIGN_IN+'，或到「设置 → 模型」添加 DeepSeek API 密钥'
+export const PAYMENT_RECOVERY='请检查文件权限并重启 DSH。若仍有提示，先关闭「官方余额」，核对付款来源后再决定是否打开'
 export const LIVE_MODEL='flash-1214'

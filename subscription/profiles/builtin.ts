@@ -9,7 +9,7 @@ import { CATALOG_PROFILES_0615, DEFAULT_SESSION_HEADER, getCatalogProfile, type 
 
 export type ProfileBillingKind = 'subscription' | 'payg' | 'unknown'
 export type ProfileLimitSource = 'official' | 'learned' | 'user' | 'default'
-export type ProfileQuotaKind = 'opencode-go' | 'ollama' | 'deepseek' | 'command-code' | 'synthetic' | 'nanogpt' | 'mimo' | 'minimax' | 'kimi' | 'stepfun' | 'chutes' | 'venice' | 'none'
+export type ProfileQuotaKind = 'opencode-go' | 'ollama' | 'deepseek' | 'command-code' | 'synthetic' | 'nanogpt' | 'mimo' | 'minimax' | 'kimi' | 'stepfun' | 'stepfun-account' | 'zenmux' | 'chutes' | 'venice' | 'none'
 export type BaselineRoute = 'go' | 'ollama' | 'official'
 export type PeakWindow = readonly [fromUtcHour: number, toUtcHour: number]
 

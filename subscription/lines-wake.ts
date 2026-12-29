@@ -1,5 +1,5 @@
 import { boundaryReprobe, read } from './line-health.ts'
-import { ACTIVE_HOME_MS, SLEPT_MS, WAIT, lostAt, owns, workMeterVerified, type Line, type LinesState, type Waiter } from './lines-state.ts'
+import { ACTIVE_HOME_MS, SLEPT_MS, WAIT, lostAt, meterReadDue, owns, workMeterVerified, type Line, type LinesState, type Waiter } from './lines-state.ts'
 
 const wanted = (state: LinesState, l: Line): boolean =>
   state.canRead(l) && state.queue.some(w => !w.want.workRoutes || w.want.workRoutes.has(l.ep.route))
@@ -27,7 +27,7 @@ export function refreshDue(state: LinesState, now: number): void {
         // P2-14: let read()/failRead() manage exponential backoff instead of eagerly resetting look here.
         void read(state, l)
       } else if (work && !l.reading && !l.spent && l.acct.paused === undefined && l.meter?.eligible
-        && now - l.readAt >= WAIT.workReadMs && state.needsProof(l)) {
+        && meterReadDue(l.readAt, now, WAIT.workReadMs) && state.needsProof(l)) {
         // The meter can expire during a long provider cooldown. Refresh before reconsidering the waiter.
         void read(state, l)
       } else if (needsWorkRead(state, l)) {

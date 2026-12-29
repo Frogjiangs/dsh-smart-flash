@@ -1,4 +1,5 @@
 import {useId,useLayoutEffect,useRef,useState,type JSX} from 'react'
+import {QuotaKeyEditor} from './client-accounts-quota.tsx'
 import {record,savedProviderRow} from './account-plan.ts'
 import {t,useLocale,type UiLocale} from './client-i18n.ts'
 import {formatQuotaProbeResult,planNoticeKey,PROBE_I18N,type QuotaProbeFormatInput} from './probe-format-i18n.mjs'
@@ -52,7 +53,7 @@ export function QuotaProbeCard({result,lang,accountName,route,warningShown}:{
     {formatted.model&&<div>{d.model}{d.colon}<bdi>{formatted.model}</bdi></div>}
     {formatted.windows.map((w,i)=><div key={i} data-sfl="quota-probe-window">{w.summary}</div>)}
     {formatted.money&&<div>{formatted.money}</div>}
-    {formatted.endpoint&&<div>{d.endpoint}{d.colon}<bdi>{formatted.endpoint}</bdi></div>}
+    {formatted.endpoint&&<div><span className="sfl-probe-label">{d.endpoint}{d.colon}</span><wbr/><bdi>{formatted.endpoint}</bdi></div>}
     {formatted.diagnosticLine&&<div className="sfl-mute">{formatted.diagnosticLine}</div>}
     {!warningShown&&warning&&<div className="sfl-warn-text" data-sfl={warning===d.paidPack?'paid-pack-warning':'plan-warning'}>{warning}</div>}
     <div className="sfl-mute">{formatted.readOnlyNote}</div>
@@ -117,6 +118,15 @@ function ProbeAction({providerRef,accountName,route,api,warningShown}:ProbeProps
       </button>
       {state!=='idle'&&!pending&&<button type="button" className="sfl-btn" onClick={reset}>{t('关闭','Close')}</button>}
     </div>
+    {plan?.quotaCredential&&<QuotaKeyEditor profile={plan.quotaCredential} save={async value=>{
+      cancel()
+      setState('idle')
+      const revision=await savedRevision(api,providerRef)
+      if(revision===undefined||await api.host({kind:'setQuotaCredential',providerRef,revision,value})!==true)
+        throw Error('INVALID_PROVIDER_BINDING')
+      cancel()
+      setState('idle')
+    }}/>}
     <div id={id} role="status" aria-live="polite" aria-atomic="true">
       {pending&&t('正在读取额度…','Reading quota…')}
       {state==='cancelled'&&t('已取消读取。','Quota read cancelled.')}

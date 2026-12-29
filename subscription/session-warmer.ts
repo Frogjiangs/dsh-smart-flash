@@ -40,6 +40,10 @@ type Accounts = ReadonlyMap<string, WarmAccount>
 export interface SessionWarmerDeps {
   readonly ctx: Pick<Context, 'llm'> & Partial<Pick<Context, 'on'>>; readonly registry: ChannelRegistry; readonly acquire: SessionWarmerAcquire; readonly options?: SessionWarmerOptions
   readonly onChange?: () => void
+  readonly sharedSwitch?: {
+    readKeepWarmState(): { on: boolean | undefined; offEpoch: number }
+    watchKeepWarm(changed: () => void): () => void
+  }
   readonly accounts?: (fresh: boolean) => (WarmAccount & { enabled: boolean })[]
   readonly quotaOf?: (sessionId: string, endpointId: string, model?: string) => { spent?: boolean; meter?: LiveMeter }
 }
@@ -64,19 +68,27 @@ function textChars(messages: readonly RequestMessage[], system?: string): number
 export class SessionWarmer {
   #configured: Accounts = new Map()
   #accounts: Accounts = new Map()
-  readonly #requests = new WeakMap<LiveLease, Accounts>()
+  #requests = new WeakMap<LiveLease, Accounts>()
   readonly #deps: SessionWarmerDeps; readonly #entries = new Map<string, Entry>(); readonly #paused = new Map<string, LiveLease | undefined>()
   readonly #skipped: Partial<Record<KeepWarmSkip, number>> = {}; readonly #wire = new AsyncLocalStorage<WireTicket>()
   readonly #usage = { samples: 0, cacheSamples: 0, input: 0, cacheRead: 0, output: 0 }
   readonly #offHeader?: () => unknown; readonly #now: () => number
   readonly #cfg: { intervalMs?: number; maxIdleMs: number; minTokens: number; minPayloadChars: number; maxSessions: number; warmTimeoutMs: number }
   #enabled: boolean; #running?: ActiveRun; #timer?: ReturnType<typeof setTimeout>; #disposed = false; #warms = 0; #lastWarmAt?: number; #lastHit?: number
+  #offEpoch = 0
+  #localOff = false
 
   constructor(deps: SessionWarmerDeps) {
     // 通知界面的回调出错，只丢那一次通知；排期、让路、关掉照样算数。
     this.#deps = { ...deps, onChange: () => { try { deps.onChange?.() } catch { /* 只丢这次通知 */ } } }
     const o = deps.options ?? {}, intervalMs = o.intervalMs === undefined ? undefined : Math.max(1_000, o.intervalMs)
     this.#enabled = o.enabled ?? true; this.#now = o.now ?? (() => Date.now())
+    this.#localOff = !this.#enabled
+    const shared = deps.sharedSwitch?.readKeepWarmState()
+    if (shared) {
+      this.#offEpoch = shared.offEpoch
+      this.#enabled = this.#enabled && shared.on !== false && shared.offEpoch >= 0
+    }
     this.#cfg = {
       ...(intervalMs === undefined ? {} : { intervalMs }), maxIdleMs: Math.max(intervalMs ?? DEFAULT_WARM_INTERVAL_MS, o.maxIdleMs ?? DEFAULT_WARM_MAX_IDLE_MS),
       minTokens: Math.max(0, o.minTokens ?? DEFAULT_WARM_MIN_TOKENS), minPayloadChars: Math.max(0, o.minPayloadChars ?? 0),
@@ -116,7 +128,7 @@ export class SessionWarmer {
   #admit(ticket: WireTicket): boolean {
     // The selected account or its last reading may have changed during acquisition/preparation.
     if (this.#lowQuota(ticket.sessionId, ticket.lease.endpointId, ticket.logicalModel)) { ticket.quota = true; return false }
-    return ticket.lease.admit()
+    return this.#syncSwitch() && !ticket.signal.aborted && ticket.lease.admit()
   }
   #skip(why: KeepWarmSkip): void { this.#skipped[why] = (this.#skipped[why] ?? 0) + 1; this.#deps.onChange?.() }
   #abortRun(yielded: boolean): void { if (!this.#running) return; if (yielded) this.#running.yielded = true; if (!this.#running.stop.signal.aborted) this.#running.stop.abort(new Error('session-warmer stopped')) }
@@ -148,6 +160,7 @@ export class SessionWarmer {
     this.#arm()
   }
   begin(id: string, lease: LiveLease): void {
+    if (!this.#syncSwitch()) { this.forget(id); return }
     this.pause(id)
     this.#refreshAccounts()
     this.#paused.set(id, lease)
@@ -155,6 +168,7 @@ export class SessionWarmer {
   }
   touch(info: WarmTarget, lease?: LiveLease): void {
     if (this.#disposed || !info.sessionId || isEphemeralAuxSessionId(info.sessionId)) return
+    if (!this.#syncSwitch()) { this.forget(info.sessionId); return }
     const accounts = lease && this.#requests.get(lease)
     if (lease && !accounts) return
     if (this.#deps.accounts && !this.#matches(accounts, info)) { this.forget(info.sessionId); return }
@@ -190,8 +204,45 @@ export class SessionWarmer {
     if (this.#running?.sessionId === sessionId) this.#abortRun(true)
     this.#arm()
   }
-  setEnabled(on: boolean): LiveKeepWarm { this.#enabled = on; this.#deps.onChange?.(); if (!on) this.#abortRun(true); this.#arm(); return this.status() }
+  /** A peer can turn the switch off and back on between two reads. A chat queued before that
+   * change must never piggyback on the new permission, even if this process slept through OFF. */
+  #syncSwitch(): boolean {
+    const shared = this.#deps.sharedSwitch
+    if (this.#disposed || this.#localOff) return false
+    if (!shared) return this.#enabled
+    const { on, offEpoch } = shared.readKeepWarmState()
+    const enabled = offEpoch >= 0 && on !== false
+    if (offEpoch === this.#offEpoch && enabled === this.#enabled) return enabled
+    if (!enabled || offEpoch !== this.#offEpoch) {
+      this.#entries.clear()
+      // A foreground lease leaves #paused before its success hook runs. Invalidate those leases too.
+      this.#requests = new WeakMap()
+      this.#abortRun(true)
+    }
+    this.#offEpoch = offEpoch
+    this.#enabled = enabled
+    this.#deps.onChange?.()
+    this.#arm()
+    return enabled
+  }
+  /** An unsaved local OFF wins over the old shared ON. Only the writer acknowledges its own pause. */
+  savedOff(): void {
+    this.#offEpoch = this.#deps.sharedSwitch?.readKeepWarmState().offEpoch ?? this.#offEpoch
+    this.#localOff = false
+  }
+  setEnabled(on: boolean): LiveKeepWarm {
+    this.#localOff = !on
+    this.#enabled = on
+    this.#deps.onChange?.()
+    if (!on) {
+      this.#requests = new WeakMap()
+      this.#abortRun(true)
+    }
+    this.#arm()
+    return this.status()
+  }
   status(sessionId?: string): LiveKeepWarm {
+    this.#syncSwitch()
     return {
       on: this.#enabled, measured: true, sessions: this.#entries.size, maxSessions: this.#cfg.maxSessions, minContextTokens: this.#cfg.minTokens,
       maxIdleMs: this.#cfg.maxIdleMs, warms: this.#warms, ...(this.#lastWarmAt !== undefined ? { lastWarmAt: this.#lastWarmAt } : {}),
@@ -216,7 +267,7 @@ export class SessionWarmer {
     this.#timer = setTimeout(() => { this.#timer = undefined; void this.#tick().catch(() => { this.#running = undefined; this.#arm() }) }, Math.max(0, at - this.#now())); this.#timer.unref?.()
   }
   async #tick(): Promise<void> {
-    if (this.#disposed || !this.#enabled || this.#running !== undefined) return
+    if (this.#disposed || this.#running !== undefined || !this.#syncSwitch()) return
     while (!this.#disposed && this.#enabled) {
       const now = this.#now(); let due: Entry | undefined
       for (const [id, e] of this.#entries) {
@@ -233,6 +284,7 @@ export class SessionWarmer {
   }
   async #warm(entry: Entry): Promise<void> {
     const run: ActiveRun = this.#running = { sessionId: entry.sessionId, stop: new AbortController(), yielded: false }
+    const unwatch = this.#deps.sharedSwitch?.watchKeepWarm(() => this.#syncSwitch())
     const timer = setTimeout(() => this.#abortRun(false), this.#cfg.warmTimeoutMs); timer.unref?.()
     let lease: LiveLease | undefined, ticket: WireTicket | undefined, settled = false
     const finish = (state: Parameters<LiveLease['finish']>[0]['state'], usage?: TokenUsage): void => { if (!settled && lease) { settled = true; try { lease.finish(usage ? { state, usage } : { state }) } catch {} } }
@@ -283,6 +335,7 @@ export class SessionWarmer {
       if (needsPlanKey(this.#deps.registry.get(lease.route)) && !lease.verifyPlanKey) { unfit(true); return }
       let authorize: SendAuthorization | undefined
       if (lease.verifyPlanKey && (!this.#offHeader || await waitFor(lease.verifyPlanKey(check => { authorize = check }), { signal: run.stop.signal }) !== true)) { unfit(true); return }
+      if (!this.#syncSwitch() || !alive()) { finish('unsent'); fail(); return }
       ticket = { lease, authorize, logicalModel: entry.logicalModel, sessionId: entry.sessionId, signal: run.stop.signal, calls: 0, admitted: false }
       if (this.#offHeader === undefined) { if (!this.#admit(ticket)) { finish('unsent'); this.#skip(ticket.quota ? 'quota' : 'room'); entry.nextAt = this.#now() + this.#again(entry); return } ticket.admitted = true }
       const rest: Partial<GenerateOptions> = entry.request ? { ...entry.request } : {}
@@ -315,6 +368,6 @@ export class SessionWarmer {
         }
         this.#deps.onChange?.()
       } else fail()
-    } catch { finish('unsent'); fail() } finally { clearTimeout(timer); if (!settled) finish('unsent'); if (this.#running === run) this.#running = undefined }
+    } catch { finish('unsent'); fail() } finally { unwatch?.(); clearTimeout(timer); if (!settled) finish('unsent'); if (this.#running === run) this.#running = undefined }
   }
 }

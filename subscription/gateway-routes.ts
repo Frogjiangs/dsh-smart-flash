@@ -53,7 +53,9 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
   let readable = false, revision: number, listed: EndpointConfig[] = []
   function scan() {
     readable = false
-    if (!d.current() || d.store.unreadable) return []
+    if (!d.current()) return []
+    if (d.store.planStamp) d.lines.syncPlan()
+    if (d.store.unreadable) return []
     const plan = d.lines.endpointPlan(), stored = d.store.read(), seq = d.getProviderSeq()
     if (stored.revision !== plan.revision || d.store.unreadable || d.store.incomplete) return []
     const now = Date.now(), models: { id?: string; output?: number }[] = [{}, ...d.otherModels()]
@@ -66,7 +68,7 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
         if (!found) return []
         const { ep, target, ref, product, mixed, metered } = found
         const account = JSON.stringify([ep.id, ep.group, target.route, target.ref, target.baseURL, ref, row.rekeyed])
-        const key = JSON.stringify([account, target.model, plan.revision, seq]), confirmed = mixed ? approved.has(account) : row.confirmed
+        const key = JSON.stringify([account, target.model, row.bindingRevision, seq]), confirmed = mixed ? approved.has(account) : row.confirmed
         const eligibleIf = (allow: boolean) => row.usable && !row.needsProof && !row.spent && !row.paused && !row.recheck
           && row.restUntil <= now && d.lines.billingOf(ep.route) === 'subscription'
           && (product.meterMode === 'none' || (row.readAt > 0 && row.source?.rekeyed === row.rekeyed
@@ -75,7 +77,9 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
         const eligible = eligibleIf(confirmed), renews = row.reading && row.due && !row.paused && metered
         // Any change of a provider or key in DSH makes all readings start over. This account is only waiting for its own.
         // So is one whose used-up quota should be back by now.
+        // Wait for the first prepaid reading too. Only a verified reading can make the row eligible.
         const soon = !eligible && renews && confirmed
+          && (!product.requirePrepaid || !row.meter || (row.meter.prepaid === true && !row.meter.readFailed))
         // Only the user's word is missing: with it, the account answers now or as soon as it is read.
         const ready = !confirmed && (renews || eligibleIf(true))
         return [{ ...found, account, key, eligible, soon, ready }]
@@ -161,8 +165,9 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
   }
   const granted = (row: Route) => row.mixed ? approved.has(row.account) : row.confirmed
   function matchesCredential(row: Route, value: string) {
-    if (row.product.overageConsent) return d.lines.matchesPlanKey(row.ep.id, planKey(row.target, row.ref, value))
-    if (row.product.billingBoundary === 'requires-proof') return d.lines.matchesProofKey(row.ep.id, value, row.source?.account)
+    if (row.product.overageConsent && !d.lines.matchesPlanKey(row.ep.id, planKey(row.target, row.ref, value))) return false
+    if (row.product.requirePrepaid || row.product.quotaCredential || row.product.requireFreshWindows || row.product.billingBoundary === 'requires-proof')
+      return d.lines.matchesProofKey(row.ep.id, value, row.source?.account)
     if (!row.mixed || approved.get(row.account)?.value === digest([row.account, value])) return true
     if (approved.delete(row.account)) withdrawn()
     return false

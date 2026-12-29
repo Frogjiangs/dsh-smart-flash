@@ -21,7 +21,7 @@ export type AccountsApi={remotes:AccountRemotes;host(command:unknown):Promise<un
 export type Loaded={rows:DirectoryRow[];sources:AccountSource[];unavailable:Unavailable[];routes:string[];names:string[]}
 export type Step={kind:'idle'}|{kind:'busy';text:()=>string}|{kind:'done';text:()=>string;tone:'ok'|'warn'|'bad'}
   /** `added`: everything is written and Smart Flash uses it, only the key was refused. */
-  |{kind:'fail';text:()=>string;retry?:'all'|'key'|'flash'|'unset';added?:true}
+  |{kind:'fail';text:()=>string;retry?:'all'|'key'|'flash'|'unset'|'remove';added?:true}
 export type Retry='all'|'key'|'flash'
 export type FormProps={api:AccountsApi;route?:string;onChanged?:()=>void|Promise<void>
   /** List only what Smart Flash can use: another account of any other provider is DSH's own Models page's business. */
@@ -72,6 +72,7 @@ const ERR:Record<string,readonly [string,string]>={
   BAD_NAME:['名称不能为空，最多 40 个字。','Name is required (up to 40 characters).'],
   BAD_ROUTE:['这个名称用不了，请换一个。','This name cannot be used. Choose another.'],
   ACCOUNT_ALREADY_BOUND:['Smart Flash 已经在用这个账号。','Smart Flash is already using this account.'],
+  ACCOUNT_LINK_CHANGED:['线路已关闭或更改，请在「管理线路和账号」核对。','This route was turned off or changed. Check Manage routes & accounts.'],
   PROVIDER_NOT_CONFIGURED:['DSH 里还没有这个账号，请稍后重试。','This account is not in DSH yet. Try again shortly.'],
   MODEL_NOT_CONFIGURED:['这个账号没有 Flash 1214，请到「设置 → 模型」核对模型名。','This account does not have Flash 1214. Check the model name in Settings → Models.'],
   UNAPPROVED_PROVIDER_TARGET:['这个账号的地址不是订阅地址，请到「设置 → 模型」核对。','This account URL is not a subscription endpoint. Check it in Settings → Models.'],
@@ -191,7 +192,7 @@ export function filterAccountSources(sources:readonly AccountSource[],subscripti
 type FieldsProps={
   id:string;loaded:Loaded;route:string;search:string;requestedRoute?:string;subscriptions?:boolean;missingRequested?:string
   source?:AccountSource;name:string;nameInvalid:boolean;keyInvalid:boolean;locked:boolean;busy:boolean;finished:boolean
-  hasPlan:boolean;hasKey:boolean;addedFailed:boolean;ready:boolean;plan?:AccountPlan;planError?:string
+  hasPlan:boolean;hasKey:boolean;removing?:boolean;addedFailed:boolean;ready:boolean;plan?:AccountPlan;planError?:string
   subscription?:string;alsoDo?:string;flash:boolean;share:boolean;keyRef:RefObject<HTMLInputElement|null>
   onSearchChange:(q:string)=>void;onRouteChange:(route:string)=>void;onNameChange:(name:string)=>void;onKeyChange:()=>void
   onInputEnter:(e:InputEnterEvent)=>void;onFlashChange:(v:boolean)=>void;onShareChange:(v:boolean)=>void
@@ -226,7 +227,7 @@ export function AddAccountFields(p:FieldsProps):JSX.Element {
       <input data-sfl="acc-name" value={p.name} disabled={p.locked||!p.source} aria-invalid={p.nameInvalid||undefined} maxLength={64} onKeyDown={p.onInputEnter} onChange={e=>p.onNameChange(e.target.value)}/>
     </label>}
     <label className="sfa-field sfl-acc-field"><span>{t('API 密钥','API key')}</span>
-      <input ref={p.keyRef} data-sfl="acc-key" type="password" autoComplete="off" spellCheck={false} autoFocus={!!p.requestedRoute&&!p.missingRequested} disabled={p.busy||p.finished||p.hasKey||!p.source}
+      <input ref={p.keyRef} data-sfl="acc-key" type="password" autoComplete="off" spellCheck={false} autoFocus={!!p.requestedRoute&&!p.missingRequested} disabled={p.busy||p.finished||p.hasKey||p.removing||!p.source}
         aria-invalid={p.keyInvalid||undefined} placeholder={p.hasKey?t('已保存','Saved'):p.addedFailed?t('重新粘贴正确的密钥','Paste the valid API key again'):t('粘贴这个账号的密钥',"Paste this account's API key")}
         onKeyDown={p.onInputEnter} onChange={p.onKeyChange}/>
     </label>
@@ -260,7 +261,7 @@ export function AddAccountFields(p:FieldsProps):JSX.Element {
 
 type FooterProps={
   finished:boolean;busy:boolean;hasPlan:boolean;canSubmit:boolean;doneBtnRef:RefObject<HTMLButtonElement|null>
-  failure?:Extract<Step,{kind:'fail'}>;retry?:Extract<Step,{kind:'fail'}>['retry'];partial?:'key'|'flash'|'unset'
+  failure?:Extract<Step,{kind:'fail'}>;retry?:Extract<Step,{kind:'fail'}>['retry'];partial?:'key'|'flash'|'unset'|'remove'
   onClose:()=>void;onDiscard:()=>void;onSubmit:()=>void
 }
 export function AddAccountFooter(p:FooterProps):JSX.Element {
@@ -268,10 +269,10 @@ export function AddAccountFooter(p:FooterProps):JSX.Element {
     <footer className="sfl-acc-foot">
       {p.finished?<button ref={p.doneBtnRef} type="button" className="sfl-acc-btn sfl-acc-primary" data-sfl="acc-done" onClick={p.onClose}>{t('完成','Done')}</button>:<>
         <button type="button" className="sfl-acc-btn" data-sfl="acc-cancel" disabled={p.busy} onClick={p.onClose}>{p.failure?.added||p.retry==='unset'?t('关闭','Close'):t('取消','Cancel')}</button>
-        {p.failure&&p.hasPlan&&p.retry!=='all'&&p.retry!=='unset'&&<button type="button" className="sfl-acc-btn" data-sfl="acc-discard"
+        {p.failure&&p.hasPlan&&p.retry!=='all'&&p.retry!=='unset'&&p.retry!=='remove'&&<button type="button" className="sfl-acc-btn" data-sfl="acc-discard"
           onClick={p.onDiscard}>{p.failure.added?t('撤销这次添加','Undo add'):t('删除这个账号','Delete this account')}</button>}
         {p.partial?<button type="button" className="sfl-acc-btn sfl-acc-primary" data-sfl={'acc-retry-'+p.partial} onClick={p.onSubmit}>
-          {({unset:t('只重试删密钥','Retry delete key'),key:t('只重试密钥','Retry key'),flash:t('只重试接入','Retry connect')})[p.partial]}</button>
+          {({remove:t('重试撤销','Retry removal'),unset:t('只重试删密钥','Retry delete key'),key:t('只重试密钥','Retry key'),flash:t('只重试接入','Retry connect')})[p.partial]}</button>
           :<button type="button" className="sfl-acc-btn sfl-acc-primary" data-sfl="acc-submit" disabled={p.busy||!p.canSubmit} onClick={p.onSubmit}>
             {p.retry==='all'?t('重试','Retry'):t('添加','Add')}</button>}
       </>}

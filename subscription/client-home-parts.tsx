@@ -120,7 +120,7 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
         </span>
         {fix?<CredentialSettings account={a.label} repair={fix}/>:ask?<button type="button" className="sfl-btn" data-sfl="confirm-account"
           aria-label={t(`去确认 ${acctLabel}`,`Confirm ${acctLabel}`)} onClick={e=>openManage({group:a.group},e)}>{t('去确认','Confirm')}</button>:<>
-        {a.unread?<span className="sfl-qcell" data-sfl="remain-unread" style={{gridColumn:'span '+Math.max(1,line.columns.length),whiteSpace:'normal'}} aria-hidden="true">{t(UNREAD_CELL,'Quota pending')}</span>
+        {a.unread||a.quotaNote?<span className="sfl-qcell" data-sfl="remain-unread" style={{gridColumn:'span '+Math.max(1,line.columns.length),whiteSpace:'normal'}} aria-hidden="true">{a.quotaNote??t(UNREAD_CELL,'Quota pending')}</span>
           :a.windows.map(w=><span key={w.key} className="sfl-qcell" data-sfl-window={w.key} data-tight={w.tight||undefined} data-label={tr(w.name)} data-kind={w.kind} aria-hidden="true">
           {w.kind!=='bad'&&<><b>{w.text}</b><KindBar kind={w.kind} left={w.left}/></>}</span>)}
         {a.money?<span className="sfl-qcell sfl-qmoney" data-sfl="money" data-tight="" data-kind={a.money.kind} aria-hidden="true">

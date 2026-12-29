@@ -44,3 +44,14 @@ export async function checkStepFunPrepaid(ctx) {
     return Object.freeze({ ok: false, state: 'transient', reason: 'QUOTA_UNAVAILABLE' })
   }
 }
+
+/** @type {import('./types.mjs').QuotaAdapter<'stepfun-account'>} */
+export const stepfunAccountAdapter = Object.freeze({
+  id: 'stepfun-account',
+  async read(ctx) {
+    const base = /** @type {const} */ ({ observedAt: ctx.now, spendPolicy: 'unknown' })
+    const check = await checkStepFunPrepaid(ctx)
+    return check.ok ? { ...base, state: 'unmetered', prepaid: true }
+      : { ...base, state: check.state, reason: check.reason }
+  },
+})

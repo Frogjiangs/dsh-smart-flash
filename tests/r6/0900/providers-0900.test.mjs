@@ -146,13 +146,13 @@ test('StepFun CN fake-upstream 7 scenarios + Global catalog-only + PAYG URL red-
   }
   assert.equal(calls, 0)
 
-  // Global: catalog-only, unmetered, never in gateway, 0 outbound sends
+  // Global: the account check cannot be replaced by a normal quota reading.
   const gl = getCatalogProfile('stepfun-step-plan-global')
-  assert.deepEqual([gl.tier, gl.quota, gl.billingBoundary], ['B', 'none', 'requires-proof'])
-  assert.equal(gatewayProduct('stepfun-step-plan-global'), undefined)
+  assert.deepEqual([gl.tier, gl.quota, gl.billingBoundary], ['A', 'stepfun-account', 'mixed'])
+  assert.equal(gatewayProduct('stepfun-step-plan-global'), gl)
   assert.equal(gatewayQuota(gl, { eligible: true, checkedAt: T0, windows: [] }, true, T0), false)
-  const glProbe = await runQuotaReadProbe({ adapterId: 'stepfun-step-plan-global', apiKey: 'test-sf-gl', now: T0, fetchImpl: async () => { calls++ } })
-  assert.deepEqual([glProbe.ok, glProbe.state, calls], [false, 'unmetered', 0])
+  const glProbe = await runQuotaReadProbe({ adapterId: 'stepfun-step-plan-global', apiKey: 'test-sf-gl', now: T0, fetchImpl: async () => { calls++; return Response.json({ object: 'account', type: 'postpaid' }) } })
+  assert.deepEqual([glProbe.ok, glProbe.state, calls], [false, 'forbidden', 1])
   assert.match(formatQuotaProbeResult(glProbe, 'zh').warning, /阶跃星辰国际区.*暂无公开额度/)
   assert.match(formatQuotaProbeResult(glProbe, 'en').warning, /StepFun Global.*no public quota/)
 })
@@ -415,7 +415,7 @@ test('Add-account searchability (CN/EN/pinyin/aliases), ToS one-liners, and Ark/
   const offered = CATALOG_PROFILES_0615.filter(p => p.intro).map(p => p.defaultProvider)
   assert.deepEqual(sources.map(s => s.route).sort(), offered.sort())
   assert.deepEqual(sources.slice(0, 2).map(s => s.route), ['opencode-go', 'ollama-cloud'])
-  for (const id of ['stepfun-step-plan-cn', 'chutes-subscription', 'venice-subscription', 'minimax-m-plan-cn', 'minimax-m-plan-global', 'tencent-tokenhub-personal', 'qwen-token-plan-individual-cn', 'baidu-qianfan-token-personal', 'zenmux-builder', 'nanogpt-subscription', 'mimo-cn-personal', 'mimo-sgp', 'mimo-ams']) {
+  for (const id of ['stepfun-step-plan-cn', 'stepfun-step-plan-global', 'chutes-subscription', 'venice-subscription', 'minimax-m-plan-cn', 'minimax-m-plan-global', 'tencent-tokenhub-personal', 'qwen-token-plan-individual-cn', 'baidu-qianfan-token-personal', 'zenmux-builder', 'nanogpt-subscription', 'mimo-cn-personal', 'mimo-sgp', 'mimo-ams']) {
     const profile = getCatalogProfile(id), src = sources.find(s => s.route === profile.defaultProvider)
     const plan = planAccount(src, { name: src.displayName, route: src.route }, undefined)
     assert.deepEqual([plan.baseURL, plan.subscription, plan.optIn], [profile.exactBases[0], id, true])
@@ -424,8 +424,8 @@ test('Add-account searchability (CN/EN/pinyin/aliases), ToS one-liners, and Ark/
     assert.ok(plan.profile.models.every(m => m.maxTokens === (profile.modelSpecs?.[m.id]?.maxTokens ?? (profile.flash1214Ids.includes(m.id) ? profile.maxOutputCap : undefined))), id)
   }
   // Plans that are only explained are found by search, listed last, and never join.
-  const reference = ['stepfun-step-plan-global', 'kimi-code-plan-cn', 'kimi-code-plan-global', 'volcengine-ark-coding', 'volcengine-ark-agent']
-  assert.deepEqual(sources.slice(-5).map(s => s.route).sort(), [...reference].sort())
+  const reference = ['kimi-code-plan-cn', 'kimi-code-plan-global', 'volcengine-ark-coding', 'volcengine-ark-agent']
+  assert.deepEqual(sources.slice(-reference.length).map(s => s.route).sort(), [...reference].sort())
   for (const id of reference) {
     const src = sources.find(s => s.route === id)
     assert.deepEqual([src.subscription, src.optIn], [undefined, undefined], id)

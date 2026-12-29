@@ -53,7 +53,10 @@ const restart = async (f: Awaited<ReturnType<typeof ownerFixture>>) => {
   f.deps.port = f.initial.port
   await f.command({ kind: 'setGatewayEnabled', enabled: false })
   version.old = false
-  return (await f.command({ kind: 'setGatewayEnabled', enabled: true })).clients[0].connection
+  const status = await f.command({ kind: 'setGatewayEnabled', enabled: true })
+  expect(status.phase, 'restart on ' + f.deps.port + ' (' + (status.errorCode ?? 'no error code') + ')').toBe('running')
+  expect(status.clients.length, 'saved grant missing after restart').toBeGreaterThan(0)
+  return status.clients[0].connection
 }
 
 it.each([codex, claude])('upgrades only its original bytes, keeps the launch command and disconnects $harnessId', async cmd => {
@@ -315,7 +318,9 @@ it.each(untold)('tells %s the window and the limit of the model after an update 
     const main = preview.target && join(f.root, preview.target.slice(2)), current = main && read(main)
     if (main && added) {
       expect(current).toMatch(added)
-      writeFileSync(main, current.replace(added, without))
+      // Old Hermes profiles had neither a context_length nor a request-level output cap.
+      const old = current.replace(added, without)
+      writeFileSync(main, harnessId === 'hermes' ? old.replace(/\n +extra_body:\n +max_tokens: \d+/, '') : old)
     }
     const start = legacy.extra && (harnessId === 'codex-cli' ? join(f.root, '.codex/smart-flash.config.toml') : join(f.root, 'gateway', legacy.extra))
     const script = start && read(start)

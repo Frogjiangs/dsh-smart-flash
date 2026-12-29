@@ -61,6 +61,7 @@ function createBinChecker(pathEntries, env, platform) {
     const names = win ? (name.includes('.') ? [name, ...exts.map(e => name + e)] : exts.map(e => name + e)) : [name]
     let found = false
     outer: for (const dir of dirs) {
+      if ((name === 'docker-agent' || name === 'cagent') && !isSafeAbs(p, dir)) continue
       for (const item of names) {
         const cand = p.join(dir, item)
         try {

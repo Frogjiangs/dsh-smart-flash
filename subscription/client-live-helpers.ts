@@ -294,6 +294,7 @@ export function accountShort(view:LiveViewExt,a:GroupSource&{label:string}):stri
 
 const SHORT_WINDOWS=new Map([
   ['4 小时','4h'],['4 hours','4h'],['5 小时','5h'],['5 hours','5h'],['会话','Session'],
+  ['7 天','7d'],['7 days','7d'],
   ['今日','Day'],['Today','Day'],['本周','Week'],['This week','Week'],
   ['本月','Month'],['This month','Month'],['套餐','Plan'],['套餐周期','Period'],['Plan period','Period'],
 ])
@@ -447,7 +448,7 @@ export function windowsOf(meter:LiveMeter|undefined,now=Date.now()):WindowRow[] 
   const rows=(meter?.windows??[]).map((w):WindowRow=>{
     const resetAt=Date.parse(w.resetsAt??'')
     return {
-      key:w.key,name:windowName(w.key),percent:w.percent,remaining:remainingOf(w.percent),
+      key:w.key,name:w.key==='weekly'&&w.durationMs===604_800_000&&w.unit==='credits'?t('7 天','7 days'):windowName(w.key),percent:w.percent,remaining:remainingOf(w.percent),
       ...Number.isFinite(resetAt)?{resetAt,reset:windowReset(resetAt,now)}:{},
       expired:resetAt<=now,limited:w.status!=='ok',status:w.status,
     }

@@ -89,6 +89,11 @@ export async function createGateway(engine, {
       return fail(res, entry.wire, codes.get(code), code)
     }
     const { kind, wire } = target
+    // Only a Hermes grant can set this local output ceiling. It grants no extra capability.
+    if (req.headers['x-smart-flash-max-output-tokens'] !== undefined &&
+        (harnessFor?.(entry.clientId) !== 'hermes' || (wire && wire !== 'messages'))) {
+      return fail(res, entry.wire, 400, 'INVALID_HEADERS')
+    }
     const tooBig = () => fail(res, wire, 413, 'request_too_large', undefined, words(entry, 413)), size = Number(req.headers['content-length'] ?? maxBodyBytes)
     if (req.headers.expect && size > maxBodyBytes) return tooBig()
     if (req.headers.expect && req.headers.expect.toLowerCase() !== '100-continue') {
@@ -203,6 +208,10 @@ export async function createGateway(engine, {
   server.maxHeadersCount = 0
   server.on('checkContinue', accept)
   server.on('checkExpectation', accept)
+  // Aborting once('listening') removes its error listener. Node can still
+  // emit a queued bind error on the next tick, after startup was cancelled.
+  const onBindAbort = () => { server.once('error', () => {}) }
+  startup?.addEventListener('abort', onBindAbort, { once: true })
   try {
     server.listen({ host, port, exclusive: true, signal: startup })
     await once(server, 'listening', { signal: startup })
@@ -212,6 +221,8 @@ export async function createGateway(engine, {
     server.closeAllConnections()
     issuer.close()
     throw error
+  } finally {
+    startup?.removeEventListener('abort', onBindAbort)
   }
   const bound = server.address().port
   return Object.freeze({

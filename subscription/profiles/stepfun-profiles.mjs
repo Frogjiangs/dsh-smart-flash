@@ -56,6 +56,8 @@ export const STEPFUN_STEP_PLAN_CN = Object.freeze({
   providerIds: Object.freeze(['stepfun-step-plan-cn']),
   meterMode: 'http',
   quota: 'stepfun',
+  // Personal and organisation credentials share this URL. Only a current personal subscription reading qualifies.
+  requireFreshWindows: true,
   billingBoundary: 'hard-stop',
   quotaDisplay: 'windows',
   dailyModelCapRest: true,
@@ -71,30 +73,33 @@ export const STEPFUN_STEP_PLAN_CN = Object.freeze({
   },
 })
 
-// Global has no documented public /usage endpoint: cataloged only, never auto-routed.
+// The global endpoint verifies account type only. It cannot measure remaining plan credits.
 export const STEPFUN_STEP_PLAN_GLOBAL = Object.freeze({
   ...SHARED,
   id: 'stepfun-step-plan-global',
   aliases: Object.freeze(['stepfun-global', 'step-plan-global']),
   variant: 'global',
-  tier: 'B',
+  tier: 'A',
   name: 'StepFun Step Plan Global',
   shortName: 'StepFun',
   exactBases: Object.freeze(['https://api.stepfun.ai/step_plan/v1']),
   defaultProvider: 'stepfun-step-plan-global',
   providerIds: Object.freeze(['stepfun-step-plan-global']),
-  meterMode: 'none',
-  quota: 'none',
-  billingBoundary: 'requires-proof',
+  meterMode: 'http',
+  quota: 'stepfun-account',
+  requirePrepaid: true,
+  dailyModelCapRest: true,
+  billingBoundary: 'mixed',
+  overageConsent: 'stepfun-global-unmetered',
   overageWarning: 'stepfun-global-unmetered',
   quotaDisplay: 'none',
   keyPage: 'platform.stepfun.ai/step-plan',
   intro: {
-    zhName: '阶跃星辰 Step Plan（国际区，只作参考）', enName: 'StepFun Step Plan Global (reference only)',
+    zhName: '阶跃星辰 Step Plan（国际区）', enName: 'StepFun Step Plan Global',
     keywords: ['阶跃星辰', '阶跃', '国际区', 'jieyuexingchen', 'jieyue', 'step plan', 'stepfun.ai'],
     planNote: {
-      zh: '只作参考。国际区没有公开的额度接口，所以不会用它跑对话。',
-      en: 'Reference only. StepFun Global has no public quota endpoint, so chats never use it.',
+      zh: '仅限预付费 Step Plan。查不到余量，先到期的加油包可能先扣。请逐号确认。Flash 月上限为套餐的 10%。',
+      en: 'Prepaid Step Plan only. Quota is unavailable and earlier-expiring packs may be used first. Confirm each account. Flash has a 10% monthly cap.',
     },
     tos: TERMS,
   },

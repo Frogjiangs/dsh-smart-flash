@@ -15,6 +15,7 @@ export function isValidCredentialForKind(kind, secret) {
   if (kind === 'bearer-sk-kimi') return isValidKimiCodeKey(secret)
   if (kind === 'bearer-sk-cp') return isValidMiniMaxSubscriptionKey(secret)
   if (kind === 'bearer-sk-ss-v1') return isValidZenMuxSubscriptionKey(secret)
+  if (/^sk-(?:mg-v1|ss-v1|nano-mgmt)-/.test(secret)) return false
   return kind === 'bearer-ark' || kind === 'bearer'
 }
 

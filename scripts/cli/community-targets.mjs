@@ -112,7 +112,8 @@ export function communityTarget(id, { p, root, env, platform, absolute }) {
       refuse('JCODE_HOME')
       return target(home, ['.jcode'], 'config.toml')
     case 'gajae-code':
-      refuse('GJC_HOME', 'GJC_CONFIG_DIR', 'GJC_AGENT_DIR')
+      refuse('GJC_HOME', 'GJC_CONFIG_DIR', 'GJC_AGENT_DIR', 'GJC_CODING_AGENT_DIR', 'PI_CONFIG_DIR', 'PI_CODING_AGENT_DIR')
+      sameHome((windows ? env.USERPROFILE : env.HOME) || undefined)
       return target(home, ['.gjc', 'agent'], 'models.yml')
     case 'docker-agent':
       refuse('DOCKER_AGENT_CONFIG_DIR', 'CAGENT_CONFIG_DIR')

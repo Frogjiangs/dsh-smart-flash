@@ -9,6 +9,7 @@ export class Write30Error extends Error {
 
 export interface Write30PatchResult {
   status: 'created' | 'updated' | 'unchanged'
+  old?: boolean
   bytes: Buffer
   intent: Write30Intent
 }
@@ -18,6 +19,7 @@ export interface Write30ExtractedSizes {
   maxOutputTokens?: number
 }
 
+export function isPreviousZedProvider(actual: unknown, expected: Record<string, unknown>): boolean
 export function parseJson(source: string, id?: string): { root: Record<string, unknown>; offsets: WeakMap<object, number> }
 export function parseToml(source: string): { root: Record<string, unknown> }
 export function parseYamlSeq(source: string): { root: Record<string, unknown>[] }

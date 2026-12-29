@@ -34,8 +34,8 @@ const expected = {
   c: 'aider cline jcode plandex mistral-vibe kimi-cli forgecode letta-code codebuddy iflow jetbrains-ai void warp zeroclaw nanobot picoclaw grok-build nanocoder openhands workbuddy',
   cr: 'junie-cli command-code open-interpreter', m: 'claude-code nullclaw', r: 'codex-cli', g: 'gemini-cli',
   cm: 'crush goose deepagents roo-code zoo-code kilo-code continue trae avante-nvim codecompanion-nvim gptel mimo-code nanoclaw ironclaw',
-  crm: 'opencode hermes zed droid copilot-byok codewhale copilot-cli octofriend qwenpaw', cmg: 'qwen-code cherry-studio',
-  crmg: 'pi oh-my-pi openclaw generic openclaude gajae-code docker-agent mini-swe-agent',
+  crm: 'opencode hermes zed droid copilot-byok codewhale copilot-cli openclaude docker-agent octofriend mini-swe-agent qwenpaw', cmg: 'qwen-code cherry-studio',
+  crmg: 'pi oh-my-pi openclaw generic gajae-code',
   '': 't3-code qoder toad ' + categories.mcp,
 }
 const fixtures = {

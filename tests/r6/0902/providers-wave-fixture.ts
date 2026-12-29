@@ -35,9 +35,10 @@ export function makeConsentHarness(routeId: string, token: string, opts: { check
     registry,
     target: () => target,
     keyStamp: async () => (isValidCredentialForKind(p.credentialKind, token) ? planKey(target, profile.apiKeyEnv, token) : undefined),
+    identifyCredential: value => value === token ? 'g1' : undefined,
     check: opts.check
       ? async () => ({ ...target, account: 'g1', checkedAt: Date.now(), ...(await opts.check!()) }) as never
-      : async () => ({ ...target, account: 'g1', checkedAt: Date.now(), eligible: true, quotaUnknown: true, reason: 'UNSUPPORTED_QUOTA_KIND' }),
+      : async () => ({ ...target, account: 'g1', checkedAt: Date.now(), eligible: true, quotaUnknown: true, reason: p.quotaCredential ? 'QUOTA_KEY_NOT_CONFIGURED' : 'UNSUPPORTED_QUOTA_KIND' }),
   })
   lines.trackBindings(() => endpoints.map(e => ({ id: e.id, provider: ref, route: routeId, ref: 'KEY_REF', url: base })))
   const gwRoutes = createGatewayRoutes({

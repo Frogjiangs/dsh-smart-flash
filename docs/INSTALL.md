@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -73,21 +73,22 @@ It finds your DSH folder, compares the package with the checksums and installs o
 > On a new OpenCode Go account, select `Global` under `Settings › Privacy › Regions` in the OpenCode console before you add it. Flash 1214 does not work without it. If the account is already added, click **Refresh usage** at the top right of the panel afterwards.
 
 1. Click ⚡ → **Add account**, choose your plan, paste the API key and click **Add**. It checks the key and quota right away.
-   - Fourteen providers are listed: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo Personal, StepFun Step Plan CN, Chutes, Venice.ai, MiniMax M Plan, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder.
+   - Fourteen providers are listed: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo Personal, StepFun Step Plan (CN and Global), Chutes, Venice.ai, MiniMax M Plan, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder.
    - Create keys on the provider's site: `opencode.ai/console` for OpenCode Go, `ollama.com/settings/keys` for Ollama Cloud.
 2. Click **Select**. The model menu switches to **Flash 1214 · Smart Subscription**, and new chats will use it too.
 3. Check the bottom left of the panel. **Official Balance** should say **Off, no charges**.
 4. Send a short message, click ⚡ again and scroll to **This chat** to see which account answered.
 
-### These five need one more step
+### Plans that need confirmation
 
-MiniMax, Tencent Cloud, Bailian, Baidu Qianfan and ZenMux are not used right after you add them. Open ⚡ → **Manage routes and accounts** and tick the confirmation on that account's card:
+For the six plans below, open ⚡ → **Manage routes and accounts**. Check the details and tick the box on each account card before use.
 
 - **MiniMax:** turn off automatic credit-pack deduction in MiniMax settings first. Once the plan is used up, MiniMax takes from your paid credit packs by default, and the plugin cannot see whether that is off.
 - **Tencent Cloud:** confirm that you have the Personal plan. Enterprise plans can bill for overage, and the address and key look the same.
 - **Bailian / Qwen:** confirm that you have the Personal plan. Team plans use the same address. If you bought an add-on pack, it is used after the plan, and there is no switch for that.
 - **Baidu Qianfan:** confirm that you have the Personal plan. If you bought an add-on pack, it is used after the plan.
-- **ZenMux:** turn off Extra Usage at `zenmux.ai/platform/subscription` first. While it is on, ZenMux bills by use once the plan runs out.
+- **ZenMux:** turn off Extra Usage at `zenmux.ai/platform/subscription` first. If it stays on, usage can switch to pay-as-you-go billing once the plan runs out. Even with a management key, Smart Flash cannot check this switch. Use the subscription key for chat and add the optional management key separately on the account card to see usage.
+- **StepFun Global** requires an active Global Step Plan. Confirm that add-on packs may be used first if they expire earlier. Smart Flash also checks for a prepaid account before routing. It cannot read remaining plan credits.
 
 You confirm once. It covers DSH chats and other coding tools and is kept after a restart. A new key or provider needs a new confirmation. An account you turned off and on again needs a new confirmation too. Untick it and the account is no longer used, right away.
 
@@ -152,7 +153,9 @@ The provider's bill is always the final word. For each provider's rules, see [su
 When there is an update, the top of the ⚡ panel shows **New** and the version. **What's new** opens the notes, and **Update** starts it. Accounts, settings and chats stay.
 
 - **It waits until you are done.** Your chats and requests from external tools finish first, and a second DSH window has to be idle too. If you send a message during the few seconds it takes to install, DSH asks you to try again shortly.
-- **Keep DSH open while it updates.** ⚡ disappears for a moment and comes back by itself, usually within seconds. The panel then says which version you are on. You only need to restart if it says **Restart DSH to finish**. If the new version cannot start, the old one is put back and the panel tells you. If the plugin ever goes missing, [put it back like this](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
+- **Keep DSH open while it updates.** ⚡ disappears for a moment and comes back by itself, usually within seconds. The panel then says which version you are on. With a single instance, restart only if the panel says **Restart DSH to finish**. If the new version cannot start, the old one is put back and the panel tells you. If the plugin ever goes missing, [put it back like this](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
+- **If you run multiple instances of DSH, wait for the update to finish, then quit and reopen all of them.** Each updated instance checks account switches, payment sources and confirmations before sending. An instance still running an older version may keep using its previous settings.
+- Withdrawing a billing confirmation stops use of the account immediately. If the card says Smart Flash is retrying the save, let it finish. If you roll back during that time and confirm again in the older version, you may need to repeat the confirmation when you upgrade again.
 - **Withdrawn versions are not installed.** If the version you were offered has been withdrawn or replaced, it says so and keeps the one you have.
 
 To change how it reminds you, open ⚡ → **Manage routes and accounts**:

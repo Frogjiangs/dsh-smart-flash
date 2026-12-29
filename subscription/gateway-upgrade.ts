@@ -141,6 +141,11 @@ function legacyEntry({ id, settings, patch }: Pick<Main, 'id' | 'settings' | 'pa
       const noWin = bytes.toString('utf8').replace(/,\r?\n +"contextWindow": \d+/, '')
       if (noWin !== bytes.toString('utf8')) versions.push(Buffer.from(noWin))
     }
+    if (id === 'zed' && !mainDigest && settings.wire !== 'messages') {
+      // Compare only the older generated shape, including its original images flag.
+      const previous = bytes.toString('utf8').replace(/,\r?\n +"parallel_tool_calls": false,\r?\n +"prompt_cache_key": false/, '')
+      if (previous !== bytes.toString('utf8')) versions.push(Buffer.from(previous))
+    }
     for (const written of versions) {
       if (entry(id, settings, written).digest === digest) {
         return { mainDigest: digest, createdDigest: created && !base ? contentDigest(written) : undefined }
@@ -218,8 +223,21 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
     const original = snapshot(target)
     if (!original.bytes) return 'changed'
     const { digest, remaining } = entry(id, settings, original.bytes)
+    // Upgrade the original text so comments survive. Octofriend's name lives
+    // outside its owned model, so a repair can leave the model digest unchanged.
+    let inPlaceUpdate: Buffer | undefined
+    if ((id === 'zed' && settings.wire !== 'messages' && (!r.mainDigest || r.mainDigest === digest)) ||
+        ((id === 'octofriend' || id === 'hermes') && r.mainDigest === digest)) {
+      try {
+        const plan = planPatch(original.bytes, id, patch, settings, r.mainDigest === digest)
+        if (plan.old) inPlaceUpdate = plan.bytes
+      } catch (error) {
+        // An image-capability change uses the usual receipt-checked replacement below.
+        if (!(error instanceof Error && error.message === 'CONFIG_CONFLICT')) throw error
+      }
+    }
     // Builds before 0.9.0 kept no digest, and early ones a digest of the text. Then only an entry just as we write it is ours.
-    if (digest !== r.mainDigest) {
+    if (!inPlaceUpdate && digest !== r.mainDigest) {
       const known = legacyEntry(main, r, digest, remaining) ??
         (former?.patch && legacyEntry({ id, settings: former.settings, patch: former.patch }, r, digest, remaining))
       if (!known) return 'changed'
@@ -227,9 +245,11 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
       backfill = true
     }
     const pristine = r.created && contentDigest(original.bytes) === r.createdDigest
-    const bytes = keepSecret(id, original.bytes, planPatch(pristine ? undefined : remaining, id, patch, settings).bytes)
+    // The whole file of mini-SWE-agent is ours, so nothing remains without it. Comments of the user in there stay.
+    const rest = remaining ?? (id === 'mini-swe-agent' ? original.bytes : undefined)
+    const bytes = inPlaceUpdate ?? keepSecret(id, original.bytes, planPatch(pristine ? undefined : rest, id, patch, settings).bytes)
     const next = entry(id, settings, bytes)
-    if (next.digest !== digest) {
+    if (next.digest !== digest || inPlaceUpdate) {
       edits.push({ target, original, bytes, update: { mainDigest: next.digest,
         createdDigest: pristine ? contentDigest(bytes) : undefined } })
     }

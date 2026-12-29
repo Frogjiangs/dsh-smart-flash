@@ -5,13 +5,13 @@
  * - 没存上就退回服务记着的样子，旁边说为什么，点一下再试。 */
 import {useEffect,useId,useRef,useState,type JSX,type KeyboardEvent,type PointerEvent} from 'react'
 import {DEFAULT_WEIGHT,stepWeight} from './choose.ts'
-import type {ShareMode} from './contracts.ts'
+import type {ShareEdit,ShareMode} from './contracts.ts'
 import {WINDOW,accountShort,isPaygRoute,remainText,type LiveViewExt} from './client-live.tsx'
 import {WORDS} from './client-health.ts'
 import {isEn,t,tr,useLocale} from './client-i18n.ts'
 import {quotaLines} from './client-quota.ts'
 
-export interface SharePolicyInput {mode:ShareMode;weights?:Record<string,number>;order?:string[]}
+export interface SharePolicyInput {mode:ShareMode;weights?:Record<string,number>;order?:string[];edit?:ShareEdit}
 
 export const SHARE_MODES:readonly Readonly<{id:ShareMode;title:string;desc:string}>[]=[
   {id:'balance',title:'按本月余额平分',desc:'优先剩余多、快重置的账号，差不多的轮着用。新对话先用答得快的，新任务避开峰时双倍扣费。'},
@@ -89,10 +89,11 @@ export function SharePolicySection({view,busy,error,onChange}:{
   const [shown,setShown]=useState(stored)
   const radioRefs=useRef<Array<HTMLButtonElement|null>>([])
   /** 拖着、按着、还没交出去的比例；`from` 是动手前的，拖回原处就不算改。 */
-  const draft=useRef<{from:Record<string,number>;weights:Record<string,number>}|null>(null)
+  const revision=view.editEpochs?view.endpointPlan?.revision:undefined
+  const draft=useRef<{from:Record<string,number>;weights:Record<string,number>;revision?:number}|null>(null)
   const holding=useRef(false)
   /** 最后交出去的那一次，没存上时「再试一次」用。 */
-  const lastTry=useRef<Share|undefined>(undefined)
+  const lastTry=useRef<{next:Share;field:ShareEdit['field'];seen?:number}|undefined>(undefined)
 
   const {mode,weights,order}=visibleShare(shown)
   const hasPayg=Boolean(view.channels?.some(c=>isPaygRoute(view,c.id)&&c.enabled))
@@ -103,13 +104,14 @@ export function SharePolicySection({view,busy,error,onChange}:{
   // 没存上：连着两次说同一句也要退回去，所以忙完、换了读数都再看一次。
   useEffect(()=>{if(error)rollback()},[error,busy,host])
 
-  const commit=(next:Share)=>{
-    lastTry.current=next
+  const commit=(next:Share,field:ShareEdit['field'],seen=revision)=>{
+    lastTry.current={next,field,seen}
     setShown(next)
-    onChange?.({mode:next.mode,weights:mergeWeights(host?.weights,next.weights),order:mergeOrder(host?.order,next.order)})
+    onChange?.({mode:next.mode,weights:mergeWeights(host?.weights,next.weights),order:mergeOrder(host?.order,next.order),
+      ...seen===undefined?{}:{edit:{revision:seen,field}}})
   }
 
-  const pickMode=(next:ShareMode)=>{if(!busy&&onChange&&next!==mode)commit({mode:next,weights,order})}
+  const pickMode=(next:ShareMode)=>{if(!busy&&onChange&&next!==mode)commit({mode:next,weights,order},'mode')}
 
   const onRadioKeyDown=(idx:number,e:KeyboardEvent<HTMLButtonElement>)=>{
     const n=SHARE_MODES.length
@@ -128,8 +130,9 @@ export function SharePolicySection({view,busy,error,onChange}:{
     const d=draft.current
     if(!d||busy&&!force)return
     draft.current=null
-    if(groups.every(id=>d.from[id]===d.weights[id]))rollback()
-    else commit({mode:'ratio',weights:d.weights,order})
+    const changed=Object.keys(d.from).filter(id=>d.from[id]!==d.weights[id])
+    if(!changed.length)rollback()
+    else commit({mode:'ratio',weights:d.weights,order},changed,d.revision)
   }
   const releaseNow=useRef(release)
   releaseNow.current=release
@@ -142,7 +145,7 @@ export function SharePolicySection({view,busy,error,onChange}:{
     const to=stepWeight(raw)??DEFAULT_WEIGHT
     if(!onChange||weights[group]===to)return
     const next={...weights,[group]:to}
-    draft.current={from:draft.current?.from??weights,weights:next}
+    draft.current={from:draft.current?.from??weights,weights:next,revision:draft.current?.revision??revision}
     setShown({mode,weights:next,order})
     if(!holding.current)release()
   }
@@ -192,7 +195,7 @@ export function SharePolicySection({view,busy,error,onChange}:{
         const next=[...order]
         next.splice(idx,1)
         next.splice(to,0,group)
-        commit({mode:'order',weights,order:next})
+        commit({mode:'order',weights,order:next},'order')
       }
       return {type:'button' as const,className:'sfl-btn sfl-share-move',children:text,onClick:move,
         'aria-label':en?(to===0?`Move ${name} to top`:`Move ${name} ${enText.toLowerCase()}`):`把 ${name} ${zh}`,'aria-disabled':disabled||undefined}
@@ -277,6 +280,6 @@ export function SharePolicySection({view,busy,error,onChange}:{
     {hasPayg&&<p className="sfl-note">{t('官方余额排在订阅后面，不参与这里的分法。','Official Balance is used only after subscriptions and is excluded from these rules.')}</p>}
     {error&&<p className="sfl-field-error" role="alert" data-sfl="share-error">{tr(error)}{' '}
       {lastTry.current&&<button type="button" className="sfl-btn" data-sfl="share-again" aria-disabled={busy||undefined}
-        onClick={()=>{if(!busy&&lastTry.current)commit(lastTry.current)}}>{t('再试一次','Try again')}</button>}</p>}
+        onClick={()=>{const last=lastTry.current;if(!busy&&last)commit(last.next,last.field,last.seen)}}>{t('再试一次','Try again')}</button>}</p>}
   </section>
 }

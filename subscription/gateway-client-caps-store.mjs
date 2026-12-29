@@ -55,32 +55,42 @@ function replace(file, data) {
 
 export function openClientCapsStore(root) {
   const file = join(root, 'gateway', 'client-caps.v1.json')
-  const document = load(file)
+  let document = load(file)
   const rules = Object.create(null)
   let clients = Object.create(null)
   let unreadable = !document
   let count = 0
   for (const [id, row] of Object.entries(document?.clients ?? {})) {
-    if (!publicId(id)) continue
-    const cap = knownCap(row)
-    if (!cap || !Object.keys(row).length) continue
     if (count === maxClients) {
       unreadable = true // Do not truncate an oversized file on the next edit.
       break
     }
     clients[id] = row
+    count++
+    const cap = publicId(id) && knownCap(row)
+    if (!cap || !Object.keys(row).length) {
+      // Higher schemas may have different bounds. Leave their unsupported rows untouched.
+      if (document.schemaVersion === 1) unreadable = true
+      continue
+    }
     // A rule containing only newer fields stays on disk but has no v1 effect.
     if (Object.keys(cap).length) rules[id] = Object.freeze(cap)
-    count++
   }
 
   function commit(id, cap) {
     if (unreadable) throw Error('Repair the client caps file before editing')
+    if (JSON.stringify(load(file)) !== JSON.stringify(document)) throw Error('Client caps changed, reopen before editing')
     const next = dictionary(clients)
     // Preserve existing extensions on disk. New input contributes only validated limits.
     if (cap) next[id] = { ...clients[id], ...cap }
-    else delete next[id]
-    replace(file, { ...document, clients: next })
+    else {
+      const { maxConcurrent, maxPerWindow, ...other } = next[id]
+      if (Object.keys(other).length) next[id] = other
+      else delete next[id]
+    }
+    const updated = { ...document, clients: next }
+    replace(file, updated)
+    document = updated
     clients = next
     if (cap) rules[id] = cap
     else delete rules[id]
@@ -90,7 +100,8 @@ export function openClientCapsStore(root) {
     if (!publicId(id)) throw new TypeError('Invalid public client ID')
     const cap = knownCap(patch)
     if (!cap || !Object.keys(cap).length) throw new RangeError('Invalid client limits')
-    if (!clients[id] && Object.keys(clients).length === maxClients) throw new RangeError('Too many client limits')
+    if (Object.hasOwn(clients, id) && !knownCap(clients[id])) throw Error('Unsupported client limits')
+    if (!Object.hasOwn(clients, id) && Object.keys(clients).length === maxClients) throw new RangeError('Too many client limits')
     const merged = Object.freeze(Object.assign(dictionary(rules[id]), cap))
     commit(id, merged)
     return merged

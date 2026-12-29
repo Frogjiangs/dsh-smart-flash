@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { asObject, renameWithRetry, writeDurableFile } from './files.ts'
-import { GATEWAY_WIRES, type GatewayClientSummary, type GatewayCommand, type GatewayWire } from './gateway-contract.ts'
+import { GATEWAY_WIRES, isRetiredGemini, type GatewayClientSummary, type GatewayCommand, type GatewayWire } from './gateway-contract.ts'
 import { isModelId } from './harness/gateway-target.mjs'
 import { createTokenIssuer } from './harness/loopback-security.mjs'
 import { getHarness } from './harness/templates/index.mjs'
@@ -15,10 +16,11 @@ type Scope = Pick<GatewayClientSummary, 'model' | 'wire' | 'harnessId'>
 type Grant = GatewayClientSummary & { generation: number; digest: string }
 const uuid = (id: unknown) => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
 const exact = (row: object, keys: string[]) => Object.keys(row).length === keys.length && keys.every(k => Object.hasOwn(row, k))
-function scopeOK(row: Record<string, unknown>) {
+function scopeOK(row: Record<string, unknown>, saved = false) {
   const harness = typeof row.harnessId === 'string' && getHarness(row.harnessId)
   return harness && harness.id === row.harnessId && harness.transport === 'http' && isModelId(row.model)
-    && GATEWAY_WIRES.includes(row.wire as GatewayWire) && harness.wires.includes(wireOf[row.wire as GatewayWire])
+    && GATEWAY_WIRES.includes(row.wire as GatewayWire)
+    && (harness.wires.includes(wireOf[row.wire as GatewayWire]) || (saved && isRetiredGemini(row)))
 }
 
 export function parseGatewayCommand(raw: unknown): GatewayCommand {
@@ -70,7 +72,7 @@ function load(file: string) {
   for (const item of saved.clients) {
     const row = asObject(item)
     if (!row || !exact(row, ['clientId', 'harnessId', 'model', 'wire', 'generation', 'maskedPrefix', 'digest'])
-      || !scopeOK(row) || !uuid(row.clientId) || rows.has(item.clientId) || !Number.isSafeInteger(row.generation)
+      || !scopeOK(row, true) || !uuid(row.clientId) || rows.has(item.clientId) || !Number.isSafeInteger(row.generation)
       || item.generation < 1 || typeof row.maskedPrefix !== 'string' || !/^[\w-]{6}…$/.test(row.maskedPrefix)
       || typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest) || digests.has(row.digest)) throw Error('STORE_ERROR')
     rows.set(item.clientId, item)
@@ -87,6 +89,8 @@ export function savedTools(dir: string): ReadonlyMap<string, string> {
 export function openGrants(dir: string) {
   const file = join(dir, 'clients.json')
   let rows = load(file), pending: Scope | undefined
+  // Keep retired records in the issuer so revoke still commits their removal, but never authenticate them.
+  const retired = new Set([...rows.values()].filter(isRetiredGemini).map(c => c.clientId))
   const issuer = createTokenIssuer({
     records: rows.values(),
     commit(clientId, next) {
@@ -94,12 +98,13 @@ export function openGrants(dir: string) {
       const replacement = new Map(rows)
       if (next) {
         const generation = (current?.generation ?? 0) + 1
-        if (!scope || !Number.isSafeInteger(generation)) throw Error('INVALID_CLIENT')
+        if (!scope || isRetiredGemini(scope) || !Number.isSafeInteger(generation)) throw Error('INVALID_CLIENT')
         const { model, wire, harnessId } = scope
         replacement.set(clientId, { clientId, model, wire, harnessId, generation, ...next })
       } else replacement.delete(clientId)
       const temp = join(dir, randomUUID() + '.tmp')
-      if (!checkFile(file) && rows.size) throw Error('STORE_ERROR')
+      // A peer may have revoked a grant or installed a newer format since this issuer opened.
+      if (!isDeepStrictEqual(load(file), rows)) throw Error('STORE_ERROR')
       writeDurableFile(temp, JSON.stringify({ version: 1, clients: [...replacement.values()] }))
       try { renameWithRetry(temp, file) }
       catch (error) { try { unlinkSync(temp) } catch {} throw error }
@@ -107,7 +112,10 @@ export function openGrants(dir: string) {
     },
   })
   return {
-    issuer,
+    issuer: retired.size ? Object.freeze({ ...issuer, verify(authorization: string | undefined) {
+      const id = issuer.verify(authorization)
+      return id && retired.has(id) ? undefined : id
+    } }) : issuer,
     get: (id: string) => rows.get(id),
     list: () => [...rows.values()].map(({ digest, generation, ...summary }) => summary),
     create(scope: Scope, issue: (id: string) => string) {

@@ -1,6 +1,13 @@
 // Normalize public options once. No client settings, environment or files are read.
 export const json = value => JSON.stringify(value, null, 2)
 
+// Zed 1.33 rejects the whole OpenAI provider if either boolean is missing.
+export function zedCapabilities(wire, images = false) {
+  if (wire === 'messages') return { tools: true, images, prompt_caching: false }
+  return { tools: true, images, parallel_tool_calls: false, prompt_cache_key: false,
+    ...(wire === 'responses' && { chat_completions: false }) }
+}
+
 const RESERVED_MODELS = new Set(['__proto__', 'prototype', 'constructor', 'true', 'false', 'null'])
 const READONLY_PARAMETERS = new Set([
   'status', 'ARGC', 'HISTCMD', 'LINENO', 'PPID', 'TTYIDLE', 'zsh_eval_context', 'ZSH_EVAL_CONTEXT', 'ZSH_SUBSHELL',

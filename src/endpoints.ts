@@ -41,7 +41,18 @@ export type EndpointStatus=EndpointConfig & {
 }
 /** unreadable: the stored plan could not be read and is kept as is; read() then gives every endpoint off.
  * rebuild(): only on the user's 「用默认重建」. */
-export type EndpointStore={read():EndpointPlan;save(plan:EndpointPlan):EndpointPlan;readonly unreadable?:boolean;readonly incomplete?:boolean;rebuild?():EndpointPlan;consentEpoch?(id:string):number;withConsentLock?(write:()=>boolean):boolean}
+export type PlanStamp={revision:number;generation:number}
+export type EndpointStore={
+  /** `from`: the plan the edit was made on. Reset days have no revision of their own; only what differs from it is written. */
+  read():EndpointPlan;save(plan:EndpointPlan,from?:EndpointPlan):EndpointPlan
+  readonly unreadable?:boolean;readonly incomplete?:boolean;readonly needsRebuild?:boolean
+  rebuild?():EndpointPlan;consentEpoch?(id:string):number
+  withConsentLock?(write:()=>boolean,withdrawn?:()=>readonly string[],noWait?:boolean):boolean
+  /** Serialize read-modify-write operations on settings shared by all DSH processes. */
+  withSettingsLock?(write:()=>boolean,noWait?:boolean):boolean
+  /** Persistent stores observe the same revision and endpoint generation in one read. */
+  planStamp?(endpoint?:string):PlanStamp|undefined
+}
 
 export function defaultEndpoints():EndpointPlan {
   return {

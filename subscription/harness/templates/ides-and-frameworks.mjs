@@ -1,12 +1,10 @@
-import { json, manualProfile, modelProvider } from './providers.mjs'
+import { json, manualProfile, modelProvider, zedCapabilities } from './providers.mjs'
 import { renderAgentLaunch, renderSdkLaunch } from './launchers.mjs'
 
 function zed({ wire, model, contextWindow, base, tokenEnv, images = false, lang }) {
   const messages = wire === 'messages'
   const bucket = messages ? 'anthropic_compatible' : 'openai_compatible'
-  const capabilities = messages
-    ? { tools: true, images, prompt_caching: false }
-    : { tools: true, images, ...(wire === 'responses' && { chat_completions: false }) }
+  const capabilities = zedCapabilities(wire, images)
   const provider = {
     api_url: base,
     available_models: [{ name: model, display_name: model, max_tokens: contextWindow, capabilities }],

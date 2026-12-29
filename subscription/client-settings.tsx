@@ -305,8 +305,8 @@ export function SettingsInfo({hub,close}:{hub?:SettingsHub;close?:()=>void}={}):
               onChange={policy=>void save({kind:'setSharePolicy',policy})}/>
             {view.groups.length>0&&<ConcurrencyControl view={view} groups={view.groups} channels={view.channels}
               busy={busy} note={shownLimitNote}
-              onSetLimitMode={(groupId,mode,limit)=>void save(
-                {kind:'setLimitMode',groupId,mode,...(limit===undefined?{}:{limit})},mode==='auto'?['上限已改为自动调整。','Limit set to Auto.']:['上限已固定。','Limit set to Fixed.'])}
+              onSetLimitMode={(groupId,mode,limit,observed)=>void save(
+                {kind:'setLimitMode',groupId,mode,...(limit===undefined?{}:{limit}),...observed?{observed}:{}},mode==='auto'?['上限已改为自动调整。','Limit set to Auto.']:['上限已固定。','Limit set to Fixed.'])}
               onSetTotalLimit={limit=>void save(
                 {kind:'setTotalLimit',limit},limit===null?['合计上限已改为自动。','Combined limit set to Auto.']:[`合计上限已设为 ${limit} 条。`,`Combined limit set to ${limit}.`])}/>}
           </div>}

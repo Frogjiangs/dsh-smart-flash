@@ -10,15 +10,16 @@ import { readState } from './files.ts'
 import { invalidateProof, invalidateProviders, isOld, meterSource, reach, read, recheckConsent, refresh, saidBack, seen, verify } from './line-health.ts'
 import { tryGatewaySeat, type GatewaySeatRequest } from './lines-gateway-seat.ts'
 import { acquire, closedErr, leave, serve } from './lines-queue.ts'
-import { LinesState, WAIT, finite, offIn, workMeterVerified } from './lines-state.ts'
+import { LinesState, WAIT, finite, meterReadDue, offIn, workMeterVerified } from './lines-state.ts'
 import type { AccountBinding, AcquireOptions, Line, LinesDeps, LiveWait, Seat } from './lines-state.ts'
 import {
   disableOfficialInsufficient, parseModes, parseShareSnap, reload, savePlan, setLimitMode, setMonthlyResetDay, setSharePolicy, setTotalLimit, sharePolicy,
-  stopOfficial, syncOfficialDefault, type SharePolicyInput,
+  stopOfficial, syncOfficialDefault, syncPlan, type SharePolicyInput,
 } from './owner-settings.ts'
 import { view, waitDetail, waiting, type LinesView } from './panel-view.ts'
 import { restoreReplay, syncReplay } from './replay-epoch.ts'
 import { detachDisposed, forgetSession, parsePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
+import { sharedOf } from './shared-settings.ts'
 import { fileOf, flush, restoreSpent, save, type SavedLines } from './state-files.ts'
 import type { Account } from './tool-usage.ts'
 
@@ -178,7 +179,8 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
     if ([...state.lines].some(([id, line]) => old.get(id) !== line)) syncReplay(state)
     let removed = consentRevoked
     for (const [id, line] of old) if (state.lines.get(id) !== line && DEFAULT_REGISTRY.get(line.ep.route)?.catalog?.overageConsent) {
-      state.consent.take(id)
+      // A store with no binding generations cannot invalidate a grant made after this window opened.
+      state.consent.take(id, !!state.d.store.planStamp)
       removed = true
     }
     if (removed) save(state, 'consent')
@@ -220,6 +222,7 @@ export class Lines {
     if (parsedModes) state.modes = parsedModes
     else if (modes.newer) state.unsaved.add('modes')
     else if (modes.unreadable || modes.ours) state.unreadableSettings.add('modes')
+    sharedOf(state) // Rebuild can persist allocation counts before the first view or request.
     state.picks = new Map(parsePicks(readState(fileOf(state, 'picks')).ours))
     const { ours, newer } = readState(deps.file)
     const saved = ours as SavedLines | undefined
@@ -266,14 +269,15 @@ export class Lines {
   }
   save(plan: EndpointPlan, official?: boolean, fixedGroups?: readonly string[]): EndpointPlan { return savePlan(this.#state, plan, official, fixedGroups) }
   reload(): void { reload(this.#state) }
+  syncPlan(): void { syncPlan(this.#state) }
   invalidateProviders(): void { invalidateProviders(this.#state) }
-  /** A standalone override can replace a credential without a settings document write. */
-  invalidateQuotaProofs(): void {
+  /** Overrides can replace a key. Adapter removal alone must preserve the reading used to restore the default model. */
+  invalidateQuotaProofs(source: 'adapters' | 'override' = 'override'): void {
     const state = this.#state
     let changed = false
     for (const line of state.lines.values()) {
       const cat = state.d.registry.get(line.ep.route)?.catalog
-      if (cat?.billingBoundary !== 'requires-proof' && !cat?.overageConsent) continue
+      if (cat?.billingBoundary !== 'requires-proof' && !cat?.overageConsent && !(source === 'override' && cat?.requireFreshWindows)) continue
       if (!line.meter && !line.reading) continue
       line.meter = undefined
       line.readAt = 0
@@ -299,7 +303,7 @@ export class Lines {
       if (state.closed || !state.consent.current(id)) return false
     }
     const proofBound = cat?.billingBoundary === 'requires-proof' || Boolean(ch?.strictMeter || cat?.strictMeter)
-      || cat?.requireFreshWindows
+      || cat?.requireFreshWindows || cat?.requirePrepaid || Boolean(cat?.quotaCredential)
     const strictKind = Boolean(cat?.credentialKind && cat.credentialKind !== 'bearer' && cat.credentialKind !== 'bearer-ark')
     if (proofBound && (!line.meter || state.needsProof(line))) return false
     if ((bind || proofBound) && !state.d.credentialCheck) return false
@@ -353,13 +357,17 @@ export class Lines {
   async setOverageConsent(id: string, allow: boolean): Promise<void> {
     const state = this.#state, line = state.lines.get(id)
     if (!line || !state.d.registry.get(line.ep.route)?.catalog?.overageConsent) throw Error('找不到这个账号，可能在别处删了。')
+    const { store } = state.d, stamp = store.planStamp?.(id)
+    const epoch = stamp && stamp.revision === state.storedPlan.revision ? stamp.generation
+      : store.planStamp && !allow ? state.consent.lastApproval(id) : undefined
+    if ((store.planStamp && epoch === undefined) || (allow && !line.ep.enabled)) throw Error('这个账号刚被另一个窗口改过。')
     if (!allow) {
-      state.consent.take(id)
+      state.consent.withdraw(id, epoch)
       save(state, 'consent')
       state.wake()
       return
     }
-    const said = await state.consent.give(id, () => { save(state, 'consent'); return !state.unsaved.has('consent') })
+    const said = await state.consent.give(id, () => { save(state, 'consent'); return !state.unsaved.has('consent') }, epoch)
     if (said === 'unread') throw Error('没读到这个套餐的密钥。请检查密钥，再勾一次。')
     if (said === 'changed') throw Error('这个账号刚被另一个窗口改过。')
     if (said === 'unsaved') throw Error('磁盘写不进去。请稍后再试一次。')
@@ -371,6 +379,8 @@ export class Lines {
       line.lifted = ++state.lifts
       if (line.reading) await line.reading
       if (state.current(line) && state.consent.holds(id)) await read(state, line)
+      // Dropping a retired management record can invalidate the first read and start its replacement.
+      if (line.reading) await line.reading
     } else if (state.needsProof(line)) void read(state, line)
     state.wake()
   }
@@ -408,7 +418,7 @@ export class Lines {
     if (state.closed) return []
     return [...state.lines.values()].filter(l => l.ep.enabled && !l.ep.paidApproved && !state.paid(l)).map(line => {
       const own = state.as(line, model), { ep, meter, restUntil, spent, paused, recheck, silent, readAt } = own
-      return { ep: { ...ep }, limit: state.limit(line), groupCap: state.groupCap(ep.group),
+      return { ep: { ...ep }, bindingRevision: state.bindingRevision, limit: state.limit(line), groupCap: state.groupCap(ep.group),
         meter: meter && structuredClone(meter), source: meter && meterSource(meter), restUntil, spent: !!spent, back: saidBack(own), guess: own.guess === true, paused, recheck, silent, readAt,
         reading: !!line.reading || !line.readAt, due: !spent || spent.look <= Date.now(), look: spent?.look,
         sees: state.d.supportsImage?.(ep, model) === true,
@@ -420,13 +430,13 @@ export class Lines {
   refreshGatewayMeter(id: string, model: string | undefined, signal: AbortSignal): Promise<void> {
     const s = this.#state, line = s.lines.get(id)
     if (!line || signal.aborted || s.paid(line) || !s.on(line.ep) || line.ep.paidApproved) return Promise.resolve()
-    if (line.reading || (line.readAt && Date.now() - line.readAt < GATEWAY_READ_MS)) return line.reading ?? Promise.resolve()
+    if (line.reading || (line.readAt && !meterReadDue(line.readAt, Date.now(), GATEWAY_READ_MS))) return line.reading ?? Promise.resolve()
     return read(s, line, model, signal)
   }
   seen(subscriptions?: boolean, only?: ReadonlySet<string>, model?: string): void { seen(this.#state, subscriptions, only, model) }
   reach(endpointId: string): Promise<boolean> { return reach(this.#state, endpointId) }
   verify(endpointId: string): Promise<LiveMeter> { return verify(this.#state, endpointId) }
-  refresh(_signal?: AbortSignal): Promise<void> { return refresh(this.#state) }
+  refresh(_signal?: AbortSignal): Promise<void> { this.syncPlan(); return refresh(this.#state) }
 
   onLinesChanged(receive: () => void): () => void { return watch(this.#state.linesWatchers, receive) }
   /** Unlike quota notifications, two successive saves must not coalesce a disable and a re-enable. */
@@ -463,7 +473,7 @@ export class Lines {
     }
     return false
   }
-  view(sessionId: string, model?: string): LinesView { return view(this.#state, sessionId, model) }
+  view(sessionId: string, model?: string): LinesView { this.syncPlan(); return view(this.#state, sessionId, model) }
 
   dispose(): void {
     this.#planWatchers.clear()
@@ -483,9 +493,7 @@ export class Lines {
     for (const seat of [...s.seats]) seat.release({ state: 'cancelled' })
     for (const c of [s.activeUserHomes, s.takenBack, s.sessions, s.memPicks, s.groupLearned, s.groupDecAt, s.reported, s.linesWatchers, s.waitWatchers]) c.clear()
   }
-  /** For tests: seats out right now. */
   seatsOut(): number { return this.#state.seats.size }
   queued(): number { return this.#state.queue.length }
-  /** For tests: full session entries in memory (P2-19 cap verification). */
   sessionCount(): number { return this.#state.sessions.size }
 }

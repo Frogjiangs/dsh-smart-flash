@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **Install a separate copy.** To type `smart-flash` anywhere, install it globally:
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz
 ```
 
 npm only does the installing here. The file comes from GitHub Releases, and this project is not on npm.
@@ -128,7 +128,10 @@ smart-flash probe <plan> [--key-env NAME]
 smart-flash probe --format-sample
 ```
 
-Plans: `go`, `ollama`, `nanogpt`, `mimo`, `command-code`, `synthetic`, `stepfun`, `chutes`, `kimi-code-plan-cn`, `kimi-code-plan-global`, `minimax-m-plan-cn`, `minimax-m-plan-global`. The provider key is read from `SMART_FLASH_API_KEY` by default. Do not mix it up with the gateway token. `--format-sample` shows sample data without going online.
+Plans: `go`, `ollama`, `nanogpt`, `mimo`, `command-code`, `synthetic`, `stepfun`, `stepfun-global`, `zenmux`, `chutes`, `kimi-code-plan-cn`, `kimi-code-plan-global`, `minimax-m-plan-cn`, `minimax-m-plan-global`. The default variable is `SMART_FLASH_API_KEY`. Keep provider keys separate from the gateway token. `--format-sample` works offline.
+
+- `smart-flash probe stepfun-global` checks whether the account is prepaid. It cannot show remaining credits.
+- `smart-flash probe zenmux` reads `ZENMUX_MANAGEMENT_KEY` and shows the 5-hour and 7-day windows. Use a management key from the same account. `--key-env NAME` selects a different variable. A chat key cannot read usage.
 
 ## caps
 

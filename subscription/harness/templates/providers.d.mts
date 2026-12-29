@@ -2,6 +2,8 @@ import type {
   HarnessRow, HarnessShell, HarnessLang, HarnessWire, DirectClientId, AcpClientId, DispatchClientId,
 } from './catalog.mjs'
 
+export function zedCapabilities(wire: HarnessWire, images?: boolean): Record<string, boolean>
+
 export interface HarnessConfig {
   port: number
   model: string

@@ -15,8 +15,8 @@ import {
   holdRecover, isOld, jittered, maybeScheduleGoBoundaryProbe, nextSpentFail,
   recordCacheSample, saidBack, spentOf, tightenConcurrency, updateOkMetrics,
 } from './line-health-helpers.ts'
-import { WAIT, finite, owns, silent, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
-import { disableOfficialInsufficient } from './owner-settings.ts'
+import { WAIT, finite, meterReadDue, owns, silent, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
+import { disableOfficialInsufficient, syncPlan } from './owner-settings.ts'
 import { SPENT_HOLD_MS, save, savedSpentOf } from './state-files.ts'
 
 export { READ_REFUSED, isOld, saidBack }
@@ -178,8 +178,18 @@ async function checkKey(state: LinesState, line: Line): Promise<void> {
 }
 /** A key, a provider or an account may be another one now: the confirmed accounts stand still until that is looked at. */
 export function recheckConsent(state: LinesState): void {
-  state.consent.recheck()
-  if (!state.d.store.unreadable && !state.d.store.incomplete && state.consent.keepOnly(state.lines.keys())) save(state, 'consent')
+  const { store, registry } = state.d
+  if (!state.consent.recheck(state.lines.keys(), () => !store.planStamp || store.planStamp()?.revision === state.storedPlan.revision)) {
+    syncPlan(state)
+    return
+  }
+  if (!store.unreadable && !store.incomplete) {
+    let changed = state.consent.keepOnly(state.lines.keys())
+    if (store.planStamp) for (const [id, line] of state.lines) {
+      if (registry.get(line.ep.route)?.catalog?.overageConsent && state.consent.recover(id)) changed = true
+    }
+    if (changed) save(state, 'consent')
+  }
   for (const line of state.lines.values()) {
     if (!line.ep.enabled || !state.consent.has(line.ep.id)) continue
     // Begun at once, so that a message waiting for this account waits for the answer too.
@@ -204,6 +214,8 @@ export function invalidateProof(state: LinesState, id: string, reread = true): v
 }
 
 export function read(state: LinesState, line: Line, model?: string, gateway?: AbortSignal): Promise<void> {
+  // A timer or a queued microtask may outlive the switch in another DSH window.
+  if (state.d.check && !line.reading) syncPlan(state)
   if (!state.current(line)) return Promise.resolve()
   if (!state.d.check || line.reading || !state.canRead(line, model)) return line.reading ?? Promise.resolve()
   const ep = line.ep, gen = line.lifted, previous = line.readAt, asked = line.recheck
@@ -212,9 +224,12 @@ export function read(state: LinesState, line: Line, model?: string, gateway?: Ab
   const started = line.readAt = Date.now()
   const rekeyed = state.replay?.seen.get(ep.id)?.rekeyed ?? 0
   // A reading counts for the key the user confirmed, so look at that key first.
-  const { check } = state.d, checking = state.consent?.has(ep.id) ? checkKey(state, line).then(() => check(ep, signal)) : check(ep, signal)
+  const { check } = state.d, checking = state.consent?.has(ep.id) ? checkKey(state, line).then(() => {
+    syncPlan(state)
+    return !signal.aborted && state.current(line) && state.canRead(line, model) ? check(ep, signal) : undefined
+  }) : check(ep, signal)
   line.reading = (gateway ? waitFor(checking, { signal }) : checking).then(b => {
-    if (typeof b === 'symbol' || signal.aborted || !state.current(line)) return
+    if (!b || typeof b === 'symbol' || signal.aborted || !state.current(line)) return
     if (line.lifted !== gen) { stale = true; return }
     if (b.transientError === true) { failRead(state, line, b.reason?.trim() ? b.reason : 'QUOTA_UNAVAILABLE'); return }
     if (b.proof) {
@@ -230,7 +245,11 @@ export function read(state: LinesState, line: Line, model?: string, gateway?: Ab
     if (!gateway && silent(line) && line.meter?.readFailed && b.quotaUnknown !== true) backOn(state, line)
     const prevMeter = line.meter
     const now = Date.now()
-    if (b.quotaUnknown === true && line.spent !== undefined && prevMeter) {
+    // A missing optional key explicitly ends monitoring for this binding. A failed read never does.
+    const unmetered = b.eligible && b.reason === 'QUOTA_KEY_NOT_CONFIGURED'
+      && state.d.registry.get(ep.route)?.catalog?.quotaCredential?.optional === true
+    const unknown = b.quotaUnknown === true && !unmetered
+    if (unknown && line.spent !== undefined && prevMeter) {
       const { readFailed: _rf, proof: _proof, reason: prevReason, ...prev } = prevMeter
       const windows = meter.windows ?? prev.windows
       const reason = meter.reason ?? (READ_REFUSED[prevReason ?? ''] ? undefined : prevReason)
@@ -240,7 +259,7 @@ export function read(state: LinesState, line: Line, model?: string, gateway?: Ab
       meterSources.set(meter, { route: b.route, provider: b.provider, baseURL: b.baseURL, rekeyed, ...(account ? { account } : {}) })
     }
     line.answered = undefined
-    if (b.quotaUnknown !== true) line.workRead = undefined
+    if (!unknown) line.workRead = undefined
     // A healthy reading begun after a 429 answers it, whoever asked. The gateway never queues, so nothing else would.
     if (asked && b.eligible && b.quotaUnknown !== true) line.recheck = undefined
     if (isOfficialBalanceRoute(line.ep.route) && !b.eligible && (b.reason === 'OFFICIAL_BALANCE_INSUFFICIENT' || b.reason === OFFICIAL_EMPTY)) {
@@ -253,7 +272,7 @@ export function read(state: LinesState, line: Line, model?: string, gateway?: Ab
     // INV-05.3: transient 403/429/5xx returning quotaUnknown must NEVER clear an already-exhausted line.spent.
     if (!state.paid(line)) {
       const prev = savedSpentOf(line, now)
-      if (b.quotaUnknown === true) {
+      if (unknown) {
         line.spent = line.spent ? nextSpentFail(line.spent, now) : undefined
       } else {
         line.spent = b.eligible ? undefined : spentOf(meter, now, line.spent, line.ep.route)
@@ -350,7 +369,7 @@ export function invalidateProviders(state: LinesState): void {
     l.readAt = 0
     if (l.meter) meterSources.delete(l.meter)
     const ch = state.d.registry.get(l.ep.route)
-    if (l.meter?.proof || ch?.strictMeter || ch?.catalog?.strictMeter || ch?.catalog?.billingBoundary === 'requires-proof' || ch?.catalog?.overageConsent) l.meter = undefined
+    if (l.meter?.proof || ch?.strictMeter || ch?.catalog?.strictMeter || ch?.catalog?.requireFreshWindows || ch?.catalog?.billingBoundary === 'requires-proof' || ch?.catalog?.overageConsent) l.meter = undefined
     l.answered = undefined
     l.workRead = undefined
     // What the usage page said about the key before says nothing about this one.
@@ -385,7 +404,7 @@ export function seen(state: LinesState, subscriptions = false, only?: ReadonlySe
   const now = Date.now()
   for (const l of state.lines.values()) {
     if (only && !only.has(l.ep.route)) continue
-    if (state.canRead(l, model) && !(subscriptions && state.paid(l)) && l.acct.paused === undefined && now - l.readAt >= WAIT.readEveryMs) void read(state, l, model)
+    if (state.canRead(l, model) && !(subscriptions && state.paid(l)) && l.acct.paused === undefined && meterReadDue(l.readAt, now, WAIT.readEveryMs)) void read(state, l, model)
   }
 }
 

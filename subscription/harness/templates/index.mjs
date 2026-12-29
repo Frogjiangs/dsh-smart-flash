@@ -13,7 +13,7 @@ export { isCommunity } from './community-plan.mjs'
 export { isWrite30 } from './write30-recipes.mjs'
 export const takesOutputLimit = (id, wire) => communityLimit(id, wire) || write30TakesOutputLimit(id, wire)
 const windowed = ['claude-code', 'codex-cli', 'opencode', 'pi', 'oh-my-pi', 'hermes', 'continue', 'copilot-cli', 'plandex', 'openclaude']
-const noWindow = ['docker-agent', 'mini-swe-agent', 'nullclaw']
+const noWindow = ['docker-agent', 'nullclaw']
 /** Gemini CLI, OpenHands and non-windowed recipes have no setting for it. */
 export const takesContextWindow = id => (isCommunity(id) && !noWindow.includes(id)) || isWrite30(id) || windowed.includes(id)
 /** Which of the two numbers a release before 0.9.0 wrote. MiMo Code got both or none. */

@@ -19,10 +19,10 @@ Check how far your plan is supported first, then read the details below. Being a
 | Tencent Cloud Token Plan Personal | — | ✅ after you confirm | ✅ same confirmation |
 | Alibaba Bailian / Qwen Token Plan Personal (CN and Global) | — | ✅ after you confirm | ✅ same confirmation |
 | Baidu Qianfan Token Plan Personal | — | ✅ after you confirm | ✅ same confirmation |
-| ZenMux Builder Plan | — | ✅ after you confirm | ✅ same confirmation |
+| ZenMux Builder Plan | Optional management key | ✅ after you confirm | ✅ same confirmation |
 | Kimi Code (CN and Global) | ✅ | — | — |
 | Qwen / Bailian Team, Bailian Coding, Volcengine Ark Coding / Agent | — | — | — |
-| StepFun Step Plan Global | — | — | — |
+| StepFun Step Plan Global | Account type only | ✅ prepaid + confirmation | ✅ same checks |
 
 A dash means it cannot be read, or the plan is recognised but not used for now. NanoGPT, Xiaomi MiMo (CN/SGP/AMS), Synthetic, StepFun, Chutes, Venice.ai, MiniMax, Tencent Cloud, Alibaba Bailian Personal, Baidu Qianfan Personal and ZenMux were built from the official docs and have not been checked with a real account yet. The GLM Coding Plan may only be used in listed tools and DSH is not one of them, so it is not included. Pay-as-you-go endpoints that are not listed here never take part in routing.
 
@@ -68,8 +68,13 @@ Output is limited to 65,536 tokens per request. Weekly quota comes back graduall
 
 - Flash can use up to 10% of the monthly plan. At that point the account stops running Flash for the day and tries again the next day. Other models carry on.
 - It stops when the plan's own credits are used up and does not move on to add-on packs. If a pack you bought expires before the plan does, though, StepFun takes from the pack first.
-- Only keys from personal accounts are accepted. Enterprise keys can be postpaid and are refused.
-- StepFun Global has no public way to read quota, so it is not used.
+- Each key needs a valid personal plan with credits left. Enterprise accounts may be postpaid, so they are blocked. If a check fails, the plan expires or the reading is over two minutes old, requests pause until a new check confirms usable credits.
+
+### StepFun Step Plan Global
+
+- Use `https://api.stepfun.ai/step_plan/v1` for chat. The pay-as-you-go base `https://api.stepfun.ai/v1` is rejected.
+- Smart Flash checks `GET https://api.stepfun.ai/v1/accounts` for a prepaid account and requires confirmation on each account card. A postpaid, missing, failed or expired check blocks chat, cache warming and gateway requests. Disabling the plugin does not restore this plan as the default.
+- The check cannot show plan credits or add-on packs. Packs that expire first may be charged first. Flash has the same 10% monthly cap as in China. Hitting it pauses only Flash. `step-5` output is limited to 65,536 tokens. We have not tested this with a live Global account.
 
 ### Chutes subscription
 
@@ -107,8 +112,10 @@ Output is limited to 65,536 tokens per request. Weekly quota comes back graduall
 
 ### ZenMux Builder Plan
 
-- Only `sk-ss-v1-` subscription keys are accepted; pay-as-you-go (`sk-ai-v1-`) and management (`sk-mg-v1-`) keys are rejected. Supports `deepseek/deepseek-v4.1-flash` (vision) and classifies `402 quote_exceeded` and `404 model_not_available`.
-- Turn off **Extra Usage (Automatic overage switching)** at `zenmux.ai/platform/subscription`, then confirm each account under **Manage routes and accounts** before use. Quota cannot be read with `sk-ss-v1-` yet. Not yet tested with a live account.
+- Chat accepts only `sk-ss-v1-` subscription keys. Pay-as-you-go (`sk-ai-v1-`) and management (`sk-mg-v1-`) keys are rejected for chat. Supports `deepseek/deepseek-v4.1-flash` (vision) and classifies `402 quote_exceeded` and `404 model_not_available`.
+- Turn off **Extra Usage (Automatic overage switching)** at `zenmux.ai/platform/subscription`, then confirm each account under **Manage routes and accounts** before use. Even a management key cannot verify this switch.
+- For optional 5-hour and 7-day usage, create a management key (`sk-mg-v1-`) at `zenmux.ai/platform/management` on the same account. Set, replace or clear it on the account card. DSH stores it separately from the chat key. Without it, confirmed accounts rely on upstream errors.
+- With a management key, either empty window, a suspended account, HTTP 422 or a failed read pauses routing. For a read-only CLI check, set `ZENMUX_MANAGEMENT_KEY` and run `smart-flash probe zenmux`, or select another variable with `--key-env NAME`. We have not tested this with a live account.
 
 ### Kimi Code
 
@@ -129,12 +136,12 @@ Smart Flash sorts plans into five groups:
 | Stops when used up | Used directly | Xiaomi MiMo CN / SGP / AMS, StepFun CN |
 | Can be checked on the spot | Used only when overage is confirmed off | NanoGPT, Chutes, Venice.ai |
 | May go over, but you can turn that off | Used for DSH chats. For other tools, you first confirm it is off | OpenCode Go, Ollama Cloud |
-| May go over, and we cannot see whether that is off | Used only after you confirm on the account card. One confirmation covers DSH chats and other tools | MiniMax M, Tencent Cloud Personal, Bailian Personal, Baidu Qianfan Personal, ZenMux Builder |
+| May go over, and we cannot see whether that is off | Used only after you confirm on the account card. One confirmation covers DSH chats and other tools | MiniMax M, Tencent Cloud Personal, Bailian Personal, Baidu Qianfan Personal, ZenMux Builder, StepFun Global |
 | Cannot be checked | Not used, or quota reading only | Kimi Code, Qwen/Bailian Team, Bailian Coding, Volcengine Ark Coding/Agent |
 
 For other coding tools there are a few more checks:
 
-1. The quota reading must be less than 2 minutes old. Expired, failed or empty readings do not count. Unmetered 4-tier plans (Tencent Cloud, Bailian Personal, Baidu Qianfan Personal, ZenMux Builder) rely on your per-account confirmation and upstream error replies.
+1. The quota reading must be less than 2 minutes old. Expired, failed or empty readings do not count. Unmetered 4-tier plans (Tencent Cloud, Bailian Personal, Baidu Qianfan Personal, ZenMux Builder without a management key) rely on your per-account confirmation and upstream error replies.
 2. You allow accounts one by one. An account that is new, re-enabled or has a new key needs its own confirmation and is not used before that. Disabling one account stops only that one. Your permission is kept when DSH restarts.
 3. Account, key and quota are checked again right before sending. One approval sends one request. It is not resent automatically and does not follow redirects.
 
@@ -198,6 +205,7 @@ Plans you pick under ⚡ → **Add account** get their address filled in. If you
 | Command Code | `https://api.commandcode.ai/provider/v1` | any |
 | Synthetic | `https://api.synthetic.new/v1` | any |
 | StepFun CN | `https://api.stepfun.com/step_plan/v1` | any |
+| StepFun Global | `https://api.stepfun.ai/step_plan/v1` | any (prepaid accounts only) |
 | Chutes subscription | `https://llm.chutes.ai/v1` | any |
 | Venice.ai subscription | `https://api.venice.ai/api/v1` | any |
 | Tencent Cloud Personal | `https://tokenhub.tencentmaas.com/plan/v3` | `sk-tp-` |

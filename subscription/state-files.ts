@@ -7,6 +7,7 @@ import { PACE_KEEP_MS } from './choose.ts'
 import { asObject, readState, writeState, type FileRetryOptions } from './files.ts'
 import { ensurePrivateDirectory, ensurePrivateFile } from './posix-perms.mjs'
 import { WAIT, finite, officialOnIn, offIn, type Line, type LinesState, type SavedLines, type StateFile } from './lines-state.ts'
+import { writeSetting } from './shared-settings.ts'
 
 /** Only the live plugin owns this directory. Offline imports never change permissions. */
 export function prepareStateDirectory(root: string): void {
@@ -65,12 +66,27 @@ export function write(state: LinesState, what: StateFile, opts?: FileRetryOption
   if (file === undefined) return true
   if (what === 'consent') {
     const change = () => state.consent.write(opts)
-    try { return state.d.store.withConsentLock?.(change) ?? change() } catch { return false }
+    try {
+      // Give a concurrent window a chance to finish its write, except during bounded shutdown.
+      const noWait = opts?.maxWaitMs !== undefined
+      const saved = state.d.store.withConsentLock?.(change, () => state.consent.withdrawn(), noWait) ?? change()
+      if (saved) state.consent.committed()
+      return saved
+    } catch { return false }
   }
-  const value = what === 'lines' ? linesBody(state)
-    : what === 'picks' ? { version: 1, picks: [...state.picks] }
-    : what === 'modes' ? state.modes : state.share
-  return writeState(file, value, what === 'modes' || what === 'share' ? 2 : undefined, opts)
+  if (what === 'modes' || what === 'share') {
+    const change = () => writeSetting(state, what, file, opts)
+    return state.d.store?.withSettingsLock?.(change, opts?.maxWaitMs !== undefined) ?? change()
+  }
+  return writeState(file, what === 'lines' ? linesBody(state) : { version: 1, picks: [...state.picks] }, undefined, opts)
+}
+
+/** An off may have reached the shared file before a busy SQLite database can accept it. */
+export function pendingOff(state: LinesState) {
+  if (!state.d.store.planStamp || !state.d.file) return false
+  const { ours, newer } = readState(state.d.file, { maxWaitMs: 0 })
+  const record = [ours, newer].find(row => row?.officialOff === true)
+  return record ? record.offBy === 'user' ? 'user' : 'balance' : false
 }
 
 /** lines.json: what was learned per line, and the mark of an off (402 or the owner's) endpoints.sqlite has not taken. */
@@ -98,7 +114,8 @@ function linesBody(state: LinesState): object {
   }
   // 删掉的账号也记着换密钥的时刻：加回来还是这个编号，重启后仍认得。
   for (const [id, { rekeyed }] of state.replay.seen) if (rekeyed && !lines[id]) lines[id] = { rekeyed }
-  const off = state.offPending
+  // A peer flushing usage or shutting down must not erase an off waiting for the database.
+  const off = state.offPending || (state.d.store?.planStamp && officialOnIn(state.storedPlan) && officialOnIn(state.plan) && pendingOff(state))
   return { version: 1, lines, ...off ? { officialOff: true, ...off === 'user' ? { offBy: 'user' } : {} } : {} }
 }
 
@@ -163,7 +180,7 @@ function later(state: LinesState, ms?: number): void {
 /** Every write of endpoints.sqlite (it throws when the store refuses). An off not there yet rides along unless the
  * owner turns that switch on (`keepOff` false); once a write is in, no off is left to retry. */
 export function saveStore(state: LinesState, next: EndpointPlan, keepOff = true): void {
-  state.storedPlan = state.normalized(state.d.store.save(state.offPending && keepOff ? offIn(next) : next))
+  state.storedPlan = state.normalized(state.d.store.save(state.offPending && keepOff ? offIn(next) : next, state.storedPlan))
   if (!state.offPending) return
   state.offPending = false
   save(state, 'lines')

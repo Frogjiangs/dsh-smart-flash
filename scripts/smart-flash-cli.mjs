@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { parseArgs } from 'node:util'
 import { resolveSmartFlashPaths } from './xplat-cli-paths.mjs'
+import { getCatalogProfile } from '../subscription/profiles/catalog-0615.mjs'
 import { formatQuotaProbeResult, PROBE_I18N } from '../subscription/probe-format-i18n.mjs'
 import { categories, config, envName, positive, CliError, OFF, errorText, publicCode, requireOption, usage } from './cli/usage.mjs'
 import { registry } from './cli/registry.mjs'
@@ -63,9 +64,10 @@ async function probe(id, values, lang, deps) {
   }
   const adapterId = id ?? values.adapter
   requireOption(!(id && values.adapter) && adapterId && /^[a-z0-9][a-z0-9._-]*$/i.test(adapterId))
-  const variable = envName(values['key-env'] ?? 'SMART_FLASH_API_KEY')
+  const quotaKey = getCatalogProfile(adapterId)?.quotaCredential
+  const variable = envName(values['key-env'] ?? quotaKey?.env ?? 'SMART_FLASH_API_KEY')
   const apiKey = (deps.env ?? process.env)[variable]
-  requireOption(typeof apiKey === 'string' && apiKey.trim(), 'key')
+  requireOption((quotaKey?.optional && values['key-env'] === undefined && apiKey === undefined) || (typeof apiKey === 'string' && apiKey.trim()), 'key')
   const timeoutMs = values['timeout-ms'] === undefined ? undefined : positive(values['timeout-ms'], 10000)
   const runQuotaReadProbe = deps.runQuotaReadProbe ??
     (await import('../subscription/quota-probe.mjs').catch(unavailable)).runQuotaReadProbe
@@ -75,7 +77,7 @@ async function probe(id, values, lang, deps) {
   })
   // Only emit the formatter's public fields. Never log thrown diagnostics or rawSummary.
   const formatted = formatQuotaProbeResult({ ...result, accountName: undefined }, lang)
-  requireOption(!JSON.stringify(formatted).includes(apiKey), 'failed')
+  requireOption(!apiKey || !JSON.stringify(formatted).includes(apiKey), 'failed')
   return formatted
 }
 

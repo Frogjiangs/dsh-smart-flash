@@ -1,3 +1,4 @@
+import { consentMeterAllows } from './consent-meter.ts'
 import type { LiveMeter } from '../contracts.ts'
 import type { GatewayWire, ModelDescriptor, WirePolicy } from '../harness/gateway-server.mjs'
 import type { Profile, Target } from '../native.mjs'
@@ -11,6 +12,7 @@ const GATEWAY_OPT_IN_ROUTES = new Set([
   'mimo-sgp',
   'mimo-ams',
   'stepfun-step-plan-cn',
+  'stepfun-step-plan-global',
   'chutes-subscription',
   'venice-subscription',
   'minimax-m-plan-cn',
@@ -34,7 +36,7 @@ export function gatewayQuota(product: CatalogProfile, meter: LiveMeter | undefin
     return product.billingBoundary === 'hard-stop'
       || (product.billingBoundary === 'mixed' && Boolean(product.overageConsent) && allow)
   }
-  if (!meter?.eligible || meter.readFailed || meter.stale || meter.quotaUnknown || !Number.isFinite(meter.checkedAt)
+  if (!meter?.eligible || meter.readFailed || meter.stale || !Number.isFinite(meter.checkedAt)
     || now < meter.checkedAt || now - meter.checkedAt > 120_000) return false
   if (meter.proof && !(meter.proof.state === 'active' && meter.proof.spendPolicy === 'subscription-only'
     && Number.isFinite(meter.proof.validUntil) && meter.proof.validUntil > now)) return false
@@ -45,10 +47,12 @@ export function gatewayQuota(product: CatalogProfile, meter: LiveMeter | undefin
     if (raw.allowOverage || raw.allowBalance || (raw.spendPolicy && !['unknown', 'subscription-only', 'balance-denied'].includes(raw.spendPolicy))) return false
     if (meter.includedUsd !== undefined && (!Number.isFinite(meter.includedUsd) || meter.includedUsd < (product.minUsdWarn ?? 1))) return false
     if (meter.resetsAt !== undefined && !(Date.parse(meter.resetsAt) > now)) return false
+    if (product.requirePrepaid || product.quotaCredential) return consentMeterAllows(product, meter, now)
     if (product.quota === 'ollama' && meter.includedUsd === undefined
       && !['rolling', 'weekly'].every(k => meter.windows?.some(w => w.key === k))) return false
     if (product.quota === 'go' && !['rolling', 'weekly', 'monthly'].every(k => meter.windows?.some(w => w.key === k))) return false
   }
+  if (meter.quotaUnknown) return false
   if (product.quotaDisplay === 'money' && (product.quota !== 'ollama' || meter.includedUsd !== undefined)) {
     const moneyOk = Number.isFinite(meter.includedUsd) && (meter.includedUsd as number) >= (product.minUsdWarn ?? 1)
       && (meter.resetsAt === undefined || Date.parse(meter.resetsAt) > now)
@@ -93,6 +97,8 @@ export type ModelRow = ReturnType<typeof modelLimits> & {
 
 const FLASH_BETAS = [
   'claude-code-20250219', 'effort-2025-11-24', 'context-management-2025-06-27', 'interleaved-thinking-2025-05-14',
+  // Client capability headers. The Messages codec still validates cache directives and history edits.
+  'fine-grained-tool-streaming-2025-05-14', 'prompt-caching-scope-2026-01-05',
 ] as const
 const MIMO_BETAS = ['claude-code-20250219', 'context-management-2025-06-27', 'interleaved-thinking-2025-05-14'] as const
 const FLASH_THINKING = ['enabled', 'low', 'medium', 'high', 'auto', 'concise', 'detailed'] as const

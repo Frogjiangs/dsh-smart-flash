@@ -12,14 +12,15 @@ import { join } from 'node:path'
 import { validateEndpoints, type EndpointPlan, type EndpointStore } from '../src/endpoints.ts'
 import { officialProvider, type AccountLine } from './account-line.ts'
 import { isAccountCommand, runAccountCommand, type AccountCommand } from './accounts.ts'
+import { checkEdit, editEpochs } from './account-edit.ts'
 import type { SubscriptionDispatches } from './bridge-port.ts'
 import { DEFAULT_REGISTRY, createChannelRegistry, customRouteId, customUnavailable, isOfficialBalanceRoute, isSubscriptionChannel, otherModels, type ChannelRegistry, type DiscoveredChannel } from './channels.ts'
 import { LIVE_CONTEXT_WINDOW, compactionTriggerTokens, declaredContextWindow, lineWindowOf } from './compaction.ts'
 import {
-  DEFAULT_COMPACTION_PRESET, LIVE_PROVIDER, LOGIN_CANNOT_PAY, OFFICIAL_UNSET, isCompactionPreset,
+  DEFAULT_COMPACTION_PRESET, JOIN_REQUIRED, LIVE_PROVIDER, LOGIN_CANNOT_PAY, OFFICIAL_UNSET, isCompactionPreset,
   type CompactionPreset, type LiveCommand, type LiveCompaction, type LiveModelRow, type LiveRoute, type LiveView,
 } from './contracts.ts'
-import { asObject, readJsonFile, writeJsonFile } from './files.ts'
+import { asObject, readUnversioned, writeUnversioned } from './files.ts'
 import {
   actualRef, routeProfile, waitAtMost,
   type OfficialLocks, type Providers, type Windows,
@@ -29,7 +30,7 @@ import type { SmartFlashOwner } from './gateway-owner.ts'
 import type { KeepAwakeController } from './keep-awake.ts'
 import { keepOfficial, offIn, type Lines } from './lines.ts'
 import { changePlan } from './plan-change.ts'
-import { createQuotaPreview } from './quota-preview.ts'
+import { createQuotaPreview, setQuotaCredential } from './quota-preview.ts'
 import type { ProbeFetch } from './quota-probe.mjs'
 import { commandFields } from './run-log.ts'
 
@@ -56,13 +57,13 @@ export interface RemoteHandlerDeps {
 }
 
 export function createCompactionStore(root: string, ctx: Context, dshVersion: string) {
-  const compactionFile = join(root, 'compaction-preset.json'), savedPreset = asObject(readJsonFile(compactionFile))?.preset
+  const compactionFile = join(root, 'compaction-preset.json'), savedPreset = readUnversioned(compactionFile)?.preset
   let preset: CompactionPreset = isCompactionPreset(savedPreset) ? savedPreset : DEFAULT_COMPACTION_PRESET
   return {
     get: () => preset,
     set(next: unknown) {
       if (!isCompactionPreset(next)) throw Error('不支持的压缩档位')
-      if (!writeJsonFile(compactionFile, { preset: next })) throw Error('设置没存上：磁盘写不进去。请稍后再点一次')
+      if (!writeUnversioned(compactionFile, { preset: next })) throw Error('设置没存上：磁盘写不进去。请稍后再点一次')
       if (preset !== next) { preset = next; ctx.emit('llm/models-updated', LIVE_PROVIDER) }
     },
     status(values: Iterable<number> | undefined, outputCap?: number): LiveCompaction {
@@ -129,6 +130,11 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       if (rawId !== '' || peer?.principal.kind !== 'owner' || peer.signal.aborted || !deps.owner) throw Error('LOCAL_OWNER_REQUIRED')
       return deps.owner.command(value, peer)
     }
+    if (operation?.kind === 'setQuotaCredential') {
+      if (rawId !== '' || peer?.principal.kind !== 'owner' || peer.signal.aborted) throw Error('LOCAL_OWNER_REQUIRED')
+      await setQuotaCredential(deps.ctx, operation, AbortSignal.any([deps.endSignal, peer.signal]))
+      return true
+    }
     if (operation?.kind === 'testQuotaRead' || operation?.kind === 'cancelQuotaRead') {
       // Only SimulationRemote has the verified invocation context. Never read identity from the command.
       if (peer?.principal.kind !== 'owner' || peer.signal.aborted) throw Error('LOCAL_OWNER_REQUIRED')
@@ -146,7 +152,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
           const channel = deps.registry.get(ep.route)
           if (channel?.custom && channel.billing !== 'subscription') throw Error(customUnavailable(channel))
           if (channel?.custom && !deps.canPick(ep.route)) {
-            throw Error('请先在「管理线路和账号」点「加入选路」。')
+            throw Error(JOIN_REQUIRED)
           }
           checkBinding(deps.providers, ep,
             isOfficialBalanceRoute(ep.route) ? deps.officialLocks.get(ep.id) : undefined)
@@ -157,6 +163,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
           deps.syncDiscovery(true)
           return saved
         },
+        stamp: deps.store?.planStamp?.bind(deps.store),
         verify: ep => deps.lines.verify(ep.id),
       })
     }
@@ -170,6 +177,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     deps.lines.seen()
     if (child && cmd.kind === 'pick' && (!session || !continuableChild(deps.ctx, session))) throw Error('请从主会话修改线路')
 
+    const captureEdit = checkEdit(cmd, () => deps.lines.endpointPlan(), deps.store)
     let offNote: string | undefined
     const switchOff = (): string | undefined => {
       try { deps.lines.save(offIn(deps.lines.endpointPlan()), true) } finally {
@@ -340,6 +348,8 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         throw Error('不支持的订阅操作')
     }
 
+    // Capture our write before awaiting model discovery. A later view may already reflect another window's click.
+    const editApplied = captureEdit?.()
     const logged = kind === 'setOfficial' ? undefined : commandFields(cmd as unknown as Record<string, unknown>)
     if (logged) deps.logCommand(logged[0], logged[1], id || undefined, 'user')
     const model = deps.modelOf(id)
@@ -351,6 +361,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     const waitDetail = waiting ? deps.lines.waitDetail(id) : undefined
     return JSON.parse(JSON.stringify({
       ...view, updates: deps.updates?.view(),
+      editEpochs: editEpochs(view.endpointPlan, deps.store), editApplied,
       ...(warmOffUnsaved && view.keepWarm ? { keepWarm: { ...view.keepWarm, offUnsaved: warmOffUnsaved } } : {}),
       ...(deps.runtimeVersion !== undefined ? { runtimeVersion: deps.runtimeVersion } : {}),
       projection: {

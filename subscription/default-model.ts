@@ -37,7 +37,8 @@ export function isRestorableSubscription(choice: ModelChoice, d: SubscriptionChe
   if (!row || typeof row !== 'object') return false
   const ch = d.registry.matchProvider(id, row)
   if (!ch || ch.custom || ch.strictMeter || ch.catalog?.strictMeter || ch.billing !== 'subscription') return false
-  if (ch.catalog?.billingBoundary === 'requires-proof' || ch.catalog?.overageConsent) return false
+  // Once the plugin leaves, DSH cannot renew an account check or enforce an overage confirmation.
+  if (ch.catalog?.requirePrepaid || ch.catalog?.billingBoundary === 'requires-proof' || ch.catalog?.overageConsent) return false
   if (!keyNamed(row.apiKeyEnv)) return false
   if (row.models != null && !Array.isArray(row.models)) return false
   const has = readProfile(id, row, ch)

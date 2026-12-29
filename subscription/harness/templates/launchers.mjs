@@ -5,7 +5,8 @@ const pwshScalar = value => typeof value === 'number' || typeof value === 'boole
 const pwshJson = obj => '(@{' + Object.entries(obj).map(([k, v]) => pwshScalar(k) + '=' + pwshScalar(v)).join(';') + '} | ConvertTo-Json -Compress)'
 
 // Assign the destination first. The source can itself be a competing key or a setting.
-// A setting is a fixed value, a path below the home folder, or a JSON map serialized without double quotes in PowerShell.
+// A setting is a fixed value, a path below the home folder, a JSON map serialized without double quotes in PowerShell,
+// or a value to keep if the user has one.
 export function launch({ shell, tokenEnv, lang }, command, destination, settings = {}, clear = []) {
   const entries = Object.entries(settings)
   const missing = lang === 'zh' ? '缺少网关令牌' : 'Missing gateway token'
@@ -19,7 +20,7 @@ export function launch({ shell, tokenEnv, lang }, command, destination, settings
       'if (-not ' + ref + ") { throw '" + missing + "' }",
       ...(destination ? ['$env:' + destination + ' = ' + ref] : []),
       ...clear.map(key => '$env:' + key + ' = $null'),
-      ...entries.map(([key, value]) => '$env:' + key + ' = ' + (value.home
+      ...entries.map(([key, value]) => value.keep ? 'if (-not $env:' + key + ") { $env:" + key + " = '" + value.keep + "' }" : '$env:' + key + ' = ' + (value.home
         ? "Join-Path $HOME '" + value.home + "'"
         : value.json ? pwshJson(value.json) : "'" + value + "'")),
       command,
@@ -32,7 +33,7 @@ export function launch({ shell, tokenEnv, lang }, command, destination, settings
     '  export ' + (destination ?? tokenEnv) + '="${' + tokenEnv + ':?' + missing + '}"',
     ...clear.map(key => '  unset ' + key),
     ...entries.map(([key, value]) => '  export ' + key + '=' + (value.home
-      ? '"$HOME/' + value.home + '"'
+      ? '"$HOME/' + value.home + '"' : value.keep ? '"${' + key + ':-' + value.keep + '}"'
       : value.json ? "'" + JSON.stringify(value.json) + "'" : "'" + value + "'")),
     '  ' + command,
     ')',
@@ -73,6 +74,50 @@ const cmdPath = [
 ]
 
 const missingToken = env => 'if not defined ' + env + ' (echo Missing gateway token 1>&2 & exit /b 1)'
+
+// Resolve at launch time. A failed run must never retry the same task through the plugin.
+const dockerArgs = model => ' run --model smart_flash/' + model
+function dockerSh(model, args = '') {
+  const run = dockerArgs(model) + args
+  return [
+    'if command -v docker-agent >/dev/null 2>&1; then exec docker-agent' + run + '; fi',
+    'if command -v cagent >/dev/null 2>&1; then exec cagent' + run + '; fi',
+    'exec docker agent' + run,
+  ]
+}
+
+export function dockerLaunch(options) {
+  const { shell, model } = options
+  if (shell !== 'pwsh') return launch(options, [shPath, ...dockerSh(model)].join('\n  '))
+  return launch(options, [
+    '$sep = [IO.Path]::PathSeparator',
+    "$env:PATH = ((($env:PATH -split $sep).ForEach({ $_.Trim([char]34) })) -match '^(?:[a-z]:[\\\\/]|\\\\\\\\|/)') -join $sep",
+    "if (!$env:PATH) { throw 'Check PATH' }",
+    // Only the private launch shell is affected. A missing standalone agent
+    // should fall back to Docker without scanning every PowerShell module.
+    "$PSModuleAutoLoadingPreference = 'None'",
+    '$cmd = $ExecutionContext.InvokeCommand',
+    '$app = [System.Management.Automation.CommandTypes]::Application',
+    "$agent = $cmd.GetCommand('docker-agent', $app)",
+    "if (!$agent) { $agent = $cmd.GetCommand('cagent', $app) }",
+    '$prefix = @()',
+    "if (!$agent) { $agent = $cmd.GetCommand('docker', $app); $prefix = @('agent') }",
+    '& $agent @prefix' + dockerArgs(model),
+  ].join('\n'))
+}
+
+function dockerScript(model, env, windows) {
+  if (!windows) return ['#!/bin/sh', 'set -e', shPath, ': "${' + env + ':?Missing gateway token}"',
+    ...dockerSh(model, ' "$@"'), ''].join('\n')
+  // FOR expands its variables before delayed expansion, which would strip literal ! from a directory.
+  const path = cmdPath.map(line => line.replace('EnableDelayedExpansion', 'DisableDelayedExpansion').replaceAll('!', '%'))
+  return ['@echo off', ...path, missingToken(env),
+    'set "_sfAgent=docker agent"',
+    ...['cagent', 'docker-agent'].map(name =>
+      'for %%I in (' + ['exe', 'cmd', 'bat', 'com'].map(ext => name + '.' + ext).join(' ') +
+      ') do if not "%%~$PATH:I"=="" set "_sfAgent=' + name + '"'),
+    'set _sfArgs=%*', 'call %%_sfAgent%%' + dockerArgs(model) + ' %%_sfArgs%%', ''].join('\r\n')
+}
 
 // VS Code takes the token once by hand. Put it on the clipboard without naming it on any command line, then open the editor.
 function editorLaunch(env, windows) {
@@ -164,11 +209,17 @@ export function previousLaunch(body) {
 // These accept one task per run and quit without it. Their full-screen views have no option for the model.
 export const needsTask = id => ['crush', 'droid', 'codewhale', 'openclaw'].includes(id)
 
+// OpenClaude 0.40 prompts before trusting an API key in a new interactive
+// profile, but requires a key in CI. Leave CI intact for the user's commands.
+const openClaudeCI = 'case "${CI-}" in 1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) export ANTHROPIC_API_KEY="${ANTHROPIC_AUTH_TOKEN}"; unset ANTHROPIC_AUTH_TOKEN ;; esac'
+const openClaudeCIPwsh = "if ($env:CI -match '^(1|true|yes|on)$') { $env:ANTHROPIC_API_KEY = $env:ANTHROPIC_AUTH_TOKEN; $env:ANTHROPIC_AUTH_TOKEN = $null }"
+
 // The panel owns the wrapper file. The CLI still renders the same stand-alone guides.
 export function panelLaunch(id, { launch: startup, snippet, beside }, model, env, windows) {
   validateModel(model, 'en')
   validateTokenName(env, 'en')
   if (id === 'copilot-byok') return { script: editorLaunch(env, windows) }
+  if (id === 'docker-agent') return { script: dockerScript(model, env, windows) }
   // /model edits the profile. A profile specified after "exec" can even replace it entirely.
   if (id === 'codex-cli') return { command: 'codex -p smart-flash -m ' + model +
     ' -c model_provider=smart_flash -c shell_environment_policy.set.' + env + '=' }
@@ -194,8 +245,6 @@ export function panelLaunch(id, { launch: startup, snippet, beside }, model, env
   let command = lines.pop()
   // The start file already checks its token. Keep the same preamble as earlier versions of these tools.
   if (['codebuddy', 'codewhale', 'hermes'].includes(id) && lines[0]?.startsWith('export ' + env + '=')) lines.shift()
-  // Hermes counts this key as a finished setup. It is for LM Studio, so nothing is sent anywhere.
-  if (id === 'hermes') lines.unshift('export LM_API_KEY="${LM_API_KEY:-unused}"')
   // One server per run. The shared one keeps the provider and the keys of whoever started it. Without a client it quits after five minutes.
   if (id === 'jcode') command = 'jcode --socket "' + (windows ? '%TEMP%\\sf-jcode-%RANDOM%%RANDOM%' : '${TMPDIR:-/tmp}/sf-jcode-$$') + '.sock"' + command.slice(5)
   const select = inline[id] ? inlineSettings(id, model, windows) : besideSettings(id, model, windows, beside)
@@ -209,7 +258,10 @@ export function panelLaunch(id, { launch: startup, snippet, beside }, model, env
     const assign = /^export (\w+)=(?:'([^']*)'|"\$\{(\w+):\?[^"]*\}")$/.exec(line)
     const home = /^export (\w+)="\$HOME\/([\w./-]+)"$/.exec(line)
     const keep = /^export (\w+)="\$\{\1:-(\w+)\}"$/.exec(line)
-    if (keep) batch.push('if not defined ' + keep[1] + ' set "' + keep[1] + '=' + keep[2] + '"')
+    if (id === 'openclaude' && line === openClaudeCI) batch.push('setlocal EnableDelayedExpansion',
+      'for %%C in (1 true yes on) do if /i "!CI!"=="%%C" (set "ANTHROPIC_API_KEY=!ANTHROPIC_AUTH_TOKEN!" & set "ANTHROPIC_AUTH_TOKEN=")',
+      'setlocal DisableDelayedExpansion')
+    else if (keep) batch.push('if not defined ' + keep[1] + ' set "' + keep[1] + '=' + keep[2] + '"')
     else if (clear) batch.push('set "' + clear[1] + '="')
     else if (home) batch.push('set "' + home[1] + '=%USERPROFILE%\\' + home[2].replaceAll('/', '\\') + '"')
     else if (assign) batch.push('set "' + assign[1] + '=' + (assign[2] ?? '%' + assign[3] + '%') + '"')
@@ -361,18 +413,12 @@ export function renderAgentLaunch(options) {
           ...common,
         }, ['OPENCLAUDE_USE_GEMINI', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', ...(wire === 'chat' ? ['OPENAI_API_FORMAT'] : [])])
       }
-      if (wire === 'gemini') {
-        return launch(options, 'openclaude', 'GEMINI_API_KEY', {
-          OPENCLAUDE_USE_GEMINI: '1', GEMINI_BASE_URL: base, GEMINI_MODEL: model,
-          ...(knownWindow && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(knownWindow) }),
-          ...(maxOutputTokens && { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
-          ...common,
-        }, ['OPENCLAUDE_USE_OPENAI', 'GOOGLE_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'])
-      }
-      return launch(options, 'openclaude', 'ANTHROPIC_AUTH_TOKEN', {
+      if (wire !== 'messages') throw new RangeError('UNSUPPORTED_WIRE')
+      const ci = options.shell === 'pwsh' ? openClaudeCIPwsh : openClaudeCI
+      return launch(options, ci + '\nopenclaude', 'ANTHROPIC_AUTH_TOKEN', {
         ANTHROPIC_BASE_URL: base, ANTHROPIC_MODEL: model,
-        ...(knownWindow && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(knownWindow) }),
-        ...(maxOutputTokens && { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
+        ...(knownWindow && { OPENCLAUDE_MAX_CONTEXT_TOKENS: String(knownWindow) }),
+        ...(maxOutputTokens && { OPENCLAUDE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }),
         ...common,
       }, ['ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'OPENCLAUDE_USE_OPENAI', 'OPENCLAUDE_USE_GEMINI'])
     }

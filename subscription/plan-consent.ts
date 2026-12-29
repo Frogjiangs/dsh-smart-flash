@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { asObject, renameWithRetry, writeDurableFile, type FileRetryOptions } from './files.ts'
+import { asObject, renameWithRetry, withJournalLock, writeDurableFile, type FileRetryOptions } from './files.ts'
 import { digest } from './gateway-state.ts'
 import { ensurePrivateFile } from './posix-perms.mjs'
 
@@ -62,6 +62,9 @@ export class PlanConsent {
   #readAt = 0
   // Retry withdrawals only. Replaying a snapshot can restore an account withdrawn in another window.
   readonly #removed = new Map<string, string | undefined>()
+  readonly #withdrawals = new Map<string, { id: string; epoch: number; marker: string; previous: string | undefined }>()
+  /** Last verified identity, for taking a grant back while SQLite is unreadable. Never used to grant access. */
+  readonly #approved = new Map<string, { epoch: number; word: string }>()
   #adding?: { id: string; epoch: number; key: string; word: string; before?: string; changed: boolean }
   /** Accounts whose key was seen in this run to be the one the word was given for. */
   readonly #checked = new Map<string, number>()
@@ -89,9 +92,20 @@ export class PlanConsent {
     try { return this.#words = this.#disk() } catch { return undefined }
   }
   /** The user said so for this account, and nothing seen since speaks against it. */
-  has(id: string): boolean { return this.#read()?.has(digest(id)) === true }
+  has(id: string): boolean {
+    const key = digest(id), words = this.#read()
+    if (!words?.has(key) || this.#withdrawals.has(key)) return false
+    const checked = this.#checked.get(id)
+    if (checked === undefined) return true // The account exists, but its key still has to be checked.
+    const epoch = this.#epoch(id)
+    if (epoch === undefined) return false
+    if (epoch === checked && !this.#marked(id, epoch)) return true
+    this.#checked.delete(id)
+    words.delete(key)
+    return false
+  }
   /** …and its key was seen to be the same. Only then may anything be sent. */
-  holds(id: string): boolean { return this.#checked.has(id) && this.#checked.get(id) === this.#epoch(id) && this.has(id) }
+  holds(id: string): boolean { return this.#checked.has(id) && this.has(id) }
   /** A window may have withdrawn permission after we acquired a seat. A read error must also stop this send. */
   current(id: string): boolean { return this.holds(id) && this.#stillSaved(id) }
   #stillSaved(id: string): boolean {
@@ -107,20 +121,37 @@ export class PlanConsent {
   }
   matches(id: string, stamp: string): boolean {
     const epoch = this.#epoch(id)
-    return epoch !== undefined && this.#read()?.get(digest(id)) === wordFor(id, stamp, epoch) && this.#stillSaved(id)
+    return epoch !== undefined && !this.#marked(id, epoch) && this.#read()?.get(digest(id)) === wordFor(id, stamp, epoch) && this.#stillSaved(id)
   }
   cancelPending(id: string): void { this.#asked.delete(id) }
-  /** Look at every key again before the next request. Nobody loses a word by it, unless another window already withdrew it on disk. */
-  recheck(): void {
+  lastApproval(id: string): number | undefined {
+    const prior = this.#approved.get(id)
+    return prior && prior.word === this.#words?.get(digest(id)) ? prior.epoch : undefined
+  }
+  #verified(id: string, epoch: number, word: string) {
+    this.#checked.set(id, epoch)
+    this.#approved.set(id, { epoch, word })
+  }
+  /** Check the plan revision after reading the file. Otherwise a settings notice can import a new
+   * account's word into an old row just before that row is removed. */
+  recheck(ids: Iterable<string> = [], current: () => boolean = () => true): boolean {
     this.#round++
     this.#checked.clear()
-    if (this.#file && this.#words && !this.#adding) {
-      try {
-        const disk = this.#disk()
-        if (!disk) return
-        for (const [key, word] of this.#words) if (disk.get(key) !== word) this.#words.delete(key)
-      } catch { /* Fail closed in current() without wiping in-memory state on transient read error. */ }
+    let disk: Words | undefined
+    if (this.#file && !this.#adding) {
+      try { disk = this.#disk() } catch { /* current() blocks sends while the file is unreadable. */ }
     }
+    if (!current()) return false
+    this.committed()
+    if (!disk) return true
+    this.#words ??= disk
+    for (const [key, previous] of this.#removed) if (previous && previous !== disk.get(key)) this.#removed.delete(key)
+    for (const [key, word] of this.#words) if (disk.get(key) !== word) this.#words.delete(key)
+    for (const id of ids) {
+      const key = digest(id), word = disk.get(key)
+      if (word && !this.#removed.has(key) && !this.#withdrawals.has(key)) this.#words.set(key, word)
+    }
+    return true
   }
 
   /** Looks at the key. True: the word no longer stands, because the key or the provider is another one. */
@@ -144,7 +175,7 @@ export class PlanConsent {
       if (epoch === undefined) { this.#checked.delete(id); return false }
       const now = await this.#stamp(id, epoch)
       if (round !== this.#round || this.#words?.get(key) !== word) continue
-      if (now === word && epoch === this.#epoch(id)) this.#checked.set(id, epoch)
+      if (now === word && epoch === this.#epoch(id)) this.#verified(id, epoch, word)
       else this.#checked.delete(id)
       if (now === undefined || now === word) return false
       this.#removed.set(key, word)
@@ -153,10 +184,12 @@ export class PlanConsent {
     }
   }
   /** The user's yes. It counts once `save` has it on the disk. */
-  async give(id: string, save: () => boolean): Promise<'given' | 'taken' | 'changed' | 'unread' | 'unsaved'> {
+  async give(id: string, save: () => boolean, expected?: number): Promise<'given' | 'taken' | 'changed' | 'unread' | 'unsaved'> {
     const mine = Symbol(), key = digest(id)
+    if (this.#withdrawals.has(key)) this.committed()
     const epoch = this.#epoch(id)
     if (epoch === undefined) return 'unsaved'
+    if ((expected !== undefined && expected !== epoch) || this.#marked(id, epoch) || this.#withdrawals.has(key)) return 'changed'
     let before: string | undefined
     if (this.#file) try {
       const disk = this.#disk()
@@ -171,7 +204,7 @@ export class PlanConsent {
       if (await this.#stamp(id, epoch) !== word) return 'changed'
     }
     if (this.#asked.get(id) !== mine) return 'taken'
-    if (epoch !== this.#epoch(id)) return 'changed'
+    if (epoch !== this.#epoch(id) || this.#marked(id, epoch)) return 'changed'
     if (word === undefined) return 'unread'
     const words = this.#read()
     if (!words) return 'unsaved'
@@ -180,19 +213,89 @@ export class PlanConsent {
     if (adding.changed) return 'changed'
     words.set(key, word)
     this.#removed.delete(key)
-    this.#checked.set(id, epoch)
+    this.#verified(id, epoch, word)
     return 'given'
+  }
+  // Publish a withdrawal before waiting for the database. No account name, credential or word is stored here.
+  // The marker belongs to one generation only. An old process cannot withdraw a replacement account.
+  #marker(id: string, epoch: number) {
+    return join(dirname(this.#file!), 'consent-off-' + digest([id, epoch]) + '.pending')
+  }
+  #marked(id: string, epoch: number): boolean {
+    if (!this.#file) return false
+    try { return !!lstatSync(this.#marker(id, epoch), { throwIfNoEntry: false }) } catch { return true }
+  }
+  withdraw(id: string, epoch?: number): void {
+    const key = digest(id), prior = this.#approved.get(id)
+    let previous = prior && prior.epoch === epoch ? prior.word : undefined
+    this.take(id)
+    const file = this.#file
+    if (!file || epoch === undefined) return
+    // A cold window can withdraw before it has read the key. A retry can remove only the exact
+    // digest seen before the generation advanced. Reading it never authorizes a send.
+    if (!previous) try {
+      const word = this.#disk()?.get(key)
+      if (word && this.#epoch(id) === epoch) previous = word
+    } catch { /* The marker and generation still revoke the old permission. */ }
+    const marker = this.#marker(id, epoch)
+    this.#withdrawals.set(key, { id, epoch, marker, previous })
+    try { writeFileSync(marker, '', { flag: 'wx', mode: 0o600, flush: true }) } catch { /* Try SQLite even if this file is not writable. */ }
+    // 0.9.2 does not read pending markers. Remove just this grant before waiting for the account database:
+    // a rollback may start before this process can advance the generation. Keep the marker until it does.
+    withJournalLock(file, () => {
+      const disk = this.#disk(), now = this.#epoch(id)
+      if (!disk || (now !== epoch && !(now === undefined && previous && disk.get(key) === previous))) return false
+      return !disk.delete(key) || writeWords(file, disk)
+    })
+  }
+  /** Finish an interrupted withdrawal on restart, even if the old word is still on disk. */
+  recover(id: string): boolean {
+    if (!this.#file || this.#withdrawals.has(digest(id))) return false
+    const epoch = this.#epoch(id)
+    if (epoch === undefined) return false
+    try { if (!lstatSync(this.#marker(id, epoch), { throwIfNoEntry: false })) return false } catch { return false }
+    this.withdraw(id, epoch)
+    return true
+  }
+  pending(id: string): boolean {
+    const withdrawal = this.#withdrawals.get(digest(id))
+    if (!withdrawal) return false
+    const epoch = this.#epoch(id)
+    return epoch === undefined || epoch === withdrawal.epoch
+  }
+  /** Called under the SQLite writer lock. A retry must skip any newer generation. */
+  withdrawn(): string[] {
+    const ids: string[] = []
+    for (const w of this.#withdrawals.values()) {
+      const epoch = this.#epoch(w.id)
+      if (epoch === undefined) throw Error('Cannot verify the account generation')
+      if (epoch === w.epoch) ids.push(w.id)
+    }
+    return ids
+  }
+  committed(): void {
+    for (const [key, w] of this.#withdrawals) {
+      const current = this.#epoch(w.id)
+      if (current === undefined || current === w.epoch) continue
+      if (this.#removed.has(key)) {
+        if (w.previous) this.#removed.set(key, w.previous)
+        else this.#removed.delete(key)
+      }
+      try { unlinkSync(w.marker) } catch { /* An old generation cannot grant permission. */ }
+      this.#withdrawals.delete(key)
+    }
   }
   /** The user's no. */
   take(id: string, switched = false): void {
     this.#asked.delete(id)
     this.#checked.delete(id)
+    this.#approved.delete(id)
     // A file that cannot be read now could bring the word back later. Then nobody stays confirmed.
     this.#words = this.#read() ?? new Map()
     const key = digest(id)
     // Explicit withdrawal always clears the current word. A delayed switch retry must not erase a later grant.
     if (!switched) this.#removed.set(key, undefined)
-    else if (!this.#removed.has(key)) this.#removed.set(key, this.#words.get(key))
+    else if (!this.#removed.has(key) && this.#words.has(key)) this.#removed.set(key, this.#words.get(key))
     this.#words.delete(key)
   }
   /** Accounts that are gone. True when one of them had been confirmed. */
@@ -207,18 +310,32 @@ export class PlanConsent {
     return gone
   }
   write(opts?: FileRetryOptions): boolean {
-    if (!this.#file || (!this.#adding && !this.#removed.size)) return true
+    const file = this.#file
+    if (!file || (!this.#adding && !this.#removed.size)) return true
+    return withJournalLock(file, () => this.#writeLocked(file, opts), opts?.maxWaitMs !== undefined)
+  }
+  #writeLocked(file: string, opts?: FileRetryOptions): boolean {
     // Re-read under the consent lock. Keep withdrawals pending until we can identify the file.
     let disk: Words | undefined
     try { disk = this.#disk() } catch { return false }
     if (!disk) return false
     // The key lookup awaited above can outlast a later withdrawal in a different window.
     const adding = this.#adding
-    if (adding && (disk.get(adding.key) !== adding.before || this.#epoch(adding.id) !== adding.epoch)) adding.changed = true
-    for (const [key, was] of this.#removed) if (!was || disk.get(key) === was) disk.delete(key)
+    if (adding && (disk.get(adding.key) !== adding.before || this.#epoch(adding.id) !== adding.epoch
+      || this.#marked(adding.id, adding.epoch))) adding.changed = true
+    const size = disk.size
+    for (const [key, was] of this.#removed) {
+      const pending = this.#withdrawals.get(key)
+      if (pending && this.#epoch(pending.id) !== pending.epoch) {
+        // The database may have invalidated this exact grant while the file was busy. Never delete a later one.
+        if (pending.previous && disk.get(key) === pending.previous) disk.delete(key)
+        continue
+      }
+      if (!was || disk.get(key) === was) disk.delete(key)
+    }
     if (adding && !adding.changed) disk.set(adding.key, adding.word)
-    else if (!this.#removed.size) return true
-    if (!writeWords(this.#file, disk, opts)) return false
+    else if (disk.size === size) { this.#removed.clear(); return true }
+    if (!writeWords(file, disk, opts)) return false
     this.#removed.clear()
     return true
   }

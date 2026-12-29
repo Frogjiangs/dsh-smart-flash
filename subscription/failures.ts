@@ -119,7 +119,8 @@ export const RESTING = { quota: '额度用完', rate: '被限流', billing: '余
 export type Rest = keyof typeof RESTING
 export const OFFICIAL_EMPTY = '官方余额不足', NOT_IN_DSH = 'DSH 中没有这个供应商'
 /** Every reason a line's row can give (the run log takes no other text). */
-export const LINE_REASONS: readonly string[] = [...Object.values(PAUSED), ...Object.values(RESTING), OFFICIAL_EMPTY, NOT_IN_DSH]
+export const PAYMENT_SOURCE_UNAVAILABLE = '付款来源待确认'
+export const LINE_REASONS: readonly string[] = [...Object.values(PAUSED), ...Object.values(RESTING), OFFICIAL_EMPTY, NOT_IN_DSH, PAYMENT_SOURCE_UNAVAILABLE]
 
 /** Said only when it helps (`NoLine.swap`): 「自动」 has tried every line by itself. */
 const SWAP = '，或点输入栏的闪电换一条线路'
@@ -164,6 +165,7 @@ const INSIDE: Words = ['DSH 或插件内部出错，这条没有完成，不是�
 export const OURS: Readonly<Record<string, Words>> = {
   SMART_FLASH_LIVE_BUSY: ['上一条还没结束', '请等它结束后再发'],
   [LIVE_CODES.CLOSED]: ['智能订阅刚被停用或更新，这一条停下了，不会再自动发', '插件打开后请再发一次'],
+  [LIVE_CODES.NOT_ADMITTED]: ['这次请求没有发出，所选账号当前不可用', '请在「管理线路和账号」核对开关和授权后再试'],
   SUBSCRIPTION_ONLY: ['选到的线路现在不能用，这条没有发出去', '请再发一次'],
 }
 export const ourError = (code: 'SMART_FLASH_LIVE_BUSY' | 'SUBSCRIPTION_ONLY'): Error =>

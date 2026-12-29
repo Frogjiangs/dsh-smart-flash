@@ -3,11 +3,12 @@ import { keyNamed, providerNamed, unsafeHeaders } from './channels.ts'
 import { LIVE_PROVIDER, type TestQuotaRead } from './contracts.ts'
 import type { QuotaReadHost } from './host-providers.ts'
 import { matchPlan } from './profiles/resolve.ts'
-import { resolveProfileBinding } from './profiles/catalog-0615.mjs'
+import { clearQuotaCredential, quotaRecordKey, readQuotaCredential, writeQuotaCredential } from './host-quota-credential.ts'
+import { isValidCredentialForKind, resolveProfileBinding } from './profiles/catalog-0615.mjs'
 import { DEFAULT_PROBE_TIMEOUT_MS, runQuotaReadProbe, type ProbeFetch, type QuotaProbeResult } from './quota-probe.mjs'
 
 // Read DSH's effective saved row directly. Normal discovery may save pins and update the scheduler.
-function savedBinding(ctx: QuotaReadHost, { providerRef, revision }: TestQuotaRead) {
+function savedBinding(ctx: QuotaReadHost, { providerRef, revision }: Pick<TestQuotaRead, 'providerRef' | 'revision'>) {
   const saved = savedProviderRow(providerRef, ctx.llm.listConfigurableProviders(), ctx.settings.describe({ redactSecrets: true }))
   if (saved.revision !== revision) throw Error('PROVIDER_CHANGED')
   const { ns, row } = saved
@@ -26,7 +27,27 @@ function savedBinding(ctx: QuotaReadHost, { providerRef, revision }: TestQuotaRe
   const config = { baseURL: match.baseURL, variant: profile.variant, model }
   if (profile.quota === 'none' || profile.tier === 'C') return { ns, adapterId: profile.id, config }
   if (typeof apiKeyEnv !== 'string' || !keyNamed(apiKeyEnv)) throw Error('INVALID_PROVIDER_BINDING')
-  return { ns, adapterId: profile.id, config, ref: apiKeyEnv }
+  return { ns, adapterId: profile.id, config, ref: apiKeyEnv, profile }
+}
+
+/** Only a saved account can name its management slot. Never accept a key reference from the client. */
+export async function setQuotaCredential(ctx: QuotaReadHost, cmd: Record<string, unknown>, signal: AbortSignal) {
+  const { providerRef, revision, value } = cmd
+  if (Object.keys(cmd).length !== 4 || typeof providerRef !== 'string' || !providerNamed(providerRef) || providerRef === LIVE_PROVIDER
+    || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw Error('INVALID_QUOTA_REQUEST')
+  const row = () => savedBinding(ctx, { providerRef, revision })
+  let binding: ReturnType<typeof row>, token: unknown
+  try {
+    binding = row()
+    if (signal.aborted || !binding.ref || !binding.profile?.quotaCredential) throw Error('INVALID_PROVIDER_BINDING')
+    if (value === null) return clearQuotaCredential(ctx.credentials, { ref: binding.ref, provider: providerRef })
+    token = (await ctx.credentials.resolve(binding.ref as Parameters<typeof ctx.credentials.resolve>[0]))?.value
+    const next = row()
+    if (signal.aborted || next.ns !== binding.ns || next.profile !== binding.profile || next.ref !== binding.ref)
+      throw Error('INVALID_PROVIDER_BINDING')
+  } catch { throw Error('INVALID_PROVIDER_BINDING') }
+  if (!isValidCredentialForKind(binding.profile.credentialKind, token)) throw Error('INVALID_CREDENTIAL')
+  await writeQuotaCredential(ctx.credentials, { ref: binding.ref, provider: providerRef, token }, binding.profile.quotaCredential.kind, value)
 }
 
 // Keep cancellation local to this host instance. Never attach a probe to a route or account.
@@ -72,7 +93,15 @@ export function createQuotaPreview(ctx: QuotaReadHost, end: AbortSignal, fetchIm
       const credential = await Promise.race([ctx.credentials.resolve(ref as Parameters<typeof ctx.credentials.resolve>[0]), stopped.promise])
       if (signal.aborted) return runQuotaReadProbe({ adapterId, config, signal })
       current()
-      const apiKey = typeof credential?.value === 'string' ? credential.value : undefined
+      let apiKey = typeof credential?.value === 'string' ? credential.value : undefined
+      if (binding.profile?.quotaCredential) {
+        if (!isValidCredentialForKind(binding.profile.credentialKind, apiKey)) throw Error('INVALID_PROVIDER_BINDING')
+        const key = quotaRecordKey({ ref, provider: providerRef })
+        cleanup.push(ctx.on('credentials/record-updated', changed => { if (changed === key) controller.abort() }))
+        apiKey = await Promise.race([readQuotaCredential(ctx.credentials, { ref, provider: providerRef, token: apiKey },
+          binding.profile.quotaCredential.kind), stopped.promise])
+        current()
+      }
       const result = await runQuotaReadProbe({ adapterId, config, apiKey, signal, fetchImpl })
       if (userCancelled()) return cancelled()
       current()

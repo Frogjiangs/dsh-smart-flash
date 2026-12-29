@@ -31,6 +31,8 @@ export interface RouteMeterDiagnosis {
   /** The provider may still bill requests when no usable quota reading is available. */
   overageHint?:string
   quotaUnknown?:boolean
+  /** The account check explains why there is no quota reading. */
+  quotaNote?:string
 }
 
 /** Pauses only the user can lift: the Host's sentence says where to go. Keep sanitized raw text so consumers look up/translate once. */
@@ -48,6 +50,12 @@ export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|unde
   const hasAnyReading=windows.length>0||includedUsd!==undefined||balanceCny!==undefined||balanceUsd!==undefined
   const quota=view.channels.find(c=>c.id===route)?.quota
   const quotaUnknown=!off&&(meter?.quotaUnknown===true||(quota==='none'&&!hasAnyReading))
+  // A failed check can retain the previous prepaid flag. Never present it as a successful check.
+  const unmetered=(h.state==='ready'||status?.confirm)&&meter?.quotaUnknown&&meter.eligible&&!meter.readFailed&&!meter.stale&&!hasAnyReading
+  const quotaNote=unmetered&&meter.reason==='QUOTA_KEY_NOT_CONFIGURED'?tr('未配置管理密钥（可选）')
+    :unmetered&&meter.prepaid?tr('已核实为预付费账号，余量未知')
+    :status?.confirm&&DEFAULT_REGISTRY.get(route)?.catalog?.requirePrepaid&&meter?.readFailed&&!meter.stale&&meter.reason==='BILLING_DENIED'
+      ?t('未核实为预付费','Prepaid billing not verified'):undefined
   const overageHint=quotaUnknown&&h.state==='ready'&&CUSTOM_HOST_RULES.some(r=>r.quota===quota)
     ?t('额度未知，仍会发送请求。超出套餐的用量可能由服务商另行计费。','Quota unknown. Requests still route here. Your provider may charge for overages.'):undefined
   const checkedAt=hasAnyReading?num(meter?.checkedAt,1):undefined
@@ -55,11 +63,11 @@ export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|unde
   const moneyMode=quotaDisplayModeOf(route,windows.length>0)==='money'
   return {
     status,state:h.state==='expired'&&!hasAnyReading?'unknown':h.state,code:h.code,tone:h.tone,
-    tag:tr(h.text)+(h.code==='ok'&&quotaUnknown&&!isOfficialBalanceRoute(route)?' · '+t(QUOTA_UNKNOWN,'Quota unavailable'):''),
+    tag:tr(h.text)+(h.code==='ok'&&quotaUnknown&&!isOfficialBalanceRoute(route)?' · '+(quotaNote??t(QUOTA_UNKNOWN,'Quota unavailable')):''),
     windows,includedUsd,allowanceUsd,...resetsAt?{resetsAt}:{},balanceCny,balanceUsd,realZero:moneyMode&&includedUsd===0,
     expired:hasAnyReading&&h.state!=='unavailable'&&h.state!=='exhausted'&&(h.state==='expired'||meter?.stale===true),
     checkedAt,checkedText:clock(checkedAt),
-    ...overageHint?{overageHint}:{},...quotaUnknown?{quotaUnknown}:{},...fix?{fix}:{},
+    ...overageHint?{overageHint}:{},...quotaUnknown?{quotaUnknown}:{},...quotaNote?{quotaNote}:{},...fix?{fix}:{},
   }
 }
 

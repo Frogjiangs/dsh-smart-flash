@@ -13,7 +13,17 @@ import { subscriptionProfile, type Profile } from '../../../../subscription/nati
 import { getCatalogProfile } from '../../../../subscription/profiles/catalog-0615.mjs'
 
 export const model = 'deepseek-v4.1-flash-1214'
-const usedPorts = new Set<number>()
+// A restart closes the socket briefly. Keep parallel Vitest workers off each
+// other's ports even while no process is listening, and avoid rapid reuse.
+const stride = 64
+const lane = (Number(process.env.VITEST_POOL_ID) || process.pid) % stride
+const slots = Math.floor((32_000 - 10_100) / stride)
+let nextSlot = Math.floor(Math.random() * slots)
+function nextFixturePort() {
+  const port = 10_100 + lane + stride * nextSlot
+  nextSlot = (nextSlot + 1) % slots
+  return port
+}
 export const peer = () => ({ principal: { kind: 'owner' }, signal: new AbortController().signal })
 export const frame = (delta: object, finish_reason: string | null = null) =>
   'data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'
@@ -133,12 +143,7 @@ export async function ownerFixture(options: Options = {}) {
   let initial = await command({ kind: 'gatewayStatus' })
   for (let n = 0; !options.off && n < 5 && (!n || (!options.port && initial.errorCode === 'PORT_IN_USE')); n++) {
     // fetch refuses to call 10080, and reusing a just-closed port in one worker can hit an idle keep-alive socket.
-    let pick = options.port
-    if (pick === undefined) {
-      do { pick = 10_100 + Math.floor(Math.random() * 21_900) } while (usedPorts.has(pick))
-      usedPorts.add(pick)
-    }
-    deps.port = pick
+    deps.port = options.port ?? nextFixturePort()
     initial = await command({ kind: 'setGatewayEnabled', enabled: true })
   }
   const baseUrl = 'http://127.0.0.1:' + initial.port

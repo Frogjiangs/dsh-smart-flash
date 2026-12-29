@@ -11,6 +11,8 @@ export type CatalogQuotaKind =
   | 'minimax'
   | 'kimi'
   | 'stepfun'
+  | 'stepfun-account'
+  | 'zenmux'
   | 'chutes'
   | 'venice'
   | 'none'
@@ -22,6 +24,7 @@ export type CatalogOverageConsent =
   | 'bailian-personal-plan'
   | 'qianfan-personal-plan'
   | 'zenmux-extra-usage'
+  | 'stepfun-global-unmetered'
 export type CatalogEnrollment = 'auto-builtin' | 'opt-in' | 'official-only'
 export type CatalogScope = 'key' | 'account' | 'seat' | 'workspace' | 'model'
 export type CatalogQuotaDisplay = 'windows' | 'money' | 'none'
@@ -78,6 +81,8 @@ export interface CatalogProfile {
   readonly quotaErrorCodes?: readonly string[]
   readonly strictMeter?: boolean
   readonly requireFreshWindows?: boolean
+  readonly requirePrepaid?: boolean
+  readonly quotaCredential?: Readonly<{ kind: 'bearer-sk-mg-v1'; optional: true; keyPage: string; env: string }>
   readonly planErrorHints?: boolean
   readonly modelAliases?: Readonly<Record<string, string>>
   /** False when the endpoint rejects the developer role. */

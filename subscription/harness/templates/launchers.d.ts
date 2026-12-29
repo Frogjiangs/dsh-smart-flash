@@ -20,6 +20,7 @@ export declare function launch(options: Pick<HttpSettings, 'shell' | 'tokenEnv' 
   destination?: string, settings?: Record<string, string | { home: string }>, clear?: string[]): string
 
 export declare function renderCodexLaunch(options?: CodexLaunchOptions): string
+export declare function dockerLaunch(options: Pick<HttpSettings, 'model' | 'shell' | 'tokenEnv' | 'lang'>): string
 
 export declare const shPath: string
 export declare function powerShellLaunch(text: string, resolve?: (line: string) => string): string

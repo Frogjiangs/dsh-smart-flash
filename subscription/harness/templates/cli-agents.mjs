@@ -97,15 +97,22 @@ function hermes(options) {
   const { wire, base, model, tokenEnv, knownWindow, maxOutputTokens, images, lang } = options
   const api_mode = { chat: 'chat_completions', responses: 'codex_responses', messages: 'anthropic_messages' }[wire]
   const value = { base_url: base, key_env: tokenEnv, api_mode,
+    ...(maxOutputTokens && wire !== 'messages' && { extra_body: { [wire === 'responses' ? 'max_output_tokens' : 'max_tokens']: maxOutputTokens } }),
+    // The Messages adapter ignores extra_body. Send a ceiling to the local gateway only.
+    ...(maxOutputTokens && wire === 'messages' && { extra_headers: { 'x-smart-flash-max-output-tokens': String(maxOutputTokens) } }),
     models: { [model]: { ...(knownWindow && { context_length: knownWindow }), ...(images && { supports_vision: true }) } } }
   // Model selection is a preview for manual setup. The writer owns only the provider.
   const snippet = [
     'providers:', ...yamlProvider('smart_flash', value),
     'model:', '  default: "' + model + '"', '  provider: "custom:smart_flash"',
   ].join('\n')
-  // Hermes asks for 65536 output tokens. A chat in the terminal ignores a limit in the provider and reads only this variable.
-  const start = launch(options, 'hermes chat --provider custom:smart_flash --model ' + model, undefined,
-    maxOutputTokens < 65536 ? { HERMES_MAX_TOKENS: String(maxOutputTokens) } : {})
+  // Older releases read HERMES_MAX_TOKENS. Hermes 1.1.2 uses extra_body for OpenAI requests.
+  const start = launch(options, 'hermes chat --provider custom:smart_flash --model ' + model, undefined, {
+    // On a new computer it asks for its setup and quits. This key counts as a finished one. It is for LM Studio, which Hermes
+    // uses only when chosen, and a key in the terminal or in Hermes' own .env file stays in force.
+    LM_API_KEY: { keep: 'unused' },
+    ...(maxOutputTokens < 65536 && { HERMES_MAX_TOKENS: String(maxOutputTokens) }),
+  })
   return { snippet, launch: start, ownedPath: 'providers.smart_flash', value,
     // With --provider it looks up supports_vision at the provider in its settings, not at the one it runs on.
     ...(images && { instructions: [lang === 'zh' ? '只有把 Smart Flash 设为 Hermes 的默认模型，它才会发图片。'

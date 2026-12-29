@@ -4,6 +4,7 @@ import { communityIntent, renderCommunityClient } from '../../subscription/harne
 import { settingsFor } from '../../subscription/harness/templates/providers.mjs'
 import { communityTarget } from './community-targets.mjs'
 import { appendClientArray } from './config-arrays.mjs'
+import { parseOctofriend } from './octofriend-json.mjs'
 import { consistent, mapping, parseToml, parseYaml, settled } from './config-blocks.mjs'
 import { formats, requireOption } from './usage.mjs'
 
@@ -154,7 +155,8 @@ export function ownedSizes(id, { wire, model } = {}, bytes) {
   if (id === 'mistral-vibe') return pair(sizes(bytes, 'max_context_length')[0])
   const text = bytes.toString('utf8').replace(/^\uFEFF/, '')
   let root
-  try { root = formats[id] === 'json' ? JSON.parse(text) : (formats[id] === 'yaml' ? parseYaml : parseToml)(text, id).root }
+  try { root = id === 'octofriend' ? parseOctofriend(text).root
+    : formats[id] === 'json' ? JSON.parse(text) : (formats[id] === 'yaml' ? parseYaml : parseToml)(text, id).root }
   catch { return [] }
   if (id === 'copilot-byok') {
     const model = Array.isArray(root) ? field(root.find(item => field(item, 'name') === 'Smart Flash'), 'models')?.[0] : undefined
@@ -172,7 +174,12 @@ export function ownedSizes(id, { wire, model } = {}, bytes) {
       const item = at(root, 'providers.smart-flash.models')?.[0]
       return pair(field(item, 'contextWindow'), field(item, 'maxTokens'))
     }
-    case 'hermes': return pair(field(field(at(root, 'providers.smart_flash.models'), model), 'context_length'))
+    case 'hermes': {
+      const provider = at(root, 'providers.smart_flash')
+      const output = wire === 'messages' ? Number(at(provider, 'extra_headers.x-smart-flash-max-output-tokens'))
+        : field(field(provider, 'extra_body'), wire === 'responses' ? 'max_output_tokens' : 'max_tokens')
+      return pair(field(field(field(provider, 'models'), model), 'context_length'), output)
+    }
     case 'continue': {
       const list = field(root, 'models'), item = Array.isArray(list) ? list.find(m => field(m, 'name') === 'Smart Flash') : undefined
       const options = field(item, 'defaultCompletionOptions')
@@ -245,8 +252,10 @@ export function ownedSizes(id, { wire, model } = {}, bytes) {
       const item = Array.isArray(list) ? list.find(m => mapping(m) && m.nickname === 'Smart Flash') : undefined
       return pair(field(item, 'context'))
     }
-    case 'mini-swe-agent':
-      return pair(undefined, field(at(root, 'model.model_kwargs'), 'max_tokens'))
+    case 'mini-swe-agent': {
+      const kwargs = at(root, 'model.model_kwargs')
+      return pair(at(root, 'model.context_window'), field(kwargs, 'max_output_tokens') ?? field(kwargs, 'max_tokens'))
+    }
     default: return []
   }
 }

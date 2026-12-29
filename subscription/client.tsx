@@ -29,8 +29,7 @@ import {
 import {dayClock} from './client-health.ts'
 import {useDifferenceAck} from './client-differences.tsx'
 import {useSaves} from './client-cells.tsx'
-import {refCell} from './client-endpoints.tsx'
-import {DEFAULT_REF} from './client-providers.ts'
+import {useOfficialSwitch} from './client-official.ts'
 import type {SharePolicyInput} from './client-share.tsx'
 import {PanelContent,type Note,type Page} from './client-panel.tsx'
 import {BoltIcon,type Tone} from './client-ui.tsx'
@@ -141,20 +140,16 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
   const [note,setNote]=useState<Note>(null)
   const [limitNote,setLimitNote]=useState<Note>(null)
   const [shareError,setShareError]=useState<string|undefined>(undefined)
-  const [officialError,setOfficialError]=useState<string|undefined>(undefined)
-  const officialWant=useRef<Extract<Mutation,{kind:'setOfficial'}>|null>(null)
-  const officialRunning=useRef(false)
-  const [officialPending,setOfficialPending]=useState<boolean|undefined>(undefined)
   const pendingShare=useRef<SharePolicyInput|null>(null)
   const shareRunning=useRef(false)
   const [trigger,setTrigger]=useState<HTMLButtonElement|null>(null)
   const [panel,setPanel]=useState<HTMLDivElement|null>(null)
   const shown=useShown(trigger)
   const live=useLive(channel,{open,selected:model.selected&&shown,chosen:model.known?model.selected:undefined,running:turnRunning,submitting:turnSubmitting,attempted:turnAttempted})
-  const saves=useSaves(live.run)
+  const saves=useSaves(live.run,live.view&&{endpointPlan:live.view.endpointPlan,editEpochs:live.view.editEpochs})
   const panelId=useId()
   const view=live.view,updated=live.error===UPDATED
-  const clearOfficialError=useCallback(()=>setOfficialError(undefined),[])
+  const {officialError,officialPending,onSetOfficial,clearOfficialError}=useOfficialSwitch(live,saves,page==='main')
   /** The manage page shows the official balance's failure in the same place as a note: closing one closes both. */
   const changeNote=useCallback((next:Note)=>{setNote(next);if(next===null)clearOfficialError()},[clearOfficialError])
   const composing=useRef(false)
@@ -197,24 +192,6 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
     const result=await live.run(command)
     if(!result.ok)say({tone:'error',get text(){return mutationError(command.kind,result.error)}})
     else if(done)say(done(result.view))
-  }
-  const onSetOfficial=async(on:boolean,targetId?:string)=>{
-    const row=on?view?.endpointPlan.endpoints.find(e=>isOfficialBalanceRoute(e.route)&&(targetId===undefined||e.id===targetId)):undefined
-    const change=row&&saves.of(refCell(row.id))
-    const provider=row&&((change&&(change.state==='saving'||change.state==='failed'&&page==='main')?change.want:row.providerRef)
-      ||(view?.channels.find(c=>c.id===row.route)?.defaultProvider??DEFAULT_REF[row.route]))
-    officialWant.current={kind:'setOfficial',on,...targetId===undefined||!on?{}:{id:targetId},...provider?{provider}:{}}
-    setOfficialPending(on);setOfficialError(undefined)
-    if(officialRunning.current)return
-    officialRunning.current=true
-    try{
-      while(officialWant.current){
-        const want=officialWant.current
-        officialWant.current=null
-        const result=await live.run(want)
-        setOfficialError(result.ok?undefined:result.error)
-      }
-    }finally{officialWant.current=null;officialRunning.current=false;setOfficialPending(undefined)}
   }
   const onSetSharePolicy=async(policy:SharePolicyInput)=>{
     pendingShare.current=policy
@@ -289,7 +266,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
         const showLastRoute=view.pick==='auto'&&lastUsed&&!isOfficialBalanceRoute(lastUsed.route)
         text=showLastRoute?pShort+' · '+pickShort(lastUsed.route,view):pShort
       }
-      if(unset&&!inFlight&&!waiting)text=pShort+t(' · 未接入',' · Not connected')
+      if(unset&&!inFlight&&!waiting)text=pShort+' · '+(pickDiag?.status?.paymentSourceUnavailable?tr('付款来源待确认'):t('未接入','Not connected'))
       if(waitText)text=pShort+' · '+waitText
       const tag=diags?pickStatus(view.pick,diags,view).tag:undefined
       const chip=waiting&&waitDetail?.paysFrom!==undefined&&tag===PAYS_NEXT.tag?undefined:tag

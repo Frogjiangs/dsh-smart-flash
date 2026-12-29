@@ -160,6 +160,12 @@ export function registerGatewayTelemetry(test) {
     clock = 112_000
     tel.begin('claude-code', 'messages')
     const snap = tel.snapshot()
+    const oneRetired = renderToStaticMarkup(React.createElement(GatewayTelemetryPanel, {
+      snapshot: snap, lang: 'en', now: 120_000, onRotate: () => {}, onRevoke: () => {},
+      clientMeta: { droid: { removalOnly: true } },
+    }))
+    assert.equal(oneRetired.match(/data-sfl="gateway-telemetry-rotate"/g)?.length, 1)
+    assert.equal(oneRetired.match(/data-sfl="gateway-telemetry-revoke"/g)?.length, 2)
 
     for (const formatter of [formatGatewayErrorHint, undefined]) {
       const en = renderToStaticMarkup(React.createElement(GatewayTelemetryPanel, {

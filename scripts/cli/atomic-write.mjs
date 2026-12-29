@@ -113,7 +113,9 @@ function pruneBackups(target) {
 export async function publish(target, original, bytes, write, deps, verify, suffix = '.bak') {
   const { file, directory } = target
   if (deps.panelBackup) suffix = '.smart-flash-' + Date.now() + '-' + randomUUID() + '.bak'
-  const lock = file + '.lock', temp = join(directory, '.smart-flash-' + randomUUID()), backup = file + suffix
+  // Hermes keeps config.yaml.lock even between writes. Leave it to Hermes.
+  const lock = file + (target.id === 'hermes' ? '.smart-flash.lock' : '.lock')
+  const temp = join(directory, '.smart-flash-' + randomUUID()), backup = file + suffix
   checkDirectories(target, true)
   const dirStat = inspect(directory)
   let lockStat, tempStat, backupStat

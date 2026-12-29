@@ -113,6 +113,24 @@ export async function runInference(engine, { body, codec, wire, framing, row, re
       return prior
     }
     const { headers, ...decoded } = codec.decode(input, decode)
+    // Hermes 1.1.2 defaults to 128000 on every Messages tool turn for an
+    // unlisted model. Only that default may exceed the model ceiling.
+    if (harness === 'hermes' && wire === 'messages') {
+      const requested = decoded.controls?.maxTokens
+      const modelCap = Number.isSafeInteger(row.maxOutputTokens) && row.maxOutputTokens > 0 ? row.maxOutputTokens : Infinity
+      const clientCap = Number(incoming['x-smart-flash-max-output-tokens'] ?? Infinity)
+      if (Number.isSafeInteger(requested) && requested > 0 && (requested === 128000 || requested <= modelCap)) {
+        const maxTokens = Math.min(requested, modelCap, clientCap)
+        const { thinking } = decoded.controls
+        decoded.controls = { ...decoded.controls, maxTokens }
+        // The codec already validated the original budget. If our smaller
+        // ceiling displaced it, reserve at least half the output for the reply.
+        if (maxTokens < requested && thinking?.type === 'enabled' && thinking.budget_tokens >= maxTokens) {
+          const budget = Math.floor(maxTokens / 2)
+          decoded.controls.thinking = budget < 1024 ? { type: 'disabled' } : { ...thinking, budget_tokens: budget }
+        }
+      }
+    }
     checked = checkModelControls({ ...decoded, ...ctx, model: body.model, wire }, row)
   } catch (error) {
     const search = /^UNSUPPORTED_TOOL(_TYPE)?$/.test(error?.code) && searches(body)

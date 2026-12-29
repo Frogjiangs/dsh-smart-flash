@@ -11,14 +11,14 @@ import { runScan } from '../scripts/cli/scan-cmd.mjs'
 import { runStatus } from '../scripts/cli/status-cmd.mjs'
 import { publicCode } from '../scripts/cli/usage.mjs'
 import { writeDurableFile } from './files.ts'
-import { tokenVariable, type GatewayClientSummary, type GatewayModelSummary, type GatewayPreview, type GatewaySelection } from './gateway-contract.ts'
+import { isRetiredGemini, tokenVariable, type GatewayClientSummary, type GatewayModelSummary, type GatewayPreview, type GatewaySelection } from './gateway-contract.ts'
 import { wireOf, type GatewayGrants } from './gateway-grants.ts'
 import { windowsUserEnv, type UserEnv } from './gateway-user-env.ts'
 import type { Gateway } from './harness/gateway-server.mjs'
 import { formerLimits, getHarness, takesContextWindow, takesOutputLimit } from './harness/templates/index.mjs'
 import { entry, removeEntry, removeStart, saveReceipt, upgrade, type Receipt } from './gateway-upgrade.ts'
 import { hermesElsewhere } from './hermes-elsewhere.ts'
-import { besideState, contentDigest, extraState, installExtra, launcher, removeExtra, written } from './gateway-launch.ts'
+import { besideState, contentDigest, extraState, installExtra, launcher, removeExtra, startTarget, written } from './gateway-launch.ts'
 
 export interface ConnectionOptions extends Pick<Dependencies, 'env' | 'homedir' | 'beforePublish'> {
   windows?: boolean
@@ -55,7 +55,9 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       if (!stat?.isFile() || stat.nlink !== 1 || stat.size > 8192) continue
       try {
         const r = JSON.parse(readFileSync(path, 'utf8'))
-        if (positive(r.port) && r.port <= 65535 && typeof r.owned === 'boolean' &&
+        if (r.version === undefined && r.schemaVersion === undefined &&
+          positive(r.port) && r.port <= 65535 && typeof r.owned === 'boolean' &&
+          (r.created === undefined || typeof r.created === 'boolean') &&
           (r.target === undefined || typeof r.target === 'string' && r.target.startsWith('~/')) &&
           (r.extra === undefined || typeof r.extra === 'string') &&
           [r.mainDigest, r.createdDigest, r.extraDigest, r.besideDigest].every(v => v === undefined || typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) &&
@@ -100,6 +102,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
   function list(grants: GatewayGrants) {
     return grants.list().filter(c => !creating.has(c.clientId)).map(c => {
       const receipt = receipts.get(c.clientId)
+      if (receipt && isRetiredGemini(c)) return { ...c, removalOnly: true }
       if (receipt) try {
         const { launch, env } = connection(c, receipt)
         const elsewhere = c.harnessId === 'hermes' ? named(c.harnessId) : []
@@ -127,14 +130,14 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
 
   /** Connected before its model was known to take pictures. Once told, a tool stays told: without such an account the gateway explains. */
   const blind = (c: GatewayClientSummary, sees: (model: string) => boolean) =>
-    receipts.has(c.clientId) && !receipts.get(c.clientId)!.images && !creating.has(c.clientId) && !busy.has(c.harnessId)
+    !isRetiredGemini(c) && receipts.has(c.clientId) && !receipts.get(c.clientId)!.images && !creating.has(c.clientId) && !busy.has(c.harnessId)
       && !upgrading.has(c.clientId) && !changed.has(c.clientId) && !updateFailed.has(c.clientId) && sees(c.model)
 
   async function refresh(grants: GatewayGrants, running: () => boolean, sees: (model: string) => boolean = () => false, only?: ReadonlySet<string>) {
     for (const c of grants.list()) {
       const { clientId, harnessId } = c, r = receipts.get(clientId)
       if (!running()) return
-      if (!r || creating.has(clientId) || upgrading.has(clientId) || (only && !only.has(clientId))) continue
+      if (!r || isRetiredGemini(c) || creating.has(clientId) || upgrading.has(clientId) || (only && !only.has(clientId))) continue
       const was = r.images, flip = blind(c, sees)
       const work = (async () => {
         const active = () => running() && receipts.get(clientId) === r && !busy.has(harnessId)
@@ -375,9 +378,13 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
     await rotation?.saving?.catch(() => {})
     await pendingUpgrade?.catch(() => {})
     forget(clientId)
+    // Retired Gemini entries are removal-only. Never render it again or switch its protocol.
+    const legacy = isRetiredGemini(c)
     if (r.extra) {
       try {
-        const { extra } = connection(c, r)
+        if (legacy && !r.extraDigest) throw Error('CONFIG_CHANGED')
+        const extra = legacy ? { target: startTarget(dir, id, windows ? '.cmd' : ''), body: '', executable: !windows }
+          : connection(c, r).extra
         if (extra?.target.display !== r.extra) throw Error('CONFIG_CHANGED')
         extraLeft = await removeStart(extra!, r, deps)
       } catch {
@@ -390,7 +397,9 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       if (remove && r.owned) {
         if (display(id) !== r.target) throw Error('CONFIG_CHANGED')
         const target = configTarget(id as WritableClient, deps)
-        await removeEntry(id as WritableClient, recipe(c, r).settings, target, r, deps)
+        const settings = legacy ? { port: r.port, model: c.model, tokenEnvVar: tokenVariable(id), wire: 'gemini' as const, lang: 'en' as const }
+          : recipe(c, r).settings
+        await removeEntry(id as WritableClient, settings, target, r, deps)
       }
     } catch (err) {
       configLeft = true

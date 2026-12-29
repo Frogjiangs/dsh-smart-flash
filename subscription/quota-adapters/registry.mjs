@@ -4,6 +4,8 @@ import { mimoAdapter } from './mimo.mjs'
 import { kimiAdapter } from './glm-kimi.mjs'
 import { minimaxAdapter } from './minimax.mjs'
 import { nanoGPTAdapter } from './nanogpt.mjs'
+import { zenmuxAdapter } from './zenmux.mjs'
+import { stepfunAccountAdapter } from './stepfun-account.mjs'
 import { stepfunAdapter } from './stepfun.mjs'
 import { veniceAdapter } from './venice.mjs'
 export { readingToMeterReasonCode } from './window.mjs'
@@ -17,7 +19,7 @@ import syntheticAdapter from './synthetic.mjs'
 export const DECLARED_HTTP_QUOTA_KINDS = Object.freeze(Object.keys(QUOTA_TARGETS).sort())
 
 /**
- * Null-prototype frozen static own-key registry for all 8 HTTP quota adapters.
+ * Null-prototype frozen static own-key registry for all HTTP quota adapters.
  * Never dispatches prototype properties (`toString`, `__proto__`, `constructor`, etc.)
  * and never falls back to dynamic module loading or an unrelated vendor endpoint.
  */
@@ -32,6 +34,8 @@ export const QUOTA_ADAPTERS = Object.freeze(Object.assign(Object.create(null), {
   kimi: kimiAdapter,
   minimax: minimaxAdapter,
   stepfun: stepfunAdapter,
+  'stepfun-account': stepfunAccountAdapter,
+  zenmux: zenmuxAdapter,
   chutes: chutesAdapter,
   venice: veniceAdapter,
 }))

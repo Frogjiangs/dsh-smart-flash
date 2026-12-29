@@ -153,8 +153,16 @@ export function registerCliRemove(test) {
   })
 
   test('malformed input and look-alike entries are refused', () => {
-    const broken = { json: ['{', '[]', '{"a":1,"a":2}', '{"a":1} // note', '{"a":1e999}'], toml: ['a = ', '[a', 'a = 1\na = 2\n', 'a = """\n'], yaml: ['a: [', '- a\n', 'a: |\n  x\n', '\ta: 1\n'] }
+    const broken = { json: ['{', '[]', '{"a":1,"a":2}', '{"a":1} /* unclosed', '{"a":1e999}'], toml: ['a = ', '[a', 'a = 1\na = 2\n', 'a = """\n'], yaml: ['a: [', '- a\n', 'a: |\n  x\n', '\ta: 1\n'] }
     for (const id of ids) {
+      if (formats[id] === 'json') {
+        const commented = '{"a":1} // note'
+        if (id === 'octofriend') {
+          const plan = remove(id, commented)
+          assert.equal(plan.status, 'absent')
+          assert.equal(plan.nextBytes.toString(), commented)
+        } else refuse(id, commented, 'CONFIG_INVALID')
+      }
       for (const text of [...broken[formats[id]].map(text => bare(id) && text === '[]' ? '{}' : text), 'a\0', 'a\rb', ' '.repeat(1024 * 1024 + 1)]) refuse(id, text, 'CONFIG_INVALID')
       const bytes = Buffer.from(init(id))
       bytes[bytes.indexOf('127.0.0.1')] = 0xff

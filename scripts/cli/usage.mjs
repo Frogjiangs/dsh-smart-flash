@@ -130,8 +130,10 @@ export function usage(command, lang, ids = LEGACY_IDS) {
       d.probeTitle + ' · ' + d.readOnlyNote,
       '  smart-flash probe <adapter> [--key-env NAME] [--model ID] [--timeout-ms MS]',
       '  smart-flash probe --format-sample',
+      zh ? 'ZenMux 请用 ZENMUX_MANAGEMENT_KEY 或 --key-env 指定管理密钥（sk-mg-v1-）。'
+        : 'For ZenMux, set ZENMUX_MANAGEMENT_KEY or use --key-env for a management key (sk-mg-v1-).',
       zh ? '示例：smart-flash probe nanogpt --key-env NANO_KEY' : 'Example: smart-flash probe nanogpt --key-env NANO_KEY',
-      zh ? '密钥默认从 SMART_FLASH_API_KEY 读取。不要把密钥写在命令行。' : 'Reads SMART_FLASH_API_KEY by default. Keep keys off the command line.',
+      zh ? '其他线路默认从 SMART_FLASH_API_KEY 读取。不要把密钥写在命令行。' : 'Other routes read SMART_FLASH_API_KEY by default. Keep keys off the command line.',
       zh ? '--format-sample 仅显示离线样例。' : '--format-sample formats an offline example.',
     ],
   }

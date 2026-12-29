@@ -61,7 +61,7 @@ it('lists every current client once, with Hermes and Pi first and retired ones o
   const quick=['hermes','pi','claude-code','codex-cli','gemini-cli','opencode']
   expect(values('client').slice(0,6)).toEqual(quick)
   expect([...el.querySelectorAll<HTMLElement>('[data-sfl="gateway-quick"]')].map(b=>b.dataset.sflId)).toEqual([])
-  expect(listHarnesses().filter(r=>r.realClientTested)).toHaveLength(36)
+  expect(listHarnesses().filter(r=>r.realClientTested)).toHaveLength(43)
   show({tools:{...tools,installed:['pi','codex-cli','void']}})
   expect(values('client').slice(0,3)).toEqual(['pi','codex-cli','void'])
   type('iflow');expect(values('client')).toEqual(['iflow'])

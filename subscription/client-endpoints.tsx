@@ -14,7 +14,7 @@ import {AccountConsent,RouteBillingNotices} from './client-consent.tsx'
 import {SavedQuotaProbe} from './client-accounts.tsx'
 import {GroupLimitDetails,limitName} from './client-channels.tsx'
 import {displayGroupLabel,finite,isLiveRoute,isOfficialBalanceRoute,isUnnamed} from './client-live.tsx'
-import {badKeys,healthCounts,healthOf,statusHealth,switching,withFlight,type Health} from './client-health.ts'
+import {badKeys,healthCounts,healthOf,paymentGuide,statusHealth,switching,withFlight,type Health} from './client-health.ts'
 import {CORE,choicesOf,defaultRefOf,freeProviders,inDsh,labelProblem,needsFill,parentLabel,refOf,wholeOf,type Providers,type RouteMeta} from './client-providers.ts'
 import {ChevronIcon,CloseIcon,Switch,Tag,type Tone} from './client-ui.tsx'
 
@@ -205,10 +205,10 @@ function usePageKeys(root:{current:HTMLElement|null}):void {
 const keysOf=(g:PoolGroup,ctx:Pick<Ctx,'plan'>)=>ctx.plan.endpoints.filter(e=>e.group===g.id)
 
 function rowFacts(row:EndpointConfig,ctx:Ctx) {
-  const kind=liveOf(row.id,ctx)?.status?.kind,login=kind==='login'
+  const status=liveOf(row.id,ctx)?.status,kind=status?.kind,login=kind==='login'
   // 关着的行服务只说已停用；它指着的提供商不在了，编辑框里仍然提示。
   const gone=kind==='gone'||kind==='off'&&refOf(row,ctx.meta)!==defaultRefOf(row.route,ctx.meta)&&!inDsh(ctx.providers,row,ctx.meta)
-  return {login,unset:kind==='unset'||login,gone}
+  return {login,unset:kind==='unset'||login,gone,payment:status?.paymentSourceUnavailable}
 }
 /** 一把密钥的状态：正在存的在这里说，其余都是服务报的。 */
 function rowHealth(row:EndpointConfig,ctx:Ctx):Health {
@@ -337,7 +337,7 @@ function Account({group,own,h,free,last,ctx}:{
     </button>
   </div>
   const guide=official&&h.code==='unset'&&<p id={id+'-guide'} className="sfl-note sfl-acct-guide" data-sfl="official-guide">
-    {officialGuide(facts?.login)}</p>
+    {own.some(row=>liveOf(row.id,ctx)?.status?.paymentSourceUnavailable)?paymentGuide():officialGuide(facts?.login)}</p>
   const edit=<div className="sfl-acct-edit" id={id+'-edit'} hidden={!open}>
     {single?<>
       <div className="sfl-acct-form">
@@ -381,9 +381,9 @@ function AccountLimit({group,own,open,ctx}:{group:PoolGroup;own:readonly Endpoin
   return <GroupLimitDetails id={group.id} card open={open} name={limitName(parentLabel(group.route,ctx.meta),group.label,group)}
     limit={limit} mode={told??'fixed'} canAuto={told!==undefined} official={official} stopped={own.every(e=>!e.enabled)}
     source={live?.limitSource} speed={live?.speed} busy={false} save={ctx.saves.of(cell)}
-    onSet={(mode,n)=>void ctx.saves.save(cell,told!==undefined
+    basis={ctx.saves.source} onSet={(mode,n,basis)=>void ctx.saves.save(cell,told!==undefined
       ?{kind:'setLimitMode',groupId:group.id,mode,...n===undefined?{}:{limit:n}}
-      :{kind:'changePlan',change:{group:group.id,set:{limit:n??limit}}},mode==='auto'?'':String(n??limit))}/>
+      :{kind:'changePlan',change:{group:group.id,set:{limit:n??limit}}},mode==='auto'?'':String(n??limit),basis??ctx.saves.source)}/>
 }
 const flightText=(f:ReturnType<typeof flightOf>)=>f&&(f.limit!==undefined||f.inFlight>0)?t('在跑 ','Running ')+f.inFlight+(f.limit!==undefined?'/'+f.limit:''):''
 
@@ -395,7 +395,7 @@ function taken(text:string,row:EndpointConfig,ctx:Ctx):string|null {
 
 /** 两把以上时的一把密钥，一行。 */
 function Key({row,last,ctx,open}:{row:EndpointConfig;last:boolean;ctx:Ctx;open:boolean}):JSX.Element {
-  const id=useId(),name=endpointLabel(nameOf(row.label,row.id),row),h=rowHealth(row,ctx),{unset,login}=rowFacts(row,ctx)
+  const id=useId(),name=endpointLabel(nameOf(row.label,row.id),row),h=rowHealth(row,ctx),{unset,login,payment}=rowFacts(row,ctx)
   const guide=isOfficialBalanceRoute(row.route)&&unset&&!login
   const [ask,question,removal]=useRemoval(row,last,ctx)
   return <div className="sfl-row" role="listitem" data-sfl-endpoint={row.id} data-sfl-key={'e:'+row.id}>
@@ -408,7 +408,7 @@ function Key({row,last,ctx,open}:{row:EndpointConfig;last:boolean;ctx:Ctx;open:b
       <span className="sfl-cell-status" data-sfl="endpoint-status">{h.text&&<Tag tone={h.tone}>{tr(h.text)}</Tag>}</span>
     </>}
     {removal}
-    {guide&&!question&&<p id={id+'-guide'} className="sfl-note sfl-row-note">{officialGuide()}</p>}
+    {guide&&!question&&<p id={id+'-guide'} className="sfl-note sfl-row-note">{payment?paymentGuide():officialGuide()}</p>}
     <NotSaved save={ctx.saves.of(enabledCell(row.id))} now={String(isOn(row))}/><AccountConsent row={row} name={name} consent={ctx.meta?.[row.route]?.overageConsent} saves={ctx.saves}/>
   </div>
 }

@@ -17,7 +17,8 @@ export const COMMUNITY_WIRES = Object.freeze({
   'command-code': responses, crush: messages, 'mimo-code': messages, 'kimi-cli': chat, codewhale: openai,
   'qwen-code': Object.freeze(['chat', 'messages', 'gemini']), droid: openai, codebuddy: chat, nanocoder: chat,
   cline: chat, 'copilot-byok': openai, 'open-interpreter': Object.freeze(['responses', 'chat']), deepagents: messages, jcode: chat,
-  'gajae-code': all, 'docker-agent': all, octofriend: openai, 'mini-swe-agent': all, nullclaw: Object.freeze(['messages']),
+  // Docker Agent v1.174.0 sends Google requests to /v1beta/interactions.
+  'gajae-code': all, 'docker-agent': openai, octofriend: openai, 'mini-swe-agent': openai, nullclaw: Object.freeze(['messages']),
 })
 
 /**

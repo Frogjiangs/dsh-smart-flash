@@ -19,15 +19,14 @@ export type OperationTable = Readonly<{
   kimi: Product<'cn' | 'global', 'usages'>
   minimax: Product<'cn' | 'global', 'remains'>
   stepfun: Product<'cn', 'usage'>
+  'stepfun-account': Product<'global', 'accounts'>
+  zenmux: Product<'default', 'detail'>
   chutes: Product<'default', 'usage' | 'me'>
   venice: Product<'default', 'rate-limits'>
 }>
 export type HttpQuotaKind = keyof OperationTable
-// Management-key adapters share the read contract but are not registered for inference-key requests.
-type AdapterTable = OperationTable & Readonly<{ zenmux: Product<'default', 'detail'> }>
-type AdapterKind = keyof AdapterTable
-export type ApprovedOperation<K extends AdapterKind = AdapterKind> =
-  K extends AdapterKind ? keyof AdapterTable[K]['endpoints'] & string : never
+export type ApprovedOperation<K extends HttpQuotaKind = HttpQuotaKind> =
+  K extends HttpQuotaKind ? keyof OperationTable[K]['endpoints'] & string : never
 
 export type MeterReasonCode = 'METER_UNAVAILABLE' | 'AUTH_INVALID' | 'QUOTA_EXHAUSTED'
   | 'MODEL_NOT_FOUND' | 'UNSUPPORTED_QUOTA_KIND'
@@ -81,19 +80,20 @@ export type Reading = Readonly<{
   resetsAt?: string
   balanceCny?: number
   balanceUsd?: number
+  prepaid?: true
   proof?: Readonly<{ state: 'active', spendPolicy: 'subscription-only', validUntil: number }>
   spendPolicy?: 'balance-denied' | 'balance-allowed' | 'unknown'
   reason?: PublicReason
   retryAfterMs?: number
   observedAt: number
 }>
-export type ReadContext<K extends AdapterKind = AdapterKind> = Readonly<{
+export type ReadContext<K extends HttpQuotaKind = HttpQuotaKind> = Readonly<{
   model: string
-  variant: AdapterTable[K]['variant']
+  variant: OperationTable[K]['variant']
   signal: AbortSignal
   now: number
   get: (operation: ApprovedOperation<K>, signal?: AbortSignal) => Promise<unknown>
   diff: (path: DeclaredPath, expected: ShapeTag, actual: ShapeTag) => void
 }>
-export type QuotaAdapter<K extends AdapterKind = AdapterKind> =
-  K extends AdapterKind ? Readonly<{ id: K, read: (ctx: ReadContext<K>) => Promise<Reading> }> : never
+export type QuotaAdapter<K extends HttpQuotaKind = HttpQuotaKind> =
+  K extends HttpQuotaKind ? Readonly<{ id: K, read: (ctx: ReadContext<K>) => Promise<Reading> }> : never

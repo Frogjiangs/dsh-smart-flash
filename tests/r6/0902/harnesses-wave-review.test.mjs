@@ -118,7 +118,7 @@ test('P1-2: nullclaw remove, scan and doctor never claim user local Anthropic pr
 
 test('P1-3: mini-swe-agent overlays built-in mini.yaml, uses litellm_response, and skips wizard via MSWEA_CONFIGURED', () => {
   assert.equal(plan('mini-swe-agent', { wire: 'responses' }).patch.value.model.model_class, 'litellm_response')
-  for (const wire of ['chat', 'responses', 'messages', 'gemini']) {
+  for (const wire of ['chat', 'responses', 'messages']) {
     for (const shell of ['sh', 'pwsh']) {
       const { guide } = plan('mini-swe-agent', { wire, shell })
       assert.match(guide.launch, /MSWEA_CONFIGURED/)

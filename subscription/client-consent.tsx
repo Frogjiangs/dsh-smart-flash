@@ -7,6 +7,10 @@ import { PROBE_I18N, type PlanNoticeKey } from './probe-format-i18n.mjs'
 import { isGoRoute } from './profiles/catalog-search.mjs'
 
 const CONSENT_LABELS = {
+  'stepfun-global-unmetered': {
+    zh: '我确认已开通国际区 Step Plan，了解先到期的加油包可能先扣',
+    en: 'I have a Global Step Plan and understand earlier-expiring add-on packs may be used first',
+  },
   'minimax-credit-pack': {
     zh: '我已在 MiniMax 后台关掉积分包自动扣除',
     en: 'I have turned off credit-pack auto-deduction in MiniMax settings',
@@ -31,6 +35,10 @@ const CONSENT_LABELS = {
 
 /** Why a plan asks, said right above the box. The plan notice elsewhere is shorter and sends the user here. */
 const CONSENT_WHY = {
+  'stepfun-global-unmetered': {
+    zh: '仅限预付费账号。能查账号类型，查不到套餐余量。后付费或查验失败时停用。',
+    en: 'Only prepaid accounts qualify. We can check account type but not remaining credits. Postpaid and unverified accounts stay off.',
+  },
   'minimax-credit-pack': {
     zh: '套餐额度用完后，MiniMax 默认会接着扣你买的积分包，这里查不到有没有关掉。没勾上确认的账号不会用。',
     en: 'Once the plan is used up, MiniMax takes from your paid credit packs by default, and Smart Flash cannot see whether that is off. An account you have not confirmed is not used.',
@@ -48,8 +56,8 @@ const CONSENT_WHY = {
     en: 'Baidu Qianfan has no API-key quota endpoint; check My Subscriptions in the console. Purchased add-on packs auto-deduct after plan quota runs out. Unconfirmed accounts are not used.',
   },
   'zenmux-extra-usage': {
-    zh: 'ZenMux 订阅密钥（sk-ss-v1-）查不到余量，也查不到 Extra Usage 是否已关；开着 Extra Usage 会在窗口用尽后自动切按量计费。没勾上确认的账号不会用。',
-    en: 'ZenMux subscription keys (sk-ss-v1-) cannot read quota or check whether Extra Usage is off; if Extra Usage is on, overage switches to pay-as-you-go automatically. Unconfirmed accounts are not used.',
+    zh: '管理密钥可查 5 小时和 7 天用量，查不到 Extra Usage 开关。请关闭后逐号确认，否则套餐用完可能转按量计费。',
+    en: 'A management key shows 5-hour and 7-day usage. It cannot check Extra Usage. Turn this off to avoid pay-as-you-go charges, then confirm each account.',
   },
 } as const
 
@@ -74,16 +82,19 @@ export function AccountConsent({ row, name, consent, saves }: {
   const lang = useLocale(), id = useId()
   if (!consent || !row.enabled) return null
   const cell = 'e:' + row.id + ':consent', save = saves.of(cell), saving = save?.state === 'saving'
-  const confirmed = consent.confirmed.includes(row.id), checked = saving ? save.want === 'true' : confirmed
+  const pending = consent.pending?.includes(row.id) === true
+  const confirmed = consent.confirmed.includes(row.id), checked = !pending && (saving ? save.want === 'true' : confirmed)
   const label = CONSENT_LABELS[consent.kind][lang]
   return <div className="sfl-acct-consent" data-sfl="overage-consent" data-sfl-consent={consent.kind}>
     <label className="sfl-acc-check">
-      <input type="checkbox" data-sfl="overage-consent-check" checked={checked} disabled={saving} aria-label={t(`${name}：${label}`, `${name}: ${label}`)} aria-describedby={id}
+      <input type="checkbox" data-sfl="overage-consent-check" checked={checked} disabled={saving || pending} aria-label={t(`${name}：${label}`, `${name}: ${label}`)} aria-describedby={id}
         onChange={e => void saves.save(cell, { kind: 'setOverageConsent', endpoint: row.id, allow: e.target.checked }, String(e.target.checked))}/>
       <span>{label}</span>
     </label>
-    <p id={id} className="sfl-note" data-sfl="overage-consent-note">
-      {checked
+    <p id={id} className={pending ? 'sfl-warn-text' : 'sfl-note'} role={pending ? 'status' : undefined} data-sfl="overage-consent-note">
+      {pending
+        ? t('已取消确认，这个账号已停用。设置还没存上，正在重试。', 'Confirmation removed. This account is off. Smart Flash is retrying the save.')
+        : checked
         ? t('重启后仍有效。换了密钥或提供商要重新确认；取消勾选，立刻不再用它。', 'Kept after a restart. A new key or provider needs a new confirmation. Uncheck to stop using this account at once.')
         : t('勾上之前，不会用这个账号发消息。', 'Nothing is sent with this account until you check this.')}
     </p>

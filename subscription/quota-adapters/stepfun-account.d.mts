@@ -19,5 +19,6 @@ export type StepFunAccountContext = Readonly<{
 }>
 
 export type StepFunCheck = StepFunAccount | (Readonly<{ ok: false }> & MeterFailure)
+export declare const stepfunAccountAdapter: import('./types.mjs').QuotaAdapter<'stepfun-account'>
 export declare function parseStepFunAccount(payload: unknown): StepFunAccount
 export declare function checkStepFunPrepaid(ctx: StepFunAccountContext): Promise<StepFunCheck>

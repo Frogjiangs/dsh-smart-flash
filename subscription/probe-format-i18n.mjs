@@ -11,17 +11,18 @@ const KIMI_NOTICE = GLM_KIMI_OVERAGE_NOTICES['kimi-extra-usage-auto-deducted']
 export const PROBE_I18N = Object.freeze({
   en: Object.freeze({
     probeTitle: 'Test Quota Read', readOnlyNote: 'Read-only quota check; sends no chat requests',
+    noQuotaKey: 'No management key configured (optional)', prepaid: 'Prepaid account verified', denied: 'Prepaid account required',
     statusOk: 'Quota read succeeded', statusFailed: 'Quota read failed',
     paidPack: 'Qwen and Bailian overages may automatically use paid add-on packs. Smart Flash cannot verify subscription-only billing, so neither automatic nor manual routing will use this plan.',
     overagePostpaid: 'Volcengine Ark may switch to postpaid billing and charge extra after plan quota runs out. This cannot be confirmed online, so neither automatic nor manual routing will use it.',
     paidCreditPack: 'Once the plan is used up, MiniMax takes from your paid credit packs by default, and Smart Flash cannot see whether that is off. An account is used only after you confirm it in Manage routes and accounts.',
     kimiExtraUsage: KIMI_NOTICE.en,
-    stepfunGlobalUnmetered: 'StepFun Global (stepfun.ai) has no public quota endpoint yet; cataloged for reference only and excluded from automatic and manual routing.',
+    stepfunGlobalUnmetered: 'StepFun Global has no public quota endpoint. Only verified prepaid accounts can be used. Confirm your Step Plan and check add-on packs before use.',
     tencentPersonalUnmetered: 'Tencent Cloud offers no way to read the quota here (check it in the console: TokenHub › Token Plan › General Token Plan). Only the Personal plan is supported, as Enterprise plans can bill for overage. An account is used only after you confirm it in Manage routes and accounts.',
     qianfanNoFlash1214: 'Baidu Qianfan Token Plan Personal currently includes Flash 1017 only (no Flash 1214) and has no API-key quota endpoint, so neither automatic nor manual routing will use it.',
     bailianPersonalUnmetered: 'Alibaba Bailian Token Plan Personal has no API-key quota endpoint (check the Bailian console). It does not fall back to pay-as-you-go, though purchased add-on packs auto-deduct. An account is used only after you confirm it in Manage routes and accounts.',
     qianfanPersonalUnmetered: 'Baidu Qianfan Token Plan Personal has no API-key quota endpoint (check My Subscriptions in the console). It uses a dedicated personal URL and does not fall back to pay-as-you-go, though purchased add-on packs auto-deduct. An account is used only after you confirm it in Manage routes and accounts.',
-    zenmuxExtraUsageUnmetered: 'ZenMux Builder Plan cannot read quota with a subscription key (sk-ss-v1-) and cannot tell whether Extra Usage is off. Turn off Extra Usage in the ZenMux console, then confirm each account in Manage routes and accounts before use.',
+    zenmuxExtraUsageUnmetered: 'A ZenMux management key can read usage but cannot check Extra Usage. Turn off Extra Usage and confirm each account.',
     codingToolsOnly: 'Bailian Coding Plan is for interactive coding tools only. Do not use it for scripts or batch jobs.',
     goTeamsBalance: 'Go Teams turns on “Use balance” by default—turn it off first.',
     guardSubOnly: 'Subscription only (balance spend blocked)',
@@ -67,17 +68,18 @@ export const PROBE_I18N = Object.freeze({
   }),
   zh: Object.freeze({
     probeTitle: '测试额度读取', readOnlyNote: '只查额度，不发送对话',
+    noQuotaKey: '未配置管理密钥（可选）', prepaid: '已核实为预付费账号', denied: '仅限预付费账号',
     statusOk: '已读取', statusFailed: '读取失败',
     paidPack: '千问或百炼套餐超额后可能自动扣除付费附加包额度。无法确认仅扣订阅，自动和手动选路都不会使用此套餐。',
     overagePostpaid: '火山方舟套餐额度用完后，可能转为后付费并产生额外费用。此处无法在线确认，因此自动和手动选路都不会使用它。',
     paidCreditPack: 'MiniMax M Plan 额度用完后，默认会接着扣你买的积分包，这里查不到有没有关掉。到「管理线路和账号」里给账号勾上确认，才会用它。',
     kimiExtraUsage: KIMI_NOTICE.zh,
-    stepfunGlobalUnmetered: '阶跃星辰国际区暂无公开额度查询接口，目前仅建档展示，自动和手动选路都不会使用它。',
+    stepfunGlobalUnmetered: '阶跃星辰国际区暂无公开额度查询接口。只用已核实的预付费账号，请逐号确认套餐和加油包扣减规则。',
     tencentPersonalUnmetered: '腾讯云不提供查余量的接口，余量请到控制台「大模型服务平台 › 通用套餐」看。只支持个人版，因为企业版可以开超额按量付费。到「管理线路和账号」里给账号勾上确认，才会用它。',
     qianfanNoFlash1214: '百度千帆个人套餐当前仅含旧版快速模型（不含 Flash 1214）且无密钥额度查询接口，自动和手动选路都不会使用它。',
     bailianPersonalUnmetered: '阿里云百炼个人套餐无密钥额度查询接口（请到百炼控制台查看），不静默转按量，但买过用量包会自动抵扣。到「管理线路和账号」里给账号勾上确认，才会用它。',
     qianfanPersonalUnmetered: '百度千帆个人套餐无密钥额度查询接口（请到千帆控制台「我的订阅」查看），使用专属个人地址且不转按量，但买过加油包会自动扣减。到「管理线路和账号」里给账号勾上确认，才会用它。',
-    zenmuxExtraUsageUnmetered: '这家订阅套餐暂不能用订阅密钥查余量，也查不到 Extra Usage 是否已关。请先在控制台关闭 Extra Usage，再到「管理线路和账号」里给账号勾上确认，才会用它。',
+    zenmuxExtraUsageUnmetered: '管理密钥能查用量，查不到 Extra Usage 是否已关。请在控制台关闭 Extra Usage，再逐号确认。',
     codingToolsOnly: '百炼编程套餐仅限在交互式编程工具中使用，请勿用于脚本或批量任务。',
     goTeamsBalance: '团队版默认开着 Use balance（超额扣费），先去关掉。',
     guardSubOnly: '仅订阅（禁扣余额）',
@@ -143,9 +145,10 @@ function whenText(iso, refill, lang, now) {
   return zh ? text + (refill ? ' 补充' : ' 重置') : `${refill ? 'Refills' : 'Resets'} ${near ? 'at' : 'on'} ${text}`
 }
 
-function formatWindow(w, d, lang, now) {
+function formatWindow(w, d, lang, now, flows) {
   const key = Object.hasOwn(d, 'win_' + w.key) ? w.key : 'period'
-  const label = d['win_' + key]
+  const label = flows && w.durationMs === 18_000_000 ? (lang === 'zh' ? '5 小时' : '5-hour')
+    : flows && w.durationMs === 604_800_000 ? (lang === 'zh' ? '7 天' : '7-day') : d['win_' + key]
   const statusLabel = Object.hasOwn(d, 'wStatus_' + w.status) ? d['wStatus_' + w.status] : d.wStatus_unknown
   const hasPct = typeof w.percent === 'number' && Number.isFinite(w.percent)
   const percentUsed = hasPct ? Math.min(100, Math.max(0, w.percent)) : undefined
@@ -156,7 +159,7 @@ function formatWindow(w, d, lang, now) {
     ? (lang === 'zh' ? `${label}${d.remaining} ${fmtPct(percentRemaining)}` : `${label} ${fmtPct(percentRemaining)} ${d.remaining}`)
     : `${label} (${statusLabel})`
   const credits = w.unit === 'credits' && Number.isFinite(w.remaining) && Number.isFinite(w.limit)
-    ? ' · ' + w.remaining + ' / ' + w.limit + ' ' + d.credits : ''
+    ? ' · ' + w.remaining + ' / ' + w.limit + ' ' + (flows ? 'Flows' : d.credits) : ''
   const when = whenText(resetsAt ?? nextRefillAt, !resetsAt, lang, now), timing = !when ? '' : lang === 'zh' ? `（${when}）` : ` (${when})`
   return Object.freeze({
     key, label, statusLabel,
@@ -193,7 +196,10 @@ export function formatQuotaProbeResult(result, lang = 'en', now = Date.now()) {
   const code = normalizeLang(lang), d = PROBE_I18N[code], ok = result?.ok === true
   const reasonCode = Object.hasOwn(d, 'reason_' + result?.reasonCode) ? result.reasonCode : undefined
   const reasonLabel = reasonCode ? d['reason_' + reasonCode] : undefined
-  const statusLabel = ok ? d.statusOk : (reasonLabel ?? d.statusFailed)
+  const account = result?.overageWarning === 'stepfun-global-unmetered'
+  const statusLabel = result?.detailReason === 'QUOTA_KEY_NOT_CONFIGURED' ? d.noQuotaKey
+    : account && result?.detailReason === 'BILLING_DENIED' ? d.denied
+    : ok ? account ? d.prepaid : d.statusOk : (reasonLabel ?? d.statusFailed)
   const billingGuard = result?.billingGuard === 'subscription-only' ? 'subscription-only' : 'warn-hybrid'
   const notice = planNoticeKey(result?.overageWarning) ?? (hasPaidPackRisk(result?.adapterId) ? 'paidPack' : undefined)
   const billingGuardLabel = billingGuard === 'subscription-only' ? d.guardSubOnly
@@ -201,7 +207,7 @@ export function formatQuotaProbeResult(result, lang = 'en', now = Date.now()) {
     : notice === 'codingToolsOnly' ? d.guardCodingHardStop : d.guardWarnHybrid
   const accountName = nonEmpty(result?.accountName) ? result.accountName : undefined
   const model = nonEmpty(result?.model) ? result.model : undefined
-  const windows = Object.freeze((Array.isArray(result?.windows) ? result.windows : []).map(w => formatWindow(w, d, code, now)))
+  const windows = Object.freeze((Array.isArray(result?.windows) ? result.windows : []).map(w => formatWindow(w, d, code, now, notice === 'zenmuxExtraUsageUnmetered')))
   const money = typeof result?.includedUsd === 'number' && Number.isFinite(result.includedUsd)
     ? `${d.included} $${result.includedUsd.toFixed(2)}` + (typeof result?.allowanceUsd === 'number' ? ` / $${result.allowanceUsd.toFixed(2)}` : '')
     : undefined

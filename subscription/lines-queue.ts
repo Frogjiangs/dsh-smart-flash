@@ -7,10 +7,10 @@ import { noLineError } from './failures.ts'
 import { learn, read } from './line-health.ts'
 import { extend, nextWake, refreshDue, slept } from './lines-wake.ts'
 import {
-  CLOSED, WAIT, LinesState, finite, lostAt, withinWorkRoutes, workFacts,
+  CLOSED, WAIT, LinesState, finite, lostAt, meterReadDue, withinWorkRoutes, workFacts,
   type AcquireOptions, type GatewayOccupant, type Line, type Receipt, type Result, type Seat, type Waiter, type Want,
 } from './lines-state.ts'
-import { disableOfficialInsufficient } from './owner-settings.ts'
+import { disableOfficialInsufficient, syncPlan } from './owner-settings.ts'
 import { endFacts, noLineFacts, reportGone, reportWaits } from './panel-view.ts'
 import { hasSharedAccountCache } from './profiles/builtin.ts'
 import { canReplay, syncReplay } from './replay-epoch.ts'
@@ -24,6 +24,7 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
   options?: AcquireOptions): Promise<Seat> {
   if (state.closed) return Promise.reject(closedErr())
   if (signal.aborted) return Promise.reject(abortErr(signal))
+  syncPlan(state)
   const aux = purpose !== undefined
   // INV-04.3: T3's work, a session the Bridge marked and a request naming no session never pay, whatever the caller passes.
   const t3 = state.isSubscriptionOnly(sessionId) || sessionId.startsWith(WORK_SESSION_PREFIX), marked = !sessionId.trim() || t3
@@ -68,7 +69,7 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
   for (const line of state.lines.values()) {
     if (!line.ep.enabled || line.spent || line.reading || !state.needsProof(line)) continue
     if (want.workRoutes && !want.workRoutes.has(line.ep.route)) continue
-    if (state.safeTarget(line, want.model) && (!line.readAt || now - line.readAt >= WAIT.workReadMs))
+    if (state.safeTarget(line, want.model) && (!line.readAt || meterReadDue(line.readAt, now, WAIT.workReadMs)))
       void read(state, line, want.model)
   }
   let rawFacts = state.facts(want.model), facts = workFacts(want, rawFacts, canVerify)
@@ -98,6 +99,7 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
 
 export function serve(state: LinesState): void {
   if (state.closed) return
+  if (state.queue.length) syncPlan(state)
   const now = Date.now()
   refreshDue(state, now)
   state.queue.sort((a, b) => a.want.rank - b.want.rank || a.asked - b.asked)
@@ -226,6 +228,9 @@ const atDesk = (want: Want): boolean => want.primary || (want.aux && want.rank =
 export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRouteReason | undefined, gateway = false,
   occupant?: GatewayOccupant): Seat {
   if (state.needsProof(line)) throw Error('SUBSCRIPTION_UNPROVEN')
+  const { store } = state.d
+  const offered = store.planStamp?.(line.ep.id)
+  const generation = offered?.revision === state.storedPlan.revision ? offered.generation : undefined
   syncReplay(state)
   const replayEpoch = String(state.replay.last)
   const target = state.d.target(line.ep, want.model), own = state.own(line, want.model)
@@ -235,7 +240,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
   if (!want.aux) Object.assign(s, { last: line.ep.id, model: want.model })
   // The balance share needs what is left this month: read subscription meters lazily while working (never blocking, never probing disabled lines).
   const lazyRead = (l: Line) => { l.readAt = now; queueMicrotask(() => { void read(state, l, want.model) }) }
-  if (!gateway && now - line.readAt >= WAIT.workReadMs) lazyRead(line)
+  if (!gateway && meterReadDue(line.readAt, now, WAIT.workReadMs)) lazyRead(line)
   if (!gateway && !state.paid(line)) {
     for (const other of state.lines.values()) {
       if ((!want.workRoutes || want.workRoutes.has(other.ep.route)) && other !== line && other.ep.enabled && !state.paid(other) && other.readAt === 0 && state.canRead(other, want.model)) {
@@ -376,8 +381,10 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
         && state.d.registry.get(target.route)?.approvedBaseURLs.includes(target.baseURL) === true
     },
     admit: () => {
+      if (admitted || released || state.closed) return false
+      syncPlan(state)
       const at = Date.now(), pick = state.pickOf(entry.sessionId, want.model)
-      if (admitted || released || !state.current(line) || !state.usable(line, want.model) || (paid && pick !== 'auto' && pick !== line.ep.route)) return false
+      if (!state.current(line) || !state.usable(line, want.model) || (paid && pick !== 'auto' && pick !== line.ep.route)) return false
       if (paid && state.isSubscriptionOnly(entry.sessionId)) return false
       // 拿到席位以后这个账号换了密钥：请求里可能已经拼进旧思考，退回去重新来过。
       if (!canReplay(state, line.ep.id, line.ep.id, replayEpoch)) return false
@@ -389,6 +396,11 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       if (state.groupAdmitted(line.ep.group) + 1 > state.groupCap(line.ep.group)) return false
       if (line.slots.admitted + 1 > state.limit(line)) return false
       if (paid && pick === 'auto' && subscriptionFree(state.who(want), state.facts(want.model), state.rule, at)) return false
+      if (paid && state.d.paymentCurrent && !state.d.paymentCurrent(line.ep.id, target.provider)) return false
+      if (store.planStamp) {
+        const current = store.planStamp(line.ep.id)
+        if (!current || current.revision !== state.storedPlan.revision || current.generation !== generation) return false
+      }
       admitted = true
       line.slots.admitted++
       state.admittedTotal++

@@ -44,6 +44,9 @@ function rig(status:GatewayStatus){
         meteredPending:host.status.meteredPending?.filter(a=>!cmd.allow||(cmd.accounts&&!cmd.accounts.includes(a.id)))})
       case 'gatewayCreateClient':set({clients:[...host.status.clients,grant('new',cmd.harnessId)]});return {clientId:'new',token:TOKEN}
       case 'gatewayRotateClient':set({});return {clientId:cmd.clientId,token:NEXT}
+      case 'gatewayDisconnect':
+        set({clients:host.status.clients.filter(c=>c.clientId!==cmd.clientId)})
+        return {ok:true,revoked:true,configLeft:false,envLeft:false}
       case 'gatewayRevokeClient':return set({clients:host.status.clients.filter(c=>c.clientId!==cmd.clientId)})
     }
   }
@@ -55,6 +58,19 @@ const power=()=>el.querySelector<HTMLButtonElement>('[role="switch"]')!,metered=
 const wait=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
 const field=()=>$('gateway-token')?.querySelector('input'),tokenButton=(i:number)=>$('gateway-token')!.querySelectorAll('button')[i]
 const look=(next:boolean)=>act(async()=>{hidden=next;document.dispatchEvent(new Event('visibilitychange'))})
+
+it('offers only cleanup for a saved Docker Agent Gemini connection',async()=>{
+  const client={...grant('old','docker-agent'),wire:'gemini-generate' as const,removalOnly:true}
+  const {host,show}=rig({...ON,clients:[client]})
+  await show()
+  expect($('gateway-grant')?.textContent).toContain('不兼容')
+  expect($('gateway-launch')).toBeNull()
+  expect($('gateway-rotate')).toBeNull()
+  expect(asGatewayStatus({...ON,clients:[{...grant(),removalOnly:true}]})).toBeUndefined()
+  await click($('gateway-disconnect'))
+  expect(host.sent).toContainEqual({kind:'gatewayDisconnect',clientId:'old'})
+  expect($('gateway-grant')).toBeNull()
+})
 
 it('starts cold and off: one read, no polling, only the title, state and switch',async()=>{
   const {host,show}=rig(OFF)

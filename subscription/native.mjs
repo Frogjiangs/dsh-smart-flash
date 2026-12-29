@@ -4,6 +4,8 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   DEFAULT_REGISTRY, customBaseURL, isAllowedChannel, isLiveRouteId, isSafePublicHttpsUrl, isSubscriptionChannel, keyNamed, needsPlanKey, providerNamed, readProfile, stripTrailingSlashes, unsafeHeaders,
 } from './channels.ts'
+import { isManagementKey } from './quota-adapters/credential-kind.mjs'
+import { readQuotaCredential } from './host-quota-credential.ts'
 import { matchPlan } from './profiles/resolve.ts'
 import { isValidCredentialForKind } from './profiles/catalog-0615.mjs'
 import { GO_CHAT_URL, GO_FLASH_MODEL, GO_ORIGIN, GO_PROVIDER, GO_SNAPSHOT } from './profiles/builtin.ts'
@@ -73,7 +75,12 @@ async function readSubscription(ctx, target, profile, signal, identify, registry
   if (!reader) {
     return { meter: { eligible: true, quotaUnknown: true, reason: 'UNSUPPORTED_QUOTA_KIND' }, account }
   }
-  return { meter: await reader({ binding, token, signal, onDiff, catalog: channel?.catalog }), account }
+  const quotaKey = channel?.catalog?.quotaCredential
+  const readToken = quotaKey
+    ? await readQuotaCredential(ctx.credentials, { ref: profile.apiKeyEnv, provider: target.ref, token }, quotaKey.kind, true)
+    : token
+  signal.throwIfAborted()
+  return { meter: await reader({ binding, token: readToken, signal, onDiff, catalog: channel?.catalog }), account }
 }
 
 export async function subscriptionStatus(ctx, target, profile, signal, registry = DEFAULT_REGISTRY) {
@@ -153,6 +160,7 @@ export function createSubscriptionReader(ctx, registry = DEFAULT_REGISTRY, onDif
 // Both supported DSH versions pass the SDK key separately. The OpenAI-compatible adapter
 // merges request headers last. Do not overwrite a different credential supplied by another hook.
 export function bindAuthorization(headers, token) {
+  if (isManagementKey(token)) return false
   const auth = 'Bearer ' + token
   if (headers.has('x-api-key') || (headers.has('authorization') && headers.get('authorization') !== auth)) return false
   headers.set('authorization', auth)
@@ -163,6 +171,7 @@ export function bindAuthorization(headers, token) {
  * prior messages, assistant attachments, or agent-level retry policy. */
 export async function confirmSubscription(ctx, profile, route, provider, report, run, registry = DEFAULT_REGISTRY) {
   const target = subscriptionProfile(route, provider, profile, registry)
+  if (run && registry.get(route)?.catalog?.overageConsent) throw Error('SUBSCRIPTION_UNPROVEN')
   if (run && registry.get(route)?.catalog?.flash1214Ids.length === 0) throw Error('MODEL_NOT_CONFIGURED')
   report.provider = provider
   report.model = target.model

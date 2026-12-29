@@ -37,6 +37,7 @@ function expectedArgs(id, wire, model) {
     cline: ['cline', '--provider', 'openai-compatible', '--model', model],
     openhands: ['openhands', '--override-with-envs'],
     openclaude: ['openclaude'],
+    'docker-agent': ['docker', 'agent', 'run', '--model', 'smart_flash/' + model],
     'mini-swe-agent': ['mini', '-c', 'mini.yaml', '-c', join(pwshHome, '.config', 'mini-swe-agent', 'smart-flash.yaml')],
     ironclaw: ['ironclaw'],
     nullclaw: ['nullclaw', 'agent'],
@@ -50,12 +51,15 @@ function launch(id, wire, model, shell) {
 }
 
 test('PowerShell doubles literal apostrophes and sh keeps its original double quotes', () => {
-  assert.equal(pairs.length, 37)
+  assert.equal(pairs.length, 38)
   for (const model of models) for (const [id, wire] of pairs) {
     const pwsh = launch(id, wire, model, 'pwsh')
     const sh = launch(id, wire, model, 'sh').split('\n').at(-2).trim()
     assert.doesNotMatch(pwsh, /"/)
-    if (id === 'mini-swe-agent') {
+    if (id === 'docker-agent') {
+      assert.equal(pwsh.split('\n').at(-3), '& $agent @prefix run --model smart_flash/' + model)
+      assert.equal(sh, 'exec docker agent run --model smart_flash/' + model)
+    } else if (id === 'mini-swe-agent') {
       assert.equal(pwsh.split('\n').at(-3), "mini -c mini.yaml -c (Join-Path $HOME '.config/mini-swe-agent/smart-flash.yaml')")
       assert.equal(sh, 'mini -c mini.yaml -c "$HOME/.config/mini-swe-agent/smart-flash.yaml"')
       assert.doesNotMatch(expectedArgs(id, wire, model)[4], /~/)
@@ -89,6 +93,11 @@ foreach ($wrapper in ([Console]::In.ReadToEnd() | ConvertFrom-Json)) {
   $body = ($outer | ConvertFrom-Json)[3]
   Check-Parse $body
   $command = ($body -split '\n')[-2]
+  if ($command.StartsWith('& $agent @prefix ')) {
+    $agent = 'docker'
+    $prefix = @('agent')
+    $command = $command.Substring(2)
+  }
   & ([scriptblock]::Create('Show-Arguments ' + $command))
   & ([scriptblock]::Create($probe + $command))
 }

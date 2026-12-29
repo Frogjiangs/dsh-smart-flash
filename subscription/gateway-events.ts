@@ -10,20 +10,40 @@ function count(n: unknown) {
   return n
 }
 
-function usageOf(raw: Record<string, unknown>): Usage {
-  const prompt = count(raw.prompt_tokens), output = count(raw.completion_tokens)
+type Counts = { prompt?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number }
+/** Usage is optional. Turning a complete answer into a 502 for bad counters can cause an SDK to send it again. */
+const amount = (...values: unknown[]) => values.find((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)
+const cached = (c: Counts) => (c.cacheRead ?? 0) + (c.cacheWrite ?? 0)
+
+/** Usage may come in several frames, each with only some of the counts. `seen` has those of this answer so far. */
+function usageOf(raw: Record<string, unknown>, seen: Counts): Usage {
   const details = asObject(raw.prompt_tokens_details)
-  const cacheRead = count(details?.cached_tokens ?? raw.prompt_cache_hit_tokens ?? raw.cache_read_input_tokens)
-  const cacheWrite = count(details?.cache_write_tokens ?? raw.cache_creation_input_tokens)
-  const reasoning = count(asObject(raw.completion_tokens_details)?.reasoning_tokens)
-  const input = prompt === undefined ? undefined : prompt - (cacheRead ?? 0) - (cacheWrite ?? 0)
-  if ((input !== undefined && input < 0) || (output !== undefined && (reasoning ?? 0) > output)) malformed()
-  return { ...(input !== undefined && { input }), ...(output !== undefined && { output }),
-    ...(cacheRead !== undefined && { cacheRead }), ...(cacheWrite !== undefined && { cacheWrite }),
-    ...(reasoning !== undefined && { reasoning }) }
+  const prompt = amount(raw.prompt_tokens) ?? seen.prompt, output = amount(raw.completion_tokens) ?? seen.output
+  // Kimi has its hits at the top level. The order is that of DSH's own parser.
+  const cacheRead = amount(details?.cached_tokens, raw.prompt_cache_hit_tokens, raw.cache_read_input_tokens, raw.cached_tokens) ?? seen.cacheRead
+  const cacheWrite = amount(details?.cache_write_tokens, raw.cache_creation_input_tokens) ?? seen.cacheWrite
+  const reasoning = amount(asObject(raw.completion_tokens_details)?.reasoning_tokens) ?? seen.reasoning
+  // Parts above their total are not reported. A total below the parts already passed on does not replace the earlier one.
+  if (prompt === undefined || cached({ cacheRead, cacheWrite }) <= prompt) Object.assign(seen, { prompt, cacheRead, cacheWrite })
+  else if (cached(seen) <= prompt) seen.prompt = prompt
+  if (output === undefined || (reasoning ?? 0) <= output) Object.assign(seen, { output, reasoning })
+  else if ((seen.reasoning ?? 0) <= output) seen.output = output
+  const input = seen.prompt === undefined ? undefined : seen.prompt - cached(seen)
+  return { ...(input !== undefined && { input }), ...(seen.output !== undefined && { output: seen.output }),
+    ...(seen.cacheRead !== undefined && { cacheRead: seen.cacheRead }), ...(seen.cacheWrite !== undefined && { cacheWrite: seen.cacheWrite }),
+    ...(seen.reasoning !== undefined && { reasoning: seen.reasoning }) }
 }
 
 const reasons = new Map<string, FinishReason>([['stop', 'stop'], ['length', 'length'], ['tool_calls', 'tool'], ['content_filter', 'filter']])
+const trailerFields = new Set(['id', 'model', 'object', 'created', 'service_tier', 'system_fingerprint', 'usage', 'choices'])
+function emptyUsageTrailer(data: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(data, 'usage') || !Object.keys(data).every(key => trailerFields.has(key))) return false
+  if (data.choices == null) return true
+  if (!Array.isArray(data.choices) || data.choices.length !== 1) return false
+  const choice = asObject(data.choices[0]), delta = asObject(choice?.delta)
+  return !!choice && (choice.index === undefined || choice.index === 0) && choice.finish_reason == null &&
+    !!delta && !Object.keys(delta).length && Object.keys(choice).every(k => ['index', 'delta', 'finish_reason', 'logprobs'].includes(k))
+}
 function jsonObject(raw: string) {
   try { return asObject(JSON.parse(raw)) } catch { return undefined }
 }
@@ -31,7 +51,7 @@ function jsonObject(raw: string) {
 /** Upstream uses a single Chat choice. Tool indexes are independent of the output block indexes. */
 export async function* chatEvents(bytes: AsyncIterable<Uint8Array>, wire: GatewayWire, requestId: string): AsyncGenerator<Event> {
   const parser = createSseParser(), decoder = new TextDecoder('utf-8', { fatal: true })
-  const calls = new Map<number, { index: number; id: string; name: string; args: string }>(), ids = new Set<string>()
+  const calls = new Map<number, { index: number; id: string; name: string; args: string }>(), ids = new Set<string>(), counts: Counts = {}
   let reason: FinishReason | undefined, done = false, next = 0
   let active: { index: number; kind: 'text' | 'reasoning' | 'refusal' } | undefined
   yield { kind: 'start', id: (wire === 'responses' ? 'resp_' : wire === 'messages' ? 'msg_' : 'chatcmpl-') + requestId }
@@ -49,6 +69,9 @@ export async function* chatEvents(bytes: AsyncIterable<Uint8Array>, wire: Gatewa
         if (error.code === 'CONTEXT_TOO_LONG') throw error
       }
       const usage = asObject(data?.usage)
+      // A trailer with nothing except an unavailable usage field cannot change a completed answer.
+      // The final DONE marker and the rest of the stream are still checked.
+      if (reason && data && !usage && emptyUsageTrailer(data)) continue
       const choices = data?.choices == null ? undefined : data.choices
       if (!data || data.error || (choices === undefined ? !usage : !Array.isArray(choices) || choices.length > 1)) malformed()
       if (Array.isArray(choices) && choices.length) {
@@ -105,7 +128,10 @@ export async function* chatEvents(bytes: AsyncIterable<Uint8Array>, wire: Gatewa
           }
         }
       }
-      if (usage) yield { kind: 'usage', usage: usageOf(usage) }
+      if (usage) {
+        const known = usageOf(usage, counts)
+        if (Object.keys(known).length) yield { kind: 'usage', usage: known }
+      }
     }
   }
   decoder.decode()

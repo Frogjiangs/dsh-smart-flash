@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **单独装一份。** 想在任何地方敲 `smart-flash`，装到全局：
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.2/dsh-smart-flash-0.9.2.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz
 ```
 
 这里只是用 npm 来安装，文件来自 GitHub Releases（发布页）。本项目不在 npm 上。
@@ -128,7 +128,10 @@ smart-flash probe <套餐> [--key-env 变量名]
 smart-flash probe --format-sample
 ```
 
-套餐可以写 `go`、`ollama`、`nanogpt`、`mimo`、`command-code`、`synthetic`、`stepfun`、`chutes`、`kimi-code-plan-cn`、`kimi-code-plan-global`、`minimax-m-plan-cn`、`minimax-m-plan-global`。服务商的密钥默认从 `SMART_FLASH_API_KEY` 读，别和本机网关的令牌混在一起。`--format-sample` 用示例数据演示，不联网。
+套餐可以写 `go`、`ollama`、`nanogpt`、`mimo`、`command-code`、`synthetic`、`stepfun`、`stepfun-global`、`zenmux`、`chutes`、`kimi-code-plan-cn`、`kimi-code-plan-global`、`minimax-m-plan-cn`、`minimax-m-plan-global`。服务商的密钥默认从 `SMART_FLASH_API_KEY` 读，别和本机网关的令牌混在一起。`--format-sample` 用示例数据演示，不联网。
+
+- `smart-flash probe stepfun-global` 查国际区账号是否预付费，查不到套餐余量。
+- `smart-flash probe zenmux` 从 `ZENMUX_MANAGEMENT_KEY` 读取同一账号的管理密钥，显示 5 小时和 7 天用量。用 `--key-env 变量名` 可以指定另一个变量。对话用的订阅密钥不能查余量。
 
 ## caps
 

@@ -11,7 +11,7 @@ import {
 } from './account-line.ts'
 import { customBaseURL, isAllowedChannel, isOfficialBalanceRoute, needsPlanKey, type ChannelDescriptor } from './channels.ts'
 import type { LiveLease, SendAuthorization } from './contracts.ts'
-import { LIVE_CODES } from './failures.ts'
+import { LIVE_CODES, tell } from './failures.ts'
 import type { FinishChunk } from './history.ts'
 import type { Live, LiveAttempt } from './live-state.ts'
 import { DEFAULT_SESSION_HEADER } from './profiles/builtin.ts'
@@ -51,7 +51,7 @@ export function installSendGate(live: Live): SendGate {
 
   /** The gate failure an attempt's logical stream reports instead of the transport's wrapper. */
   function gateFailure(attempt: LiveAttempt): LlmFailure | undefined {
-    return attempt.gate === undefined ? undefined : { code: attempt.gate.code, message: attempt.gate.message }
+    return attempt.gate === undefined ? undefined : { ...attempt.gate }
   }
 
   const messagesGate = hooks?.messagesGate
@@ -158,8 +158,8 @@ export function installSendGate(live: Live): SendGate {
    */
   function gate(attempt: LiveAttempt, request: PiAiRequestHeaderContext, next: () => Headers): Headers {
     attempt.headerCalls++
-    const refuse = (code: string, message: string): Error => {
-      attempt.gate ??= { code, message }
+    const refuse = (code: string, message: string, own?: readonly [string, string]): Error => {
+      attempt.gate ??= own ? tell({ code, message }, { own }) : { code, message }
       return new Error(message)
     }
     if (attempt.headerCalls > 1) {
@@ -182,7 +182,8 @@ export function installSendGate(live: Live): SendGate {
       throw refuse(LIVE_CODES.UNLICENSED, `${attempt.lease.provider}: the send names another session`)
     }
     const headers = next()
-    if (!authorizeSend(attempt, headers, channel)) throw refuse(LIVE_CODES.UNVERIFIED, 'The subscription credential could not be verified.')
+    if (!authorizeSend(attempt, headers, channel)) throw refuse(LIVE_CODES.UNVERIFIED, 'The subscription credential could not be verified.',
+      ['这次请求没有发出，所选账号的授权未通过检查', '请在「管理线路和账号」核对开关和授权后再试'])
     const sessionHeader = channel?.sessionHeader
     if (sessionHeader) headers.set(sessionHeader, sessionToken(attempt.sessionId))
     else headers.delete(SESSION_HEADER)

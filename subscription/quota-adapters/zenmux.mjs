@@ -1,5 +1,5 @@
 // @ts-check
-import { validateQuotaCredential } from '../quota-credential.ts'
+import { validateQuotaCredential } from './credential-kind.mjs'
 import { isRecord, MeterFailure, parseIso, parseRetryAfter } from './window.mjs'
 import { isWindowExpired } from './reset.mjs'
 

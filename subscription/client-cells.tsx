@@ -4,7 +4,8 @@
  * 收起账号、翻页、关面板都不丢。每一格各存各的：不等别的设置，也不锁住别的设置。 */
 import {useEffect,useId,useRef,useState,type JSX,type KeyboardEvent,type ReactNode} from 'react'
 import {isEn,t,tr,trBuiltinName,trOpt,useLocale} from './client-i18n.ts'
-import type {LiveCommand} from './contracts.ts'
+import type {LiveCommand,LiveView} from './contracts.ts'
+import {ACCOUNT_CHANGED,observedAccount,rebase,type EditSource} from './account-edit.ts'
 import {RUN_BUSY,isDefaultEndpoint,type Mutation,type RunResult} from './client-live.tsx'
 
 /** 存一格用的命令：只带改了的那一处。 */
@@ -21,7 +22,8 @@ export interface Saves {
   /** 名字以它开头的格子里，有没有哪一格没存上。 */
   failed:(cell:string)=>boolean
   any:(state:Save['state'])=>boolean
-  save:(cell:string,command:CellCommand,want:string)=>Promise<RunResult>
+  source?:EditSource|undefined
+  save:(cell:string,command:CellCommand,want:string,source?:EditSource)=>Promise<RunResult>
   /** 离开管理页：看过的「没存上」收掉，还在路上的留着，下次进来说。 */
   leave:()=>void
 }
@@ -85,9 +87,11 @@ function useWaits():{alive:()=>boolean;wait:(ms:number)=>{done:Promise<void>;sto
   }}
 }
 
-export function useSaves(run:(command:Mutation)=>Promise<RunResult>):Saves {
+export function useSaves(run:(command:Mutation)=>Promise<RunResult>,source?:EditSource):Saves {
   const [all,setAll]=useState<Readonly<Record<string,Save>>>({})
   const newest=useRef(new Map<string,Promise<RunResult>>())
+  const applied=useRef<NonNullable<LiveView['editApplied']>[]>([])
+  const underway=useRef(new Set<{account:string|undefined;moves:boolean;done:Promise<unknown>}>())
   const {alive,wait}=useWaits()
   const send=async(command:CellCommand):Promise<RunResult>=>{
     for(let tries=0;;tries++){
@@ -96,23 +100,36 @@ export function useSaves(run:(command:Mutation)=>Promise<RunResult>):Saves {
       await wait(BUSY_MS).done
     }
   }
-  const save=(cell:string,command:CellCommand,want:string):Promise<RunResult>=>{
-    const again=()=>{void save(cell,command,want)}
+  const save=(cell:string,command:CellCommand,want:string,shown=source):Promise<RunResult>=>{
+    const again=()=>{void save(cell,command,want,shown)}
     const put=(state:Save['state'],why?:string)=>{if(alive())setAll(a=>({...a,[cell]:{state,want,again,...why?{why}:{}}}))}
     const tell=(r:RunResult)=>{
       if(newest.current.get(cell)!==mine)return
-      put(r.ok?'saved':'failed',r.ok?undefined:r.error.replace(/^设置没存上：/,''))
-      if(r.ok)void wait(SAID_MS).done.then(()=>{
+      const clear=()=>{
         if(!alive()||newest.current.get(cell)!==mine)return
         newest.current.delete(cell)
         setAll(({[cell]:_,...rest})=>rest)
-      })
+      }
+      if(r.ok&&command.kind==='setOverageConsent'&&!command.allow&&
+        r.view.channels?.some(c=>c.overageConsent?.pending?.includes(command.endpoint)))return clear()
+      put(r.ok?'saved':'failed',r.ok?undefined:r.error.replace(/^设置没存上：/,''))
+      if(r.ok)void wait(SAID_MS).done.then(clear)
     }
-    const before=newest.current.get(cell)
+    const change=command.kind==='changePlan'?command.change:undefined
+    // Within one window, an edit that moves the account (switch, provider, key added or removed) and any other edit of it keep their order.
+    const id=command.kind==='setOverageConsent'?command.endpoint:change&&'key' in change?change.key:change&&'remove' in change?change.remove[0]:undefined
+    const account='groupId' in command?command.groupId:change&&'group' in change?change.group:change&&'addKey' in change?change.addKey
+      :shown?.endpointPlan.endpoints.find(e=>e.id===id)?.group??(id?'key:'+id:undefined)
+    const moves=change!==undefined&&('addKey' in change||'remove' in change||'key' in change&&!('label' in change.set))
+    const before=[newest.current.get(cell),...[...underway.current].filter(u=>account!==undefined&&u.account===account&&(moves||u.moves)).map(u=>u.done)]
     const mine:Promise<RunResult>=(async()=>{
       // 同一格连着改：前一次有了回音才发后一次，最后存着的一定是最后改的。
-      await before
-      const answer=send(command).catch(():RunResult=>({ok:false,error:RETRY})),silent=wait(ANSWER_MS)
+      await Promise.all(before)
+      const observed=observedAccount(command,rebase(command,shown,applied.current))
+      const answer=send(observed?{...command,observed}:command).then(r=>{
+        if(r.ok&&r.view.editApplied?.rows)applied.current=[...applied.current,r.view.editApplied].slice(-100)
+        return r
+      }).catch(():RunResult=>({ok:false,error:RETRY})),silent=wait(ANSWER_MS)
       const first=await Promise.race([answer,silent.done.then(()=>SILENT)])
       silent.stop()
       tell(first)
@@ -120,11 +137,14 @@ export function useSaves(run:(command:Mutation)=>Promise<RunResult>):Saves {
       return first
     })()
     newest.current.set(cell,mine)
+    const turn={account,moves,done:mine}
+    underway.current.add(turn)
+    void mine.then(()=>underway.current.delete(turn))
     put('saving')
     return mine
   }
   return {
-    of:cell=>all[cell],save,
+    of:cell=>all[cell],save,source,
     failed:cell=>Object.entries(all).some(([k,s])=>s.state==='failed'&&k.startsWith(cell)),
     any:state=>Object.values(all).some(s=>s.state===state),
     leave:()=>setAll(a=>Object.fromEntries(Object.entries(a).filter(([,s])=>s.state!=='failed'))),
@@ -136,6 +156,9 @@ export function useSaves(run:(command:Mutation)=>Promise<RunResult>):Saves {
 export function NotSaved({save,now,says,again}:{save:Save|undefined;now?:string;says?:string|undefined;again?:()=>void}):JSX.Element|null {
   useLocale()
   if(save?.state!=='failed'||save.want===now)return null
+  if(save.why===ACCOUNT_CHANGED&&!again)return <p className="sfl-field-error sfl-not-saved" role="alert" data-sfl="not-saved">
+    {t('另一个窗口改过这个账号。请核对当前设置后再操作。','Another window changed this account. Check the current settings before editing again.')}
+  </p>
   return <p className="sfl-field-error sfl-not-saved" role="alert" data-sfl="not-saved">{t('没存上，原来的没变。','Could not save. The previous value is unchanged. ')}{failureReason(save.why)}{' '}
     <button type="button" className="sfl-btn" data-sfl="save-again" onClick={e=>{
       // 这一句马上收起，键盘回到那一格。
@@ -168,7 +191,7 @@ export function TextCell({cell,label,name,value,check,send,saves,className,input
 }):JSX.Element {
   useLocale()
   const id=useId()
-  const [typed,setTyped]=useState<{text:string;from:string}|null>(null)
+  const [typed,setTyped]=useState<{text:string;from:string;source:EditSource|undefined}|null>(null)
   const save=saves.of(cell)
   // 最后送出去的那个，还没回话也算；没有在路上的，就是存着的。
   const latest=save?.state==='saving'?save.want:value
@@ -179,7 +202,7 @@ export function TextCell({cell,label,name,value,check,send,saves,className,input
   const commit=()=>{
     if(!typed||wrong)return
     setTyped(null)
-    if(changed)void saves.save(cell,send(text),text)
+    if(changed)void saves.save(cell,send(text),text,typed.source)
   }
   // 点到面板外面，面板当场就收起，这一格等不到「离开」：收起的时候存。
   const last=useRef(commit)
@@ -190,7 +213,7 @@ export function TextCell({cell,label,name,value,check,send,saves,className,input
     <input {...input} id={id} type="text" className={'sfl-input '+inputClass} data-sfl-field={cell} value={shown}
       spellCheck={false} autoComplete="off" aria-label={name} placeholder={trOpt(input.placeholder)} aria-invalid={wrong!==null||undefined}
       aria-describedby={describedBy(wrong!==null&&id+'-error',describe)}
-      onChange={e=>setTyped({text:e.target.value,from:typed?.from??shown})} onBlur={commit}
+      onChange={e=>setTyped({text:e.target.value,from:typed?.from??shown,source:typed?typed.source:saves.source})} onBlur={commit}
       onKeyDownCapture={e=>{
         if(e.nativeEvent.isComposing||e.keyCode===229)return
         if(e.key==='Enter')commit()

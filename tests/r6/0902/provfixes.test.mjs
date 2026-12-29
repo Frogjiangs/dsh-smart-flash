@@ -267,6 +267,7 @@ test('Item 2b: gateway cools StepFun Flash per-(account, model) until UTC+8 midn
     const lines = new Lines({
       store, registry,
       target: (ep, m) => { const { ref, ...t0 } = profileOf(ep, m).target; return { ...t0, provider: ref } },
+      identifyCredential: value => value === apiKey ? 'g1' : undefined,
       keyStamp: async ep => JSON.stringify([ep.route, ep.providerRef, base, 'K_TEST', apiKey]),
       check: async ep => {
         const { ref, ...t0 } = profileOf(ep).target
@@ -383,14 +384,16 @@ test('Review P1-2: StepFun Flash per-model cooldown survives gateway restart (ep
   }
   let apiKey = 'step-fixture-key-1'
   let keyRef = 'K_TEST'
+  const identities = new Map([['step-fixture-key-1', 'g1'], ['step-fixture-key-2', 'g2']])
   const lines = new Lines({
     store, registry,
     target: (ep, m) => { const { ref, ...t0 } = profileOf(ep, m).target; return { ...t0, provider: ref } },
+    identifyCredential: value => identities.get(value),
     keyStamp: async ep => JSON.stringify([ep.route, ep.providerRef, base, keyRef, apiKey]),
     check: async ep => {
       const { ref, ...t0 } = profileOf(ep).target
       return {
-        ...t0, provider: ref, account: 'g1', checkedAt: now, eligible: true,
+        ...t0, provider: ref, account: identities.get(apiKey), checkedAt: now, eligible: true,
         windows: [{ key: 'monthly', percent: 10, status: 'ok', resetsAt: new Date(now + 20 * DAY).toISOString() }],
       }
     },
@@ -402,6 +405,7 @@ test('Review P1-2: StepFun Flash per-model cooldown survives gateway restart (ep
   const sibGrant = grants.create({ harnessId: 'opencode', wire: 'openai-chat', model: 'step-5' }, id => grants.issuer.issue(id))
 
   const sent = []
+  const flashStarted = Promise.withResolvers()
   let flashGate = null
   let failFlash = true
   let reqSeq = 0
@@ -411,6 +415,7 @@ test('Review P1-2: StepFun Flash per-model cooldown survives gateway restart (ep
       const req = JSON.parse(Buffer.concat(bodyParts).toString())
       sent.push(req.model)
       if (req.model === 'deepseek-v4.1-flash' && flashGate) {
+        flashStarted.resolve('sent')
         const wait = flashGate
         flashGate = null
         await wait
@@ -455,12 +460,19 @@ test('Review P1-2: StepFun Flash per-model cooldown survives gateway restart (ep
     const gate = Promise.withResolvers()
     flashGate = gate.promise
     const flashP = owner.ask(flashGrant.clientId, 'deepseek-v4.1-flash-1214').then(() => null, e => e)
-    while (sent.length === 0) await new Promise(r => setImmediate(r))
-    const inFlightSib = await owner.ask(sibGrant.clientId, 'step-5').then(() => 'ok', e => e)
-    assert.equal(inFlightSib, 'ok', 'step-5 must succeed while Flash is in-flight')
+    // Reject an early refusal immediately. The mocked clock never advances while waiting here.
+    let timer
+    try {
+      const timeout = new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), 10_000) })
+      assert.equal(await Promise.race([flashStarted.promise, flashP, timeout]), 'sent', 'Flash must reach the transport')
+      const inFlightSib = await owner.ask(sibGrant.clientId, 'step-5').then(() => 'ok', e => e)
+      assert.equal(inFlightSib, 'ok', 'step-5 must succeed while Flash is in-flight')
+    } finally {
+      clearTimeout(timer)
+      gate.resolve()
+    }
 
     // Complete Flash with 402 -> Flash cooled until midnight, account-level cooldownUntil stays 0.
-    gate.resolve()
     const err1 = await flashP
     assert.ok(err1 && err1.status === 429 && err1.at === T_UTC8_23 + HOUR && err1.guess === false)
     assert.equal(pool.getAccount('e1').cooldownUntil, 0)

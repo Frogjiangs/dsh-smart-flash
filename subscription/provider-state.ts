@@ -28,6 +28,9 @@ export function customPinStore(file: string): CustomPinStore {
 
 export interface OfficialLocks {
   get(endpointId: string): string | undefined
+  current?(endpointId: string, provider: string): boolean
+  refresh?(): void
+  needsApproval?(endpointId: string): boolean
   lock(endpointId: string, provider: string): void
   clear(): void
   seedFromPlan(endpoints: readonly EndpointConfig[], registry: ChannelRegistry, rows: Record<string, Profile> | undefined): void
@@ -47,6 +50,21 @@ export function createOfficialLocks(file?: string): OfficialLocks {
       blocked = state.blocked
     },
     get: id => blocked ? undefined : locks.get(id),
+    current(id, provider) {
+      if (blocked || locks.get(id) !== provider) return false
+      if (!file) return true
+      const { ours, unreadable } = readState(file, { backup: false, maxWaitMs: 0 })
+      return !unreadable && ours?.version === 1 && asObject(ours.locks)?.[id] === provider
+    },
+    refresh() {
+      if (!file) return
+      const state = entries(file, 'locks')
+      locks = state.values
+      blocked = state.blocked
+      // Losing a file in a running process never restores permission to migrate an old payment source.
+      legacy = legacy && state.legacy
+    },
+    needsApproval: id => !!blocked || (!legacy && !locks.has(id)),
     lock(id, provider) {
       const next = new Map(locks).set(id, provider)
       if (!write(next)) throw Error('官方余额未开启：付款来源没存上，请稍后再试。')
@@ -75,8 +93,11 @@ export function createOfficialLocks(file?: string): OfficialLocks {
       }
       if (next.size === locks.size) return
       // A failed save must not let a later settings refresh choose another payment source.
+      const migrating = legacy
       if (file) legacy = false
       if (write(next)) locks = next
+      // A busy primary need not block its companion. Leave evidence for a restart, never approval.
+      else if (file && migrating) ensureBindingMarker(file)
     },
   }
 }

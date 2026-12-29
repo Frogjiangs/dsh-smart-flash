@@ -44,6 +44,7 @@ const GLOBAL_COMMANDS: ReadonlySet<string> = new Set([
   'accountCatalog',
   'testQuotaRead',
   'cancelQuotaRead',
+  'setQuotaCredential',
   'bindAccount',
   'updateMode', 'installUpdate', 'updateSeen',
   'gatewayStatus', 'setGatewayEnabled', 'setGatewayMeteredPools',

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual as same } from 'node:util'
 import { sorted } from './config-blocks.mjs'
+import { isPreviousZedProvider } from './write30-patch.mjs'
 import { renderWrite30Recipe } from '../../subscription/harness/templates/write30-recipes.mjs'
 import {
   MAX_BYTES, Write30Error, fail, isMap, parseJson, parseToml, parseYamlSeq, stripJsoncComments,
@@ -18,7 +19,8 @@ function detach(root, path, expected, record) {
   }
   if (!Object.hasOwn(parent, leaf)) return
   const entry = parent[leaf]
-  compatible(record ? isMap(entry) : same(entry, expected))
+  compatible(record ? isMap(entry) : same(entry, expected) ||
+    (path === 'language_models.openai_compatible.smart_flash' && isPreviousZedProvider(entry, expected)))
   delete parent[leaf]
   record?.(path, sorted(entry))
   return entry

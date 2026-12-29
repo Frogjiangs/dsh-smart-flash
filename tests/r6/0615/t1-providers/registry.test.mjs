@@ -146,8 +146,8 @@ test('synthetic.mjs preserves 3-generation formats, precedence, overdraft and re
   assert.deepEqual([rd.state, rd.windows[0].kind, rd.windows[0].nextRefillAt, blockingExpiry(rd.windows)], ['exhausted', 'regenerating', regen, regen])
 })
 
-test('registry.mjs enforces null-proto frozen 12-adapter completeness and rejects prototype keys', async () => {
-  const expected = ['chutes', 'command-code', 'deepseek', 'go', 'kimi', 'mimo', 'minimax', 'nanogpt', 'ollama', 'stepfun', 'synthetic', 'venice']
+test('registry.mjs enforces null-proto frozen 14-adapter completeness and rejects prototype keys', async () => {
+  const expected = ['chutes', 'command-code', 'deepseek', 'go', 'kimi', 'mimo', 'minimax', 'nanogpt', 'ollama', 'stepfun', 'stepfun-account', 'synthetic', 'venice', 'zenmux']
   assert.equal(Object.getPrototypeOf(QUOTA_ADAPTERS), null)
   assert.equal(Object.isFrozen(QUOTA_ADAPTERS), true)
   assert.deepEqual(DECLARED_HTTP_QUOTA_KINDS, expected)

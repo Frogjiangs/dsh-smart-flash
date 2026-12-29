@@ -61,6 +61,8 @@ export interface GatewayClientSummary {
   readonly model: string
   readonly wire: GatewayWire
   readonly maskedPrefix: string
+  /** An obsolete connection with a receipt can still be disconnected. */
+  readonly removalOnly?: boolean
   readonly connection?: { readonly env: string; readonly launch: string; readonly windows: boolean; readonly changed?: boolean; readonly updateFailed?: boolean
     /** Names of the user's own settings that still send some requests to another service. */ readonly elsewhere?: readonly string[] }
 }
@@ -107,6 +109,8 @@ export function tokenVariable(id: string) {
 }
 
 export type GatewaySelection = Pick<GatewayClientSummary, 'model' | 'wire' | 'harnessId'>
+export const isRetiredGemini = (c: { harnessId?: unknown; wire?: unknown }) =>
+  c.wire === 'gemini-generate' && (c.harnessId === 'docker-agent' || c.harnessId === 'mini-swe-agent' || c.harnessId === 'openclaude')
 export interface GatewayPreview {
   ticket: string
   action: 'created' | 'updated' | 'unchanged' | 'launch'
