@@ -2221,8 +2221,8 @@
           </div>
 
           <div class="metric-cell">
-            <span class="metric-kicker" data-i18n="m4.kicker">0.9.4 development build</span>
-            <span class="metric-value num" data-i18n="m4.value">9,557 passed</span>
+            <span class="metric-kicker" data-i18n="m4.kicker">0.9.4 tests</span>
+            <span class="metric-value num" data-i18n="m4.value">9,559 passed</span>
             <span class="metric-label" data-i18n="m4.label">642 test files per DSH version</span>
             <span class="metric-detail" data-i18n="m4.detail">DSH 0.3 and 0.4 each had 13 skipped tests, no failures and both type checks passed.</span>
           </div>
@@ -2361,7 +2361,7 @@
               <span class="cap-code">USAGE · TOOL</span>
             </div>
             <h3 data-i18n="feat.c6t">See usage by tool</h3>
-            <p data-i18n-html="feat.c6d">Open the panel’s <strong>monthly cache hits</strong> to compare DSH, Claude Code and Codex token counts today and this month. Expand a tool to inspect the accounts it used and how much input came from cache.</p>
+            <p data-i18n-html="feat.c6d">See daily and monthly tokens and cache hits for DSH, Claude Code and Codex. In <strong>Subscription chat</strong>, compare off-peak and peak token totals for an OpenCode Go or Ollama Cloud allowance.</p>
             <div class="cap-specs">
               <span class="cap-chip" data-i18n="feat.c6s1">Today / month</span>
               <span class="cap-chip" data-i18n="feat.c6s2">By account</span>
@@ -2640,7 +2640,7 @@
               </li>
               <li>
                 <strong data-i18n="cardR.f3t">Adjust concurrency from real traffic</strong>
-                <span data-i18n="cardR.f3d">A rate limit or three severe slowdowns lower the automatic limit by one. Reductions are at least &lt;strong&gt;two minutes&lt;/strong&gt; apart. Successful work under load can restore one slot after five minutes. Repeated limits extend recovery to as much as an hour.</span>
+                <span data-i18n-html="cardR.f3d">A rate limit or three severe slowdowns lower the automatic limit by one. Reductions are at least <strong>two minutes</strong> apart. Successful work under load can restore one slot after five minutes. Repeated limits extend recovery to as much as an hour.</span>
               </li>
               <li>
                 <strong data-i18n="cardR.f4t">Handle delays before and during a reply</strong>
@@ -2659,7 +2659,7 @@
             <ul class="feature-list">
               <li>
                 <strong data-i18n="cardG.f1t">Check quota and reset times</strong>
-                <span data-i18n="cardG.f1d">A &lt;span class="mono"&gt;429&lt;/span&gt; can mean a short rate limit or an exhausted plan. Smart Flash respects the retry interval or records when quota resets. A rejected message leaves the account available for other requests.</span>
+                <span data-i18n-html="cardG.f1d">A <span class="mono">429</span> can mean a short rate limit or an exhausted plan. Smart Flash respects the retry interval or records when quota resets. A rejected message leaves the account available for other requests.</span>
               </li>
               <li>
                 <strong data-i18n="cardG.f2t">Confirm the account and key</strong>
@@ -2833,8 +2833,8 @@
               <tbody>
                 <tr>
                   <td><strong data-i18n="ver.r1a">Plugin and UI</strong></td>
-                  <td data-i18n="ver.r1b">0.9.4 development build · DSH 0.3 and 0.4, 642 files each</td>
-                  <td class="delta-good num" data-i18n="ver.r1c">9,557 passed, 13 skipped, 0 failed on each</td>
+                  <td data-i18n="ver.r1b">0.9.4 tests · DSH 0.3 and 0.4, 642 files each</td>
+                  <td class="delta-good num" data-i18n="ver.r1c">9,559 passed, 13 skipped, 0 failed on each</td>
                 </tr>
                 <tr>
                   <td><strong data-i18n="ver.r2a">Concurrent requests</strong></td>
@@ -3212,8 +3212,8 @@
           "m3.value": "41 tools",
           "m3.label": "Connect from the panel",
           "m3.detail": "Smart Flash configures 35 tools and creates launchers for 6. A separate SDK template covers your own scripts.",
-          "m4.kicker": "0.9.4 development build",
-          "m4.value": "9,557 passed",
+          "m4.kicker": "0.9.4 tests",
+          "m4.value": "9,559 passed",
           "m4.label": "642 test files per DSH version",
           "m4.detail": "DSH 0.3 and 0.4 each had 13 skipped tests, no failures and both type checks passed.",
           "feat.eyebrow": "Features",
@@ -3246,7 +3246,7 @@
           "feat.c5s2": "One source",
           "feat.c5s3": "Visible before send",
           "feat.c6t": "See usage by tool",
-          "feat.c6d": "Open the panel’s <strong>monthly cache hits</strong> to compare DSH, Claude Code and Codex token counts today and this month. Expand a tool to inspect the accounts it used and how much input came from cache.",
+          "feat.c6d": "See daily and monthly tokens and cache hits for DSH, Claude Code and Codex. In <strong>Subscription chat</strong>, compare off-peak and peak token totals for an OpenCode Go or Ollama Cloud allowance.",
           "feat.c6s1": "Today / month",
           "feat.c6s2": "By account",
           "feat.c6s3": "Cache hits",
@@ -3355,8 +3355,8 @@
           "ver.th2": "Setup",
           "ver.th3": "Result",
           "ver.r1a": "Plugin and UI",
-          "ver.r1b": "0.9.4 development build · DSH 0.3 and 0.4, 642 files each",
-          "ver.r1c": "9,557 passed, 13 skipped, 0 failed on each",
+          "ver.r1b": "0.9.4 tests · DSH 0.3 and 0.4, 642 files each",
+          "ver.r1c": "9,559 passed, 13 skipped, 0 failed on each",
           "ver.r2a": "Concurrent requests",
           "ver.r2b": "0.9.2 · Simulated responses, two tools sharing two slots",
           "ver.r2c": "8 of 8 completed, no rate-limit errors",
@@ -3425,6 +3425,7 @@
           "tl.latest": "Latest",
           "tl.preview": "Preview",
           "tl.pending": "In development",
+          "tl.v0.9.5": "Compare token totals at peak and off-peak rates",
           "tl.v0.9.4": "Use a saved account and see which model answered",
           "tl.v0.9.3": "ZenMux usage and prepaid StepFun Global accounts",
           "tl.v0.9.2": "Cache refreshes and usage by tool",
@@ -3537,8 +3538,8 @@
           "m3.value": "41 款工具",
           "m3.label": "在面板里点「接好」",
           "m3.detail": "35 款直接写好配置，6 款生成启动文件。还有通用 SDK 模板可接入自己的程序。",
-          "m4.kicker": "0.9.4 开发版测试",
-          "m4.value": "9,557 项通过",
+          "m4.kicker": "0.9.4 测试",
+          "m4.value": "9,559 项通过",
           "m4.label": "两个宿主各测 642 个文件",
           "m4.detail": "DSH 0.3 和 0.4 各跳过 13 项，均无失败。插件和界面类型检查均通过。",
           "feat.eyebrow": "核心特性",
@@ -3571,7 +3572,7 @@
           "feat.c5s2": "扣费来源固定",
           "feat.c5s3": "发送前可见",
           "feat.c6t": "按工具查看用量和命中率",
-          "feat.c6d": "点开面板里的<strong>「本月命中缓存」</strong>，分别看 DSH、Claude Code 和 Codex 今天及本月用了多少 token。展开某个工具，还能查到走过哪些账号、多少输入读自缓存。",
+          "feat.c6d": "查看 DSH、Claude Code 和 Codex 今天及本月的用量和缓存命中率。展开<strong>「订阅对话」</strong>，试算同一份 Go 或 Ollama Cloud 额度在闲时和高峰各能用多少 token。",
           "feat.c6s1": "今天 / 本月",
           "feat.c6s2": "按账号展开",
           "feat.c6s3": "缓存命中率",
@@ -3680,8 +3681,8 @@
           "ver.th2": "环境与方法",
           "ver.th3": "结果",
           "ver.r1a": "插件和界面",
-          "ver.r1b": "0.9.4 开发版 · DSH 0.3 和 0.4 各 642 个测试文件",
-          "ver.r1c": "各 9,557 通过，13 跳过，0 失败",
+          "ver.r1b": "0.9.4 · DSH 0.3 和 0.4 各 642 个测试文件",
+          "ver.r1c": "各 9,559 通过，13 跳过，0 失败",
           "ver.r2a": "同时发起请求",
           "ver.r2b": "0.9.2 · 模拟响应，两个工具共用一个可并发两条的账号",
           "ver.r2c": "8 条全部完成，0 次限流错误",
@@ -3750,6 +3751,7 @@
           "tl.latest": "最新",
           "tl.preview": "预览",
           "tl.pending": "开发中",
+          "tl.v0.9.5": "试算闲时和高峰能用多少 token",
           "tl.v0.9.4": "复用已有账号，查看实际使用的模型",
           "tl.v0.9.3": "ZenMux 用量和阶跃国际区预付费账号",
           "tl.v0.9.2": "工具对话保温和用量明细",

@@ -71,7 +71,7 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
   const [reveal,setReveal]=useState<{clientId:string;name:string;setup?:boolean}|null>(null)
   const [tools,setTools]=useState<ToolInfo>(),[checking,setChecking]=useState('')
   const [result,setResult]=useState<{id:string;key:GatewayText}|null>(null)
-  const [left,setLeft]=useState<{env?:string;file?:string;extra?:string}>({})
+  const [left,setLeft]=useState<{env?:string;file?:string;extra?:string;kept?:string;entry?:string}>({})
   // `life` ends with this mount or `call`. `turn` ends with each token shown, so a late reply cannot bring one back.
   const life=useRef(0),seq=useRef(0),turn=useRef(0),reading=useRef(0),newest=useRef({power:0,metered:0})
   const last=useRef({n:0,revision:-1,barrier:0}),shown=useRef<{clientId:string;n:number}|null>(null)
@@ -130,10 +130,14 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
     void read(true)
     return newest.current[which]===n?next:undefined
   }
-  const leftovers=(raw:Row,id:string,target?:string)=>{
-    setLeft({extra:typeof raw.extraLeft==='string'?raw.extraLeft:undefined,env:raw.envLeft===true?tokenVariable(id):undefined,
+  const leftovers=(raw:Row,id:string,target?:string,wire?:string)=>{
+    const entry=wire&&id==='zed'?'language_models.'+(wire==='anthropic-messages'?'anthropic':'openai')+'_compatible.smart_flash'
+      :id==='openclaw'?'models.providers.smart-flash':undefined
+    setLeft({entry,extra:typeof raw.extraLeft==='string'?raw.extraLeft:undefined,env:raw.envLeft===true?tokenVariable(id):undefined,
+      kept:raw.configKept===true&&raw.configLeft===false&&str(raw.target)&&raw.target.startsWith('~/')?raw.target:undefined,
       file:raw.configLeft===true?(typeof raw.target==='string'?raw.target:target??gt('settingsFile')):undefined})
   }
+  const entryHint=left.entry&&<code style={{display:'block',overflowWrap:'anywhere'}}>{left.entry}</code>
   const manage=async(cmd:Extract<GatewayCommand,{kind:'gatewayConnect'|'gatewayRotateClient'}>,id:string,plan?:GatewayPreview)=>{
     if(minting)return
     from.current=document.activeElement
@@ -199,7 +203,7 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
     setRevoking(list=>list.filter(id=>id!==clientId))
     if(rec(raw)&&raw.revoked===true){
       const c=status?.clients.find(c=>c.clientId===clientId)
-      if(c)leftovers(raw,c.harnessId)
+      if(c)leftovers(raw,c.harnessId,undefined,c.wire)
       setSaid(disconnect?'disconnected':'revoked');heading.current?.focus()
     }else if(accept(n,raw)&&gone(asGatewayStatus(raw))){setSaid('revoked');if(document.activeElement===trigger)heading.current?.focus()}
     else setFault({key:'failRevoke',done:gone})
@@ -315,8 +319,9 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
         <p className="sfl-note">{gt(reveal.setup?'setupNote':'tokenNote',{env:TOKEN_ENV})}</p>
       </div>}
       <p className="sfl-note sfl-gateway-live" role="status" data-sfl="gateway-said">{said&&gt(said)}</p>
+      {left.kept&&<p role="status" className="sfl-note" data-sfl="gateway-kept">{gt('configKept',{file:left.kept})}{entryHint}</p>}
       {left.extra&&<p role="alert" className="sfl-warn-text">{gt('extraLeft',{file:left.extra})}</p>}
-      {left.file&&<p role="alert" className="sfl-warn-text">{gt('configLeft',{file:left.file})}</p>}
+      {left.file&&<p role="alert" className="sfl-warn-text">{gt('configLeft',{file:left.file})}{entryHint}</p>}
       {left.env&&<p role="alert" className="sfl-warn-text">{gt('envLeft',{env:left.env})}</p>}
       {status.clients.map(c=>c.connection&&<div key={c.clientId} data-sfl="gateway-connected" data-sfl-id={c.harnessId} className="sfl-gateway-part sfl-gateway-guide">
         <b>{gt('connected',{name:label(c.harnessId)})}</b>

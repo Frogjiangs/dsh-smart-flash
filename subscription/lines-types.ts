@@ -6,6 +6,7 @@ import type {
   LiveAcquireHandover, LiveBinding, LiveLease, LiveMeter, LiveNoLineTimedOut, LivePick, LiveRoute, LiveSharePolicy, LiveView, SendAuthorization,
 } from './contracts.ts'
 import type { Pause, Rest } from './failures.ts'
+import type { UsageBinding } from './tool-usage.ts'
 
 /** The only numbers the rules use (tests may shorten them). */
 export const WAIT = {
@@ -64,13 +65,15 @@ export type ModesSnapshot = { version: 1; groups: Record<string, LimitMode>; end
 export type OfficialOffBy = 'balance' | 'user'
 /** The state files Lines writes (state-files.ts write), beside endpoints.sqlite. */
 export type StateFile = 'lines' | 'modes' | 'share' | 'picks' | 'consent'
-export type SavedLines = { lines?: Record<string, { limit?: unknown; score?: unknown; scoreAt?: unknown; spent?: unknown; rekeyed?: unknown }>; officialOff?: unknown; offBy?: unknown }
+export type SavedLines = { lines?: Record<string, { limit?: unknown; score?: unknown; scoreAt?: unknown; spent?: unknown; rekeyed?: unknown; chatDenied?: unknown }>; officialOff?: unknown; offBy?: unknown }
 
 /** What a line went through with one model, and how fast it answers it. */
 export type Own = {
   /** Health: ok, cooling (`restUntil` ahead) or paused (`paused`: why; a settings change, a refresh or the user's own
    * next message getting through lifts it). */
   restUntil: number; strikes: number; restKind?: Rest; paused?: Pause
+  /** A dialogue was denied. This is a display hint, never a reason to reroute or to use the balance. */
+  chatDenied?: true
   /** Original local backoff, including jitter. Provider deadlines and billing holds have no such cap. */
   backoffMs?: number
   /** A subscription whose last send got no answer, or lost it halfway: the line's trouble, or the network's (line-health.ts read). */
@@ -246,7 +249,7 @@ export type Waiter = {
 }
 
 export type LinesDeps = {
-  onSettlement?(route: string, group: string, result: Result, warm: boolean, step?: object, endpointId?: string): void
+  onSettlement?(route: string, group: string, result: Result, warm: boolean, step?: object, sentWith?: UsageBinding): void
   store: EndpointStore
   registry: ChannelRegistry
   /** Update the host's binding snapshot before a different window's plan can wake waiters. */

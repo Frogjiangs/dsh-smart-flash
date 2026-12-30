@@ -115,6 +115,12 @@ Of the 13 skipped tests, 9 are cases that do not apply to some APIs. The other 4
 
 These tests used successive 0.9.4 development builds. The full suites ran before the last changes to update protection. Recovery tests used the real DSH package manager with a local release server and simulated model replies. A URL installation may still check its old source before replacement. In a separate test, losing connectivity then prevented the update and left the old version usable. Power loss during replacement may still require [manual recovery from the backup](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
 
+**December 30, 2026 retest.** On both DSH 0.3 and 0.4 the 0.9.4 release candidate passed 9,559 checks with 13 skipped, zero failures and both type checks passing. The separate offline suite passed 2,833 with seven skipped. In eight Windows tests another process created a file with the same name while an update was staging a recovery archive. The revised updater preserved that file every time.
+
+For 0.9.5 development builds we compared token estimates with independent integer calculations on 40,000 synthetic chat histories and another 40,000 with background requests included. We checked rate changes over 90 days in New York, Shanghai, Kiritimati and UTC. Three gateway versions ran 70 isolated Zed and OpenClaw configuration scenarios covering connections, upgrades, rollbacks and disconnections. All 84 disconnects rejected subsequent requests using the old token. These checks used the actual gateway modules, simulated model replies and temporary settings files. They did not launch the editors.
+
+On Windows we ran DSH 0.4.0-rc.1 with a local update server. We ended the test process after the installation record changed while the original files were still intact. On restart, the 0.9.5 development build repaired the record offline through the host command. A second window cleared its warning without another click, and both could answer. We used a stand-in for the next release. The interrupted upgrade from 0.9.4 required the documented manual recovery steps. We did not test a physical power loss.
+
 ## Simulated workdays
 
 We built a simulator that creates a busy day: a few main chats and a batch of background tasks, with per-minute rate limits, a used-up 5-hour quota, a route that is down for 20 minutes, 5 minutes without network and an expired key. Time is virtual and answers are fake. Routing, queueing and billing run the real code.

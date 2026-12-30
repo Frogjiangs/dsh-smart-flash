@@ -21,7 +21,8 @@ export interface Write30ExtractedSizes {
 }
 
 export function isPreviousZedProvider(actual: unknown, expected: Record<string, unknown>): boolean
-export function parseJson(source: string, id?: string): { root: Record<string, unknown>; offsets: WeakMap<object, number> }
+export { parseJson } from './write30-parse.js'
+export function enableModelImages(bytes: Buffer, id: 'zed' | 'openclaw', wire: string): Buffer | undefined
 export function parseToml(source: string): { root: Record<string, unknown> }
 export function parseYamlSeq(source: string): { root: Record<string, unknown>[] }
 export function planWrite30Patch(

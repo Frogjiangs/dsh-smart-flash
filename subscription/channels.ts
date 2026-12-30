@@ -9,7 +9,7 @@ import {
   ACCOUNT_PROVIDER, BUILTIN_PROFILE_DEFS, DEEPSEEK_CHAT_URL, DEEPSEEK_PROVIDER, DEFAULT_ROUTE_SAFETY,
   GO_CHAT_URL, GO_FLASH_MODEL, GO_ORIGIN, GO_PROVIDER, GO_SNAPSHOT,
   OFFICIAL_BALANCE_ROUTE, OLLAMA_CHAT_URL, OLLAMA_FLASH_MODEL, OLLAMA_PROVIDER,
-  matchCustomHost,
+  catalogSubscriptionPlanOf, matchCustomHost,
   type ProfileBillingKind, type ProfileLimitSource, type ProfileQuotaKind,
 } from './profiles/builtin.ts'
 import { getCatalogProfile, getCatalogProfileByBase } from './profiles/catalog-0615.mjs'
@@ -58,9 +58,22 @@ export function needsPlanKey(channel: ChannelDescriptor | undefined): boolean {
 /** Registered routes include disabled custom accounts so their bindings remain visible. */
 export const isAllowedChannel = (channel: Pick<ChannelDescriptor, 'id' | 'billing' | 'custom' | 'catalog'> | undefined): boolean =>
   channel !== undefined && (isSubscriptionChannel(channel) || channel.id === OFFICIAL_BALANCE_ROUTE || channel.custom === true)
+/** A quota preview is not a routing option. The host repeats this check on current discovery. */
+export function canLinkDiscovered(d: DiscoveredChannel): boolean {
+  return !!d.route && d.status !== 'excluded' && !d.bound && d.billing !== 'payg'
+    && !isOfficialBalanceRoute(d.route) && catalogSubscriptionPlanOf(d.route)?.joinable !== false
+}
+
+/** Preserve what the user actually chose, including when another window edits the same DSH provider id. */
+export function linkSelection(d: DiscoveredChannel) {
+  const expected = { route: d.route, billing: d.billing, ...d.model ? { model: d.model } : {},
+    ...d.elsewhere ? { elsewhere: true } : {}, ...d.customTarget ? { customTarget: d.customTarget } : {} }
+  return { addProvider: d.providerId, expected }
+}
+
 /** True when a discovered DSH provider can be linked directly from "Saved accounts" without entering a new key. */
 export function isReusableDiscovered(d: DiscoveredChannel): boolean {
-  if (!d.route || d.status === 'excluded' || d.bound || d.elsewhere || isOfficialBalanceRoute(d.route)) return false
+  if (!d.route || d.elsewhere || !canLinkDiscovered(d)) return false
   if (!providerNamed(d.providerId) || typedKey(d.providerId) || addressLike(d.providerId)) return false
   const plan = getCatalogProfile(d.route)
   if (plan?.billingBoundary === 'requires-proof') return false
@@ -333,7 +346,7 @@ export function readProfile(id: string, profile: StoredProviderProfile, channel:
 export function discoverChannels(
   providers: Record<string, StoredProviderProfile> | undefined,
   registry: ChannelRegistry = DEFAULT_REGISTRY,
-  options: { boundProviders?: ReadonlyMap<string, { route: string; enabled: boolean }> } = {},
+  options: { boundProviders?: ReadonlyMap<string, { route: string; enabled: boolean }>; customFingerprint?: CustomPinStore['fingerprint'] } = {},
 ): DiscoveredChannel[] {
   if (!providers || typeof providers !== 'object') return []
   const out: DiscoveredChannel[] = []
@@ -348,7 +361,7 @@ export function discoverChannels(
       if (!channel && reserved(id)) continue
       if (!channel || channel.custom) {
         const drifted = registry.driftedCustom?.().has(id) === true
-        const unsupportedUrl = unsupportedTencentUrlReason(profile.baseURL)
+        const unsupportedUrl = unsupportedTencentUrlReason(profile.baseURL), url = customBaseURL(profile.baseURL)
         const match = matchFlashModel(profile.models, channel, id)
         const empty = !profile.models || (Array.isArray(profile.models) && !profile.models.length)
         if (!bound && !drifted && !unsupportedUrl && match.kind === 'none' && !(empty && profile.baseURL)) continue
@@ -357,7 +370,7 @@ export function discoverChannels(
           : failure === 'write' ? '无法保存自定义订阅的绑定记录。请检查磁盘空间和写入权限，再重启 DSH。'
           : drifted ? '供应商地址已变更，旧绑定已失效。请到「设置 → 模型」核对并恢复原地址。'
           : unsupportedUrl
-            ?? customProblem(id, profile, customBaseURL(profile.baseURL))
+            ?? customProblem(id, profile, url)
             ?? (empty ? '还没添加模型，请到「设置 → 模型」添加 Flash' : match.kind !== 'confirmed' ? match.reason
               : !channel ? '请检查供应商地址' : undefined)
         const prefixHint = !reason && channel?.requiredModelPrefixes?.length && match.kind === 'confirmed'
@@ -367,6 +380,8 @@ export function discoverChannels(
           providerId: id, name: providerName(profile, id), billing: channel?.billing ?? 'payg', quota: channel?.quota ?? 'none',
           limit: channel?.defaultLimit ?? 2, limitSource: 'default', bound: !!bound, enabled: bound?.enabled ?? false,
           ...match.kind !== 'none' ? { model: match.model } : {},
+          ...!reason && !bound && channel?.billing === 'subscription' && url && options.customFingerprint
+            ? { customTarget: options.customFingerprint(url) } : {},
           ...reason ? { status: 'excluded', reason }
             : channel!.billing !== 'subscription' ? { status: 'excluded', route: channel!.id, enabled: false, reason: customUnavailable(channel!) }
             : { status: 'opt-in-required', route: channel!.id, reason: prefixHint ?? '自定义供应商，默认关闭；点击加入后参与选路' },

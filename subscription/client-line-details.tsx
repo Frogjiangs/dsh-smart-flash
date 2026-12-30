@@ -5,7 +5,7 @@ import {isOfficialBalanceRoute,routeName,planHealth,usageHold,type CapacitySumma
 import {SUMMARY_ORDER,WORDS,healthCounts,healthOf,withFlight,type Health} from './client-health.ts'
 import {accountCache,accountSpeed} from './client-metrics.ts'
 import {endpointLabel} from './client-cells.tsx'
-import {Tag} from './client-ui.tsx'
+import {Tag,useOverflowTitle} from './client-ui.tsx'
 
 /** Scroll an opened disclosure into `.sfl-body` view without pushing its summary off the top. */
 export function revealDetails(det:HTMLDetailsElement):void {
@@ -119,13 +119,14 @@ export function TopologyView({view,cap,now,detailsRef,onToggle}:{view:LiveViewEx
   useLocale()
   const keys=Object.values(cap.routes).flatMap(r=>r.endpoints).filter(e=>e.enabled).map(e=>keyHealth(view,e,now))
   const notes=healthCounts(keys,['full',...SUMMARY_ORDER.filter(c=>c!=='unset'&&c!=='off')]).map(c=>t(c.count+' 个'+c.word,`${c.count} ${tr(c.word)}`))
+  const detail=t(`线路详情（在跑 ${cap.totalInFlight} / 最多 ${cap.totalEffectiveLimit}`,`Route details (${cap.totalInFlight} running / ${cap.totalEffectiveLimit} max`)
+    +(notes.length?' · '+notes.join(' · '):'')+t('）',')')
+  const detailRef=useOverflowTitle<HTMLSpanElement>(detail)
   const timed=view.groups.some(g=>accountSpeed(g.speed)?.single)
   const hasCache=view.groups.some(g=>accountCache(g.cache))
   return <details ref={detailsRef} className="sfl-topo-details" data-sfl="topology-details" onToggle={e=>onToggle(e.currentTarget)}>
     <summary data-sfl-base="" data-tone={cap.anyIssue?'warn':undefined}>
-      <span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>
-        {t(`线路详情（在跑 ${cap.totalInFlight} / 最多 ${cap.totalEffectiveLimit}`,`Route details (${cap.totalInFlight} running / ${cap.totalEffectiveLimit} max`)}{notes.length?' · '+notes.join(' · '):''}{t('）',')')}
-      </span>
+      <span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}} ref={detailRef}>{detail}</span>
     </summary>
     <div className="sfl-topo" data-sfl="topology">
       <p className="sfl-note" data-sfl="topology-scope">{t('只算经过 Smart Flash 的请求，包括其他会话。智能体用工具时不占名额，所以会比智能体数少。','Counts requests routed through Smart Flash across all sessions. Agents release their slots while using tools, so the count can be lower than the number of agents.')}</p>

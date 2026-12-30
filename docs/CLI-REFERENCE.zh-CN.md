@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **单独装一份。** 想在任何地方敲 `smart-flash`，装到全局：
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.4/dsh-smart-flash-0.9.4.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.5/dsh-smart-flash-0.9.5.tgz
 ```
 
 这里只是用 npm 来安装，文件来自 GitHub Releases（发布页）。本项目不在 npm 上。

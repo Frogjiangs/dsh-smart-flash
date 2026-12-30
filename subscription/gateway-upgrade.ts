@@ -5,6 +5,7 @@ import { publish } from '../scripts/cli/atomic-write.mjs'
 import { keepSecret, oldCodexRows, planPatch } from '../scripts/cli/config-patch.mjs'
 import { planRemoval } from '../scripts/cli/config-remove.mjs'
 import { snapshot } from '../scripts/cli/config-targets.mjs'
+import { enableModelImages } from '../scripts/cli/write30-patch.mjs'
 import { inspectWrite25Entry } from '../scripts/cli/write25-remove.mjs'
 import { planVscodeByokDisable, planVscodeByokEnable, vscodeSettingsTarget } from '../scripts/cli/vscode-settings.mjs'
 import { renameWithRetry, writeDurableFile } from './files.ts'
@@ -262,7 +263,7 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
         const plan = planPatch(original.bytes, id, patch, settings, r.mainDigest === digest)
         if (plan.old) inPlaceUpdate = plan.bytes
       } catch (error) {
-        // An image-capability change uses the usual receipt-checked replacement below.
+        // Image changes require the saved digest or a verified legacy template below.
         if (!(error instanceof Error && error.message === 'CONFIG_CONFLICT')) throw error
       }
     }
@@ -273,6 +274,15 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
       if (!known) return 'changed'
       Object.assign(r, known)
       backfill = true
+    }
+    if ((id === 'zed' || id === 'openclaw') && settings.images && !inPlaceUpdate && r.mainDigest === digest) {
+      const enabled = enableModelImages(original.bytes, id, settings.wire ?? 'chat')
+      if (enabled) {
+        // Validate the entire provider and apply any pending migration of older capability flags.
+        const plan = planPatch(enabled, id, patch, settings, true)
+        if (plan.status !== 'unchanged' && !plan.old) return 'changed'
+        inPlaceUpdate = plan.bytes
+      }
     }
     if (r.created && !ownFile(id, r, remaining)) {
       // Correct ambiguous ownership on disk as well, so returning to an older version cannot delete the user's file.

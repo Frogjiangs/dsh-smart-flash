@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { withLegacyArk } from '../../service/legacy-ark.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { apply as installConnection } from '@deepseek-ai/dsh-client-connection'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
@@ -270,7 +271,10 @@ export function hostCases(test: Register) {
       'qwen-bailian-token-global', 'qwen-bailian-token-cn', 'volcengine-ark-coding', 'mimo-cn-personal']) {
       const p = getCatalogProfile(id)!, row = rowFor(id), ref = id.startsWith('qwen-') ? id : 'lab', rows = { [ref]: row }
       const registry = createChannelRegistry(() => rows)
-      const plan = changePlan({ revision: 0, endpoints: [], groups: [] }, { addProvider: ref }, discoverChannels(rows, registry))
+      const empty = { revision: 0, endpoints: [], groups: [] }
+      const enroll = () => changePlan(empty, { addProvider: ref }, discoverChannels(rows, registry))
+      if (id === 'volcengine-ark-coding') assert.throws(enroll, /加入失败/)
+      const plan = id === 'volcengine-ark-coding' ? withLegacyArk(empty, ref) : enroll()
       const model = p.flash1214Ids.length ? undefined : row.models[0].id
       const stored = subscriptionProfile(id, ref, row, registry, model)
       const lines = new Lines({

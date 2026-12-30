@@ -36,7 +36,7 @@ function nameOf({ kind, tools }: ToolUsage): string {
 }
 function accountName({ account, provider }: UsageAccount, accountOf: AccountName, split: boolean): string {
   const name = provider === 'Other' ? t('其他', 'Other') : provider
-  return account ? accountOf(account) : split ? t(name + ' · 已移除的账号', name + ' · removed account') : name
+  return account ? accountOf(account) : split ? t(name + ' · 未能匹配账号', name + ' · unmatched account') : name
 }
 
 /** `part`: some of it is only known in part, so there is no hit rate, and the rest is a minimum. */
@@ -78,7 +78,9 @@ export function ToolUsagePart({ rows, accountOf }: { rows: readonly ToolUsage[];
     {rows.map(r => <Row key={r.kind + r.tools[0]} row={r} name={nameOf(r)} accountOf={accountOf}/>)}
     <Row row={{ kind: 'dsh', tools: [], today: add('today'), month: add('month'), accounts: [] }} name={t('合计', 'Total')}
       part={rows.some(r => r.kind === 'before')} accountOf={accountOf}/>
+    <p className="sfl-note">{t('用量按账号配置统计。DSH 关闭时更换密钥，两个账号的用量可能合并。',
+      'Usage is grouped by account settings. Changing a key while DSH is closed can combine usage from two accounts.')}</p>
     <p className="sfl-note">{t('约合的钱按 DeepSeek Flash 官方非高峰价折算，不是花费。缓存保温另算。',
-      'Dollar amounts use DeepSeek Flash off-peak rates. You were not charged this. Keep-warm is counted apart.')}</p>
+      'Estimates use DeepSeek Flash off-peak rates. Check your provider’s bill for actual charges. Keep-warm is counted separately.')}</p>
   </div>
 }

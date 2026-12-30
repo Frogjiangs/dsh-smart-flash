@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.4/dsh-smart-flash-0.9.4.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.5/dsh-smart-flash-0.9.5.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -129,6 +129,17 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 | Unknown result | Check what the chat and its tools already did before you try again |
 
 **This chat** shows 10 requests, or up to 30 if you ask for more, and is cleared when DSH restarts. Quota used by cache warming is not listed there. See **Background options** for that.
+
+**Used this month, by tool** groups requests by the account settings in effect when they were sent. Saving the same key again can move earlier usage into **unmatched account** without changing the total. Replacing a key in place while DSH is closed can combine usage from two accounts.
+
+### Estimate tokens for a plan allowance
+
+Open **Subscription chat** under **Recent requests**. The calculator appears after two eligible Flash chat requests on the same OpenCode Go or Ollama Cloud plan and model. Enter the allowance your provider gives you in US dollars. Your subscription fee, balance and available allowance can differ.
+
+- Compare the current rate with the other time period. If the next change falls within the published rate schedule, the panel shows it in local time. Select the checkbox to include titles, summaries and other background requests for the same plan and model.
+- Calculations run locally. Your amount and selection survive collapsing the section and changing filters. Closing the panel or switching chats resets them.
+- Total tokens are input plus output. Input already includes cache reads. Smart Flash adds up the cost of uncached input, cached input and output before working out tokens per dollar of allowance. Missing cache readings count as misses, and the panel tells you how often this occurred. It leaves out records with unreliable counts or missing rates and stops using price data after 90 days.
+- For example, take three requests with 500,000 input and 1,000 output tokens each. The first has no cache hits. The next two each read 499,000 tokens from cache. Using the bundled December 15, 2026 rates, US$60 of allowance would cover about **1.13 billion** tokens off-peak or **563 million** at peak. Your mix and the usage limits on your plan affect the result.
 
 ## Common settings
 

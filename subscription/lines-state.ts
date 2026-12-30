@@ -226,6 +226,11 @@ export class LinesState {
     }
     return out
   }
+  /** The snapshot is taken before sending. Later edits must not move this request to a new account. */
+  usageBinding(ep: EndpointConfig) {
+    return { route: ep.route, group: ep.group, providerRef: ep.providerRef ?? this.d.registry.get(ep.route)?.defaultProvider,
+      rekeyed: this.replay.seen.get(ep.id)?.rekeyed ?? 0 }
+  }
   current(line: Line): boolean { return !this.closed && this.lines.get(line.ep.id) === line }
   isSubscriptionOnly(id: string): boolean { return (this.sessions.get(id)?.t3 ?? 0) > 0 }
   /** Only reflects the DeepSeek official balance switch, never custom `payg` providers. */
@@ -294,7 +299,7 @@ export class LinesState {
       restUntil: rest.restUntil, restKind: rest.restKind, guess: rest.guess, retrySource: rest.retrySource,
       paused,
       strikes: Math.max(own.strikes, acct.strikes),
-      silent: own.silent,
+      silent: own.silent, chatDenied: own.chatDenied,
     }
   }
 

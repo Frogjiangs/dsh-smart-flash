@@ -9,6 +9,7 @@ import {DEFAULT_REGISTRY,isLiveRouteId,isOfficialBalanceRoute} from './channels.
 import {ROUTE_DEFAULT_PROVIDERS,coreSubscriptionOf} from './profiles/builtin.ts'
 import {getCatalogProfile,normalizeExactBase} from './profiles/catalog-0615.mjs'
 import {filterOfferedCompat,isChatCatalogModel,normalizeOfferedEfforts} from './dsh-compat.mjs'
+import {observedAccount,type AdditionReceipt} from './account-edit.ts'
 import {hideSecrets} from './secret-shape.ts'
 import {
   SUBSCRIPTIONS,chooseProtocol,keyProblem,keyRefOf,listSources,modalities,planAccount,record,settingsOps,str,
@@ -21,18 +22,18 @@ export type {AccountPlan,AccountSource,CatalogModel,DirectoryRow,Unavailable}
 
 // ---- Smart Flash binding (Host side) ----
 
-export type BindAccount={kind:'bindAccount';route:AccountRoute;ref:string;label:string;source:string;share:boolean;expectedEndpoint?:string;preserveDisabled?:true}
-export type AccountCatalog={kind:'accountCatalog';provider:string}
+export type BindAccount={kind:'bindAccount';route:AccountRoute;ref:string;label:string;source:string;share:boolean;expectedEndpoint?:string;preserveDisabled?:true;trackAddition?:true}
+export type AccountCatalog={kind:'accountCatalog';provider:string;inspectAddition?:true}
 export type AccountCommand=BindAccount|AccountCatalog
 
 export function isAccountCommand(v:unknown):v is AccountCommand {
   if(!record(v))return false
-  if(v.kind==='accountCatalog')return typeof v.provider==='string'&&/^[a-z0-9._-]{1,64}$/i.test(v.provider)
+  if(v.kind==='accountCatalog')return (v.inspectAddition===undefined||v.inspectAddition===true)&&typeof v.provider==='string'&&/^[a-z0-9._-]{1,64}$/i.test(v.provider)
   // A second account is a subscription: the official balance is turned on only by its own switch.
   return v.kind==='bindAccount'&&isLiveRouteId(v.route)&&!isOfficialBalanceRoute(v.route)&&typeof v.ref==='string'&&
     typeof v.label==='string'&&typeof v.source==='string'&&typeof v.share==='boolean'&&
     (v.expectedEndpoint===undefined||typeof v.expectedEndpoint==='string'&&v.expectedEndpoint.length>0)&&
-    (v.preserveDisabled===undefined||v.preserveDisabled===true)
+    (v.trackAddition===undefined||v.trackAddition===true)&&(v.preserveDisabled===undefined||v.preserveDisabled===true)
 }
 
 const refOf=(e:EndpointConfig)=>(e.providerRef??ROUTE_DEFAULT_PROVIDERS[e.route]??DEFAULT_REGISTRY.get(e.route)?.defaultProvider??'').toLowerCase()
@@ -64,6 +65,7 @@ export function bindEndpoint(plan:EndpointPlan,cmd:BindAccount):EndpointPlan {
 export type AccountHost={
   read():EndpointPlan;check(ep:EndpointConfig):void;save(plan:EndpointPlan):void
   stamp?(endpoint:string):PlanStamp|undefined
+  keyStamp?(provider:string):string|undefined
   /** One quota read with the stored key, so the form reports what the key does rather than promises. */
   verify?(ep:EndpointConfig):Promise<{eligible?:boolean;quotaUnknown?:boolean;transientError?:boolean;reason?:string}|unknown>
 }
@@ -354,10 +356,30 @@ const boundRefs=(host:AccountHost):string[]=>{
   try{return host.read().endpoints.flatMap(e=>e.providerRef?[e.providerRef]:[])}catch{return []}
 }
 
+/** Observe one binding without resolving a key or contacting a provider. */
+function additionReceipt(host:AccountHost,ep:EndpointConfig,revision:number,stamp=host.stamp?.(ep.id)):AdditionReceipt|undefined{
+  const keyStamp=host.keyStamp?.(refOf(ep))
+  if(!stamp||stamp.revision!==revision||!keyStamp)return
+  const {id}=ep
+  const observed=observedAccount({kind:'changePlan',change:{remove:[id]}},
+    {endpointPlan:{revision,endpoints:[ep]},editEpochs:{[id]:stamp.generation}})
+  if(observed&&observed!=='?')return {id,generation:stamp.generation,keyStamp,observed}
+}
+
 /** Host handler for the two account commands; needs no session, so the settings page can call it. An account an endpoint
  * already uses (a first account, or a key pasted again) is only switched on if it was off, then its key is read. */
 export async function runAccountCommand(cmd:AccountCommand,host:AccountHost):Promise<unknown> {
-  if(cmd.kind==='accountCatalog')return {models:await catalogOf(cmd.provider)??null,taken:boundRefs(host)}
+  if(cmd.kind==='accountCatalog'){
+    if(!cmd.inspectAddition)return {models:await catalogOf(cmd.provider)??null,taken:boundRefs(host)}
+    const plan=host.read(),ep=plan.endpoints.find(row=>refOf(row)===cmd.provider.toLowerCase())
+    if(ep){
+      const addition=additionReceipt(host,ep,plan.revision)
+      return addition?{addition}:{}
+    }
+    if(host.stamp?.('')?.revision!==plan.revision)return {}
+    const keyStamp=host.keyStamp?.(cmd.provider)
+    return keyStamp?{absent:true,keyStamp}:{absent:true}
+  }
   const inForce=host.read(),used=inForce.endpoints.find(e=>e.route===cmd.route&&refOf(e)===cmd.ref.toLowerCase())
   // A retry verifies an existing link. It cannot recreate a removed link or override a later switch-off.
   if(cmd.expectedEndpoint!==undefined&&(!used?.enabled||used.id!==cmd.expectedEndpoint))throw Error('ACCOUNT_LINK_CHANGED')
@@ -372,9 +394,11 @@ export async function runAccountCommand(cmd:AccountCommand,host:AccountHost):Pro
   // Never apply a reply (including a refused key) to an account switched off or replaced during verification.
   const before=host.stamp?.(ep.id)
   if(host.stamp&&(!before||before.revision!==host.read().revision))throw Error('ACCOUNT_LINK_CHANGED')
+  const addition=cmd.trackAddition?additionReceipt(host,ep,inForce.revision+Number(plan!==inForce),before):undefined
   const result=await verifySaved(ep,host.verify)
   if(before&&host.stamp?.(ep.id)?.generation!==before.generation)throw Error('ACCOUNT_LINK_CHANGED')
-  return result
+  if(addition&&host.keyStamp?.(refOf(ep))!==addition.keyStamp)throw Error('ACCOUNT_LINK_CHANGED')
+  return cmd.trackAddition?{...result,...addition?{addition}:{},created:!used}:result
 }
 
 async function verifySaved(ep:EndpointConfig,verify:NonNullable<AccountHost['verify']>){

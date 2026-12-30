@@ -143,7 +143,7 @@ export function apply(ctx: Context, options: {
   })
   ctx.on('credentials/reference-updated', ref => {
     // 先记下换了密钥，再叫醒排队的请求：它们拿的就是新密钥。
-    if (String(ref)) { lines.accountsChanged(String(ref)); hp.invalidateDiscovery(); lines.invalidateProviders() }
+    if (String(ref)) { lines.accountsChanged(String(ref)); hp.invalidateDiscovery(); lines.invalidateProviders(typeof ref === 'string' ? ref : undefined) }
   })
 
   type ActiveLease = Seat

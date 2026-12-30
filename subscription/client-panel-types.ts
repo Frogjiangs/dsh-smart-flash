@@ -15,6 +15,7 @@ export interface HomePosition {
   details: string[]
   filter: ReceiptFilter
   more: boolean
+  allowance?: { amount: string; includeAux: boolean }
 }
 export type Note = { tone: 'ok' | 'error'; text: string } | null
 

@@ -7,7 +7,7 @@ import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { address, checkInstall, checkPublic, generate, releaseBody, releaseFacts, selectRelease } from '../../scripts/release-content.mjs'
 import { publish, rollback, withdrawnBody } from '../../scripts/release-github.mjs'
-import { allowed, checkUpstream, keepPublishedReadmes } from '../../scripts/publish.mjs'
+import { allowed, checkTestFiles, checkUpstream, keepPublishedReadmes } from '../../scripts/publish.mjs'
 import { RELEASES, archive } from '../../subscription/update-contract.ts'
 
 const changes = '# History\n\n## [0.9.1] - 2026-12-28\n\n### 中文\n\n**说明**\n\n### English\n\n**Notes**\n\n<!-- manual -->\n\n## [0.9.0] - 2026-12-27\n\n### 中文\n\n**旧**\n\n### English\n\n**Old**\n'
@@ -55,6 +55,20 @@ test('badge and website timeline are regenerated idempotently', t => {
   assert.throws(()=>generate(root),/Missing install address in README\.md/)
 })
 // The name is free on npm. Whoever takes it could reach everybody who was told to type it.
+test('the product page never renders formatting tags as literal text when changing languages', () => {
+  const html = readFileSync(join(repo, 'scripts/page-template.html'), 'utf8')
+  const plain = new Set([...html.matchAll(/\bdata-i18n="([^"]+)"/g)].map(m => m[1]))
+  const problems = new Set()
+  let checked = 0
+  for (const [, key, quoted] of html.matchAll(/^\s*"([^"]+)":\s*("(?:[^"\\]|\\.)*")/gm)) {
+    if (!plain.has(key)) continue
+    checked++
+    if (/<\/?[a-z][^>]*>/i.test(JSON.parse(quoted))) problems.add(key)
+  }
+  assert(checked > 0)
+  assert.deepEqual([...problems], [])
+})
+
 test('nothing public tells people to install by name', () => {
   for (const text of ['输入 `dsh-smart-flash`，点「安装」', 'enter <code>dsh-smart-flash</code>', 'Run npm i -g dsh-smart-flash', 'npx dsh-smart-flash init',
     'https://www.npmjs.com/package/dsh-smart-flash', 'install by package name', '按包名安装']) assert.throws(() => checkInstall('README.md', text), /by name/, text)
@@ -98,6 +112,23 @@ test('the public export brings along every file that its tests load', () => {
     need(file, posix.join(posix.dirname(file), path))
   }
   assert.deepEqual(missing, [])
+})
+test('public test support is checked before export, including setup and dynamic imports', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sf-test-imports-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'tests'))
+  writeFileSync(join(dir, 'vitest.config.ts'), 'export default {setupFiles:["tests/clock.ts"]}')
+  writeFileSync(join(dir, 'tests/clock.ts'), '')
+  writeFileSync(join(dir, 'tests/helper.ts'), '')
+  const names = ['tests/clock.ts', 'tests/sample.ts']
+  for (const code of ['import "./helper.ts"', 'export { run } from "./helper.ts"', 'await import("./helper.ts")']) {
+    writeFileSync(join(dir, 'tests/sample.ts'), code)
+    assert.throws(() => checkTestFiles(dir, names), /sample\.ts needs tests\/helper\.ts/)
+    checkTestFiles(dir, [...names, 'tests/helper.ts'])
+  }
+  assert.throws(() => checkTestFiles(dir, ['tests/sample.ts']), /needs tests\/clock\.ts/)
+  assert(allowed.test('tests/r6/service/legacy-ark.ts'))
+  assert(!allowed.test('tests/r6/service/unlisted.ts'))
 })
 // npm with --legacy-peer-deps leaves out packages that DSH expects next to its own, and the type check fails.
 test('the workflows install with the pnpm version that the package names', () => {

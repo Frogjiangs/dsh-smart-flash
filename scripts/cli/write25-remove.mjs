@@ -74,13 +74,17 @@ function addedEnd(source, clean, root, offsets, path, added, entry) {
   let end = offsets.get(entry)
   if (!added || added === path) return end
   const names = path.split('.'), chain = [root]
+  let cutStart = source === clean ? 0 : memberStart(clean, end)
   for (const name of names.slice(0, -1)) chain.push(chain.at(-1)[name])
   for (let i = chain.length - 1; i >= added.split('.').length; i--) {
     const node = chain[i], close = offsets.get(node)
     if (Object.keys(node).length) break
     if (source !== clean) {
       const start = memberStart(clean, close)
-      if (source.slice(start, close) !== clean.slice(start, close)) break
+      // Only comments outside the member already being removed still need their containing object.
+      if (source.slice(start, cutStart) !== clean.slice(start, cutStart) ||
+          source.slice(end + 1, close) !== clean.slice(end + 1, close)) break
+      cutStart = start
     }
     delete chain[i - 1][names[i - 1]]
     end = close

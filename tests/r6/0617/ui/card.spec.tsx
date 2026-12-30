@@ -59,6 +59,49 @@ const wait=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
 const field=()=>$('gateway-token')?.querySelector('input'),tokenButton=(i:number)=>$('gateway-token')!.querySelectorAll('button')[i]
 const look=(next:boolean)=>act(async()=>{hidden=next;document.dispatchEvent(new Event('visibilitychange'))})
 
+it.each(['zh','en'] as const)('distinguishes a pre-existing file from a failed cleanup in %s',async lang=>{
+  act(()=>setLocale(lang))
+  const client={...grant('saved','zed'),connection:{env:'SMART_FLASH_ZED_TOKEN',launch:'zed',windows:true,changed:true}}
+  const {host,set,show}=rig({...ON,clients:[client]})
+  await show()
+  const notice=$('gateway-connected')?.textContent
+  expect(notice).toContain(lang==='zh'?'接入记录':'connection record')
+  expect(notice).not.toMatch(/你改过|you edited/i)
+  const response=host.hold('gatewayDisconnect')
+  await click($('gateway-disconnect'))
+  set({clients:[]})
+  await act(async()=>response.resolve({ok:true,revoked:true,configKept:true,configLeft:false,envLeft:false,target:'~/.config/zed/settings.json'}))
+  expect($('gateway-said')?.textContent).toContain(lang==='zh'?'已断开':'Disconnected')
+  const kept=$('gateway-kept')
+  expect(kept?.textContent).toContain('~/.config/zed/settings.json')
+  expect(kept?.textContent).toContain(lang==='zh'?'接入前':'already present')
+  expect(kept?.getAttribute('role')).toBe('status')
+  expect(kept?.textContent).toContain('language_models.openai_compatible.smart_flash')
+  expect(el.querySelector('[role="alert"]')).toBeNull()
+  if(lang==='en')expect(kept?.textContent).not.toMatch(CJK)
+})
+
+it.each([
+  ['zed','anthropic-messages','language_models.anthropic_compatible.smart_flash'],
+  ['openclaw','openai-chat','models.providers.smart-flash'],
+] as const)('names the %s entry to check after revocation without removing unrelated settings',async(id,wire,key)=>{
+  const client={...grant('prior',id),wire,connection:{env:'TEST_NAME',launch:'test',windows:true}}
+  const {host,set,show}=rig({...ON,clients:[client]})
+  await show()
+  const response=host.hold('gatewayDisconnect')
+  await click($('gateway-disconnect'))
+  set({clients:[]})
+  await act(async()=>response.resolve({ok:false,revoked:true,configLeft:true,envLeft:false,target:'~/client.json'}))
+  expect($('gateway-said')?.textContent).toContain('已断开')
+  const alert=el.querySelector('[role="alert"]')
+  expect(alert?.textContent).toContain('~/client.json')
+  expect(alert?.textContent).toContain(key)
+  expect($('gateway-kept')).toBeNull()
+  act(()=>setLocale('en'))
+  expect(alert?.textContent).not.toMatch(CJK)
+  expect(alert?.textContent).toContain(key)
+})
+
 it('offers only cleanup for a saved Docker Agent Gemini connection',async()=>{
   const client={...grant('old','docker-agent'),wire:'gemini-generate' as const,removalOnly:true}
   const {host,show}=rig({...ON,clients:[client]})

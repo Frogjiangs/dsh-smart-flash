@@ -119,7 +119,8 @@ describe('Added, and not in use', () => {
   it('its address in DSH is no longer the one of the plan, or its key is gone: confirming is not the way out', async () => {
     const d = desk({ add: [QWEN] }), ref = 'zhang-' + QWEN, row = d.providers[ref] as { baseURL: string }
     d.providers[ref] = { ...row, baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }
-    expect(await d.says()).toBe(UNPROVEN)
+    expect(await d.says()).toBe('账号的地址、接口或密钥配置与套餐不符。请到 DSH「设置 → 模型」核对。若更换了地区，在「管理线路和账号」移除原绑定，再从「已有账号」重新接入。')
+    expect(await d.english()).toMatch(/URL.*Settings.*Models.*changed regions.*reconnect from Saved/)
     d.providers[ref] = row
     await d.lines.setOverageConsent(QWEN, true)
     d.keys[ref] = undefined

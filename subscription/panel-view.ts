@@ -2,17 +2,18 @@
 import type { LimitSource } from '../src/endpoints.ts'
 import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isAllowedChannel, isOfficialBalanceRoute } from './channels.ts'
 import { DEFAULT_WEIGHT, backOf, homeOf, leaves, noneOf, placesOf, preview, refused, works, type Decision, type LineNow, type None, type Place, type Preview } from './choose.ts'
-import { OFFICIAL_UNSET, PAYMENT_RECOVERY } from './contracts.ts'
+import { BINDING_HELP, BINDING_MISMATCH, OFFICIAL_UNSET, PAYMENT_RECOVERY } from './contracts.ts'
 import type {
-  LiveAccountMeter, LiveChannelInfo, LiveEndpointStatus, LiveGroupCache, LiveGroupStatus, LiveMeter, LiveSharePolicy, LiveStatus, LiveStatusKind, LiveView, LiveWaitDetail,
+  LiveAccountMeter, LiveChannelInfo, LiveEndpointStatus, LiveGroupCache, LiveGroupStatus, LiveMeter, LiveSharePolicy, LiveStatus, LiveView, LiveWaitDetail,
 } from './contracts.ts'
 import { doubleNow } from './double-hours.ts'
-import { CATALOG_UNREADABLE_REASON, CHECK_PLAN, NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_SOURCE_UNAVAILABLE, READ_AGAIN, RESTING, type NoLine, type Pause, type Rest } from './failures.ts'
-import { READ_REFUSED, isOld, saidBack, type LineFacts } from './line-health.ts'
+import { CATALOG_UNREADABLE_REASON, CHECK_PLAN, NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_SOURCE_UNAVAILABLE, READ_AGAIN, RESTING, type NoLine } from './failures.ts'
+import { READ_REFUSED, isOld, saidBack, nearestStatus, statusOf, mismatchedBinding } from './line-health-helpers.ts'
+export { nearestStatus, statusOf }
 import { CACHE_WINDOW, type Line, type LinesState, type LiveWait, type Waiter, type Want } from './lines-state.ts'
 import { MANUAL_WORDS, manualStep, withoutManual } from './manual-models.ts'
 import { sharePolicy } from './owner-settings.ts'
-import { minUsdWarnOf, peakHoursFor } from './profiles/builtin.ts'
+import { peakHoursFor } from './profiles/builtin.ts'
 import { readHold } from './quota-adapters/read-hold.mjs'
 import { WORK_SESSION_PREFIX, followersOf, peekSess } from './sessions.ts'
 
@@ -54,7 +55,7 @@ function explainIdle(accounts: LiveAccountMeter[], groups: LiveGroupStatus[], ch
   const regular = usable.some(a => !peak.has(a.route))
   const first = policy.order.find(id => usable.some(a => a.group === id)) ?? usable[0]?.group
   for (const a of subs) {
-    if (a.inFlight !== 0 || a.status?.confirm || a.status?.billing) continue
+    if (a.inFlight !== 0 || a.status?.confirm || a.status?.billing || a.status?.usagePending || a.status?.bindingMismatch) continue
     const kind = a.status?.kind
     // Not used only until its quota is read again, which its own word says.
     if (!a.usable && (kind === 'stale' || kind === 'unread')) continue
@@ -116,6 +117,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     const offInsuff = state.paid(l) && state.insufficient !== undefined
     const status = statuses.get(l)!
     const reason = status.paymentSourceUnavailable ? PAYMENT_SOURCE_UNAVAILABLE
+      : status.bindingMismatch ? BINDING_MISMATCH
       : offInsuff ? OFFICIAL_EMPTY : notSetUp ? ['gone', 'unset', 'login'].includes(status.kind) ? NOT_IN_DSH : state.problem(l, model) === 'CATALOG_UNREADABLE' ? CATALOG_UNREADABLE_REASON : undefined
       : paused ? PAUSED[paused] : resting && !status.billing && !status.usagePending ? RESTING[l.spent ? 'quota' : l.restKind ?? 'fault'] : undefined
     const gl = effGroup(l.ep.group), groupInFlight = state.groupBusy(l.ep.group)
@@ -248,60 +250,6 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
   }
 }
 
-const PAUSE_KIND = { auth: 'key', login: 'signin', permission: 'permission', region: 'permission', model: 'model' } as const satisfies Record<Pause, LiveStatusKind>
-const PROBLEM_KIND: Readonly<Record<string, LiveStatusKind>> = { PROVIDER_REMOVED: 'gone', MODEL_NOT_CONFIGURED: 'model', MODEL_ABSENT: 'absent', LOGIN_CANNOT_PAY: 'login', CATALOG_UNREADABLE: 'fault' }
-const REST_KIND = { rate: 'rate', fault: 'fault', quota: 'quota', billing: 'balance' } as const satisfies Record<Rest, LiveStatusKind>
-
-/** The one judgement of a line's state, from what the router already knows: what only a person can fix, then what comes
- * back by itself, then work, then the reading. It decides nothing: choose.ts never looks at it. */
-export function statusOf(l: LineFacts, now: number): LiveStatus {
-  if (l.on && l.problem === 'PAYMENT_SOURCE_UNAVAILABLE') return { kind: 'unset', paymentSourceUnavailable: true }
-  if (l.insufficient) return { kind: 'balance' }
-  const missing = l.problem === undefined ? undefined : PROBLEM_KIND[l.problem] ?? 'unset'
-  if (!l.on) return { kind: missing === 'login' || l.problem === 'PROVIDER_NOT_CONFIGURED' ? missing! : 'off' }
-  if (missing && l.manual !== 'fault' && l.manual !== 'consent') return { kind: missing, ...l.manual ? { manual: l.manual } : {} }
-  if (l.paused !== undefined) return { kind: PAUSE_KIND[l.paused] }
-  if (l.confirm) return { kind: 'off', confirm: true }
-  const m = l.meter, reset = l.spent && saidBack(l)
-  // Past its reset, a reading from before it says nothing any more: the next request reads again and goes out.
-  if (reset && reset <= now && !m!.quotaUnknown && (m!.lastAttemptAt ?? m!.checkedAt) < reset) l = { ...l, spent: undefined }
-  if (l.spent || (l.restUntil ?? 0) > now) {
-    const route = l.route ?? l.ep?.route
-    const minUsd = route === undefined ? 1 : minUsdWarnOf(route)
-    const floor = l.spent?.floor === true || (
-      minUsd !== undefined && !m?.windows?.length && m?.reason !== 'INSUFFICIENT_CREDITS'
-      && (m?.includedUsd ?? 0) > 0 && (m?.includedUsd ?? 0) < minUsd
-    )
-    const kind = !l.spent ? REST_KIND[l.restKind ?? 'fault'] : floor ? 'floor' : 'quota'
-    if (l.spent?.unread) return { kind, usagePending: true }
-    const until = saidBack(l)
-    return {
-      kind, ...until !== undefined ? { until } : kind !== 'balance' && l.monthlyResetDay ? { day: l.monthlyResetDay } : {},
-      ...kind === 'rate' && l.retrySource ? { source: l.retrySource } : {}, ...l.spent?.billing ? { billing: true } : {},
-    }
-  }
-  const refused = m?.readFailed ? READ_REFUSED[m.reason ?? ''] : undefined
-  if (refused && (l.metered || refused === 'key') && !l.answered) return { kind: refused }
-  if (l.recheck === 'reading') return { kind: 'rate' }
-  if (l.busy > 0) return { kind: l.busy >= l.limit ? 'full' : 'running' }
-  if (!l.metered || m?.quotaUnknown) return { kind: 'ok' }
-  if (!m) return { kind: 'stale', ...l.reading && { reading: true as const } }
-  return { kind: m.readFailed ? 'unread' : isOld(m, now) ? 'stale' : 'ok' }
-}
-
-/** Nearest to taking work first. Several keys of an account, or accounts of a line: as long as one can work, it works. */
-const NEAREST: readonly (readonly LiveStatusKind[])[] = [
-  ['running'], ['ok'], ['unread', 'stale'], ['full'], ['rate', 'quota', 'floor', 'fault'], ['balance', 'key', 'signin', 'permission', 'model'],
-  ['gone'], ['unset', 'login'], ['absent'], ['off'],
-]
-const ORDER = NEAREST.flat()
-export function nearestStatus(all: readonly LiveStatus[], busy: boolean): LiveStatus {
-  const place = (s: LiveStatus) => NEAREST.findIndex(kinds => kinds.includes(s.kind))
-  const best = [...all].sort((a, b) => place(a) - place(b) || (a.until ?? Infinity) - (b.until ?? Infinity)
-    || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))[0] ?? { kind: 'off' as const }
-  return busy && place(best) <= 2 ? { kind: 'running' } : best
-}
-
 function waitOf(state: LinesState, w: Waiter, facts?: LineNow[]): LiveWait {
   const now = Date.now()
   const d = state.choose(w, now, facts)
@@ -401,6 +349,7 @@ const NONE_WORDS = {
   key: ['订阅账号的密钥无效，暂时不用它', '请到 DSH「设置 → 模型」核对密钥，改好后再发一次'],
   'usage-key': ['查用量的管理密钥无效，暂时不用这个账号', '请点输入栏的闪电，到「管理线路和账号」更换它的管理密钥'],
   refused: ['服务商拒绝了用量查询，暂时不用这个账号', '请到服务商控制台核对账号状态和密钥权限，然后刷新用量'],
+  binding: [BINDING_MISMATCH, BINDING_HELP],
   unproven: ['订阅账号还没通过核实，暂时不用它', READ_AGAIN],
   off: ['没有开着的订阅账号', '请点输入栏的闪电，到「管理线路和账号」打开一个'],
   unfit: ['没有线路能接这条消息', '请点输入栏的闪电，到「管理线路和账号」再打开一条订阅线路'], ...MANUAL_WORDS,
@@ -408,7 +357,7 @@ const NONE_WORDS = {
 const NONE: ReadonlySet<string> = new Set()
 
 /** What keeps the subscriptions from taking anything, nearest to working first. */
-const HOLDS = ['confirm', 'postpaid', 'billing', 'terms', 'key', 'usage-key', 'refused', 'unproven', 'choose', 'tick', 'consent', 'add', 'absent', 'off'] as const
+const HOLDS = ['confirm', 'postpaid', 'billing', 'terms', 'key', 'usage-key', 'refused', 'binding', 'unproven', 'choose', 'tick', 'consent', 'add', 'absent', 'off'] as const
 /** DSH holds no account for the row. Go and Ollama have one from the start, switched on, whether or not the user has a plan. */
 const NO_ACCOUNT: ReadonlySet<string | undefined> = new Set(['PROVIDER_NOT_CONFIGURED', 'PROVIDER_REMOVED', 'SUBSCRIPTION_ONLY'])
 const NO_MODEL: ReadonlySet<string | undefined> = new Set(['MODEL_NOT_CONFIGURED', 'MODEL_ABSENT'])
@@ -416,6 +365,7 @@ function holdOf(state: LinesState, l: Line, model: string | undefined): typeof H
   const problem = state.problem(l, model), manual = manualStep(state, l, model)
   if (state.paid(l) || NO_ACCOUNT.has(problem)) return undefined
   if (!state.on(l.ep)) return 'off'
+  if (mismatchedBinding(problem)) return 'binding'
   if (NO_MODEL.has(problem) && !manual) return 'absent'
   // Confirming helps neither an account that is not prepaid nor one whose address or key entry in DSH does not fit the plan.
   const why = l.meter?.readFailed ? l.meter.reason : undefined, held = readHold(why, state.d.registry.get(l.ep.route)?.quota)

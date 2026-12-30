@@ -168,6 +168,10 @@ export type LiveStatusKind='ok'|'running'|'full'|'rate'|'fault'|'quota'|'floor'|
  * its word and colour (client-health.ts) and draws no label for a kind it does not know. */
 export type LiveStatus={
   kind:LiveStatusKind
+  /** A quota read alone does not confirm that chat access has recovered. */
+  chatDenied?:true
+  /** A configured subscription whose provider no longer matches this plan. */
+  bindingMismatch?:true
   /** When it comes back (epoch ms). A used-up quota has it only when somebody said so; past: that reset came, and a
    * newer reading still says used up. */
   until?:number
@@ -181,7 +185,7 @@ export type LiveStatus={
   confirm?:true
   /** For `quota` and `floor`: stopped over the plan or its billing, no quota ran out. It does not come back by itself. */
   billing?:true
-  /** The previous run stored a pause but no reason. The first successful usage check resolves it. */
+  /** A saved hold or an expired quota window needs a new reading before remaining usage can be shown. */
   usagePending?:true
   /** For `unset`: the paid route has no usable approval for its funding source. */
   paymentSourceUnavailable?:true
@@ -371,6 +375,8 @@ export type LiveView={
   revision?:number
   /** Per-account switch generations for the panel. Never contains a credential or consent stamp. */
   editEpochs?:Readonly<Record<string,number>>
+  /** Generation created by this precise addProvider call, captured before any asynchronous view refresh. */
+  linkedAccount?:{id:string;generation:number}
   /** Only a successful edit of the account the user saw may advance a queued click. */
   editApplied?:{before:string;after:string;revision?:number;rows?:Readonly<Record<string,readonly [EditRow|null,EditRow|null]>>}
   capacity:LiveCapacityHint
@@ -480,5 +486,7 @@ export const SIGN_IN='请在 DSH 左下角「更多 → 登录」登录 DeepSeek
 /** Neither a login nor a key for the official balance is in DSH. */
 export const OFFICIAL_UNSET=SIGN_IN+'，或到「设置 → 模型」添加 DeepSeek API 密钥'
 export const PAYMENT_RECOVERY='请检查文件权限并重启 DSH。若仍有提示，先关闭「官方余额」，核对付款来源后再决定是否打开'
+export const BINDING_MISMATCH='账号的地址、接口或密钥配置与套餐不符'
+export const BINDING_HELP='请到 DSH「设置 → 模型」核对。若更换了地区，在「管理线路和账号」移除原绑定，再从「已有账号」重新接入'
 export const CATALOG_UNREADABLE_REASON='读不到 DSH 自带的型号目录，暂时不用这个账号。请更新 Smart Flash，或到「设置 → 模型」把地址和型号写全'
 export const LIVE_MODEL='flash-1214'

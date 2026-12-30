@@ -19,8 +19,9 @@ export type Account = {
   readonly id: string; readonly route: string; readonly group: string; readonly label: string
   readonly providerRef?: string; readonly rekeyed?: number
 }
+export type UsageBinding = Pick<Account, 'route' | 'group' | 'providerRef' | 'rekeyed'>
 /** Stable binding identity on disk: keeps a deleted account from matching a new one that reuses the same group id. */
-export const accountTag = (a: Pick<Account, 'route' | 'group' | 'providerRef' | 'rekeyed'>) => {
+export const accountTag = (a: UsageBinding) => {
   const base = a.providerRef ? `${a.route}\0${a.group}\0${a.providerRef.toLowerCase()}` : a.group
   return tag(a.rekeyed ? `${base}\0${a.rekeyed}` : base)
 }

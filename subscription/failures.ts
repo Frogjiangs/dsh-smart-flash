@@ -3,7 +3,7 @@
 import { planError, providerError } from './gateway-refusal.ts'
 export { RATE_LIMIT_TEXT } from './gateway-refusal.ts'
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
-import { CATALOG_UNREADABLE_REASON, SIGN_IN, type LiveNoLineTimedOut, type LiveRefusalReason } from './contracts.ts'
+import { BINDING_MISMATCH, CATALOG_UNREADABLE_REASON, SIGN_IN, type LiveNoLineTimedOut, type LiveRefusalReason } from './contracts.ts'
 export { CATALOG_UNREADABLE_REASON }
 import { ALLOW_GLOBAL } from './profiles/builtin.ts'
 import { LOCAL_PATH, REDACT_MAX_CHARS, UNSEEN, redactSecrets } from './failure-redact.ts'
@@ -124,7 +124,7 @@ export type Rest = keyof typeof RESTING
 export const OFFICIAL_EMPTY = '官方余额不足', NOT_IN_DSH = 'DSH 中没有这个供应商'
 /** Every reason a line's row can give (the run log takes no other text). */
 export const PAYMENT_SOURCE_UNAVAILABLE = '付款来源待确认'
-export const LINE_REASONS: readonly string[] = [...Object.values(PAUSED), ...Object.values(RESTING), OFFICIAL_EMPTY, NOT_IN_DSH, PAYMENT_SOURCE_UNAVAILABLE, CATALOG_UNREADABLE_REASON]
+export const LINE_REASONS: readonly string[] = [...Object.values(PAUSED), ...Object.values(RESTING), OFFICIAL_EMPTY, NOT_IN_DSH, PAYMENT_SOURCE_UNAVAILABLE, BINDING_MISMATCH, CATALOG_UNREADABLE_REASON]
 
 /** Said only when it helps (`NoLine.swap`): 「自动」 has tried every line by itself. */
 const SWAP = '，或点输入栏的闪电换一条线路'

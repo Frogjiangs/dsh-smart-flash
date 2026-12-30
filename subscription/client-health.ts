@@ -18,6 +18,8 @@ export const WORDS={
   gone:entry('已删除','Removed','bad',0),balance:entry('余额不足','Insufficient balance','bad',0),
   unset:entry('未接入','Not connected','mute',2),off:entry('已停用','Disabled','mute',4),absent:entry('没有这个模型','Model unavailable','mute',2),confirm:entry('待确认','Not confirmed','warn',1),manual:entry('要手选模型','Model not selected','warn',1),
   // 不是服务报的状态：开关正在存；主面板和小条上的提示。none 不画标签。
+  binding:entry('账号配置不符','Configuration mismatch','bad',0),
+  'chat-denied':entry('对话曾被拒','Chat was refused','warn',1),
   saving:entry('保存中…','Saving…','mute',3),low:entry('快用完','Low quota','warn',2),next:entry('下一条用它','Up next','busy',3),
   none:{word:'',tone:'mute',rank:3},
 } as const satisfies Readonly<Record<string,{word:string;tone:Tone;rank:number}>>
@@ -60,6 +62,8 @@ export function statusHealth(status:LiveStatus|undefined,now?:number):Health {
     const text=tr('付款来源待确认')
     return {...healthOf('unset',undefined,'unavailable'),word:text,text,tone:'warn'}
   }
+  if(status?.bindingMismatch)return healthOf('binding',undefined,'unavailable')
+  if(status?.chatDenied)return healthOf('chat-denied',t('尚未确认恢复','Recovery unconfirmed'),'unknown')
   if(status?.confirm)return healthOf('confirm',undefined,'disabled')
   if(status?.manual)return healthOf('manual',undefined,'unavailable')
   if(status?.billing)return healthOf('billing',undefined,'unavailable')
@@ -82,7 +86,7 @@ export const brokenKeys=(code:HealthCode,keys:readonly (LiveStatus|undefined)[])
   healthCounts(badKeys(code,keys)).map(c=>isEn()?`${c.word} × ${c.count}`:c.count+' 个'+c.word).join(' · ')||undefined
 
 /** 组标题的计数顺序；可用、在跑、已满不算问题。 */
-export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','gone','balance',...USAGE_CHECKS,'confirm','manual','quota','fault','rate','off','unset','unread','reading']
+export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','gone','balance','binding','chat-denied',...USAGE_CHECKS,'confirm','manual','quota','fault','rate','off','unset','unread','reading']
 export const healthCounts=(list:readonly Health[],order=SUMMARY_ORDER):{word:string;count:number;tone:Tone}[]=>
   order.map(code=>({word:WORDS[code].word,count:list.filter(h=>h.code===code).length,tone:WORDS[code].tone})).filter(x=>x.count>0)
 

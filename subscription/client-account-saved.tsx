@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState,type JSX} from 'react'
+import {ACCOUNT_CHANGED,observedAccount} from './account-edit.ts'
+import type {LiveView} from './contracts.ts'
 import {readKeyStates,stillConfigured,type AccountsApi,type Loaded} from './account-storage.ts'
-import {discoverChannels,isOfficialBalanceRoute,isReusableDiscovered} from './channels.ts'
+import {discoverChannels,isOfficialBalanceRoute,isReusableDiscovered,linkSelection} from './channels.ts'
 import type {DiscoveredChannel} from './quota-dto.ts'
 import type {AccountPlan,AccountSource} from './account-plan.ts'
 import type {FormProps} from './client-accounts-parts.tsx'
@@ -40,7 +42,7 @@ type Props={
   picked?:string;onSelect:(id:string)=>void
   api:AccountsApi;rows:SavedRow[];busy:boolean;readOnly:boolean;onBusy:(value:boolean)=>void;onChanged:FormProps['onChanged'];onClose:()=>void
 }
-type Result={kind:'linked';id:string;ref:string;label:string;consent:boolean;manual:boolean}|{kind:'failed'|'undone'|'stale'|'unknown'}
+type Result={kind:'linked';id:string;ref:string;observed:string;label:string;consent:boolean;manual:boolean}|{kind:'failed'|'undone'|'disabled'|'stale'|'already'|'unknown'|'undoChanged'|'undoUnknown'}
 
 export function SavedAccounts({api,rows,picked,onSelect,busy,readOnly,onBusy,onChanged,onClose}:Props):JSX.Element{
   const locked=busy||readOnly
@@ -48,10 +50,10 @@ export function SavedAccounts({api,rows,picked,onSelect,busy,readOnly,onBusy,onC
   useEffect(()=>{if(picked===undefined&&selected)onSelect(selected)},[picked,selected,onSelect])
   const [keys,setKeys]=useState<Map<string,boolean>>()
   const [result,setResult]=useState<Result>()
-  const [undoError,setUndoError]=useState(false)
   const working=useRef(false),active=rows.find(r=>r.source.route===selected)
   const linked=result?.kind==='linked'?result:undefined
-  const finished=!!linked||result?.kind==='undone'||result?.kind==='unknown'
+  const finished=!!result&&result.kind!=='failed'
+  const undoError=result?.kind==='undoChanged'||result?.kind==='undoUnknown'
   const item=active?.item,ref=active?.source.profile.apiKeyEnv
   const key=typeof ref==='string'?keys?.get(ref):undefined
   const ready=!!active&&key===true&&canReuse(active.item)&&!locked
@@ -75,22 +77,32 @@ export function SavedAccounts({api,rows,picked,onSelect,busy,readOnly,onBusy,onC
     const {source,item:d}=active
     try{
       if(!await stillConfigured(api,source)){setResult({kind:'stale'});return}
-      const expected={route:d.route,billing:d.billing,...d.model?{model:d.model}:{}}
-      const response=await api.host({kind:'changePlan',change:{addProvider:d.providerId,expected}}) as
-        {endpointPlan?:{endpoints?:{id:string;providerRef?:string;route:string}[]}}|undefined
-      const row=response?.endpointPlan?.endpoints?.find(e=>e.providerRef===d.providerId&&e.route===d.route)
-      setResult(row?.id?{kind:'linked',id:row.id,ref:d.providerId,label:label(active),consent:!!product?.overageConsent,manual}:{kind:'unknown'})
+      const response=await api.host({kind:'changePlan',change:linkSelection(d)}) as LiveView|undefined
+      const added=response?.linkedAccount
+      const row=response?.endpointPlan?.endpoints?.find(e=>e.id===added?.id&&e.providerRef===d.providerId&&e.route===d.route)
+      const observed=row&&added&&response?.editEpochs?.[row.id]===added.generation
+        ?observedAccount({kind:'changePlan',change:{remove:[row.id],seen:[d.providerId]}},response):undefined
+      setResult(row&&observed&&observed!=='?'?{kind:'linked',id:row.id,ref:d.providerId,observed,label:label(active),consent:!!product?.overageConsent,manual}:{kind:'unknown'})
       onChanged?.()
-    }catch{setResult({kind:'failed'})}
+    }catch(error){
+      const message=error instanceof Error?error.message:''
+      setResult({kind:message.includes('这个提供商已经在用')?'already':message.includes(ACCOUNT_CHANGED)?'stale':'failed'})
+    }
     finally{working.current=false;onBusy(false)}
   }
   async function undo(){
     if(!linked||working.current||locked)return
-    working.current=true;onBusy(true);setUndoError(false)
+    working.current=true;onBusy(true)
     try{
-      await api.host({kind:'changePlan',change:{remove:[linked.id],seen:[linked.ref]}})
-      setResult({kind:'undone'});onChanged?.()
-    }catch{setUndoError(true)}
+      const response=await api.host({kind:'changePlan',change:{remove:[linked.id],seen:[linked.ref]},observed:linked.observed}) as LiveView|undefined
+      const rows=response?.endpointPlan?.endpoints
+      const left=rows?.find(e=>e.providerRef===linked.ref)
+      setResult({kind:!Array.isArray(rows)?'undoUnknown':!left?'undone':
+        left.id===linked.id&&left.enabled===false?'disabled':'undoChanged'})
+      onChanged?.()
+    }catch(error){
+      setResult({kind:error instanceof Error&&error.message.includes(ACCOUNT_CHANGED)?'undoChanged':'undoUnknown'})
+    }
     finally{working.current=false;onBusy(false)}
   }
   const reason=readOnly?t('暂时无法读取线路设置，已保留原账号。','Cannot read route settings. Your accounts are unchanged.')
@@ -130,11 +142,15 @@ export function SavedAccounts({api,rows,picked,onSelect,busy,readOnly,onBusy,onC
       {busy?t('正在保存…','Saving…'):linked?<>{t('已接入「','Linked “')}{linked.label}{t('」。','”. ')}
         {linked.consent?t('请到「管理线路和账号」确认付款条件。','Confirm the billing terms in Manage routes & accounts.'):
           t('还未发送对话。','No chat has been sent.')}{linked.manual&&<> {pickModel}</>}</>
+        :result?.kind==='already'?t('其他窗口已经添加了这个账号，这次没有重复添加。','Already linked in another window. Nothing was added here.')
+        :result?.kind==='disabled'?t('已关闭这条线路。最后一条线路需要保留，可在「管理线路和账号」重新开启。','Turned off the last line for this provider. You can turn it back on in Manage routes & accounts.')
         :result?.kind==='undone'?t('已撤销接入，DSH 账号和密钥仍保留。','Unlinked. The DSH account and key are unchanged.')
         :result?.kind==='unknown'?t('未能确认接入结果，请到「管理线路和账号」核对。','Could not confirm the result. Check Manage routes & accounts.')
         :result?.kind==='stale'?t('账号已更改，未接入。请重新打开。','This account changed. Reopen the dialog before linking.')
         :result?.kind==='failed'?t('未能接入，请核对账号设置后重试。','Could not link this account. Check the settings and try again.'):null}
-      {undoError&&<p role="alert">{t('未能撤销，请到「管理线路和账号」核对。','Could not undo. Check Manage routes & accounts.')}</p>}
+      {undoError&&<p role="alert">{result?.kind==='undoChanged'
+        ?t('线路已更改，未能撤销。请到「管理线路和账号」核对。','This line changed. Could not undo. Check Manage routes & accounts.')
+        :t('未能确认撤销结果，请到「管理线路和账号」核对。','Could not confirm the undo. Check Manage routes & accounts.')}</p>}
     </div>
     <footer className="sfl-acc-foot">
       {linked&&<button type="button" className="sfl-acc-btn" data-sfl="acc-unlink" disabled={locked} onClick={()=>void undo()}>{t('撤销接入','Undo link')}</button>}

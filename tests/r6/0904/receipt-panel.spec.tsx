@@ -2,7 +2,7 @@
 import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
-import {receiptAllowance} from '../../../subscription/receipt-allowance.ts'
+import {allowanceCapacity,receiptAllowance} from '../../../subscription/receipt-allowance.ts'
 import {ReceiptList,receiptSets} from '../../../subscription/client-receipts.tsx'
 import {setLocale,resetLocaleForTests} from '../../../subscription/client-i18n.ts'
 import {sessionFacts,type LiveReceiptExt} from '../../../subscription/client-live.tsx'
@@ -35,6 +35,19 @@ describe('the receipt follows the request that was sent',()=>{
     const row=JSON.parse(JSON.stringify(f.router.view('owner').receipts[0]))
     expect(row).toMatchObject({state:'ok',model:MODEL,at:start,sentAt:start+6000,endedAt:start+7500,input:1_000_000,cacheRead:800_000,output:50_000})
     expect(receiptAllowance(row,'zh')).toContain('约 US$0.12 套餐额度（高峰')
+  })
+  it('keeps an omitted cache count from the first response in the same sample as cache hits',async()=>{
+    for(const hits of [0,499_000,499_000]){
+      const seat=await f.router.acquire('owner',signal())
+      expect(seat.admit()).toBe(true)
+      seat.finish({state:'ok',usage:{inputTokens:500_000-hits,outputTokens:1_000,totalTokens:501_000,
+        ...(hits?{cacheReadTokens:hits}:{})}})
+    }
+    const rows=JSON.parse(JSON.stringify(f.router.view('owner').receipts))
+    expect(rows[0]).not.toHaveProperty('cacheRead')
+    const [mix]=allowanceCapacity(rows,start)
+    expect(mix).toMatchObject({samples:3,total:1_503_000,assumedMisses:1})
+    expect(mix!.standard).toBeCloseTo(18_765_450.59555,4)
   })
   it('keeps a stable local row number even when equal timestamps fill the 30-item list',async()=>{
     for(let n=0;n<32;n++){
@@ -143,6 +156,9 @@ describe('receipt details in the panel',()=>{
     const hint=(more:Partial<LiveReceiptExt>)=>show({...base,...more},lang).querySelector('[data-sfl="receipt-unpriced"]')?.textContent
     expect(hint({model:'glm-5.3'})).toContain(lang==='zh'?'未估算':'No estimate')
     expect(hint({usageUncertain:true})).toContain(lang==='zh'?'用量':'usage')
+    const full=hint({usageUncertain:true,cacheRead:base.input})
+    expect(full).toContain(lang==='zh'?'全命中':'full cache hit')
+    expect(full).not.toMatch(/US\$|¥/)
     expect(hint({cacheWrite:100})).toContain(lang==='zh'?'缓存写入':'cache write')
     expect(hint({at:Date.UTC(2027,4,8),sentAt:Date.UTC(2027,4,8),endedAt:Date.UTC(2027,4,8,0,1)})).toContain('90')
     for(const more of [{route:'deepseek-api'},{state:'unknown'},{state:'refused'},{state:'unsent'},{auxiliary:true}]){

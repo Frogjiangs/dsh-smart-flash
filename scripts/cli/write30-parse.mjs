@@ -91,7 +91,7 @@ function stripJsoncTrailingCommas(noComments) {
 }
 
 // Unmodified callers omit the client. Keep those calls strict until they pass the ID.
-export function parseJson(source, id = 'openclaw') {
+export function parseJson(source, id = 'openclaw', onField) {
   const clean = id === 'zed' ? stripJsoncTrailingCommas(stripJsoncComments(source)) : source
   const root = JSON.parse(clean)
   fail(isMap(root))
@@ -99,7 +99,7 @@ export function parseJson(source, id = 'openclaw') {
   const offsets = new WeakMap()
   const visit = (value, depth) => {
     fail(depth < 80)
-    const first = tokens.next().value[0]
+    const token = tokens.next().value, first = token[0]
     if (first === '[') {
       for (const item of value) visit(item, depth + 1)
       const end = tokens.next().value
@@ -114,9 +114,11 @@ export function parseJson(source, id = 'openclaw') {
         if (id === 'openclaw') fail(key !== '$include', 'CONFIG_CONFLICT')
         fail(!seen.has(key))
         seen.add(key)
-        visit(value[key], depth + 1)
+        const start = visit(value[key], depth + 1)
+        onField?.(value, key, start)
       }
     } else fail(typeof value !== 'number' || Number.isFinite(value))
+    return token.index
   }
   visit(root, 0)
   fail(tokens.next().done)

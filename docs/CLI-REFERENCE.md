@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **Install a separate copy.** To type `smart-flash` anywhere, install it globally:
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.4/dsh-smart-flash-0.9.4.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.5/dsh-smart-flash-0.9.5.tgz
 ```
 
 npm only does the installing here. The file comes from GitHub Releases, and this project is not on npm.

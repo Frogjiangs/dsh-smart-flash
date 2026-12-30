@@ -15,15 +15,19 @@ Find what you see below. Messages in the panel usually name the cause already, s
 | "The package does not match SHA256SUMS" | Both files must be from the same version and in the same folder. If they are, download them again |
 | DSH no longer opens | [Remove only this plugin](./INSTALL.md#remove-it-when-dsh-does-not-open). Your chats and settings stay |
 | ⚡ and Flash 1214 are gone after an update | [Install it again](#the-plugin-is-gone-after-an-update). Your accounts and settings are kept |
-| After disabling or uninstalling, a chat says "Select model" or `no adapter registered` | The chat still points at the plugin's model. Click **Select model** at the bottom right of the message box, pick one and carry on |
+| A chat says “Select model” or `no adapter registered` | If you just updated Smart Flash, [check the installation](#the-plugin-is-gone-after-an-update). If you disabled or removed it yourself, click **Select model** at the bottom right of the message box and pick another model |
 | ⚡ is gone after you updated DSH, and the chat asks you to select a model | Your DSH is probably newer than the plugin supports, so it was turned off. Open **Plugins** and choose `dsh-smart-flash`. If it says it is not compatible with this DSH version, paste the address of the latest version once more as in the [install guide](./INSTALL.md#install-inside-dsh). Your accounts and settings are kept |
 
 ### The plugin is gone after an update
 
-A locked folder, power loss or startup failure can leave an incomplete installation. Finish chats and tool requests before doing anything else. Do not change other plugins until you have checked the installed version.
+If an update stops halfway, DSH may record a new version before it replaces the old files. Changing another plugin may finish that update even with auto-updates off. Finish active chats and tool requests. Leave other plugins alone until you repair Smart Flash.
 
-1. Close terminals and editors using the plugin folder. Choose **App → Quit**, then reopen DSH. If ⚡ is back and the version is correct, you can continue.
-2. Find the `.tgz` for the last working version. For panel updates starting from 0.9.4, look in the subfolders of `state/smart-flash-subscriptions/recovery` in the DSH data directory. If there is no backup, download the earlier package from [Releases](https://github.com/Frogjiangs/dsh-smart-flash/releases) first.
+**If ⚡ still opens**, check the version and file shown next to **Repair with**. Click it to restore the installation record from the verified local package. Your update settings stay the same. Keep DSH open. If a window is busy or a file is in use, click again once it’s free. A failed click does not queue a repair.
+
+**If the button or plugin is missing**, follow these steps.
+
+1. Close terminals and editors using the plugin folder. Choose **App → Quit**, then reopen DSH. If ⚡ returns, the version is correct and there is no installation warning, you can continue.
+2. Find the `.tgz` for the last working version. Starting with 0.9.4, panel updates keep both packages in a subfolder of `state/smart-flash-subscriptions/recovery` in your DSH data directory. Starting with 0.9.5, look for `RESTORE-<previous version>.txt` next to the packages. It names the original file. For example, if an update from 0.9.4 stopped halfway, use `dsh-smart-flash-0.9.4.tgz`. That version does not have the repair button. If there is no backup, download the previous package from [Releases](https://github.com/Frogjiangs/dsh-smart-flash/releases) first.
 3. If DSH still lists the failed version under **Plugins**, uninstall it and **keep the data**. [Install from the package file](./INSTALL.md#install-from-the-package-file) using its full path, then enable it. Leave the file in place.
 4. Quit and reopen DSH. Start a new chat and check ⚡, the version, your accounts and payment switches.
 
@@ -37,8 +41,9 @@ A locked folder, power loss or startup failure can leave an incomplete installat
 | Restart DSH to finish | It is installed. Choose **App → Quit** and open DSH again |
 | Update failed | Check your connection and free space. If the plugin is missing, use the steps above |
 | The plugin folder cannot be replaced | Close terminals and editors using it, check write access and try again |
-| The package or backup could not be verified | The plugin was left in place. Check connectivity and free space and keep the previous package |
-| Running version and saved source disagree | Repair the installation first. Changing another plugin may trigger the unfinished replacement |
+| The package or backup could not be verified | The plugin was left in place. Check connectivity, free space and file permissions. Keep the previous package |
+| A recovery package with the same name differs from the release | Download the matching package from the linked release. Quit all instances of DSH. Save the existing file separately and put the download at the exact path shown. Reopen DSH and retry |
+| The installed version and the DSH record disagree | Choose **Repair with** if offered, or reinstall the original package using the steps above. Repair this plugin before changing others |
 | Update failed. Previous version restored. | The new version could not start on your computer, so the old one was put back. You can keep working. The same version is not installed again by itself |
 | That version was withdrawn or replaced. Nothing was installed. | It changed after you were offered it. Keep using the version you have |
 | No update notices at all | Look at ⚡ → **Manage routes and accounts** and check that **Check daily** is on. Nothing is shown when GitHub is out of reach. Version 0.8.0 and earlier [has to move to the new one first](./INSTALL.md#move-from-080-or-earlier) |
@@ -47,6 +52,15 @@ A locked folder, power loss or startup failure can leave an incomplete installat
 
 **Invalid key**<br />
 Click **Model settings** next to it and enter a new key. It usually recovers by itself. If not, click refresh at the top right of the panel.
+
+**Chat was refused but Refresh usage works**<br />
+The provider can allow usage checks while refusing chat requests. Check the plan, key permissions and region. Turn off **Official Balance** first if you want to avoid using it. The warning clears after a successful subscription chat on that account. A generated title or a successful usage check alone won’t clear it.
+
+**No usage data yet after saving a key**<br />
+Saving a key clears the old quota and reset time. If the plan had run out, click **Refresh usage** to get a new reading. The account stays on hold until then. Auto can still use an enabled **Official Balance**.
+
+**Configuration mismatch**<br />
+Check the URL, API and key settings under **Settings → Models** in DSH. If you changed regions, unlink the old entry in **Manage routes and accounts**, then reconnect it under **Add account → Saved**. Review the payment terms for the new region.
 
 **Unsupported key format, management key, or stray spaces/newlines**<br />
 Check that you pasted the chat API key for that plan (not a management key or another provider's key) with no extra spaces or line breaks. If a key was refused earlier, reopening **Add account** lets you correct that key directly without creating a duplicate account.
@@ -99,6 +113,9 @@ Usually the chat moved to another provider or sat idle for a long time. The cach
 The next message will use DeepSeek balance. To avoid that, turn off **Official Balance** at the bottom left of the panel, or choose a specific subscription.
 
 ## Another coding tool cannot connect
+
+If **Test connection** reports a mismatch, check the file first. An older version may have updated it, or someone may have edited it. Once the panel confirms that access was revoked, the tool can no longer use the old token. Existing settings and entries of uncertain ownership stay in place. Check the file and entry named in the panel and remove only what you no longer need.
+
 
 Click **Test connection** in the panel first. It tells you which step is not ready. On Windows, run the start command in a new PowerShell window.
 

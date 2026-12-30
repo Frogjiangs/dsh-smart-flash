@@ -1,3 +1,5 @@
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -7,6 +9,7 @@ import { wireOf } from '../../../../subscription/gateway-grants.ts'
 import { launcher, written } from '../../../../subscription/gateway-launch.ts'
 import { getHarness } from '../../../../subscription/harness/templates/index.mjs'
 import { previousLaunch } from '../../../../subscription/harness/templates/launchers.mjs'
+import { restartConnection } from './restart-connection.ts'
 import { model, ownerFixture } from './fixture.ts'
 
 // Both releases use the real parsers and writers. Only the old release prints a different
@@ -49,15 +52,41 @@ const claude = { ...codex, harnessId: 'claude-code', wire: 'anthropic-messages' 
 const read = (path: string) => readFileSync(path, 'utf8')
 // Windows keeps no executable bit.
 const runs = (path: string) => sep === '\\' || (statSync(path).mode & 0o100) !== 0
-const restart = async (f: Awaited<ReturnType<typeof ownerFixture>>) => {
-  f.deps.port = f.initial.port
-  await f.command({ kind: 'setGatewayEnabled', enabled: false })
-  version.old = false
-  const status = await f.command({ kind: 'setGatewayEnabled', enabled: true })
-  expect(status.phase, 'restart on ' + f.deps.port + ' (' + (status.errorCode ?? 'no error code') + ')').toBe('running')
-  expect(status.clients.length, 'saved grant missing after restart').toBeGreaterThan(0)
-  return status.clients[0].connection
-}
+
+const restart = (f: Awaited<ReturnType<typeof ownerFixture>>) =>
+  restartConnection(f, () => { version.old = false })
+
+it.each([true, false])('checks the old port before starting the updated fixture (released: %s)', async released => {
+  const f = await ownerFixture()
+  const holder = createServer()
+  let release: ReturnType<typeof setTimeout> | undefined, starts = 0
+  try {
+    await f.command({ kind: 'gatewayConnect', ticket: (await f.command(codex)).ticket })
+    const command = f.command
+    f.command = async cmd => {
+      if (cmd.kind === 'setGatewayEnabled' && cmd.enabled) starts++
+      const status = await command(cmd)
+      if (cmd.kind === 'setGatewayEnabled' && !cmd.enabled) {
+        holder.listen({ host: '127.0.0.1', port: f.initial.port, exclusive: true })
+        await once(holder, 'listening')
+        if (released) release = setTimeout(() => holder.close(), 20)
+      }
+      return status
+    }
+    if (released) {
+      await restart(f)
+      expect(starts).toBe(1)
+      expect((await f.command({ kind: 'gatewayStatus' })).port).toBe(f.initial.port)
+    } else {
+      await expect(restart(f)).rejects.toMatchObject({ code: 'EADDRINUSE' })
+      expect(starts).toBe(0)
+    }
+  } finally {
+    clearTimeout(release)
+    if (holder.listening) await new Promise<void>(done => holder.close(() => done()))
+    await f.close()
+  }
+})
 
 it.each([codex, claude])('upgrades only its original bytes, keeps the launch command and disconnects $harnessId', async cmd => {
   const f = await ownerFixture()

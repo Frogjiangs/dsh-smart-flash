@@ -284,7 +284,13 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
     summary=model.switching?t('模型切换中','Switching model'):t('当前模型没用智能订阅，点开看怎么换','Smart Subscription is not active on this model. Click to switch.')
   }
 
-  const fold=useFold(trigger,[locale,text,waitText,word?.text].join('|'))
+  const repair=update&&!sessionOnly?view?.updates:undefined
+  const [seenRepair,setSeenRepair]=useState(false)
+  useEffect(()=>{if(!repair?.repairedVersion)setSeenRepair(false);else if(open)setSeenRepair(true)},[open,repair?.repairedVersion])
+  const repairHint=repair?.notice==='repair'?t('安装记录待修复','Installation repair needed')
+    :repair?.notice==='installing'&&repair.recovery?t('正在修复安装记录','Repairing installation record')
+    :repair?.repairedVersion&&!seenRepair?t('安装记录已修复','Installation record repaired'):undefined
+  const fold=useFold(trigger,[locale,text,waitText,word?.text,repairHint].join('|'))
   const scopeRoutes=view?(view.pick==='auto'?routes.filter(r=>!isPaygRoute(view,r)):[view.pick]):[]
   const hasScopeBadFault=Boolean(view&&diags&&scopeRoutes.some(r=>{
     const d=diags[r]
@@ -300,7 +306,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
     else if(lastUsed?.state&&stateTone(lastUsed.state)==='warn')dot='warn'
   }
   const diffN=sessionOnly?0:view?.differences?.length??0,hasDiff=diffN>0
-  const labelParts=[summary,hasDiff?t(`有 ${diffN} 处变化待查看`,`${diffN} change${diffN===1?'':'s'} to review`):''].filter(Boolean)
+  const labelParts=[summary,repairHint,hasDiff?t(`有 ${diffN} 处变化待查看`,`${diffN} change${diffN===1?'':'s'} to review`):''].filter(Boolean)
   const lineName=(model.other??'Flash 1214')+t(' 订阅线路',' Subscription Routes')
   const label=lineName+(labelParts.length?t('：',': ')+labelParts.join(t('；','; ')):'')
 
@@ -338,13 +344,16 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
       data-sfl-diff={hasDiff?'true':undefined}
       data-sfl-cells={strip.length?'true':undefined}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open?panelId:undefined}
-      aria-label={label} onClick={onToggle}
+      aria-label={label} title={repairHint} onClick={onToggle}
       onKeyDown={e=>{
         if(!open||e.key!=='Escape')return
         if(e.nativeEvent.isComposing||e.keyCode===229){e.stopPropagation();return}
         e.preventDefault();e.stopPropagation();close(true)
       }}>
-      <span className="sfl-bolt-wrap"><BoltIcon/>{hasDiff&&<span className="sfl-diff-dot" data-sfl="diff-dot" aria-hidden="true"/>}</span>
+      <span className="sfl-bolt-wrap"><BoltIcon/>
+        {repairHint?<span className="sfl-diff-dot" data-sfl="repair-signal" aria-hidden="true"/>
+          :hasDiff&&<span className="sfl-diff-dot" data-sfl="diff-dot" aria-hidden="true"/>}
+      </span>
       {strip.length>0&&<span className="sfl-chip" data-sfl="cells" data-sfl-stale={live.error?'true':undefined} aria-hidden="true">
         {strip.map(l=><Fragment key={l.route}>
           <span className="sfl-chip-line" data-on={l.on?'true':undefined}>{l.short}</span>

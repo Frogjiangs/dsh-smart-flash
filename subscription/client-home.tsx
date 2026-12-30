@@ -143,11 +143,11 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const goneEps=goneEndpointsOf(view.endpointPlan,view.endpoints)
   const pinned=ownAccount(view)
   const pinnedLabel=pinned&&safeRawText(pinned.label,48)
-  const preferred=pinned&&pinnedLabel?{...pinned,label:pinnedLabel}:undefined
+  const preferred=!needsModel&&pinned&&pinnedLabel?{...pinned,label:pinnedLabel}:undefined
   const callout=view.endpointsLocked?calloutIssue(issue)
-    :(noneSetUp&&!(issue?.route&&isPaygRoute(view,issue.route)))||(wait?.resting&&issue?.route&&diags[issue.route]!.tone==='warn')?undefined:calloutIssue(issue)
+    :(needsModel&&issue?.kind==='payg-fallback')||(noneSetUp&&!(issue?.route&&isPaygRoute(view,issue.route)))||(wait?.resting&&issue?.route&&diags[issue.route]!.tone==='warn')?undefined:calloutIssue(issue)
   const calloutRoute=callout&&callout.kind!=='all-disabled'?(callout.route??(view.pick!=='auto'?view.pick:undefined)):undefined
-  const nextLine=!sessionOnly&&view.nextAuto&&callout?.kind!=='payg-fallback'?nextAutoText(view.nextAuto,view):undefined
+  const nextLine=!needsModel&&!sessionOnly&&view.nextAuto&&diags[view.nextAuto.route]?.state==='ready'&&callout?.kind!=='payg-fallback'?nextAutoText(view.nextAuto,view):undefined
   const hostNote=view.message===view.keepWarm?.offUnsaved?undefined:safeText(view.message,240)
   const settingsNotice=safeText(view.settingsNotice,240)
   const defaultModel=sessionOnly?undefined:view.defaultModel
@@ -310,7 +310,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
       </div>}
       {awakeFailed&&<p className="sfl-warn-text sfl-awake-banner" role="status" data-sfl="keep-awake-failed">{t(AWAKE_FAILED,'Could not prevent sleep. Adjust the sleep timeout in system power settings.')}</p>}
     </details>}
-    {!noneSetUp&&quotaLines(view,now,cap).filter(line=>!notSetUp(diags[line.route]!)).map(line=>{
+    {!noneSetUp&&quotaLines(view,now,cap,!needsModel).filter(line=>!notSetUp(diags[line.route]!)).map(line=>{
       const covered=callout?.action?.kind==='settings'&&calloutRoute===line.route
       const repair=covered||isPaygRoute(view,line.route)?undefined:{open:triggerOpenSettings,blocked:busy!==null||openingSettings}
       return <QuotaBlock key={line.route} line={line} repair={repair} openManage={openManage}/>
@@ -329,7 +329,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
           ?t('新会话和自动化任务会用 '+resolvedDefaultName+'，不是智能订阅。',`New chats and automations use ${resolvedDefaultName} instead of Smart Subscription. `)
           :t('新会话和自动化任务默认不用智能订阅。','New chats and automations do not use Smart Subscription by default. ')}{t('想改，就在输入栏右侧的模型菜单选。','Change it in the composer model menu.')}
       </p>}
-      <SentFacts {...session} waiting={wait!==undefined} told={toldRoute(callout)}/>
+      <SentFacts {...session} inactive={needsModel} waiting={wait!==undefined} told={toldRoute(callout)}/>
       <ReceiptList {...session} sets={props.receipts} jump={props.issueJump} position={homePosition}/>
     </section>
   </>

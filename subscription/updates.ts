@@ -1,8 +1,9 @@
-import { RELEASES, archive, type UpdateView } from './update-contract.ts'
+import { RELEASES, archive, type UpdateManager, type UpdateView } from './update-contract.ts'
 import { readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { RecoveryConflict, checkStaged, intact, localSpec, packageDirectory, readyToReplace, sourceConflict, stagePackages, type Packages } from './update-packages.ts'
+import { checkRepair, listed, observeRepair, repairView, type Repair } from './update-repair.ts'
 import { asObject, readState, writeState } from './files.ts'
 
 const name = 'dsh-smart-flash'
@@ -15,10 +16,7 @@ const newer = (a: string, b: string) => {
   return a.split('.').map((n, i) => Number(n) - parts[i]!).find(n => n !== 0) ?? 0
 }
 
-export interface UpdateManager {
-  listBundles(options: { names: string[] }): Promise<{ name: string; version?: string; source?: string }[]>
-  installBundle(spec: string, options: { expected: { name: string; version: string } }): Promise<{ application: string; stage?: string }>
-}
+export type { UpdateManager } from './update-contract.ts'
 interface Options {
   root: string; version: string; packageDir?: string; manager(): UpdateManager | undefined; signal: AbortSignal
   busy(): boolean; changed(): void; now?: () => number; fetch?: typeof fetch
@@ -89,6 +87,12 @@ export function createUpdates(d: Options) {
   const state: UpdateView = { mode: saved.mode === 'off' || saved.mode === 'auto' ? saved.mode : 'notify' }
   let checked = typeof saved.checked === 'number' ? saved.checked : 0
   let failed = stable(saved.failed) ? saved.failed : undefined
+  /** A failed version whose traces the user has had repaired. It is still not tried again by itself, and no longer reported. */
+  let repaired = stable(saved.repaired) ? saved.repaired : undefined
+  /** What a repair could use now, whether one runs, and whether the user has just asked for it. */
+  let fix: Repair = {}, repairing = false, clicked = false
+  const otherRepair = observeRepair(file, d.signal, () => { if (!active && !clicked && state.notice === 'repair') schedule(0) })
+  let repairProblem: UpdateView['repairProblem']
   /** How the running copy was installed. */
   let source: string | undefined
   /** The checksum of the version on offer, and the version whose archive has matched it. */
@@ -102,12 +106,13 @@ export function createUpdates(d: Options) {
   if (saved.installed === d.version && stable(saved.available) && newer(saved.available, d.version) > 0) {
     state.available = saved.available
     state.manual = saved.manual !== false
-    if (failed === state.available) state.notice = 'failed'
+    if (failed === state.available && repaired !== failed) state.notice = 'failed'
   }
   if (pending && !peer()) {
     if (pending.to === d.version) updated = d.version
     else if (pending.from === d.version && stable(pending.to)) {
       failed = pending.to
+      if (pending.repair === true) repaired = failed
       state.notice = 'restored'
     }
   }
@@ -124,11 +129,11 @@ export function createUpdates(d: Options) {
     requested = undefined
     if (state.notice === 'waiting' || state.notice === 'changed') delete state.notice
   }
-  function save(install?: string, changingMode = false) {
+  function save(install?: string, changingMode = false, repair?: true) {
     if (!changingMode) syncMode()
-    return writeState(file, { version: 1, mode: state.mode, checked, failed, updated, installed: d.version,
+    return writeState(file, { version: 1, mode: state.mode, checked, failed, repaired, updated, installed: d.version,
       available: state.available, manual: state.manual,
-      pending: install ? { from: d.version, to: install, pid: process.pid, at: now(), here } : peer() })
+      pending: install ? { from: d.version, to: install, pid: process.pid, at: now(), here, repair } : peer() })
   }
   if (pending && !peer()) save()
 
@@ -159,6 +164,9 @@ export function createUpdates(d: Options) {
     } catch { /* It has just gone idle. */ }
     return found
   }
+  const blocked = () => d.busy() || othersBusy() || !!peer()
+  /** For a repair, not knowing counts as in use. */
+  const inUse = () => { try { return blocked() } catch { return true } }
   /** Asked before a request is sent. The mark comes first, so of an update and a request that start together one gives way. */
   function installing() {
     if (!d.signal.aborted) share(true)
@@ -190,8 +198,17 @@ export function createUpdates(d: Options) {
         state.mode = before
         throw Error('UPDATE_SAVE_FAILED')
       }
+    } else if (cmd.kind === 'repairUpdate' && state.notice === 'repair' && fix.packages && cmd.version === d.version && Object.keys(cmd).length === 2) {
+      // Now or not at all. A repair never waits for idle, so nothing changes at a moment the user no longer expects.
+      repairProblem = active || inUse() ? 'busy' : undefined
+      clicked = !repairProblem
+      if (repairProblem) {
+        d.changed()
+        return { ok: false }
+      }
     } else if (cmd.kind === 'installUpdate' && state.mode !== 'off' && state.notice !== 'repair' && state.notice !== 'conflict' && state.available && cmd.version === state.available) {
       requested = state.available
+      repaired = undefined
     } else throw Error('INVALID_UPDATE_COMMAND')
     d.changed()
     schedule(0)
@@ -254,21 +271,86 @@ export function createUpdates(d: Options) {
   // listBundles reports the installed files and the profile's saved source independently. A terminated
   // package manager can leave them on different releases, even when the old copy still answers.
   async function current(manager: UpdateManager) {
-    let ours
-    try { ours = (await manager.listBundles({ names: [name] })).find(b => b.name === name) }
-    catch { /* An unavailable listing cannot confirm that the old package was restored. */ }
+    const ours = await listed(manager)
     if (d.signal.aborted || (!ours && !known)) return false
     known = true
     source = ours?.source
     if (ours?.version !== d.version || sourceConflict(source, d.version)) {
       state.notice = stable(ours?.version) && ours.version !== d.version ? 'restart' : 'repair'
+      fix = state.notice === 'repair' ? checkRepair(d.root, directory, d.version, ours) : {}
+      if (state.notice !== 'repair') repairProblem = undefined
       delete state.available
       delete state.manual
       requested = undefined
       return false
     }
+    fix = {}
+    repairProblem = undefined
+    const done = state.notice === 'repair' && otherRepair.confirmed(source)
+    if (done) {
+      failed = repaired = done.available
+      Object.assign(state, done, { notice: 'restored' })
+      syncMode()
+      return false
+    }
     if (state.notice === 'repair') { delete state.notice; checked = 0 }
     return true
+  }
+
+  /** Puts the saved source back to the copy that runs, from the package kept when the update was staged. Nothing is fetched. */
+  async function repair() {
+    clicked = false
+    const manager = d.manager()
+    share(d.busy())
+    if (!manager?.installBundle || !directory) { repairProblem = 'failed'; return }
+    if (inUse()) { repairProblem = 'busy'; return }
+    // Someone else may have repaired it, or finished the update, since the panel was drawn.
+    if (await current(manager) || d.signal.aborted || state.notice !== 'repair') return
+    const target = fix.packages?.next.version
+    if (!target) { repairProblem = 'backup'; return }
+    /** At once, before anything is awaited: a chat that has just started must not be held back by a repair that gives way to it. */
+    const stay = (problem: UpdateView['repairProblem']) => {
+      repairing = false
+      state.notice = 'repair'
+      repairProblem = problem
+      delete state.available
+      delete state.manual
+      save()
+    }
+    // The same record as for the update, which this undoes: the copy that reads it reports the earlier version as restored.
+    failed = target
+    state.available = target
+    state.manual = saved.available !== target || saved.manual !== false
+    if (!save(target, false, true)) return stay('failed')
+    // Look once more now that the others can see the record.
+    if (inUse()) return stay('busy')
+    repairing = true
+    state.notice = 'installing'
+    try {
+      d.changed()
+      await d.leaving?.()
+      if (d.signal.aborted) return
+      if (inUse()) return stay('busy')
+      const now = checkRepair(d.root, directory, d.version, await listed(manager)).packages
+      if (d.signal.aborted) return
+      if (inUse()) return stay('busy')
+      if (now?.next.version !== target) {
+        stay('backup')
+        await current(manager)
+        return
+      }
+      if (!readyToReplace(directory)) return stay('occupied')
+      await install(manager, localSpec(now.old), d.version)
+    } catch { /* What DSH lists now decides, not how the call ended. */ }
+    const back = !d.signal.aborted && await current(manager)
+    // With HMR the copy that DSH has loaded meanwhile writes from here on.
+    if (d.signal.aborted) return d.ended?.()
+    repairing = false
+    if (back) {
+      state.notice = 'restored'
+      repaired = target
+    } else if (view()?.notice === 'repair') repairProblem = 'failed'
+    save()
   }
 
   async function run() {
@@ -290,7 +372,6 @@ export function createUpdates(d: Options) {
       (state.mode === 'auto' && !state.manual && failed !== state.available)) ? state.available : undefined
     let target = wanted()
     if (!target) return
-    const blocked = () => d.busy() || othersBusy() || !!peer()
     if (blocked()) { state.notice = 'waiting'; return }
     // The offer can be a day old, and a bad release is withdrawn by making an older one the latest.
     if (now() - asked > 5 * minute) {
@@ -390,10 +471,11 @@ export function createUpdates(d: Options) {
     clearTimeout(timer)
     if (d.signal.aborted) return Promise.resolve()
     const before = JSON.stringify(view())
-    active = run().catch(() => {}).finally(() => {
+    active = (clicked ? repair() : run()).catch(() => {}).finally(() => {
       checking = undefined
       active = undefined
       if (d.signal.aborted) return
+      otherRepair.follow(state.notice === 'repair' ? fix.packages : undefined)
       d.stayed?.()
       if (before !== JSON.stringify(view())) d.changed()
       if (state.notice === 'waiting') schedule(5000)
@@ -406,7 +488,10 @@ export function createUpdates(d: Options) {
   function view(): UpdateView | undefined {
     if (!known) return
     const told = updated === d.version ? { updated } : {}
-    if (state.notice === 'repair') return { mode: state.mode, notice: 'repair' }
+    if (repairing || state.notice === 'repair') return repairView(state.mode, fix, repairing, repairProblem)
+    if (state.notice === 'restored' && failed && repaired === failed) {
+      return { ...state.mode === 'off' ? { mode: state.mode } : state, notice: 'restored', repairedVersion: d.version }
+    }
     if (state.mode === 'off') return { mode: state.mode, ...told }
     return state.notice === 'conflict' ? { ...state, ...told, recovery } : { ...state, ...told }
   }

@@ -4,6 +4,8 @@ import { isOfficialBalanceRoute } from './channels.ts'
 import type { EditRow, LiveCommand, LiveView } from './contracts.ts'
 
 export const ACCOUNT_CHANGED = '这个账号刚被另一个窗口改过。'
+/** Non-secret identity captured at a form's own write, never reconstructed from the current selection. */
+export type AdditionReceipt = { id: string; generation: number; keyStamp: string; observed: string }
 export type AccountEdit = Extract<LiveCommand, { kind: 'setOfficial' | 'setOverageConsent' | 'setLimitMode' | 'setMonthlyResetDay' | 'changePlan' }>
 type EditEndpoint = Pick<EndpointConfig, 'id' | 'route' | 'group' | 'providerRef' | 'enabled' | 'paidApproved'>
 export type EditSource = Pick<LiveView, 'editEpochs'> & { endpointPlan: { revision: number; endpoints: EditEndpoint[] } }

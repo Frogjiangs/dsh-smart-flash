@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { runCli } from '../../../../scripts/smart-flash-cli.mjs'
+import { restartConnection } from './restart-connection.ts'
 import { model, ownerFixture } from './fixture.ts'
 
 const rows = 'request_max_retries = 0\nstream_max_retries = 0\n'
@@ -105,10 +106,7 @@ it.each([true, false])('keeps the token out of the commands Codex runs, and brin
     writeFileSync(profile, older)
     const { extraDigest, mainDigest, createdDigest, ...rest } = JSON.parse(readFileSync(receipt, 'utf8'))
     writeFileSync(receipt, JSON.stringify(digest ? { ...rest, mainDigest, createdDigest, extraDigest: createHash('sha256').update(older).digest('hex') } : rest))
-    f.deps.port = f.initial.port
-    await f.command({ kind: 'setGatewayEnabled', enabled: false })
-    const { clients } = await f.command({ kind: 'setGatewayEnabled', enabled: true })
-    expect(clients[0].connection).toMatchObject({ changed: false, updateFailed: false })
+    expect(await restartConnection(f)).toMatchObject({ changed: false, updateFailed: false })
     expect(readFileSync(profile, 'utf8')).toBe(now)
     expect(await f.command({ kind: 'gatewayDisconnect', clientId })).toMatchObject({ ok: true })
     expect(existsSync(profile)).toBe(false)

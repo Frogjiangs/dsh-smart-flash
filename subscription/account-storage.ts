@@ -1,5 +1,6 @@
 // DSH owns credentials. Only a configured yes/no is kept in the account picker.
 import {PI_AI_NS,listSources,record,settingsOps,shownName,type AccountPlan,type AccountSource,type DirectoryRow,type Unavailable} from './account-plan.ts'
+import type {AdditionReceipt} from './account-edit.ts'
 import {keyNamed} from './channels-helpers.ts'
 
 export type Res<T>={ok:true;value:T}|{ok:false;error:{code?:string;message?:string}}
@@ -119,15 +120,27 @@ export async function accountRemoved(a:AccountsApi,p:AccountPlan):Promise<boolea
 export async function linkFirstAccount(a:AccountsApi,p:AccountPlan){
   try{
     const view=await a.host({kind:'changePlan',change:{addProvider:p.route}}) as
-      {endpointPlan?:{endpoints?:{id:string;route:string;providerRef?:string}[]}}|undefined
+      {linkedAccount?:{id:string;generation:number};endpointPlan?:{endpoints?:{id:string;route:string;providerRef?:string}[]}}|undefined
     const joined=view?.endpointPlan?.endpoints?.find(e=>e.route===p.subscription&&e.providerRef===p.route)
-    return {existing:false,id:joined?.id}
+    return {existing:false,id:joined?.id,firstGeneration:joined&&view?.linkedAccount?.id===joined.id?view.linkedAccount.generation:undefined}
   }catch(error){
     // The same directory lookup also works on the Models page with no open chat.
     const saved=await a.host({kind:'accountCatalog',provider:p.route}).catch(()=>undefined) as {taken?:string[]}|undefined
     if(!saved?.taken?.includes(p.route))throw error
     return {existing:true,id:undefined}
   }
+}
+
+export async function inspectAddition(a:AccountsApi,p:AccountPlan){
+  return await a.host({kind:'accountCatalog',provider:p.route,inspectAddition:true}).catch(()=>undefined) as
+    {addition?:AdditionReceipt;absent?:boolean;keyStamp?:string}|undefined
+}
+
+/** Check both the binding and its credential-change marker. No key material is returned. */
+export async function sameAddition(a:AccountsApi,p:AccountPlan,receipt?:AdditionReceipt):Promise<boolean>{
+  if(!receipt)return false
+  const seen=(await inspectAddition(a,p))?.addition
+  return !!seen&&seen.id===receipt.id&&seen.generation===receipt.generation&&seen.observed===receipt.observed&&seen.keyStamp===receipt.keyStamp
 }
 
 export async function checkAddedProfile(a:AccountsApi,p:AccountPlan,correcting=false){
@@ -152,9 +165,13 @@ export async function addKeyIfOwned(a:AccountsApi,p:AccountPlan,draft:string,rep
   unwrap(await a.remotes.credentials.set(p.ref,draft))
 }
 
-export async function removeAddedProfile(a:AccountsApi,p:AccountPlan):Promise<void>{
+export async function removeAddedProfile(a:AccountsApi,p:AccountPlan,onLostReply:()=>void):Promise<void>{
   const revision=await checkAddedProfile(a,p)
-  unwrap(await a.remotes.settings.mutate(PI_AI_NS,[{op:'unset',path:['providers',p.route]}],revision))
+  const reply=await a.remotes.settings.mutate(PI_AI_NS,[{op:'unset',path:['providers',p.route]}],revision)
+    .catch(error=>{onLostReply();throw error})
+  // DSH can turn a lost transport reply into a failed result even after applying the write.
+  if(!reply.ok&&reply.error.code==='gateway/internal')onLostReply()
+  unwrap(reply)
 }
 
 export async function clearUnusedKey(a:AccountsApi,p:AccountPlan):Promise<void>{

@@ -151,19 +151,19 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.4',notes:[
-  '「加账号」可直接接入 DSH 已有账号，也可选推荐配置或自定义地址。',
-  '「最近的请求」显示实际账号、模型、发送时段和可用的参考价。',
-  '百炼和小米沿用本机模型列表。千帆个人版请手选套餐支持的 Flash 1017。',
-  '连接工具前可查看改动。断开 VS Code 或 Nanobot 时保留原有配置。',
-  '更新后请完全退出所有 DSH 再重开。未填地址的百炼个人版需重新确认付款条件。',
+export const RELEASE={version:'0.9.5',notes:[
+  '展开「订阅对话」，按最近的用量试算 OpenCode Go 和 Ollama Cloud 的闲时、高峰总 token。',
+  '填入套餐可用额度，可选择把同套餐、同型号的标题和摘要也算进去。',
+  '缺少缓存读数时按未命中估算，并标出有多少条用了这个假设。',
+  'Zed 开启图片输入时保留注释。断开工具后可核对保留的设置。',
+  '更新完成后请完全退出所有 DSH 再重开。回退前请先断开工具。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'Link a saved DSH account, choose a preset or enter a custom endpoint.',
-  'Recent requests show the account, model, time window and available reference rates.',
-  'Bailian and Xiaomi use local model lists. Select Flash 1017 for Qianfan Personal if included.',
-  'Preview tool settings before connecting. Disconnecting VS Code or Nanobot keeps existing entries.',
-  'Restart all copies of DSH after updating. Reconfirm Bailian Personal accounts saved without a URL.',
+  'Expand Subscription chat for off-peak and peak token estimates on OpenCode Go and Ollama Cloud.',
+  'Enter a plan allowance. You can include titles and summaries on the same plan and model.',
+  'Missing cache counts are treated as misses. The estimate shows how often this assumption was used.',
+  'Enabling images keeps Zed comments. See which settings remain after disconnecting a tool.',
+  'Quit and reopen all instances of DSH after updating. Disconnect tools before rolling back.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)

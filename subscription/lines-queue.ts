@@ -3,7 +3,7 @@
 import { ACCOUNT_PROVIDER, isOfficialBalanceRoute } from './channels.ts'
 import { able, subscriptionFree, tryStopped, type Limits } from './choose.ts'
 import { isLiveRefusalReason, type LiveRouteReason } from './contracts.ts'
-import { noLineError } from './failures.ts'
+import { isPause, noLineError } from './failures.ts'
 import { learn, read } from './line-health.ts'
 import { extend, nextWake, refreshDue, slept } from './lines-wake.ts'
 import {
@@ -233,6 +233,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
   const generation = offered?.revision === state.storedPlan.revision ? offered.generation : undefined
   syncReplay(state)
   const replayEpoch = String(state.replay.last)
+  const sentWith = state.d.onSettlement && state.usageBinding(line.ep)
   const target = state.d.target(line.ep, want.model), own = state.own(line, want.model)
   let level: string | undefined, step: object | undefined
   const now = Date.now()
@@ -302,7 +303,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
     if (admitted) {
       line.slots.admitted = Math.max(0, line.slots.admitted - 1)
       state.admittedTotal = Math.max(0, state.admittedTotal - 1)
-      try { state.d.onSettlement?.(line.ep.route, line.ep.group, result, want.cacheWarm, step, line.ep.id) }
+      try { state.d.onSettlement?.(line.ep.route, line.ep.group, result, want.cacheWarm, step, sentWith) }
       catch { /* Statistics must never interfere with a settlement. */ }
     }
     row.state = result.state
@@ -338,7 +339,9 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
             || usage.reasoningTokens < 0 || usage.reasoningTokens > usage.outputTokens))) row.usageUncertain = true
     }
     sweepDisposed(state, entry.sessionId)
-    if (state.current(line)) {
+    // Keep the receipt but do not teach a replacement account the previous key's result.
+    const sameKey = (state.replay.seen.get(line.ep.id)?.rekeyed ?? 0) <= Number(replayEpoch)
+    if (state.current(line) && sameKey) {
       if (admitted && !want.aux && !paid) {
         const { model, inputTokens } = want, route = line.ep.route
         if (result.state === 'refused' && result.reason === 'request' && !want.image && inputTokens !== undefined) {
@@ -351,6 +354,16 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
         }
       }
       const fullSilent = admitted && !heard && result.state === 'unknown' && Date.now() - lastAlive >= 15_000
+      // A successful usage lookup or a title is not a successful chat. Keep this separate from
+      // the scheduler's pause, which Refresh deliberately lifts. Never inherit an earlier key's reply.
+      if (!gateway && !paid && !want.aux) {
+        const denied = result.state === 'refused' && isPause(result.reason)
+        if ((denied || result.state === 'ok') && denied !== !!own.chatDenied) {
+          if (denied) own.chatDenied = true
+          else delete own.chatDenied
+          if (line === own) save(state, 'lines', 500)
+        }
+      }
       // P2-13: auxiliary settlements never mutate pause evidence or main reprobe state.
       if (!want.aux) {
         const proved = result.state === 'ok' || (heard && result.state === 'unknown')

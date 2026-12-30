@@ -55,9 +55,9 @@ export async function rig(o: RigOptions = {}) {
   const sees = new Set<string>()
   let savings: ReturnType<typeof createSavings> | undefined, runLog: ReturnType<typeof createRunLog> | undefined
   const f = await ownerFixture({ off: true, limit: o.limit ?? 2, sees,
-    onSettlement: (route, group, result, warm, step, epId) => {
+    onSettlement: (route, group, result, warm, step, sentWith) => {
       settled.push({ warm, state: result.state, read: result.usage?.cacheReadTokens })
-      savings?.settle(route, group, result, warm, step, epId)
+      savings?.settle(route, group, result, warm, step, sentWith)
     },
     checks: Object.fromEntries(['go', 'go2', 'go3'].map(id => [id, async ep => ({ ...target(ep), account: ep.id, ...f.meters[ep.id]!, checkedAt: Date.now(),
       windows: f.meters[ep.id]!.windows!.map(w => ({ ...w, resetsAt: new Date(Date.now() + 5 * 60 * minute).toISOString() })) })])) as Record<string, NonNullable<LinesDeps['check']>>,

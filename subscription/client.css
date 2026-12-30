@@ -141,8 +141,8 @@ font-family:var(--dsw-font-family,inherit);color:var(--i);font-variant-numeric:t
 .sfl-seg-row,.sfl-menu-entry{display:flex;align-items:center;font-size:13px}
 .sfl-seg-row{gap:8px;color:var(--s);white-space:nowrap}
 .sfl-seg{display:flex;flex:1;gap:2px;padding:2px;border-radius:10px;background:var(--hv)}
-.sfl-seg:has(:nth-child(5)){flex-wrap:wrap}
-.sfl-seg:has(:nth-child(5)) .sfl-seg-btn{flex:1 0 auto}
+.sfl-seg:has(:nth-child(5)){flex-wrap:wrap}.sfl-seg:has(:nth-child(5)) .sfl-seg-btn{flex:1 0 auto}
+@container sfl-panel (max-width:340px){.sfl-seg-row .sfl-seg{flex-wrap:wrap}.sfl-seg-row .sfl-seg-btn{flex:1 0 auto;max-width:100%;padding-inline:4px}}
 .sfl-seg-btn{flex:1 1 0;height:28px;padding:0 6px;border-radius:var(--rs);color:var(--s);font-weight:500}
 .sfl-seg-btn[aria-pressed=true]{background:var(--sfl-surface);color:var(--sfl-ink);box-shadow:0 0 0 .5px var(--b2),0 1px 2px var(--sh)}
 .sfl-seg-btn[aria-disabled=true],.sfl-acc-btn:disabled{cursor:default}

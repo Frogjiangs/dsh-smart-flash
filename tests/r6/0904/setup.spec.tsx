@@ -38,7 +38,8 @@ async function form(items:DiscoveredChannel[]=[],missing=false,stored=profile){
   const unset=vi.fn(async()=>({ok:true as const,value:null}))
   const host=vi.fn(async(c:unknown)=>{
     const cmd=c as {kind:string;change?:{addProvider?:string}}
-    if(cmd.kind==='changePlan')return {endpointPlan:{endpoints:cmd.change?.addProvider?[{id:'step-2',providerRef:'my-step',route:row.route}]:[]}}
+    if(cmd.kind==='changePlan')return {linkedAccount:{id:'step-2',generation:7},editEpochs:{'step-2':7},
+      endpointPlan:{revision:2,endpoints:cmd.change?.addProvider?[{id:'step-2',providerRef:'my-step',group:'step-g2',enabled:true,route:row.route}]:[]}}
     if(cmd.kind==='bindAccount')return {verified:true}
     return {}
   })
@@ -64,16 +65,18 @@ describe('First use and existing DSH accounts',()=>{
    expect(!!get('correction')).toBe(bound)
    expect(f.set).toHaveBeenCalledTimes(1)
  })
- it('dismisses a stale correction after the link was removed while the dialog stayed open',async()=>{
+ it.each([true,false])('stops a correction when the link disappeared or its receipt is missing (receipt=%s)',async receipt=>{
    const f=await form()
-   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
+   const addition={id:'go-1',generation:1,keyStamp:'first-key',observed:'original-line'}
+   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401',...receipt?{addition}:{}}))
    await fill('provider','opencode-go');await fill('key','error-fixture');await click('submit')
-   f.host.mockRejectedValueOnce(Error('ACCOUNT_LINK_CHANGED'))
+   f.host.mockImplementationOnce(async()=>({absent:true,keyStamp:addition.keyStamp}))
    await fill('key','fixed-fixture');await click('retry-key')
-   expect(get('status').textContent).toContain('已关闭或更改')
+   if(receipt)expect(f.host).toHaveBeenCalledWith({kind:'accountCatalog',provider:'opencode-go',inspectAddition:true})
+   expect(get('status').textContent).toContain('无法确认')
    await f.reopen()
    expect(get('correction')).toBeNull()
-   expect(f.set).toHaveBeenCalledTimes(2)
+   expect(f.set).toHaveBeenCalledTimes(1)
    expect(f.mutations).toHaveBeenCalledTimes(1)
  })
  it.each(['retry','discard'])('recognizes a deletion in DSH during %s without recreating the profile',async action=>{
@@ -112,9 +115,10 @@ describe('First use and existing DSH accounts',()=>{
    const f=await form()
    let first=true
    f.host.mockImplementation(async(c:unknown)=>{
-     const cmd=c as {kind:string;expectedEndpoint?:string}
-     if(cmd.kind!=='bindAccount')return {}
-     if(first){first=false;return {endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}}
+     const cmd=c as {kind:string;expectedEndpoint?:string;inspectAddition?:boolean}
+     const addition={id:'go-1',generation:1,keyStamp:'issued',observed:'seen'}
+     if(cmd.kind!=='bindAccount')return cmd.inspectAddition?{addition}:{}
+     if(first){first=false;return {endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401',addition}}
      expect(cmd.expectedEndpoint).toBe('go-1')
      if(state==='disabled')throw Error('ACCOUNT_LINK_CHANGED')
      if(state==='unreadable')return {endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_503'}
@@ -267,7 +271,8 @@ describe('First use and existing DSH accounts',()=>{
    await click('reuse')
    expect(f.host).toHaveBeenCalledWith({kind:'changePlan',change:{addProvider:'my-step',expected:{route:row.route,billing:'subscription',model:row.model}}})
    await click('unlink')
-   expect(f.host).toHaveBeenLastCalledWith({kind:'changePlan',change:{remove:['step-2'],seen:['my-step']}})
+   expect(f.host).toHaveBeenLastCalledWith({kind:'changePlan',change:{remove:['step-2'],seen:['my-step']},
+     observed:JSON.stringify([['step-2',row.route,'step-g2','my-step',7,true,false]])})
    expect(f.providers).toEqual({'my-step':profile})
    expect(f.mutations).not.toHaveBeenCalled()
    expect(f.set).not.toHaveBeenCalled()

@@ -13,14 +13,41 @@ export function isPreviousZedProvider(actual, expected) {
     same(actual, { ...expected, available_models: [{ ...model, capabilities }] })
 }
 
+// Used only after the gateway has checked the saved entry. The normal CLI still refuses a mismatch.
+// The JSONC parser preserves offsets and decodes escaped field names, including an escaped "images".
+export function enableModelImages(bytes, id, wire) {
+  const text = bytes.toString('utf8'), bom = text.startsWith('\uFEFF') ? 1 : 0
+  const starts = new WeakMap()
+  const { root, offsets } = parseJson(text.slice(bom), id, (parent, key, at) => {
+    if (key === (id === 'zed' ? 'images' : 'input')) starts.set(parent, at + bom)
+  })
+  if (id === 'openclaw') {
+    const model = root.models?.providers?.['smart-flash']?.models?.[0]
+    if (!same(model?.input, ['text'])) return
+    const start = starts.get(model), close = offsets.get(model.input) + bom
+    fail(text[start] === '[' && text[close] === ']', 'CONFIG_CHANGED')
+    const at = text.slice(0, close).trimEnd().length
+    const gap = text.slice(start + 1, at).match(/^\s*/)[0]
+    return Buffer.from(text.slice(0, at) + ',' + gap + '"image"' + text.slice(at))
+  }
+  const bucket = wire === 'messages' ? 'anthropic_compatible' : 'openai_compatible'
+  const caps = root.language_models?.[bucket]?.smart_flash?.available_models?.[0]?.capabilities
+  if (caps?.images !== false) return
+  const at = starts.get(caps)
+  fail(at !== undefined && text.startsWith('false', at), 'CONFIG_CHANGED')
+  return Buffer.from(text.slice(0, at) + 'true' + text.slice(at + 5))
+}
+
 function appendJsonFields(text, id, closeAt, anchor, fields, depth, nl) {
   const noComments = id === 'zed' ? stripJsoncComments(text) : text
   let at = closeAt
   while (at > 0 && /[ \t\r\n]/.test(text[at - 1])) at--
   if (text[at - 1] === '{') at = closeAt
   const pad = '  '.repeat(depth)
-  const member = JSON.stringify(fields, null, 2).slice(1, -1).trimEnd().replaceAll('\n', nl + pad)
-  const tail = (at === closeAt ? nl + pad : '') + text.slice(at)
+  const compact = !text.trimEnd().includes('\n')
+  const member = compact ? JSON.stringify(fields).slice(1, -1)
+    : JSON.stringify(fields, null, 2).slice(1, -1).trimEnd().replaceAll('\n', nl + pad)
+  const tail = (!compact && at === closeAt ? nl + pad : '') + text.slice(at)
   if (!Object.keys(anchor).length) return text.slice(0, at) + member + tail
   let lastCode = closeAt - 1
   while (lastCode >= 0 && /[ \t\r\n]/.test(noComments[lastCode])) lastCode--

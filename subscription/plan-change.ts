@@ -1,18 +1,18 @@
 /** 「管理线路和账号」改一格存一格：把一处改动放进现在用着的方案，别的原样。几个窗口同时改不会互相盖掉，改同一格后到的算数。
  * 这里只管方案变成什么样；能不能存、官方余额的开关、正在跑的请求，都走 index.ts 的 saveChecked，和整张表一起存时同一套规矩。 */
-import {isOfficialBalanceRoute,type DiscoveredChannel} from './channels.ts'
+import {canLinkDiscovered,type DiscoveredChannel} from './channels.ts'
 import {ROUTES} from '../src/contracts.ts'
 import type {EndpointPlan} from '../src/endpoints.ts'
 
 export type PlanChange=
-  |{addProvider:string;expected?:Pick<DiscoveredChannel,'route'|'model'|'billing'>}
+  |{addProvider:string;expected?:Pick<DiscoveredChannel,'route'|'model'|'billing'|'elsewhere'|'customTarget'>}
   |{group:string;set:{label:string}|{limit:number}}
   /** providerRef 空着：用这条线默认的提供商。 */
   |{key:string;set:{label:string}|{providerRef:string}|{enabled:boolean}}
   /** 给这个账号再加一把密钥，编号和名字接着往下数。 */
   |{addKey:string;providerRef:string}
   /** seen：点删除时看到的提供商，一一对应。编号会重新用：别处删了这把又加一把，还是这个编号。 */
-  |{remove:readonly string[];seen?:readonly string[]}
+  |{remove:readonly string[];seen?:readonly string[];keyStamp?:string}
 
 /** 旧版本起的「API Key 2」「接入点 2」也算占了 2。 */
 const OLD_NAME=/^(?:API Key|接入点)(?= \d+$)/i
@@ -27,12 +27,13 @@ export function changePlan(plan:EndpointPlan,change:PlanChange,discovered:readon
     return g
   }
   if('addProvider' in change){
-    // Only the id came from the browser. The current DSH snapshot supplies the route, limits and account name.
+    // Use current DSH discovery for the new row. The selection only guards against a stale click.
     const d=discovered.find(x=>x.providerId===change.addProvider)
-    if(!d?.route||d.status==='excluded'||isOfficialBalanceRoute(d.route))throw Error(d?.reason??'加入失败，请到「设置 → 模型」检查这个提供商。')
-    if(d.bound)throw Error('这个提供商已经在用，请换一个。')
+    if(d?.bound&&d.status!=='excluded')throw Error('这个提供商已经在用，请换一个。')
+    if(!d?.route||!canLinkDiscovered(d))throw Error(d?.reason??'加入失败，请到「设置 → 模型」检查这个提供商。')
     const seen=change.expected
-    if(seen&&(seen.route!==d.route||seen.model!==d.model||seen.billing!==d.billing))throw Error('这个账号刚被另一个窗口改过。')
+    if(seen&&(seen.route!==d.route||seen.model!==d.model||seen.billing!==d.billing||!!seen.elsewhere!==!!d.elsewhere
+      ||(seen.customTarget!==undefined&&seen.customTarget!==d.customTarget)))throw Error('这个账号刚被另一个窗口改过。')
     const {route,providerId,limit,limitSource}=d
     const names=new Set([...groups,...endpoints].filter(r=>r.route===route).map(r=>r.label.toLowerCase()))
     const name=[...d.name],labelFor=(suffix:string)=>name.slice(0,32-suffix.length).join('').trim()+suffix

@@ -171,7 +171,8 @@ export function createHostProviders(deps: HostProvidersDeps) {
   const { ctx, root, store, registry, providers, stored, account, officialLocks, endSignal, noteDiff, setBindings, effectiveProfiles } = deps
   const rootCtx = (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')] ?? ctx
   officialLocks.attach?.(join(root, 'official-locks.json'))
-  registry.attachPins?.(customPinStore(join(root, 'subscription-bindings.json')))
+  const pins = registry.attachPins && customPinStore(join(root, 'subscription-bindings.json'))
+  if (pins) registry.attachPins?.(pins)
   const reader = createSubscriptionReader(ctx, registry, noteDiff)
   let linesRef: Lines | undefined
 
@@ -334,7 +335,8 @@ export function createHostProviders(deps: HostProvidersDeps) {
       if (ref) boundProviders.set(ref.toLowerCase(), { route: ep.route, enabled: ep.enabled })
     }
     const elsewhere = standaloneProviderIds(ctx as { llm?: { listConfigurableProviders?: () => unknown } })
-    const discovered = discoverChannels(rows, registry, { boundProviders }).map(d => elsewhere.has(d.providerId) ? { ...d, elsewhere: true } : d)
+    const discovered = discoverChannels(rows, registry, { boundProviders, customFingerprint: pins?.fingerprint })
+      .map(d => elsewhere.has(d.providerId) ? { ...d, elsewhere: true } : d)
     const officialRef = (rows && OFFICIAL_PROVIDER_IDS.find(id => Object.hasOwn(rows, id))) ?? DEEPSEEK_PROVIDER
     linesRef?.syncOfficialDefault(officialRef)
     discoveryDirty = false

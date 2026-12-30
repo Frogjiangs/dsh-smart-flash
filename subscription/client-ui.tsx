@@ -1,8 +1,27 @@
 /** Small presentational pieces shared by the subscription panel and editor (.sfl- styles). */
-import type {JSX,ReactNode} from 'react'
+import {useLayoutEffect,useRef,type JSX,type ReactNode} from 'react'
 import {tr,trOpt,useLocale} from './client-i18n.ts'
 
 export type Tone='ok'|'warn'|'bad'|'busy'|'mute'
+
+/** Repeat only text that the user cannot read in full at the current width. */
+export function useOverflowTitle<T extends HTMLElement>(text:string){
+  const ref=useRef<T>(null)
+  useLayoutEffect(()=>{
+    const el=ref.current
+    if(!el)return
+    const measure=()=>{
+      if(el.clientWidth&&el.scrollWidth>el.clientWidth)el.title=text
+      else el.removeAttribute('title')
+    }
+    measure()
+    const win=el.ownerDocument.defaultView
+    const ro=win?.ResizeObserver?new win.ResizeObserver(measure):undefined
+    ro?.observe(el)
+    return ()=>ro?.disconnect()
+  },[text])
+  return ref
+}
 
 export function Tag({tone='mute',children,title,'data-sfl':marker}:{
   tone?:Tone;children:ReactNode;title?:string|undefined;'data-sfl'?:string

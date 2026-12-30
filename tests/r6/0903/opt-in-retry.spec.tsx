@@ -7,6 +7,8 @@ import {runAccountCommand,type BindAccount} from '../../../subscription/accounts
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
 const route='synthetic',id='synthetic-1'
+const addition={id,generation:1,keyStamp:'first-key',observed:'original-line'}
+const linkedAccount={id,generation:addition.generation}
 const endpoint={id,route,group:'synthetic-g1',limit:1,label:'Work',enabled:true,providerRef:route}
 const group={id:endpoint.group,label:'Work',route,limit:1}
 const cmd:BindAccount={kind:'bindAccount',route,ref:route,label:'Work',source:route,share:false,expectedEndpoint:id}
@@ -35,14 +37,15 @@ it.each(['refused key','interrupted verification'])('adds an opt-in route only o
       credentials:{set:async()=>{keys++;return {ok:true,value:null}}},
     },
     host:async c=>{
-      const command=c as BindAccount|{kind:'changePlan'}
+      const command=c as BindAccount|{kind:'changePlan'}|{kind:'accountCatalog';inspectAddition?:true}
+      if(command.kind==='accountCatalog')return command.inspectAddition?{addition}:{models:null}
       if(command.kind==='changePlan'){
         if(++joins>1)throw Error('ACCOUNT_ALREADY_BOUND')
-        return {endpointPlan:{groups:[group],endpoints:[endpoint]}}
+        return {linkedAccount,endpointPlan:{groups:[group],endpoints:[endpoint]}}
       }
       if(!checks++){
         if(situation==='interrupted verification')throw Error('TIMEOUT')
-        return {endpointId:id,verified:false,reason:'SERVICE_HTTP_401'}
+        return {endpointId:id,verified:false,reason:'SERVICE_HTTP_401',addition}
       }
       if(command.expectedEndpoint!==id)throw Error('ACCOUNT_LINK_CHANGED')
       return {endpointId:id,verified:true}
@@ -140,6 +143,123 @@ it.each(['kept','removed','not sent'])('an interrupted opt-in respects a first a
   }finally{act(()=>root.unmount());el.remove()}
 })
 
+it.each(['same','replaced','no-marker','undo','inline'] as const)(
+  'a lost opt-in reply can prove which key failed without granting authority to remove the line (%s)',async mode=>{
+    const el=document.createElement('div'),root=createRoot(el)
+    document.body.append(el)
+    const input=(key:string)=>el.querySelector<HTMLInputElement>('[data-sfl="acc-'+key+'"]')!
+    const providers:Record<string,unknown>={}
+    let linked=false,keys=0,joins=0,swapped=false
+    const api:AccountsApi={
+      remotes:{
+        llm:{listConfigurableProviders:async()=>({ok:true,value:Object.keys(providers).map(provider=>({provider,displayName:'Synthetic',settingsNs:'llm-pi-ai'}))})},
+        settings:{
+          describe:async()=>({ok:true,value:{namespaces:[{ns:'llm-pi-ai',revision:4,value:{providers}}]}}),
+          mutate:async(_ns,ops)=>{
+            providers[route]=(ops[0] as {value:unknown}).value
+            return {ok:true,value:null}
+          },
+        },
+        credentials:{
+          describe:async refs=>({ok:true,value:Object.fromEntries(refs.map(r=>[r,{configured:keys>0}]))}),
+          set:async()=>{keys++;return {ok:true,value:null}},
+        },
+      },
+      host:async raw=>{
+        const c=raw as {kind:string;change?:{addProvider?:string};inspectAddition?:boolean}
+        if(c.kind==='changePlan'){
+          joins++;linked=!!c.change?.addProvider
+          throw Error('TIMEOUT')
+        }
+        const snapshot=mode==='no-marker'?{}:{addition:swapped?{...addition,keyStamp:'other-write'}:addition}
+        if(c.kind==='accountCatalog')return c.inspectAddition?snapshot:{taken:linked?[route]:[],models:null}
+        return keys>1?{endpointId:id,verified:true}:{endpointId:id,verified:false,reason:'SERVICE_HTTP_401',...snapshot,created:false}
+      },
+    }
+    const open=()=>act(async()=>root.render(<AddAccountDialog subscriptions api={api} onClose={()=>{}}/>))
+    try{
+      await open()
+      await act(async()=>{input('provider').value=route;input('provider').dispatchEvent(new Event('change',{bubbles:true}))})
+      input('key').value='bad-fixture'
+      await act(async()=>input('submit').click())
+      expect(input('retry-key')).toBeTruthy()
+      if(mode==='undo')await act(async()=>input('discard').click())
+      else{
+        if(mode!=='inline'){
+          await act(async()=>root.render(null))
+          swapped=mode==='replaced'
+          await open()
+          expect(input('correction')).toBeTruthy()
+        }
+        input('key').value='correct-fixture'
+        await act(async()=>input(mode==='inline'?'retry-key':'submit').click())
+      }
+      expect(joins).toBe(1)
+      expect(linked).toBe(true)
+      expect(keys).toBe(mode==='same'||mode==='inline'?2:1)
+      expect(input('done')).toBeTruthy()
+      if(keys===1)expect(input('status').textContent).toMatch(/没有更改|无法确认|not changed|could not be confirmed/)
+    }finally{act(()=>root.unmount());el.remove()}
+  })
+
+it.each([true,false])('sends a JSON-safe inspection when the key marker has expired (linked=%s)',async linked=>{
+  const result=await runAccountCommand({kind:'accountCatalog',provider:route,inspectAddition:true},{
+    read:()=>({revision:4,groups:[group],endpoints:linked?[endpoint]:[]}),
+    save:vi.fn(),check:vi.fn(),stamp:()=>({generation:1,revision:4}),keyStamp:()=>undefined,
+  })
+  expect(result).toStrictEqual(linked?{}:{absent:true})
+  expect(JSON.parse(JSON.stringify(result))).toStrictEqual(result)
+})
+
+it('does not claim a replacement key after a second lost reply',async()=>{
+  const el=document.createElement('div'),root=createRoot(el)
+  document.body.append(el)
+  const input=(key:string)=>el.querySelector<HTMLInputElement>('[data-sfl="acc-'+key+'"]')!
+  const providers:Record<string,unknown>={}
+  const unset=vi.fn(async()=>({ok:true as const,value:null}))
+  let retries=0,stamp:string|undefined
+  const api:AccountsApi={
+    remotes:{
+      llm:{listConfigurableProviders:async()=>({ok:true,value:[]})},
+      settings:{
+        describe:async()=>({ok:true,value:{namespaces:[{ns:'llm-pi-ai',revision:4,value:{providers}}]}}),
+        mutate:async(_ns,ops)=>{
+          const op=ops[0] as {op:string;value?:unknown}
+          if(op.op==='unset')delete providers[route]
+          else providers[route]=op.value
+          return {ok:true,value:null}
+        },
+      },
+      credentials:{set:async()=>({ok:true,value:null}),unset},
+    },
+    host:async raw=>{
+      const c=raw as {kind:string;trackAddition?:boolean;inspectAddition?:boolean}
+      if(c.kind==='changePlan')throw Error('TIMEOUT')
+      if(c.kind==='bindAccount'){
+        retries++
+        if(c.trackAddition)stamp='wrongly-adopted'
+        throw Error('TIMEOUT')
+      }
+      if(c.inspectAddition)return {absent:true,...stamp?{keyStamp:stamp}:{}}
+      return {models:null,taken:[]}
+    },
+  }
+  try{
+    await act(async()=>root.render(<AddAccountDialog subscriptions api={api} onClose={()=>{}}/>))
+    await act(async()=>{input('provider').value=route;input('provider').dispatchEvent(new Event('change',{bubbles:true}))})
+    input('key').value='own-fixture'
+    await act(async()=>input('submit').click())
+    stamp=undefined // another window replaced the credential, retaining this DSH profile
+    await act(async()=>input('retry-flash').click())
+    expect(retries).toBe(1)
+    await act(async()=>input('discard').click())
+    expect(Object.hasOwn(providers,route)).toBe(true)
+    expect(unset).not.toHaveBeenCalled()
+    expect(stamp).toBeUndefined()
+    expect(input('status').textContent).toMatch(/无法确认|could not be confirmed/)
+  }finally{act(()=>root.unmount());el.remove()}
+})
+
 it('keeps retrying only removal when undo unlinked the account but DSH refused to delete the profile',async()=>{
   const el=document.createElement('div'),root=createRoot(el)
   document.body.append(el)
@@ -160,10 +280,11 @@ it('keeps retrying only removal when undo unlinked the account but DSH refused t
       credentials:{set:async()=>({ok:true,value:null}),unset:async()=>{keyDeleted++;return {ok:true,value:null}}},
     },
     host:async c=>{
-      const command=c as {kind:string;change?:{remove?:string[]}}
-      if(command.kind==='bindAccount'){links++;return {endpointId:id,verified:false,reason:'SERVICE_HTTP_401'}}
+      const command=c as {kind:string;inspectAddition?:boolean;change?:{remove?:string[]}}
+      if(command.inspectAddition)return removed?{absent:true,keyStamp:addition.keyStamp}:{addition}
+      if(command.kind==='bindAccount'){links++;return {endpointId:id,verified:false,reason:'SERVICE_HTTP_401',addition}}
       if(command.change?.remove){removed++;return {}}
-      return {endpointPlan:{groups:[group],endpoints:[endpoint]}}
+      return {linkedAccount,endpointPlan:{groups:[group],endpoints:[endpoint]}}
     },
   }
   try{

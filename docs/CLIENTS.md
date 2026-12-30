@@ -52,7 +52,9 @@ On Messages, Hermes 1.1.2 requests 128,000 output tokens by default for an unfam
 
 ### Disconnect
 
-Click **Disconnect**. The token stops working at once, and the config section, launch file and environment variable are removed. If a step fails, it tells you what is left.
+Click **Disconnect**. The panel confirms whether the token was revoked and lists any files to check. Smart Flash removes its launch files, environment variables and settings it can identify as its own. Entries already present when you connected stay in place. If you roll back and upgrade again, an older version may have left an incomplete record. For Zed and OpenClaw the panel names the entry to inspect. Keep your own edits.
+
+When enabling image input for Zed or OpenClaw, this version updates only the corresponding model settings. Zed comments and neighboring settings stay in place. If you need to roll back, disconnect tools before downgrading and reconnect them afterward.
 
 ## While you use it
 

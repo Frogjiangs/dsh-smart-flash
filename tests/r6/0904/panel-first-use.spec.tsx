@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 /** What the panel says around a first use. The real router (Lines) decides where a message goes and what the panel is given;
  * only the readings are made up. No Host, network, key or DSH session is touched. */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EndpointPlan } from '../../../src/endpoints.ts'
@@ -11,7 +14,7 @@ import { diagnoseRouteMeter, routesOf, statusLine, type LiveViewExt } from '../.
 import type { LiveBinding } from '../../../subscription/contracts.ts'
 import { Lines } from '../../../subscription/lines.ts'
 import { getCatalogProfile } from '../../../subscription/profiles/catalog-0615.mjs'
-import { cleanups, click, mountDock } from '../subscription-ui/fixture.tsx'
+import { cleanups, click, mountDock, fakeDirectory } from '../subscription-ui/fixture.tsx'
 import { served } from '../subscription-ui/served.ts'
 
 const TENCENT = 'tencent-tokenhub-personal', QWEN = 'qwen-token-plan-individual-cn', STEP = 'stepfun-step-plan-global', ZEN = 'zenmux-builder', OFFICIAL = 'deepseek-api'
@@ -45,7 +48,8 @@ const READS: Record<string, () => Reading> = {
 }
 
 /** Go and Ollama have their rows from the start, as in a new installation, and stay 「未接入」 unless named here. */
-function desk(...added: string[]) {
+function desk(...added: string[]) { return deskAt(undefined, ...added) }
+function deskAt(file: string | undefined, ...added: string[]) {
   const routes = [...new Set(['go', 'ollama', ...added])], refs: Record<string, string> = { go: 'opencode-go', ollama: 'ollama-cloud', [OFFICIAL]: 'deepseek' }
   const command = { api: 'openai-completions', apiKeyEnv: 'LAB_KEY', baseURL: 'https://api.commandcode.ai/provider/v1', models: [{ id: 'deepseek/deepseek-v4.1-flash' }] }
   const ref = (route: string) => route === COMMAND ? COMMAND : refs[route] ?? getCatalogProfile(route)!.defaultProvider
@@ -55,7 +59,9 @@ function desk(...added: string[]) {
   /** A string is a failed check with that reason, the way native.mjs reports it. */
   const reads: Record<string, () => Reading> = { ...READS }
   let configured: string[] | undefined = [OLD_FLASH]
+  const errors: Record<string,string> = {}
   const target = (ep: { route: string }) => {
+    if (errors[ep.route]) throw Error(errors[ep.route])
     if (!added.includes(ep.route)) throw Error('PROVIDER_NOT_CONFIGURED')
     if (ep.route === QIANFAN) throw Error('MODEL_NOT_CONFIGURED')
     if (ep.route === COMMAND) return { route: ep.route, provider: COMMAND, baseURL: command.baseURL, model: command.models[0]!.id }
@@ -63,6 +69,7 @@ function desk(...added: string[]) {
     return { route: ep.route, provider: ref(ep.route), baseURL: p?.exactBases[0] ?? 'https://' + ep.route + '.example/v1', model: p?.flash1214Ids[0] ?? p?.supportedModelIds[0] ?? 'deepseek-v4.1-flash' }
   }
   const lines = new Lines({
+    file,
     configuredModels: () => configured?.map(id => ({ id })),
     registry: createChannelRegistry(() => added.includes(COMMAND) ? { [COMMAND]: command } : {}), target, keyStamp: async ep => 'key of ' + ep.id,
     store: { read: () => structuredClone(plan), save: (next: EndpointPlan) => structuredClone(plan = { ...structuredClone(next), revision: plan.revision + 1 }) } as never,
@@ -75,7 +82,7 @@ function desk(...added: string[]) {
   cleanups.push(() => lines.dispose())
   const acquire = () => lines.acquire(SESSION, new AbortController().signal, undefined, undefined, { until: Date.now(), noQuotaWait: true })
   return {
-    lines, reads, acquire, models: (next?: string[]) => { configured = next },
+    lines, reads, errors, acquire, models: (next?: string[]) => { configured = next },
     view: () => lines.view(SESSION) as unknown as LiveViewExt,
     confirm: (route: string) => lines.setOverageConsent(route + '-1', true),
     turn: (route: string, enabled: boolean) => { const at = lines.endpointPlan(); lines.save({ ...at, endpoints: at.endpoints.map(e => e.route === route ? { ...e, enabled } : e) }) },
@@ -84,8 +91,8 @@ function desk(...added: string[]) {
       try { const seat = await acquire(); seat.finish({ state: 'unsent' }); return seat.route } catch { return 'nowhere' }
     },
     async refused(reason: 'auth' | 'quota') { (await acquire()).finish({ state: 'refused', reason }) },
-    async panel() {
-      const dock = await mountDock(container, this.view(), { handler: async () => this.view() })
+    async panel(selected = true) {
+      const dock = await mountDock(container, this.view(), { handler: async () => this.view(), directory: fakeDirectory(selected) })
       await click(dock.trigger())
       const at = (sel: string) => dock.panel()!.querySelector(sel)?.textContent ?? ''
       const shown = {
@@ -103,6 +110,222 @@ function header(view: LiveViewExt): string {
   const diags = Object.fromEntries(routesOf(view).map(r => [r, diagnoseRouteMeter(view, r)]))
   return statusLine({ view, diags, error: '', viewAt: Date.now(), refreshing: false, failure: null, switching: false }).text
 }
+
+describe('Chat access and usage checks are separate', () => {
+  const warned = /下一条可能用官方余额扣费|may charge your official balance/i
+  const denied = /对话曾被拒|Chat was refused/i
+  const exhausted = (route: string): Reading => {
+    const resetsAt = new Date(Date.now()+HOUR).toISOString()
+    return { eligible: false, reason: 'QUOTA_EXHAUSTED', ...(route === 'go'
+      ? { windows: [{ key: 'rolling', percent: 100, status: 'exhausted', resetsAt }] }
+      : { includedUsd: 0, allowanceUsd: 20, resetsAt }) } as Reading
+  }
+  it.each(['auth','region','permission'] as const)('keeps the balance warning after a usage refresh for %s', async reason => {
+    const d = desk('go', OFFICIAL)
+    await d.lines.refresh()
+    const initial = await d.acquire()
+    expect(initial.route).toBe('go')
+    expect(initial.admit()).toBe(true)
+    initial.finish({ state: 'refused', reason })
+    expect((await d.panel()).callout).toMatch(warned)
+    await d.lines.refresh()
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    for (const lang of LANGS) {
+      setLocale(lang)
+      const p = await d.panel()
+      expect(p.callout).toMatch(warned)
+      expect(p.cards.go).toMatch(denied)
+      expect(p.cards.go).not.toMatch(/下一条用它|Up next/)
+      expect(p.all).not.toMatch(/新对话先用 OpenCode Go|New chats start with OpenCode Go/)
+    }
+    const retry = await d.acquire()
+    expect(retry.route).toBe('go')
+    retry.finish({ state: 'ok' })
+    const p = await d.panel()
+    expect(p.callout).not.toMatch(warned)
+    expect(p.cards.go).not.toMatch(denied)
+  })
+  it('keeps only the warning across a restart and clears it after the replacement key works', async () => {
+    const folder = mkdtempSync(join(tmpdir(),'sf-access-'))
+    cleanups.push(() => rmSync(folder,{recursive:true,force:true}))
+    const open = () => deskAt(join(folder,'lines.json'),'go',OFFICIAL)
+    const d = open()
+    await d.lines.refresh()
+    await d.refused('auth')
+    d.lines.dispose()
+    const next = open()
+    await next.lines.refresh()
+    expect((await next.panel()).callout).toMatch(warned)
+    const retry = await next.acquire()
+    expect(retry.route).toBe('go')
+    retry.finish({ state: 'ok' })
+    next.lines.dispose()
+    const last = open()
+    await last.lines.refresh()
+    expect((await last.panel()).all).not.toMatch(warned)
+  })
+  it('does not use an auxiliary reply or a fresh reading as a chat success', async () => {
+    const d = desk('go', OFFICIAL)
+    await d.lines.refresh()
+    await d.refused('auth')
+    await d.lines.refresh()
+    const title = await d.lines.acquire(SESSION,new AbortController().signal,undefined,'title',{until:Date.now(),noQuotaWait:true})
+    expect(title.route).toBe('go')
+    title.finish({ state:'ok' })
+    expect((await d.panel()).callout).toMatch(warned)
+    const next = await d.acquire()
+    next.finish({ state:'unsent' })
+    expect((await d.panel()).callout).toMatch(warned)
+  })
+  it('does not carry a late refusal to the replacement account', async () => {
+    const d = desk('go', OFFICIAL)
+    d.lines.trackBindings(eps => eps.map(e => ({ id:e.id, route:e.route, provider:e.providerRef!, ref:'ref-'+e.route })))
+    await d.lines.refresh()
+    const old = await d.acquire()
+    expect(old.route).toBe('go')
+    expect(old.admit()).toBe(true)
+    d.lines.accountsChanged('ref-go')
+    d.lines.invalidateProviders()
+    old.finish({ state:'refused', reason:'auth' })
+    expect((await d.panel()).callout).not.toMatch(warned)
+    await d.lines.refresh()
+    expect((await d.panel()).cards.go).not.toMatch(denied)
+  })
+  it('does not promise a reply without paid fallback or let unrelated saves resolve a refusal', async () => {
+    const d = desk('go')
+    d.lines.trackBindings(eps => eps.map(e => ({ id:e.id, route:e.route, provider:e.providerRef!, ref:'ref-'+e.route })))
+    await d.lines.refresh()
+    await d.refused('auth')
+    d.lines.accountsChanged('ref-ollama')
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    const p = await d.panel()
+    expect(p.cards.go).toMatch(denied)
+    expect(p.all).not.toMatch(warned)
+    d.lines.accountsChanged('ref-go')
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    // Saving is also emitted for the same key. The warning ends with a successful chat.
+    expect((await d.panel()).cards.go).toMatch(denied)
+    const retry = await d.acquire()
+    expect(retry.admit()).toBe(true)
+    retry.finish({state:'ok'})
+    expect((await d.panel()).cards.go).not.toMatch(denied)
+  })
+  it.each(['go','ollama'])('retains the warning if the same rejected key is pasted again on %s',async route=>{
+    const d = desk(route,OFFICIAL)
+    d.lines.trackBindings(eps=>eps.map(e=>({ id:e.id, route:e.route, provider:e.providerRef!, ref:'ref-'+e.route })))
+    await d.lines.refresh()
+    await d.refused('auth')
+    d.lines.accountsChanged('ref-'+route)
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    expect((await d.panel()).callout).toMatch(warned)
+    const retry = await d.acquire()
+    expect(retry.route).toBe(route)
+    expect(retry.admit()).toBe(true)
+    retry.finish({state:'ok'})
+    expect((await d.panel()).callout).not.toMatch(warned)
+  })
+  it.each(['go','ollama'])('warns about an enabled balance if %s is held for a fresh usage reading',async route=>{
+    const d = desk(route,OFFICIAL)
+    d.lines.trackBindings(eps=>eps.map(e=>({ id:e.id, route:e.route, provider:e.providerRef!, ref:'slot-'+e.route })))
+    d.reads[route] = () => exhausted(route)
+    await d.lines.refresh()
+    expect(d.view().routeStatus[route]?.kind).toBe('quota')
+    d.reads[route] = ()=>'SERVICE_HTTP_503'
+    d.lines.accountsChanged('slot-'+route)
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    expect(d.view().routeStatus[route]?.usagePending).toBe(true)
+    const screens = []
+    for(const lang of LANGS){
+      setLocale(lang)
+      screens.push(await d.panel())
+    }
+    expect(await d.goes()).toBe(OFFICIAL)
+    for(const screen of screens){
+      expect(screen.callout).toMatch(/官方余额.*扣费|charge your official balance/i)
+      expect(screen.callout).toMatch(/刷新用量|Refresh usage/)
+      expect(screen.cards[route]).not.toMatch(/额度用完|Quota exhausted|下一条用它|Up next/i)
+    }
+    d.reads[route]=READS[route]!
+    await d.lines.refresh()
+    expect(await d.goes()).toBe(route)
+    expect((await d.panel()).callout).not.toMatch(/官方余额.*扣费|charge your official balance/i)
+  })
+  it.each(['go','ollama'])('discards the old amount after a key edit and keeps an exhaustion hold until rechecked on %s',async route=>{
+    const d = desk(route)
+    d.lines.trackBindings(eps=>eps.map(e=>({ id:e.id, route:e.route, provider:e.providerRef!, ref:'ref-'+e.route })))
+    const unread = () => 'SERVICE_HTTP_503'
+    const rotate = async () => {
+      d.reads[route] = unread
+      d.lines.accountsChanged('ref-'+route)
+      d.lines.invalidateProviders()
+      await d.lines.refresh()
+    }
+    await d.lines.refresh()
+    expect(d.view().meters[route]?.eligible).toBe(true)
+    await rotate()
+    expect(d.view().meters[route]?.windows).toBeUndefined()
+    expect(d.view().meters[route]?.includedUsd).toBeUndefined()
+    d.reads[route] = () => exhausted(route)
+    await d.lines.refresh()
+    expect(d.view().routeStatus[route]?.kind).toBe('quota')
+    await rotate()
+    expect(d.view().routeStatus[route]).toMatchObject({kind:'quota',usagePending:true})
+    expect(d.view().routeStatus[route]?.until).toBeUndefined()
+    for (const lang of LANGS) {
+      setLocale(lang)
+      const card = (await d.panel()).cards[route]
+      expect(card).toMatch(/还没读到用量|No usage data yet/)
+      expect(card).not.toMatch(/额度用完|Quota exhausted|0%|约 .* 恢复|Back around/i)
+    }
+    expect(await d.goes()).toBe('nowhere')
+    d.reads[route]=READS[route]!
+    await d.lines.refresh()
+    expect(await d.goes()).toBe(route)
+  })
+})
+
+describe('Only claim what this configuration and the selected model can do', () => {
+  it.each(['UNAPPROVED_PROVIDER_TARGET','INVALID_PROVIDER_BINDING'])('explains a changed subscription endpoint (%s) in chat and on the panel', async reason => {
+    const d = desk('go')
+    await d.lines.refresh()
+    d.errors.go = reason
+    d.lines.invalidateProviders()
+    const v = d.view()
+    expect(v.endpoints.find(e=>e.route==='go')?.status?.bindingMismatch).toBe(true)
+    expect(v.endpoints.find(e=>e.route==='go')?.checkState).toBe('fail')
+    await expect(d.acquire()).rejects.toThrow(/地址.*密钥.*地区.*重新接入/)
+    for(const lang of LANGS){
+      setLocale(lang)
+      const panel=await d.panel()
+      expect(panel.all).not.toMatch(/还没加订阅账号|No subscription accounts added|UNAPPROVED|INVALID_PROVIDER_BINDING/)
+      expect(panel.callout).toMatch(lang==='zh'?/地址.*地区.*重新接入/:/URL.*region.*reconnect/i)
+      expect(panel.cards.go).toMatch(lang==='zh'?/配置不符/:/configuration mismatch/i)
+    }
+    delete d.errors.go
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    expect(await d.goes()).toBe('go')
+  })
+  it('labels the last subscription reply and hides predictions when another model is selected', async () => {
+    const d=desk('go')
+    await d.lines.refresh()
+    const seat=await d.acquire()
+    expect(seat.admit()).toBe(true)
+    seat.finish({state:'ok'})
+    for(const lang of LANGS){
+      setLocale(lang)
+      const other=await d.panel(false)
+      expect(other.all).toMatch(lang==='zh'?/上次智能订阅回复/:/Last Smart Subscription reply/)
+      expect(other.all).not.toMatch(/下一条用它|Up next|新对话先用|New chats start with|本会话首选|This session prefers/i)
+      expect((await d.panel()).all).not.toMatch(/上次智能订阅回复|Last Smart Subscription reply/)
+    }
+  })
+})
 
 describe('A line picked by hand', () => {
   it('is called the only one exactly while no other subscription answers for it', async () => {

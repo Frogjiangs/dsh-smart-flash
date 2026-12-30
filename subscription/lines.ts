@@ -70,6 +70,7 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
       limit: Math.min(epCap, Math.max(1, finite(keep?.limit) ? Math.round(keep.limit) : ep.limit)),
       restUntil: 0, strikes: 0, samples: 0, speedAt: keptSpeedAt, okRun: 0, full: false, decAt: 0, readAt: 0,
       ...keptScore !== undefined ? { score: keptScore } : {},
+      ...keep?.chatDenied === true && !isOfficialBalanceRoute(ep.route) && { chatDenied: true as const },
       ...keptSpent && { ...keptSpent, spent: { ...keptSpent.spent, unread: true as const } },
     }
     // Sync paid line reset initiated by owner-settings.ts when official balance is re-enabled after 402.
@@ -259,16 +260,14 @@ export class Lines {
     if (this.#usageCache?.plan === plan && this.#usageCache.replay === replay.last) return this.#usageCache.rows
     const labels = new Map(plan.groups.map(g => [g.id, g.label]))
     const rows = plan.endpoints.map(ep => ({
-      id: ep.id, route: ep.route, group: ep.group, label: labels.get(ep.group) ?? ep.label,
-      providerRef: ep.providerRef ?? this.#state.d.registry.get(ep.route)?.defaultProvider,
-      rekeyed: replay.seen.get(ep.id)?.rekeyed ?? 0,
+      id: ep.id, label: labels.get(ep.group) ?? ep.label, ...this.#state.usageBinding(ep),
     }))
     return (this.#usageCache = { plan, replay: replay.last, rows }).rows
   }
   save(plan: EndpointPlan, official?: boolean, fixedGroups?: readonly string[]): EndpointPlan { return savePlan(this.#state, plan, official, fixedGroups) }
   reload(): void { reload(this.#state) }
   syncPlan(): void { syncPlan(this.#state) }
-  invalidateProviders(): void { invalidateProviders(this.#state) }
+  invalidateProviders(changedRef?: string): void { invalidateProviders(this.#state, changedRef) }
   /** Overrides can replace a key. Adapter removal alone must preserve the reading used to restore the default model. */
   invalidateQuotaProofs(source: 'adapters' | 'override' = 'override'): void {
     const state = this.#state

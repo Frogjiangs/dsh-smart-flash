@@ -13,7 +13,7 @@ import {Main,TWO_LINES,waitLine} from './client-home.tsx'
 import {Manage,backgroundSwitches} from './client-manage.tsx'
 import {officialRow} from './client-quota.ts'
 import {receiptSets,type IssueJump} from './client-receipts.tsx'
-import {ChevronIcon,CloseIcon,RefreshIcon,Switch} from './client-ui.tsx'
+import {ChevronIcon,CloseIcon,RefreshIcon,Switch,useOverflowTitle} from './client-ui.tsx'
 import {isEn,t,toggleLocale,tr,useLocale} from './client-i18n.ts'
 
 /** 只在切页时定位。落点是标题或展开按钮，连续按 Enter 不会误改开关。 */
@@ -156,10 +156,12 @@ export function PanelContent(props:PanelProps):JSX.Element {
   const routes=view?routesOf(view):[]
   const diags:Diags|undefined=view?Object.fromEntries(routes.map(r=>[r,diagnoseRouteMeter(view,r,now)])):undefined
   const cap=view?capacityOf(view):undefined
-  const issue=view&&diags&&cap?activePickIssue(view,diags,cap,now):undefined
+  const issue=view&&diags&&cap?activePickIssue(view,diags,cap,now,props.waitingSuppressed||!model.selected):undefined
   const told=toldRoute(issue)
   const status=statusLine({view,diags,error,viewAt:props.viewAt,refreshing,failure:props.failure,switching:model.switching,now,told})
   const statusText=status.text
+  const fullStatus=(editing?t('所有会话共用 · ','Shared across chats · '):'')+statusText
+  const statusRef=useOverflowTitle<HTMLElement>(fullStatus)
   const refreshBlocked=!view||refreshing
   const refreshLabel=refreshing?t('刷新中…','Refreshing…'):props.failure?.kind==='refresh'?t('重试','Retry'):t('刷新用量','Refresh usage')
   const receipts=view?receiptSets(view):{all:[],mainRows:[],issueRows:[]}
@@ -191,8 +193,7 @@ export function PanelContent(props:PanelProps):JSX.Element {
         </div>
       </div>
       <div className="sfl-head-sub sfl-head-row">
-        <small className="sfl-statusline" data-sfl="status" data-tone={status.tone} hidden={savingNote}>
-          {editing?t('所有会话共用 · ','Shared across chats · '):''}{statusText}</small>
+        <small className="sfl-statusline" data-sfl="status" data-tone={status.tone} hidden={savingNote} ref={statusRef}>{fullStatus}</small>
         {editing&&<footer ref={setEditorFooter} data-sfl="editor-footer" className="sfl-editor-footer"
           style={{minWidth:0,flex:savingNote?1:undefined}}/>}
         <span className="sfl-sr" role="status" data-sfl="status-live">

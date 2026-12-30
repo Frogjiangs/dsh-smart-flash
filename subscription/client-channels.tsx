@@ -13,6 +13,7 @@ import {LIMIT_GUARD} from '../src/endpoints.ts'
 import {Tag} from './client-ui.tsx'
 import type {Note} from './client-panel-types.ts'
 import {isCoreBuiltinRoute} from './profiles/builtin.ts'
+import {canLinkDiscovered,linkSelection} from './channels.ts'
 import {getCatalogProfile} from './profiles/catalog-0615.mjs'
 import {providerLabel,wholeOf} from './client-providers.ts'
 import {PROBE_I18N,planNoticeKey} from './probe-format-i18n.mjs'
@@ -332,7 +333,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
         const plan=getCatalogProfile(item.route??item.providerId)
         const name=providerLabel(item.providerId,item.name),notice=planNoticeKey(item.overageWarning??plan?.overageWarning)
         const noFlash=plan?.flash1214Ids.length===0,needsProof=plan?.billingBoundary==='requires-proof',needsConsent=Boolean(plan?.overageConsent)
-        const available=item.status!=='excluded'&&!!item.route
+        const available=canLinkDiscovered(item)
         const canRoute=available&&!noFlash&&!needsProof&&!needsConsent&&notice!=='paidPack'
         // A metered or consent-gated account can still be added for quota checks, confirmation or other supported models,
         // except plans with neither Flash 1214 nor verified subscription-only billing (e.g. Kimi Code),
@@ -355,7 +356,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
             <span className="sfl-mono sfl-mute">{item.providerId}</span>
             {!canAdd?<Tag tone="mute">{off}</Tag>
               :<button type="button" className="sfl-btn sfl-btn-primary" data-sfl={canRoute?'join-provider':'add-provider'} disabled={locked||busy}
-                onClick={()=>void saves.save(cell,{kind:'changePlan',change:{addProvider:item.providerId}},item.providerId)}>
+                onClick={()=>void saves.save(cell,{kind:'changePlan',change:linkSelection(item)},item.providerId)}>
                 {busy?t('正在加入…','Adding…'):canRoute?t('加入选路','Add to routing'):t('添加账号','Add account')}</button>}
           </div>
           <p className="sfl-note" data-sfl="discovered-reason">

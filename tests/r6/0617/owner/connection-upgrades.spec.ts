@@ -5,15 +5,10 @@ import { sorted } from '../../../../scripts/cli/config-blocks.mjs'
 import { contentDigest, launcher, written } from '../../../../subscription/gateway-launch.ts'
 import { getHarness } from '../../../../subscription/harness/templates/index.mjs'
 import { shPath } from '../../../../subscription/harness/templates/launchers.mjs'
+import { restartConnection as restart } from './restart-connection.ts'
 import { model, ownerFixture } from './fixture.ts'
 
 const read = (file: string) => readFileSync(file, 'utf8')
-const restart = async (f: Awaited<ReturnType<typeof ownerFixture>>) => {
-  f.deps.port = f.initial.port
-  await f.command({ kind: 'setGatewayEnabled', enabled: false })
-  return (await f.command({ kind: 'setGatewayEnabled', enabled: true })).clients[0].connection
-}
-
 // RC2 used one file in Cline's normal data directory. It hashed the entire document except for the date.
 it.each(['original', 'another login', 'edited', 'occupied'])('upgrades the RC2 Cline file (%s)', async kind => {
   const f = await ownerFixture()

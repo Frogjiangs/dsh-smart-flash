@@ -1,6 +1,7 @@
 /** 账号换过密钥（或改指另一把）以后，换之前产生的思考内容不再发给它。每条回答盖上当时已知的“最近一次有账号换密钥”的时刻；
  * 账号自己换的时刻记在它名下，随 lines.json 保存，重启后照样认得。只拿上次看到的和现在看到的比：头一回见到、这次读不到，都不算换过。 */
 import type { LinesState } from './lines-state.ts'
+import { credentialSaved } from './line-health.ts'
 import { save, type SavedLines } from './state-files.ts'
 
 /** `changedRef`：这个密钥引用里的值刚被换掉。 */
@@ -14,6 +15,7 @@ export function syncReplay(state: LinesState, changedRef?: string): void {
     const sig = row ? JSON.stringify([row.provider, row.route, row.ref, row.url]) : was?.sig
     const moved = ref !== undefined && ref === changedRef || was?.sig !== undefined && was.sig !== sig
     replay.seen.set(id, { ref, sig, rekeyed: moved ? at : was?.rekeyed ?? 0 })
+    if (moved) credentialSaved(state, id)
     any ||= moved
   }
   if (!any) return

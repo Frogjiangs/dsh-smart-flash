@@ -396,7 +396,11 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       }
       const token = windows ? await userEnv.read(env) : session.get(c.clientId) ?? deps.env?.[env] ?? process.env[env]
       if (!token || grants.issuer.verify('Bearer ' + token) !== c.clientId) return failed('TOKEN_MISSING')
-      const verifyEntry = (bytes: Buffer) => entry(row.id as WritableClient, settings, bytes).digest === r.mainDigest
+      const verifyEntry = (bytes: Buffer) => {
+        // A release that only understood the complete entry may have left an older removal scope.
+        const actual = entry(row.id as WritableClient, settings, bytes, r.jsonScope?.added)
+        return actual.digest === r.mainDigest && (!r.jsonScope || actual.jsonScope?.digest === r.jsonScope.digest)
+      }
       const local = await doctor(row, settings, false, { ...deps, ...(hasEntry(r) && { verifyEntry }),
         env: { ...deps.env ?? process.env, [env]: token } }, await cli)
       if (!local.ok) {
@@ -407,6 +411,19 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       const probe = await runStatus({ port, token, tokenEnvVar: env, json: true, probeWires: true })
       return probe.ok ? { ok: true } : failed(probe.error)
     } catch { return failed('CHECK_FAILED') }
+  }
+
+  // An unchanged match at connect time may since have been removed outside Smart Flash.
+  function reusedEntry(c: GatewayClientSummary, r: Receipt) {
+    if (hasEntry(r) || !r.target || isRetiredGemini(c)) return false
+    try {
+      const { row, settings } = recipe(c, r), id = row.id as WritableClient
+      if (display(id) !== r.target) return false
+      const { bytes } = snapshot(configTarget(id, deps))
+      if (!bytes) return false
+      entry(id, settings, bytes)
+      return true
+    } catch { return false } // An unreadable entry cannot be reported as present.
   }
 
   async function disconnect(c: GatewayClientSummary & { digest: string }, revoke: (id: string) => boolean, remove: boolean) {
@@ -434,6 +451,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       }
     }
     let leftTarget = r.target
+    const configKept = remove && reusedEntry(c, r)
     try {
       if (remove && hasEntry(r)) {
         if (display(id) !== r.target) throw Error('CONFIG_CHANGED')
@@ -454,6 +472,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       busy.delete(id)
     }
     return { ok: !configLeft && !envLeft && !extraLeft, revoked: true, configLeft, envLeft,
+      ...(configKept && !configLeft && { configKept: true }),
       ...(extraLeft && { extraLeft }), ...(leftTarget && { target: leftTarget }), env: tokenVariable(id) }
   }
   return { tools, list, restore, refresh, cancelPending,

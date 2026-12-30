@@ -8,7 +8,7 @@ import { savedTools } from './gateway-grants.ts'
 import type { Result } from './lines-types.ts'
 import { FLASH_PRICE, providerId, providerName } from './profiles/savings.ts'
 import { LOG_DIR, LOG_KEEP_DAYS, LOG_MAX_LINE_BYTES, localDay, logFileOf } from './run-log.ts'
-import { DSH, UNNAMED, accountTag, isTransientLedgerError, pastRequests, tag, usageByTool, type Account, type UsageRow } from './tool-usage.ts'
+import { DSH, UNNAMED, accountTag, isTransientLedgerError, pastRequests, tag, usageByTool, type Account, type UsageBinding, type UsageRow } from './tool-usage.ts'
 
 const KEEP = 62
 const valid = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
@@ -148,7 +148,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
       miss: warm ? 0 : miss, output: warm ? 0 : output, who, acct,
     })
   }
-  function settle(route: string, group: string, result: Result, warm: boolean, step?: object, endpointId?: string) {
+  function settle(route: string, group: string, result: Result, warm: boolean, step?: object, sentWith?: UsageBinding) {
     if (closed) return
     if (step && !firstFailure.has(step) && (result.state === 'refused' || result.state === 'unknown')) {
       firstFailure.set(step, group)
@@ -158,7 +158,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
     const { inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0 } = result.usage
     if (!valid(inputTokens) || !valid(outputTokens) || !valid(cacheReadTokens) || !valid(cacheWriteTokens)) return
     const first = step && firstFailure.get(step)
-    const account = endpointId ? bound(endpointId) : bindings().find(ep => ep.group === group)
+    const account = sentWith ?? bindings().find(ep => ep.group === group)
     record(totals, Date.now(), route, warm, !warm && first !== undefined && first !== group,
       cacheReadTokens, inputTokens + cacheWriteTokens, outputTokens,
       result.client === undefined ? DSH : result.client ? tag(result.client) : UNNAMED,

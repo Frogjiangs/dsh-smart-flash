@@ -1,7 +1,7 @@
 /** One short note for a receipt: roughly how much plan allowance that single request used.
  * It is worked out from the bundled price sheet and timetable, so it is an estimate and never a charge.
  * Anything not settled there returns undefined. Pure: no clock, storage or network. */
-import { doubleAt, peakIsEstimate, planHours } from './plan-time.ts'
+import { doubleAt, peakIsEstimate, planHours, planTime } from './plan-time.ts'
 import { GO_PROVIDER, OLLAMA_PROVIDER } from './profiles/builtin.ts'
 import { getCatalogProfile } from './profiles/catalog-0615.mjs'
 import { guideFor, type UnitPrice } from './profiles/plan-guide.mjs'
@@ -34,6 +34,71 @@ const PRICED: readonly string[] = [GO_PROVIDER, OLLAMA_PROVIDER]
 
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
 
+type Usage = AllowanceReceipt & { input: number; output: number }
+
+function hasUsage(r: AllowanceReceipt): r is Usage {
+  const { input, output, cacheRead = 0, cacheWrite = 0 } = r
+  return !r.usageUncertain && count(input) && input > 0 && count(output) && output > 0 &&
+    count(cacheRead) && count(cacheWrite) && cacheRead + cacheWrite <= input
+}
+
+function validTimes(r: AllowanceReceipt, at: number, end: number) {
+  return Number.isSafeInteger(r.at) && Number.isSafeInteger(at) && Number.isSafeInteger(end) &&
+    at >= r.at && end >= at && end - at <= DAY
+}
+
+/** DSH omits zero hits. Assuming misses for an absent counter keeps cold starts in the sample
+ * and bounds their cost using the same rule as the individual receipt. */
+function units({ input, output, cacheRead = 0, cacheWrite = 0 }: Usage, price: UnitPrice) {
+  return ((input - cacheRead - cacheWrite) * price.input + cacheRead * (price.cacheRead ?? 0)
+    + cacheWrite * (price.cacheWrite ?? 0) + output * price.output) / 1e6
+}
+
+export type PlanCapacity = {
+  plan: string; asOf: string; busy: boolean; nextAt?: number
+  samples: number; eligible: number; total: number; assumedMisses: number; auxiliarySamples: number
+  /** Total tokens per US dollar of plan allowance at the same input/cache/output mix. */
+  standard: number; peak: number
+}
+
+/** Replay the same token mix at each bundled rate, independent of when these requests ran.
+ * No account balance, plan fee, future cache reuse or renewal time can be inferred from these samples. */
+export function allowanceCapacity(rows: readonly AllowanceReceipt[], now: number, scope: 'chat' | 'with-auxiliary' = 'chat'): PlanCapacity[] {
+  if (!Number.isSafeInteger(now)) return []
+  const results: PlanCapacity[] = []
+  for (const id of PRICED) {
+    const plan = getCatalogProfile(id), rate = guideFor(id)?.rate
+    if (!plan || !rate || rate.currency !== 'USD' || !plan.supportedModelIds.includes(rate.model) ||
+      rate.regular.cacheRead === undefined || rate.peak?.cacheRead === undefined) continue
+    const since = Date.parse(rate.asOf), expires = since + PRICE_DAYS * DAY
+    if (!(now >= since && now < expires) || peakIsEstimate(id, now, rate.model)) continue
+    let total = 0, standard = 0, peak = 0, samples = 0, eligible = 0, assumedMisses = 0, auxiliarySamples = 0
+    for (const r of rows) {
+      if ((r.auxiliary && scope === 'chat') || r.state !== 'ok' || r.model !== rate.model || getCatalogProfile(r.route)?.id !== id) continue
+      eligible++
+      const at = r.sentAt ?? r.at, end = r.endedAt
+      if (!hasUsage(r) || end === undefined || !validTimes(r, at, end) ||
+        at < since || end > now || !Number.isSafeInteger(r.input + r.output)) continue
+      if (r.cacheWrite && (rate.regular.cacheWrite === undefined || rate.peak.cacheWrite === undefined)) continue
+      samples++
+      if (r.auxiliary) auxiliarySamples++
+      if (r.cacheRead === undefined) assumedMisses++
+      total += r.input + r.output
+      standard += units(r, rate.regular)
+      peak += units(r, rate.peak)
+    }
+    // Including background work should never make an otherwise unrelated plan appear.
+    if (samples - auxiliarySamples >= 2 && Number.isSafeInteger(total) && standard > 0 && peak > 0) {
+      const period = planTime(id, now, rate.model)
+      if (!period) continue
+      const nextAt = period.nextAt !== undefined && period.nextAt < expires ? period.nextAt : undefined
+      results.push({ plan: plan.name, asOf: rate.asOf, busy: period.busy, nextAt, samples, eligible, total, assumedMisses, auxiliarySamples,
+        standard: total / standard, peak: total / peak })
+    }
+  }
+  return results
+}
+
 /** Standard first, then peak. Rates change on the hour, so every hour mark in between counts, not only both ends. */
 function periodsOf(route: string, model: string, from: number, to: number): boolean[] | undefined {
   const seen = new Set<boolean>()
@@ -52,7 +117,7 @@ function digits(n: number, up = false): string {
 }
 
 export function allowanceEstimate(r: AllowanceReceipt, lang: 'zh' | 'en'): { summary: string; basis: string; detail?: string } | undefined {
-  const { route, model, endedAt, input, output, cacheRead, cacheWrite = 0 } = r, zh = lang !== 'en'
+  const { route, model, endedAt, cacheRead, cacheWrite = 0 } = r, zh = lang !== 'en'
   // Cache refreshes, titles and summaries are auxiliary. They are never included in a chat estimate.
   if (r.state !== 'ok' || r.auxiliary || endedAt === undefined) return
   const plan = getCatalogProfile(route)
@@ -60,11 +125,12 @@ export function allowanceEstimate(r: AllowanceReceipt, lang: 'zh' | 'en'): { sum
   const skipped = (cn: string, en: string) => ({ summary: zh ? '套餐额度未估算' : 'No estimate', basis: zh ? cn : en })
   const noPrice = () => skipped('本版资料不足以核算这个型号的套餐用量。', 'The bundled data does not cover usage for this model and plan.')
   const at = r.sentAt ?? r.at
-  if (!Number.isSafeInteger(r.at) || !Number.isSafeInteger(at) || !Number.isSafeInteger(endedAt) ||
-    at < r.at || endedAt < at || endedAt - at > DAY) return skipped(
+  if (!validTimes(r, at, endedAt)) return skipped(
       '请求的起止时间不可靠，无法判断计费时段。', 'The request timestamps are unreliable, so the rate period is unknown.')
-  if (r.usageUncertain || !count(input) || !count(output) || !input || !output ||
-    (cacheRead !== undefined && !count(cacheRead)) || !count(cacheWrite) || (cacheRead ?? 0) + cacheWrite > input) return skipped(
+  if (r.usageUncertain && count(cacheRead) && cacheRead > 0 && cacheRead === r.input && cacheWrite === 0) return skipped(
+    '宿主的用量记录无法区分缓存全命中和输入计数异常。这条未计入试算。',
+    'The host’s usage counts cannot distinguish a full cache hit from an invalid input count. This request is excluded.')
+  if (!hasUsage(r)) return skipped(
       '用量数字缺失或不一致。请查看供应商的用量记录。', 'Some usage counts are missing or inconsistent. Check the provider’s usage records.')
   const guide = guideFor(route)
   if (!model || !plan.supportedModelIds.includes(model) || !guide) return noPrice()
@@ -104,10 +170,7 @@ export function allowanceEstimate(r: AllowanceReceipt, lang: 'zh' | 'en'): { sum
     const label = busy ? (zh ? '高峰' : 'Peak') : (zh ? '平时' : 'Standard')
     charges.push(zh ? `${label}输入 ${price.input}，缓存命中 ${price.cacheRead}，输出 ${price.output}。`
       : `${label} rates are ${price.input} for input, ${price.cacheRead} for cached input and ${price.output} for output.`)
-    // Without a cache reading every prompt token counts as a miss, which can only overstate the total.
-    const read = cacheRead ?? 0
-    sums.push(((input - read - cacheWrite) * price.input + read * price.cacheRead
-      + cacheWrite * (price.cacheWrite ?? 0) + output * price.output) / 1e6)
+    sums.push(units(r, price))
   }
   const low = Math.min(...sums), high = Math.max(...sums), sign = rate.currency === 'CNY' ? '¥' : 'US$'
   const [used, amount] = high < 1e-4 ? [zh ? '估算用了不到' : 'less than', '0.0001']

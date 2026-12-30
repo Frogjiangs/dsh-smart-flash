@@ -5,6 +5,7 @@ import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync,
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readPackage } from '../scripts/tar-mode-fix.mjs'
+import { renameWithRetry, writeDurableFile } from './files.ts'
 import { RELEASES, archive } from './update-contract.ts'
 
 const hash = (data: Uint8Array | string) => createHash('sha256').update(data).digest('hex')
@@ -34,6 +35,12 @@ export function readyToReplace(directory: string) {
     return true
   } catch { return false }
 }
+
+/** One folder for each installed copy. Profiles share the state folder. */
+export const recoveryFolder = (root: string, installed: string) => join(root, 'recovery', hash(realpathSync(installed)).slice(0, 12))
+export const stagedFile = (dir: string, version: string) => join(dir, name + '-' + version + '.tgz')
+/** Beside the packages: the version and checksum of both, for a copy that starts after DSH ended halfway. No paths. */
+export const NOTE = 'staged.json'
 
 export const localSpec = (p: Local) => 'file:' + p.file.replaceAll('\\', '/')
 export const intact = (p: Local) => !checkStaged(p)
@@ -87,19 +94,55 @@ function save(dest: Local, bytes: Buffer) {
   } finally { try { unlinkSync(tmp) } catch { /* published or no temporary file */ } }
 }
 
+/** The panel cannot give directions if the host was interrupted while removing the plugin. */
+function leaveGuide(dir: string, old: Local) {
+  const file = basename(old.file)
+  const text = [
+    'Smart Flash ' + old.version + ' · ' + file,
+    '',
+    '更新中断后，如果 ⚡ 消失或提示 no adapter registered，请先完全退出 DSH，再重开。',
+    '若仍未恢复，请先保存同目录里的 ' + file + '。修复前不要安装或更新其他插件。',
+    '如果面板能打开并显示“用原包修复”，可在对话结束后点击。请等修复完成再退出。',
+    '没有按钮时，在 DSH「插件」卸载异常版本并保留数据。在「添加插件」粘贴原包的完整路径，启用后退出并重开 DSH。',
+    '请保留原包，核对账号和付款选择后再继续。',
+    '',
+    'After an interrupted update, if ⚡ disappears or DSH says “no adapter registered”, quit all DSH windows and reopen DSH.',
+    'If the problem remains, keep ' + file + ' in this folder. Repair Smart Flash before changing other plugins.',
+    'If the panel offers “Repair with ' + old.version + '”, finish active requests and click it. Keep DSH open until the repair finishes.',
+    'Otherwise, in Plugins, uninstall the failed copy and keep its data. Paste the full path of the original file into Add plugin.',
+    'Enable it, quit DSH and reopen it. Leave the file in place. Check your accounts and payment settings before continuing.',
+  ].join('\n')
+  try { writeFileSync(join(dir, 'RESTORE-' + old.version + '.txt'), text + '\n', { flag: 'wx', mode: 0o600, flush: true }) }
+  catch { /* Keep any existing instructions untouched. The archives do not depend on this note. */ }
+}
+
+/** Without it an update works as before. Only the repair in the panel is not offered, and an older record matches nothing. */
+function note(dir: string, { old, next }: Packages) {
+  const tmp = join(dir, NOTE + '.' + randomUUID() + '.tmp'), part = ({ version, sha }: Local) => ({ version, sha })
+  try {
+    const path = join(dir, NOTE), existing = lstatSync(path, { throwIfNoEntry: false })
+    if (existing) {
+      if (!existing.isFile()) return
+      const saved = JSON.parse(readFileSync(path, 'utf8'))
+      if (saved?.version !== 1 || !saved.old?.sha || !saved.next?.sha) return
+    }
+    writeDurableFile(tmp, JSON.stringify({ version: 1, old: part(old), next: part(next) }))
+    renameWithRetry(tmp, path)
+  } catch { try { unlinkSync(tmp) } catch { /* never written */ } }
+}
+
 export async function stagePackages(root: string, installed: string, version: string, target: string,
   bytes: Buffer, get: Get): Promise<Packages> {
   checked(bytes, target)
-  const base = join(root, 'recovery'), dir = join(base, hash(realpathSync(installed)).slice(0, 12))
-  for (const folder of [base, dir]) {
+  const dir = recoveryFolder(root, installed)
+  for (const folder of [dirname(dir), dir]) {
     mkdirSync(folder, { recursive: true, mode: 0o700 })
     if (!lstatSync(folder).isDirectory()) throw Error('RECOVERY_UNAVAILABLE')
   }
-  const file = (v: string) => join(dir, name + '-' + v + '.tgz')
   const info = await get(RELEASES + '/download/v' + version + '/release.json', 20_000)
   const pin = info.ok ? await info.json() as { version?: unknown; sha256?: unknown } : undefined
   if (pin?.version !== version || typeof pin.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(pin.sha256)) throw Error('UNVERIFIED_BACKUP')
-  const old = { file: file(version), sha: pin.sha256, version }, next = { file: file(target), sha: hash(bytes), version: target }
+  const old = { file: stagedFile(dir, version), sha: pin.sha256, version }, next = { file: stagedFile(dir, target), sha: hash(bytes), version: target }
   const problem = checkStaged(old)
   if (problem instanceof RecoveryConflict) throw problem
   let backup: Buffer
@@ -113,5 +156,7 @@ export async function stagePackages(root: string, installed: string, version: st
   checked(backup, version, installed)
   save(old, backup)
   save(next, bytes)
+  leaveGuide(dir, old)
+  note(dir, { old, next })
   return { old, next }
 }

@@ -14,7 +14,8 @@ import {newAccountStepOf} from './profiles/builtin.ts'
 import {t,useLocale} from './client-i18n.ts'
 import {CustomFields,EntryChoices,customChoice,emptyDraft,fromPlan,type Entry} from './client-account-entry.tsx'
 import {SavedAccounts,canReuse,reusableCopy,savedAccounts} from './client-account-saved.tsx'
-import {accountRemoved,addKeyIfOwned,checkAddedProfile,clearUnusedKey,linkFirstAccount,removeAddedProfile} from './account-storage.ts'
+import {accountRemoved,addKeyIfOwned,linkFirstAccount,sameAddition} from './account-storage.ts'
+import {additionChanged,additionGone,rememberAddition,takeBackAddition,unboundKeyStamp,type AdditionState} from './client-account-rollback.ts'
 import {openDshModelSettings} from './client-open-settings.ts'
 import {providerLabel} from './client-providers.ts'
 import {
@@ -37,7 +38,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 let api:AccountsApi|undefined
 /** Routes written whose key or Smart Flash step did not finish, so reopening resumes them. Never holds a key. */
-type Unfinished={plan:AccountPlan;key:boolean;flash:boolean;share:boolean;source:string;custom?:boolean;bound?:string;verifyOnly?:boolean}
+type Unfinished={plan:AccountPlan;key:boolean;flash:boolean;share:boolean;source:string;custom?:boolean;bound?:string;firstGeneration?:number;verifyOnly?:boolean;unboundStamp?:string}
 const unfinished=new Map<string,Unfinished>()
 // A second chat can mount a new form while the first one is still saving.
 const writing=new WeakMap<AccountsApi,Promise<void>>()
@@ -74,7 +75,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
   // What has already been written, so a retry only repeats the step that failed.
   // `key`: a key DSH took and nothing refused. `stored`: any key is in DSH, a refused one too. `bound`: the Smart Flash
   // row this form added, which taking the account back also removes.
-  const done=useRef<{plan?:AccountPlan;key?:boolean;stored?:boolean;bound?:string;checkedEndpoint?:string;removed?:boolean;verifyOnly?:boolean}>({})
+  const done=useRef<AdditionState>({})
   // Set in the same tick as the click: a second click lands before React disables the button.
   const [pending,setPending]=useState(()=>writing.get(a))
 
@@ -89,7 +90,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       const left=[...unfinished.values()][0]
       if(left){
         if(left.custom){setEntry('custom');setCustom(fromPlan(left.plan))}
-        done.current={plan:left.plan,key:left.key,stored:left.key,bound:left.bound,verifyOnly:left.verifyOnly}
+        done.current={plan:left.plan,key:left.key,stored:left.key,bound:left.bound,firstGeneration:left.firstGeneration,verifyOnly:left.verifyOnly,unboundStamp:left.unboundStamp}
         setRoute(left.source);setName(left.plan.displayName);setNamed(true);setFlash(left.flash);setShare(left.share)
         setStep(unfinishedStep(left.plan,left.key))
         return
@@ -199,8 +200,16 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
         return
       }
     }
+    // A verification retry alone cannot claim a key saved by another window.
+    const track=!done.current.key||!!done.current.unboundStamp
     if(!done.current.key){
       setStep({kind:'busy',text:()=>t('正在保存密钥…','Saving API key…')})
+      if(done.current.stored&&!await sameAddition(a,p,done.current.verification)){
+        if(keyInput)keyInput.value=''
+        rejectedAccount.forget(a,p);unfinished.delete(p.route)
+        setStep(await accountRemoved(a,p)?additionGone():additionChanged())
+        onChanged?.();return
+      }
       let stored=false
       try{await addKeyIfOwned(a,p,draft.trim(),!!done.current.stored);stored=true}catch{stored=false}
       if(!stored&&await accountRemoved(a,p)){
@@ -216,20 +225,27 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     }
     if(p.subscription&&flash){
       setStep({kind:'busy',text:()=>t('正在接入 Smart Flash…','Connecting to Smart Flash…')})
-      let bound:AccountCheck|undefined
+      let bound:AccountCheck|undefined,attempted=false
+      // Retrying the bind must not claim another window's newer key.
+      if(done.current.unboundStamp&&await unboundKeyStamp(a,p)!==done.current.unboundStamp){
+        unfinished.delete(p.route);rejectedAccount.forget(a,p)
+        setStep(additionChanged());onChanged?.();return
+      }
       // After an uncertain write, retry only verification. The other window may have removed the link.
       let verifyOnly=!!done.current.verifyOnly
       try{
-        if(p.first&&p.optIn&&!done.current.bound&&!verifyOnly){
+        if(p.first&&p.optIn&&!done.current.bound&&!done.current.checkedEndpoint&&!verifyOnly){
           const joined=await linkFirstAccount(a,p)
           verifyOnly=joined.existing
           if(joined.id){
-            done.current.bound=joined.id
-            const left=unfinished.get(p.route);if(left)left.bound=joined.id
+            done.current.bound=joined.id;done.current.firstGeneration=joined.firstGeneration
+            const left=unfinished.get(p.route)
+            if(left){left.bound=joined.id;left.firstGeneration=joined.firstGeneration}
           }
         }
         const expectedEndpoint=done.current.checkedEndpoint??done.current.bound
-        bound=await a.host({kind:'bindAccount',route:p.subscription,ref:p.route,label:p.displayName,source:route,share,
+        attempted=true
+        bound=await a.host({kind:'bindAccount',route:p.subscription,ref:p.route,label:p.displayName,source:route,share,...track?{trackAddition:true}:{},
           ...expectedEndpoint?{expectedEndpoint}:verifyOnly?{preserveDisabled:true}:{}}) as typeof bound
       }
       // Smart Flash uses a first account by itself: without an open conversation only the check of its key is missing.
@@ -246,15 +262,18 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
           done.current.verifyOnly=true
           const left=unfinished.get(p.route);if(left)left.verifyOnly=true
         }
+        if(track&&attempted&&!done.current.bound&&!done.current.checkedEndpoint){
+          const stamp=await unboundKeyStamp(a,p)
+          done.current.unboundStamp=stamp
+          const left=unfinished.get(p.route);if(left)left.unboundStamp=stamp
+        }
         setStep(linkFailedStep(p,e));return}}
       unfinished.delete(p.route)
-      if(bound?.endpointId)done.current.checkedEndpoint=bound.endpointId
-      // 第一个核心账号用的是原来就有的那一行，撤销时不删它；非核心 opt-in 账号新建了一行，撤销时删掉。
-      if(bound?.endpointId&&!verifyOnly&&(!p.first||p.optIn))done.current.bound=bound.endpointId
+      if(bound?.endpointId)rememberAddition(done.current,p,bound,verifyOnly)
       const result=checkResult(p,bound)
       if(result.kind==='fail'&&result.added){
         done.current.key=false
-        if(bound?.endpointId)rejectedAccount.set(a,{plan:p,endpointId:bound.endpointId,source:route,share})
+        if(bound?.endpointId)rejectedAccount.set(a,{plan:p,endpointId:bound.endpointId,source:route,share,addition:done.current.verification})
       }else rejectedAccount.forget(a,p)
       setStep(result)
     }else{unfinished.delete(p.route);setStep({kind:'done',tone:'ok',text:()=>entry==='custom'?
@@ -264,43 +283,15 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     onChanged?.()
   }
 
-  /** Take back a half-added account: its Smart Flash row if it has one, the route with a fenced write, then its key.
-   * Any one can be refused alone; what is already gone is not done again. */
   async function remove(undo=false):Promise<void> {
     const p=done.current.plan
     if(!p)return
-    const added=undo?{added:true as const}:{}
-    rejectedAccount.forget(a,p)
-    unfinished.delete(p.route)
+    rejectedAccount.forget(a,p);unfinished.delete(p.route)
     if(keyRef.current)keyRef.current.value=''
     setStep({kind:'busy',text:()=>undo?t('正在撤销…','Undoing…'):t('正在删除…','Deleting…')})
-    if(!done.current.removed&&await accountRemoved(a,p))done.current.removed=true
-    if(done.current.bound)try{
-      if(!done.current.removed)await checkAddedProfile(a,p)
-      await a.host({kind:'changePlan',change:{remove:[done.current.bound],seen:[p.route]}})
-      delete done.current.bound;delete done.current.checkedEndpoint
-      onChanged?.()
-    }catch{
-      setStep({kind:'fail',retry:'remove',...added,text:()=>t(`没能撤销，「${p.displayName}」还在。请再点一次；还不行就在账号卡里点「删除这个账号」。`,`Could not undo; "${p.displayName}" is still present. Try again, or click "Delete this account" on its card.`)})
-      return
-    }
-    if(!done.current.removed)try{
-      await removeAddedProfile(a,p)
-      unfinished.delete(p.route);done.current.removed=true
-      onChanged?.()
-    }catch(e){
-      const conflict=(e as {code?:string}).code==='settings/conflict'
-      setStep({kind:'fail',retry:'remove',...added,text:()=>conflict?t('设置刚被别处改过，没有删除。请重试。','Settings changed elsewhere; nothing was deleted. Try again.')
-        :t(`没能删除「${p.displayName}」。请再点一次；还不行就到「设置 → 模型」删除。`,`Could not delete "${p.displayName}". Try again, or remove it in Settings → Models.`)})
-      return
-    }
-    if(done.current.stored){
-      let gone=false
-      try{await clearUnusedKey(a,p);gone=true}catch{gone=false}
-      if(!gone){setStep({kind:'fail',retry:'unset',text:()=>t(`「${p.displayName}」已删除，但密钥还在 DSH 里。请点「只重试删密钥」。`,`"${p.displayName}" was deleted, but its API key remains in DSH. Click "Retry delete key".`)});return}
-    }
-    done.current={}
-    setStep({kind:'done',tone:'ok',text:()=>undo?t(`已撤销，「${p.displayName}」没有加上，密钥也删了。`,`Undone. "${p.displayName}" was not added and its API key was removed.`):t(`已删除「${p.displayName}」。`,`Deleted "${p.displayName}".`)})
+    const result=await takeBackAddition(a,p,done.current,undo,onChanged)
+    if(result.kind==='done')done.current={}
+    setStep(result)
   }
 
   function reset(){

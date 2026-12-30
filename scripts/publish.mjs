@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import ts from 'typescript'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { checkPublic, generate } from './release-content.mjs'
@@ -16,7 +17,28 @@ import { runHygiene } from './ci-hygiene.mjs'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 })
 const git = (cwd, ...args) => run(cwd, ...args).trim()
-export const allowed = /^(?:\.github\/|docs\/|locale\/|icon\.svg$|scripts\/|src\/|subscription\/|tests\/(?:release\/|r6\/(?:(?:061[5-9]|09\d\d)\/|(?:clock|stopwatch|warm-cadence|lite-router)\.ts$|(?:service\/host-fixture|history\/fixture|native-usage\/fixture|channels\/owner-rpc|routing\/harness)\.ts$|subscription-ui\/(?:fixture\.tsx|served\.ts)$))|(?:\.gitattributes|\.gitignore|package\.json|cordis\.patch\.yml|pnpm-workspace\.yaml|vitest\.config\.ts|tsconfig(?:\.live(?:-client)?)?\.json|LICENSE|(?:SECURITY|CONTRIBUTING|README(?:\.zh-CN)?|CHANGELOG(?:-\d+)?|RELEASE_NOTES-\d+)\.md)$)/
+export const allowed = /^(?:\.github\/|docs\/|locale\/|icon\.svg$|scripts\/|src\/|subscription\/|tests\/(?:release\/|r6\/(?:(?:061[5-9]|09\d\d)\/|(?:clock|stopwatch|warm-cadence|lite-router)\.ts$|(?:service\/(?:host-fixture|legacy-ark)|history\/fixture|native-usage\/fixture|channels\/owner-rpc|routing\/harness)\.ts$|subscription-ui\/(?:fixture\.tsx|served\.ts)$))|(?:\.gitattributes|\.gitignore|package\.json|cordis\.patch\.yml|pnpm-workspace\.yaml|vitest\.config\.ts|tsconfig(?:\.live(?:-client)?)?\.json|LICENSE|(?:SECURITY|CONTRIBUTING|README(?:\.zh-CN)?|CHANGELOG(?:-\d+)?|RELEASE_NOTES-\d+)\.md)$)/
+
+// Check the planned export before creating its repository. Relative imports in tests
+// must resolve there even if the developer has additional files next to the originals.
+export function checkTestFiles(dir, paths) {
+  const names = new Set(paths)
+  const need = (from, path) => assert(names.has(path), from + ' needs ' + path)
+  const setup = /setupFiles\s*:\s*\[([^\]]+)\]/.exec(readFileSync(join(dir, 'vitest.config.ts'), 'utf8'))
+  assert(setup, 'Missing Vitest setup list')
+  for (const [, path] of setup[1].matchAll(/['"]([^'"]+)['"]/g)) need('vitest.config.ts', path)
+  for (const file of names) {
+    if (!/^tests\/.*\.[cm]?[jt]sx?$/.test(file)) continue
+    const code = readFileSync(join(dir, file), 'utf8')
+    for (const { fileName: spec } of ts.preProcessFile(code, true, true).importedFiles) {
+      if (!spec.startsWith('.')) continue
+      const path = posix.join(posix.dirname(file), spec)
+      // Type-only references to the host API may resolve to declarations.
+      if (/\.m?js$/.test(path) && names.has(path.replace(/\.(m?)js$/, '.d.$1ts'))) continue
+      need(file, path)
+    }
+  }
+}
 
 /** The export replaces every public file. Whatever reached the public branch since the last release would vanish with it. */
 export function checkUpstream(dest, patch, merged) {
@@ -66,6 +88,7 @@ export function exportRelease({ gate, lib, out, remote, merged, keepReadmes = fa
     assert(m, 'Only regular files can be exported')
     return m[1]
   }).filter(f => allowed.test(f))
+  checkTestFiles(root, names)
   // An empty index prevents private commits and excluded files from entering public history.
   git(dest, 'init', '-q', '-b', 'main')
   for (let start = 0; start < names.length; start += 100) {

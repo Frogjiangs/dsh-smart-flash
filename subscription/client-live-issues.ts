@@ -1,7 +1,7 @@
 /** Pure route issues and status text. Reads only the supplied snapshot and the active UI locale. */
 import {t,tr,trOpt} from './client-i18n.ts'
 import type {LivePick,LiveRoute,LiveStatus} from './contracts.ts'
-import {LOGIN_CANNOT_PAY,OFFICIAL_UNSET,SIGN_IN} from './contracts.ts'
+import {BINDING_HELP,BINDING_MISMATCH,LOGIN_CANNOT_PAY,OFFICIAL_UNSET,SIGN_IN} from './contracts.ts'
 import {QUOTA_UNKNOWN_TEXT,isOfficialBalanceRoute} from './channels.ts'
 import type {SettingsPage} from './client-open-settings.ts'
 import type {Tone} from './client-ui.tsx'
@@ -52,11 +52,13 @@ const MANUAL_NEXT:Readonly<Record<NonNullable<LiveStatus['manual']>,()=>Pick<Act
 }
 /** Actionable guidance for a single route when it is disabled, expired, unknown, exhausted or failing. */
 export function routeIssue(
-  route:LiveRoute,diag:RouteMeterDiagnosis,otherReady:boolean,pinnedHere:boolean,now=Date.now(),view?:LiveViewExt,
+  route:LiveRoute,diag:RouteMeterDiagnosis,otherReady:boolean,pinnedHere:boolean,now=Date.now(),view?:LiveViewExt,suppressWaiting=false,
 ):ActionableIssue|undefined {
   const name=routeName(route,view)
   const toAuto=pinnedHere&&otherReady
   const auto={kind:'pick-auto',label:t('切回自动','Switch to Auto')} as const,refresh=refreshAction()
+  if(diag.status?.bindingMismatch)return {kind:'unavailable',tone:'warn',summary:name+' · '+tr(BINDING_MISMATCH),
+    next:tr(BINDING_HELP)+t('。','.'),action:manageAction()}
   if(diag.code==='absent')return {kind:'disabled',tone:'mute',summary:t(name+' 的账号都没有这个模型',`No ${name} account offers this model`),
     ...toAuto?{next:t('切回「自动」换一条线路。','Switch to Auto to use another route.'),action:auto}:absent()}
   if(diag.code!=='billing'&&needsUsageCheck(diag.code))return {
@@ -133,8 +135,10 @@ export function routeIssue(
   }
   if(kind==='rate'||(kind==='fault'&&!diag.fix)){
     const back=backTime(diag.status!,now)
+    const queued=!suppressWaiting&&view?.projection?.waiting&&!view.projection.active
     return {kind:'unavailable',tone:'warn',summary:name+' '+tr(diag.tag)+(back?t('（'+back+'）',' ('+back+')'):''),
-      next:t('排队的消息恢复后自动发。','Queued messages will be sent automatically when the route recovers.')+(toAuto?t('不想等，可以切回「自动」换一条线路。',' To skip the wait, switch to Auto.'):''),...toAuto?{action:auto}:{}}
+      next:(queued?t('排队的消息恢复后自动发。','Queued messages will be sent automatically when the route recovers.')
+        :t('线路恢复后可以再发。','You can send again when the route recovers.'))+(toAuto?t('不想等，可以切回「自动」换一条线路。',' To skip the wait, switch to Auto.'):''),...toAuto?{action:auto}:{}}
   }
   const settings={kind:'settings',label:t('去设置','Open settings')} as const,signIn={kind:'settings',label:t('去登录','Sign in'),page:'account'} as const,endpoints=manageAction()
   const [next,action]=kind==='key'
@@ -150,9 +154,14 @@ export function routeIssue(
   return {kind:'unavailable',tone:diag.tone,action,next,summary:trOpt(diag.fix)??(kind==='gone'?t(name+' 的账号已在 DSH 里删除',`The ${name} account was removed from DSH`):name+' '+tr(diag.tag))}
 }
 
+/** Optional meters can fail while the account keeps working. An expired required reading can send
+ * the next message to a paid route, as reported by the host's own preview. */
+const waitingOnUsage=(d:RouteMeterDiagnosis,view?:LiveViewExt)=>d.status?.usagePending===true||
+  ((d.code==='unread'||d.code==='reading')&&!!view?.nextAuto&&isPaygRoute(view,view.nextAuto.route))
+
 /** Top-level actionable banner when the user's currently chosen strategy cannot run smoothly. */
 export function activePickIssue(
-  view:LiveViewExt,diags:Record<LiveRoute,RouteMeterDiagnosis>,cap:CapacitySummary,now=Date.now(),
+  view:LiveViewExt,diags:Record<LiveRoute,RouteMeterDiagnosis>,cap:CapacitySummary,now=Date.now(),suppressWaiting=false,
 ):ActionableIssue|undefined {
   if(view.endpointsLocked){
     return {
@@ -185,7 +194,7 @@ export function activePickIssue(
   }
   if(view.pick!=='auto'&&diags[view.pick]&&cap.routes[view.pick]){
     const otherReady=routes.some(r=>r!==view.pick&&diags[r]!.state==='ready'&&cap.routes[r]!.enabledCount>0)
-    const issue=routeIssue(view.pick,diags[view.pick]!,otherReady,true,now,view)
+    const issue=routeIssue(view.pick,diags[view.pick]!,otherReady,true,now,view,suppressWaiting)
     return issue&&{...issue,route:view.pick}
   }
   const blocked=(r:LiveRoute)=>diags[r]!.state==='disabled'||diags[r]!.state==='expired'||diags[r]!.state==='exhausted'||diags[r]!.state==='unavailable'
@@ -198,7 +207,7 @@ export function activePickIssue(
     if(configured.length===1||(steps.length>0&&!steps.includes(undefined))){
       const ticked=steps.indexOf('choose'),sole=configured[Math.max(0,ticked<0?steps.indexOf('tick'):ticked)]!
       if((diags[sole]!.state==='unavailable'||diags[sole]!.status?.kind==='balance')&&cap.routes[sole]){
-        const issue=routeIssue(sole,diags[sole]!,false,false,now,view)
+        const issue=routeIssue(sole,diags[sole]!,false,false,now,view,suppressWaiting)
         if(issue)return {...issue,route:sole}
       }
     }
@@ -206,15 +215,23 @@ export function activePickIssue(
       next:t(`${REFRESH_HINT}，或到「管理线路和账号」看原因。`,'Click Refresh usage in the top right, or check Manage routes and accounts for details.'),action:refreshAction()}
   }
   const hardBlocked=(r:LiveRoute)=>diags[r]!.state==='disabled'||diags[r]!.state==='exhausted'||diags[r]!.state==='unavailable'
-  const subRoutes=routes.filter(r=>!isPaygRoute(view,r)&&!notSetUp(diags[r]!))
+  // Core placeholders remain in the picker even if the user removed every endpoint on that route.
+  const subRoutes=routes.filter(r=>!isPaygRoute(view,r)&&diags[r]!.code!=='none'&&!notSetUp(diags[r]!))
   const paidRoutes=routes.filter(r=>isPaygRoute(view,r)&&!notSetUp(diags[r]!))
-  if(subRoutes.length>0&&paidRoutes.length>0&&subRoutes.every(r=>hardBlocked(r))&&paidRoutes.some(r=>diags[r]!.state==='ready')){
-    const on=subRoutes.map(r=>diags[r]!).filter(d=>d.state!=='disabled')
+  const on=subRoutes.map(r=>diags[r]!).filter(d=>d.state!=='disabled')
+  const mismatch=subRoutes.find(r=>diags[r]!.status?.bindingMismatch)
+  const pending=on.some(d=>waitingOnUsage(d,view))
+  const retry=pending||on.some(d=>d.code==='chat-denied')
+  const noReady=subRoutes.every(r=>hardBlocked(r)||(retry&&['unknown','expired'].includes(diags[r]!.state)))
+  if(subRoutes.length>0&&noReady&&paidRoutes.some(r=>diags[r]!.state==='ready')){
     const stopped=(d:RouteMeterDiagnosis)=>d.code==='key'||d.code==='permission'||(d.code==='model'&&d.fix!==undefined)
-    const tries=on.some(stopped)&&on.every(d=>stopped(d)||d.code==='model'||d.code==='manual'||d.code==='gone')
+    const tries=retry||on.some(stopped)&&on.every(d=>stopped(d)||d.code==='model'||d.code==='manual'||d.code==='gone')
     return {
       kind:'payg-fallback',tone:'warn',summary:tries?t('下一条'+PAYS_NEXT.tag,'The next message may charge your official balance'):t('下一条会用官方余额，会扣费','The next message will charge your official balance'),
-      next:(tries?t('订阅有空位会先试一次；没空位，或者还是不行，才扣费。','We’ll try a subscription first. You’ll only be charged if no slot is free or the attempt fails. ')
+      next:(mismatch?tr(BINDING_HELP)+t('。','. ')
+        :pending?t('订阅还在等新的用量读数。请先点「刷新用量」再发。','A subscription is on hold until the next usage reading. Click Refresh usage before sending. ')
+        :retry?t('上次对话被拒。查到用量也不能确认对话已恢复，订阅仍不可用时可能扣费。','Your last subscription chat was refused. A usage reading does not confirm chat access. ')
+        :tries?t('订阅有空位会先试一次；没空位，或者还是不行，才扣费。','We’ll try a subscription first. You’ll only be charged if no slot is free or the attempt fails. ')
         :on.length===0?t('没有开着的订阅账号。','No subscription accounts are enabled. ')
         :on.every(d=>d.notPrepaid)?t('订阅账号未核实为预付费，暂不使用。','Your subscription is not used: prepaid billing not verified. ')
         :on.every(d=>d.status?.manual)?t('想用套餐，要手动选它的模型。','To use your plan, select one of its own models. ')
@@ -223,6 +240,7 @@ export function activePickIssue(
       action:{kind:'official-off',label:t('关掉官方余额','Turn off official balance')},
     }
   }
+  if(mismatch)return {...routeIssue(mismatch,diags[mismatch]!,false,false,now,view)!,route:mismatch}
   return undefined
 }
 
@@ -245,7 +263,7 @@ const unreadWord=(all:readonly RouteMeterDiagnosis[]):string=>WORDS[all.some(d=>
 export function pickStatus(pick:LivePick,diags:Record<LiveRoute,RouteMeterDiagnosis>,view?:LiveViewExt):{tag:string;tone:Tone} {
   if(pick!=='auto'){const d=diags[pick];return d?{tag:tr(d.tag),tone:d.tone}:{tag:t('未知','Unknown'),tone:'mute'}}
   const routes=Object.keys(diags)
-  const enabled=routes.filter(r=>diags[r]!.state!=='disabled'&&!notSetUp(diags[r]!)&&(!view?.manualPaymentFor||!isPaygRoute(view,r)))
+  const enabled=routes.filter(r=>diags[r]!.code!=='none'&&diags[r]!.state!=='disabled'&&!notSetUp(diags[r]!)&&(!view?.manualPaymentFor||!isPaygRoute(view,r)))
   if(enabled.length===0)return {
     tag:view?.endpointsLocked?t('设置读不了','Settings unreadable'):noneAdded(diags,view)?WORDS.unset.word:routes.some(r=>diags[r]!.code==='absent')?WORDS.absent.word:unconfirmed(view)?WORDS.confirm.word:t('全部已停用','All disabled'),
     tone:view?.endpointsLocked?'warn':'mute',
@@ -256,6 +274,7 @@ export function pickStatus(pick:LivePick,diags:Record<LiveRoute,RouteMeterDiagno
   const subReady=subEnabled.filter(r=>hasRoom(diags[r]!))
   if(ready.length>0&&view){
     if(subEnabled.length>0&&subReady.length===0&&ready.every(r=>isPaygRoute(view,r))){
+      if(subEnabled.some(r=>diags[r]!.code==='chat-denied'||waitingOnUsage(diags[r]!,view)))return PAYS_NEXT
       if(subEnabled.some(r=>diags[r]!.state==='expired'||diags[r]!.state==='unknown'))return {tag:unreadWord(subEnabled.map(r=>diags[r]!)),tone:'mute'}
       return PAYS_NEXT
     }
@@ -271,6 +290,7 @@ export function pickStatus(pick:LivePick,diags:Record<LiveRoute,RouteMeterDiagno
     return {tag:t(zh,n===1?'1 route available':`${all?'All ':''}${n} routes available`),tone:'ok'}
   }
   const rest=countEnabled.map(r=>diags[r]!)
+  if(rest.some(d=>d.code==='chat-denied'))return {tag:WORDS['chat-denied'].word,tone:'warn'}
   if(rest.some(d=>d.state==='expired'||d.state==='unknown'))return {tag:unreadWord(rest),tone:'mute'}
   const tags=new Set(rest.map(d=>d.tag))
   if(tags.size===1)return {tag:tr(rest[0]!.tag),tone:rest[0]!.tone}

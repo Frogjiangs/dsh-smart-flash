@@ -8,6 +8,7 @@
  * Refused for rate → one seat less; steady at full use → one more. Speed from every success (learn). */
 import { waitFor } from './wait-for.ts'
 import { isOfficialBalanceRoute } from './channels.ts'
+import { keyNamed } from './channels-helpers.ts'
 import type { LiveMeter } from './contracts.ts'
 import { OFFICIAL_EMPTY, isPause, redactSecrets } from './failures.ts'
 import {
@@ -15,7 +16,7 @@ import {
   holdRecover, isOld, jittered, maybeScheduleGoBoundaryProbe, nextSpentFail,
   recordCacheSample, saidBack, spentOf, tightenConcurrency, updateOkMetrics,
 } from './line-health-helpers.ts'
-import { WAIT, finite, meterReadDue, owns, silent, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
+import { WAIT, finite, meterReadDue, owns, silent, workMeterVerified, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
 import { disableOfficialInsufficient, syncPlan } from './owner-settings.ts'
 import { SPENT_HOLD_MS, save, savedSpentOf } from './state-files.ts'
 
@@ -201,14 +202,28 @@ export function recheckConsent(state: LinesState): void {
 const meterSources = new WeakMap<LiveMeter, { route: string; provider: string; baseURL: string; rekeyed: number; account?: string }>()
 export const meterSource = (meter: LiveMeter) => meterSources.get(meter)
 
-/** Drop a line's cached meter/proof and trigger a fresh reading when its live credential changed. */
-export function invalidateProof(state: LinesState, id: string, reread = true): void {
-  const line = state.lines.get(id)
-  if (!line) return
+function clearMeter(state: LinesState, line: Line) {
   if (line.meter) meterSources.delete(line.meter)
   line.meter = undefined
   line.readAt = 0
   line.lifted = ++state.lifts
+}
+
+/** A saved key may be the very same one. Drop the old numbers and reset date, but an exhausted
+ * plan still needs a fresh reading before use, and a refused chat still needs a successful reply. */
+export function credentialSaved(state: LinesState, id: string): void {
+  const line = state.lines.get(id)
+  if (!line) return
+  clearMeter(state, line)
+  line.answered = undefined
+  if (line.spent) line.spent = { look: 0, unread: true }
+}
+
+/** Drop a line's cached meter/proof and trigger a fresh reading when its live credential changed. */
+export function invalidateProof(state: LinesState, id: string, reread = true): void {
+  const line = state.lines.get(id)
+  if (!line) return
+  clearMeter(state, line)
   if (reread && state.current(line) && state.canRead(line)) void read(state, line)
   state.wake()
 }
@@ -361,10 +376,31 @@ function lift(state: LinesState, l: Line, of?: Own[]): void {
   l.lifted = ++state.lifts
 }
 
-/** DSH's providers or keys changed (a key fixed, an account added): every line gets a fresh chance and fresh
- * readings at once. A paused line (bad key, no permission, no model) is lifted here, by refresh(), a save, or a try that gets through. */
-export function invalidateProviders(state: LinesState): void {
+/** Saving a different credential does not invalidate a reading whose source is still known.
+ * Unresolved slots, settings changes and expired readings use the full recheck path. */
+function unaffectedReadings(state: LinesState, changedRef?: string) {
+  const keep = new Set<string>()
+  if (!changedRef || !keyNamed(changedRef) || !state.readBindings) return keep
+  const now = Date.now()
+  try {
+    for (const b of state.readBindings(state.plan.endpoints)) {
+      if (!keyNamed(b.ref) || b.ref.toLowerCase() === changedRef.toLowerCase()) continue
+      const line = state.lines.get(b.id), m = line?.meter
+      if (!line || !m || !line.ep.enabled || line.spent || state.paid(line) || state.needsConsent(line)
+        || !workMeterVerified(m) || m.checkedAt > now || isOld(m, now) || state.needsProof(line)) continue
+      const src = meterSource(m), slot = state.replay.seen.get(b.id)
+      if (src && slot?.ref === b.ref && slot.rekeyed === src.rekeyed && b.provider === src.provider
+        && b.route === line.ep.route && b.route === src.route && (!b.url || b.url === src.baseURL)) keep.add(b.id)
+    }
+  } catch { keep.clear() }
+  return keep
+}
+
+/** Recheck the affected lines, lifting any pause and clearing their old proof. */
+export function invalidateProviders(state: LinesState, changedRef?: string): void {
+  const keep = unaffectedReadings(state, changedRef)
   for (const l of state.lines.values()) {
+    if (keep.has(l.ep.id)) continue
     lift(state, l)
     l.readAt = 0
     if (l.meter) meterSources.delete(l.meter)

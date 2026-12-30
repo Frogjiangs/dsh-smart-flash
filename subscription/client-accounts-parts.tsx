@@ -1,7 +1,8 @@
 // Pure browser helpers and form sub-components for subscription/client-accounts.tsx (0 node:* / host imports).
 import type {JSX,RefObject} from 'react'
 import {planAccount,type AccountPlan,type AccountSource,type CatalogModel} from './account-plan.ts'
-import {addKeyIfOwned,checkAddedProfile,readKeyStates,type AccountsApi,type Loaded} from './account-storage.ts'
+import type {AdditionReceipt} from './account-edit.ts'
+import {addKeyIfOwned,checkAddedProfile,readKeyStates,sameAddition,type AccountsApi,type Loaded} from './account-storage.ts'
 import type {LiveView} from './contracts.ts'
 import {PlanDetails} from './client-account-entry.tsx'
 import {keyPageFor} from './client-plan-guide.tsx'
@@ -98,7 +99,7 @@ export function linkFailedStep(p:AccountPlan,error:unknown):Step{
     :`「${p.displayName}」已加上，Smart Flash 没接上${why?'：'+why[0]:'。请点「只重试接入」；还不行就重启 DSH 再试。'}`}
 }
 
-export type RejectedAccount={plan:AccountPlan;endpointId:string;source:string;share:boolean}
+export type RejectedAccount={plan:AccountPlan;endpointId:string;source:string;share:boolean;addition?:AdditionReceipt}
 // In memory for this DSH window only. The plan holds a credential reference, never the typed key.
 const corrections=new WeakMap<AccountsApi,Map<string,RejectedAccount>>()
 export const rejectedAccount={
@@ -125,28 +126,33 @@ export const rejectedAccount={
  * before replacing a key, never recreate it or turn it on here. */
 export async function correctKey(api:AccountsApi,entry:RejectedAccount,draft:string):Promise<Step>{
   const {plan:p,endpointId,source,share}=entry
-  const verify=async()=>await api.host({kind:'bindAccount',route:p.subscription,ref:p.route,label:p.displayName,
-    expectedEndpoint:endpointId,source,share}) as AccountCheck|undefined
+  const verify=async(track=false)=>await api.host({kind:'bindAccount',route:p.subscription,ref:p.route,label:p.displayName,
+    expectedEndpoint:endpointId,source,share,...track?{trackAddition:true}:{}}) as AccountCheck|undefined
   const unchanged:Step={kind:'done',tone:'warn',text:()=>t(
     '没有更改密钥。原账号已变化，或暂时无法确认旧密钥仍然无效。请到「设置 → 模型」核对。',
     'The key was not changed. The account changed or the previous key could not be checked. Review it in Settings → Models.')}
   try{
     await checkAddedProfile(api,p,true)
+    if(!entry.addition||!await sameAddition(api,p,entry.addition)){rejectedAccount.forget(api,p);return unchanged}
     const current=await verify()
     if(current?.endpointId!==endpointId||current.verified!==false||!KEY_REFUSED.test(current.reason??'')){
       if(current?.verified)rejectedAccount.forget(api,p)
       return unchanged
     }
     if(rejectedAccount.get(api,p.route)!==entry||(await readKeyStates(api,[p.ref])).get(p.ref)!==true)return unchanged
+    if(!await sameAddition(api,p,entry.addition)){rejectedAccount.forget(api,p);return unchanged}
     await addKeyIfOwned(api,p,draft,true)
   }catch(error){
     if((error as {code?:string})?.code==='settings/conflict')rejectedAccount.forget(api,p)
     return unchanged
   }
-  const after=await verify().catch(()=>undefined)
-  if(after?.verified===false&&KEY_REFUSED.test(after.reason??''))return {kind:'fail',text:()=>t(
+  const after=await verify(true).catch(()=>undefined)
+  if(after?.verified===false&&KEY_REFUSED.test(after.reason??'')){
+    if(entry.addition&&after.addition?.observed===entry.addition.observed)entry.addition=after.addition
+    return {kind:'fail',text:()=>t(
     '新密钥也没通过检查。请核对密钥、订阅和地区，再试一次。',
     'The new key also failed verification. Check the key, subscription and region and try again.')}
+  }
   rejectedAccount.forget(api,p)
   if(!after||after.endpointId!==endpointId)return {kind:'done',tone:'warn',text:()=>t(
     '已更换密钥。请到「管理线路和账号」核对账号状态。','Key replaced. Check the account status in Manage routes & accounts.')}
@@ -155,7 +161,7 @@ export async function correctKey(api:AccountsApi,entry:RejectedAccount,draft:str
   return checkResult(p,after)
 }
 
-export type AccountCheck={endpointId?:string;verified?:boolean;reason?:string}
+export type AccountCheck={endpointId?:string;verified?:boolean;reason?:string;addition?:AdditionReceipt;created?:boolean}
 export function checkResult(p:AccountPlan,bound?:AccountCheck):Step {
   const product=getCatalogProfile(p.subscription??'')
   // Xiaomi MiMo and Qianfan have no Flash 1214, which a new chat starts with.
@@ -202,7 +208,8 @@ export function checkResult(p:AccountPlan,bound?:AccountCheck):Step {
   }
 }
 
-const DIALOG_FOCUSABLE='a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])'
+// A single selector keeps controls and disclosure links in document order.
+const DIALOG_FOCUSABLE=':is(a[href],button,input,select,textarea,summary,[tabindex])'
 
 /** 建议的名字太长就截短，留着后面的编号：订阅账号在管理页也是这个名字，那边最多 LABEL_MAX 个字。 */
 export function shorten(name:string):string {
@@ -223,7 +230,7 @@ export function handleDialogKeyDown(
   }
   if(e.key==='Tab'&&root){
     const items=[...root.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE)]
-      .filter(el=>!el.hasAttribute('disabled')&&!el.closest('[hidden]')&&!el.closest('details:not([open])>:not(summary)'))
+      .filter(el=>el.tabIndex>=0&&!el.matches(':disabled')&&!el.closest('[hidden],[inert]')&&!el.closest('details:not([open])>:not(summary)'))
     if(items.length===0){e.preventDefault();root.focus({preventScroll:true});return}
     const active=root.ownerDocument.activeElement
     const idx=active instanceof HTMLElement?items.indexOf(active):-1

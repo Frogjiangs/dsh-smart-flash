@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { model, ownerFixture } from '../0617/owner/fixture.ts'
@@ -26,7 +26,7 @@ async function seeded(f: Desk, id: string, bytes?: string) {
     expect((await f.command({ kind: 'gatewayDisconnect', clientId: c.clientId })).ok).toBe(true)
     return existsSync(path) ? readFileSync(path, 'utf8') : undefined
   }
-  return { path, disconnect, clientId: c.clientId, paths: plan.paths }
+  return { path, disconnect, clientId: c.clientId, paths: plan.paths, action: plan.action, target: plan.target }
 }
 
 describe('Disconnect removes only the branches created for this connection', () => {
@@ -111,6 +111,118 @@ describe('Disconnect removes only the branches created for this connection', () 
       expect(text).toContain('// My providers')
       expect(text).toContain('"theme": "light"')
       expect(text).not.toContain('"smart_flash"')
+    } finally { await f.close() }
+  })
+
+  it.each(['zed', 'openclaw'])('checking %s does not clear a warning when only the insertion receipt differs', async id => {
+    const values = new Map<string, string>()
+    const f = await ownerFixture({ connection: { windows: true, userEnv: {
+      async read(name) { return values.get(name) ?? '' },
+      async replace(name, old, next) {
+        if ((values.get(name) ?? '') !== old) throw Error('changed')
+        if (next) values.set(name, next)
+        else values.delete(name)
+      },
+    } } })
+    try {
+      const { path, clientId } = await seeded(f, id, '{"userSetting":1}')
+      const check = () => f.command({ kind: 'gatewayCheck', clientId })
+      const warning = async () => (await f.command({ kind: 'gatewayStatus' })).clients[0].connection.changed
+      expect(await check()).toEqual({ ok: true })
+      const receipt = join(f.root, 'gateway', 'connection-' + clientId + '.json')
+      const saved = JSON.parse(readFileSync(receipt, 'utf8'))
+      // An intervening version may update the main digest and leave the older per-path digest behind.
+      saved.jsonScope.digest = '0'.repeat(64)
+      writeFileSync(receipt, JSON.stringify(saved))
+      const original = readFileSync(path)
+      await restart(f)
+      expect(await warning()).toBe(true)
+      expect(await check()).toMatchObject({ ok: false, error: 'CONFIG_CHANGED' })
+      expect(await warning()).toBe(true)
+      expect(await f.command({ kind: 'gatewayDisconnect', clientId })).toMatchObject({
+        revoked: true, configLeft: true, envLeft: false,
+      })
+      expect(readFileSync(path)).toEqual(original)
+      expect(values.size).toBe(0)
+      expect(f.sent).toHaveLength(0)
+    } finally { await f.close() }
+  })
+
+  it.each(['zed', 'openclaw'])('discloses a pre-existing %s entry after a successful disconnect', async id => {
+    const f = await ownerFixture()
+    try {
+      const first = await seeded(f, id)
+      const prior = readFileSync(first.path, 'utf8')
+      await first.disconnect()
+      const { path, clientId, target, action } = await seeded(f, id, prior)
+      expect(action).toBe('unchanged')
+      await restart(f)
+      const result = await f.command({ kind: 'gatewayDisconnect', clientId })
+      expect(result).toMatchObject({ ok: true, revoked: true, configLeft: false, configKept: true, target })
+      expect(readFileSync(path, 'utf8')).toBe(prior)
+      expect((await f.command({ kind: 'gatewayStatus' })).clients).toHaveLength(0)
+      expect(f.sent).toHaveLength(0)
+    } finally { await f.close() }
+  })
+
+  it.each(['zed', 'openclaw'])('does not claim to have kept a %s entry deleted by the user', async id => {
+    const f = await ownerFixture()
+    try {
+      const first = await seeded(f, id)
+      const original = readFileSync(first.path, 'utf8')
+      await first.disconnect()
+      for (const mode of ['entry', 'file', 'renamed']) {
+        const { path, clientId, action } = await seeded(f, id, original)
+        expect(action).toBe('unchanged')
+        const content = mode === 'entry' ? '{"my-settings":42}' : original.replace('"name": "', '"name": "my-')
+        if (mode === 'file') unlinkSync(path)
+        else writeFileSync(path, content)
+        const result = await f.command({ kind: 'gatewayDisconnect', clientId })
+        expect(result).toMatchObject({ ok: true, revoked: true, configLeft: false })
+        expect(!!result.configKept, mode).toBe(mode === 'renamed')
+        if (mode === 'file') expect(existsSync(path)).toBe(false)
+        else expect(readFileSync(path, 'utf8')).toBe(content)
+      }
+      expect(f.sent).toHaveLength(0)
+    } finally { await f.close() }
+  })
+
+  it.each([['zed', '{"theme":"My Theme"}\n'], ['openclaw', '{"gateway":{"mode":"local"}}\n']])(
+    'returns an originally single-line %s file byte for byte, including after an image upgrade', async (id, original) => {
+      const sees = new Set<string>(), f = await ownerFixture({ sees, readSight: async () => {} })
+      try {
+        const { disconnect } = await seeded(f, id, original)
+        sees.add('nanoPlan')
+        await restart(f)
+        expect(await disconnect()).toBe(original)
+      } finally { await f.close() }
+    })
+
+  it('retains the exact position of a user-added OpenClaw sibling when enabling images', async () => {
+    const sees = new Set<string>(), f = await ownerFixture({ sees, readSight: async () => {} })
+    try {
+      const { path, disconnect } = await seeded(f, 'openclaw', '{\r\n  "models": { "providers": { "mine": {} } }\r\n}\r\n')
+      const text = readFileSync(path, 'utf8').replace('"smart-flash": {', '"second": {"input":["text"]},"smart-flash": {')
+      expect(text).toContain('"second"')
+      writeFileSync(path, text)
+      sees.add('nanoPlan')
+      await restart(f)
+      const actual = readFileSync(path, 'utf8')
+      expect(JSON.parse(actual).models.providers['smart-flash'].models[0].input).toEqual(['text','image'])
+      expect(actual.replace(/,(\s*)"image"(?=\s*\])/, '')).toBe(text)
+      expect(JSON.parse((await disconnect())!).models.providers).toEqual({ mine:{}, second:{input:['text']} })
+    } finally { await f.close() }
+  })
+
+  it('drops only our empty Zed bucket when the only comment belonged to the departing provider', async () => {
+    const f = await ownerFixture()
+    try {
+      const original = '{\n  "language_models": {\n    "local": {}\n  }\n}\n'
+      const { path, disconnect } = await seeded(f, 'zed', original)
+      const withNote = readFileSync(path, 'utf8').replace('"tools": true', '"tools": true /* inside provider */')
+      expect(withNote).toContain('inside provider')
+      writeFileSync(path, withNote)
+      expect(await disconnect()).toBe(original)
     } finally { await f.close() }
   })
 

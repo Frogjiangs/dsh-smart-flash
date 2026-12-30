@@ -9,10 +9,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { validateEndpoints, type EndpointPlan, type EndpointStore } from '../src/endpoints.ts'
 import { officialProvider, type AccountLine } from './account-line.ts'
 import { isAccountCommand, runAccountCommand, type AccountCommand } from './accounts.ts'
-import { checkEdit, editEpochs } from './account-edit.ts'
+import { ACCOUNT_CHANGED, checkEdit, editEpochs } from './account-edit.ts'
 import type { SubscriptionDispatches } from './bridge-port.ts'
 import { DEFAULT_REGISTRY, createChannelRegistry, customRouteId, customUnavailable, isOfficialBalanceRoute, isSubscriptionChannel, otherModels, type ChannelRegistry, type DiscoveredChannel } from './channels.ts'
 import { LIVE_CONTEXT_WINDOW, compactionTriggerTokens, declaredContextWindow, lineWindowOf } from './compaction.ts'
@@ -106,6 +107,24 @@ function continuableChild(ctx: Context, session: Session): boolean {
 
 export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnType<typeof createCompactionStore>) {
   const preview = createQuotaPreview(deps.ctx, deps.endSignal, deps.quotaFetch)
+  // A line can disappear without its DSH key changing, or keep the same ID when its key changes.
+  // Watch only forms in this host. The random marker contains no credential material and is never saved.
+  const pending = new Map<string, { ref: string; stamp: string }>()
+  const keyStamp = (provider: string) => pending.get(provider.toLowerCase())?.stamp
+  let watching = false
+  function rememberWrite(provider: string) {
+    const id = provider.toLowerCase(), ref = deps.providers()?.[provider]?.apiKeyEnv
+    pending.delete(id)
+    if (typeof ref !== 'string' || !ref) return
+    if (!watching) {
+      deps.ctx.on('credentials/reference-updated', changed => {
+        for (const [id, entry] of pending) if (entry.ref === String(changed).toUpperCase()) pending.delete(id)
+      })
+      watching = true
+    }
+    pending.set(id, { ref: ref.toUpperCase(), stamp: randomUUID() })
+    if (pending.size > 256) pending.delete(pending.keys().next().value!)
+  }
   // Saving a model-specific or non-Flash-only subscription verifies an actual supported model, never a synthetic Flash target.
   const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
     const ch = deps.registry.get(ep.route)
@@ -129,7 +148,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
   return async (rawId: string, value: unknown, peer?: { readonly principal: { readonly kind: string }; readonly signal: AbortSignal }): Promise<unknown> => {
     const id = rawId ?? ''
     const operation = asObject(value)
-    if (operation?.kind === 'updateMode' || operation?.kind === 'installUpdate' || operation?.kind === 'updateSeen') {
+    if (operation?.kind === 'updateMode' || operation?.kind === 'installUpdate' || operation?.kind === 'updateSeen' || operation?.kind === 'repairUpdate') {
       if (rawId !== '' || peer?.principal.kind !== 'owner' || peer.signal.aborted || !deps.updates) throw Error('LOCAL_OWNER_REQUIRED')
       return deps.updates.command(operation)
     }
@@ -152,7 +171,8 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     deps.record('panel')
     // Account commands work with or without an open session (used by the settings form).
     if (isAccountCommand(value)) {
-      if (value.kind === 'bindAccount') deps.syncDiscovery(true)
+      if (value.kind === 'bindAccount' || value.inspectAddition) deps.syncDiscovery(true)
+      if (value.kind === 'bindAccount' && value.trackAddition) rememberWrite(value.ref)
       return runAccountCommand(resolveCustomBindRoute(value, deps), {
         read: () => deps.lines.endpointPlan(),
         check: ep => {
@@ -171,6 +191,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
           return saved
         },
         stamp: deps.store?.planStamp?.bind(deps.store),
+        keyStamp,
         verify: ep => deps.lines.verify(ep.id),
       })
     }
@@ -185,7 +206,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     if (child && cmd.kind === 'pick' && (!session || !continuableChild(deps.ctx, session))) throw Error('请从主会话修改线路')
 
     const captureEdit = checkEdit(cmd, () => deps.lines.endpointPlan(), deps.store)
-    let offNote: string | undefined
+    let offNote: string | undefined, linkedAccount: LiveView['linkedAccount']
     const switchOff = (): string | undefined => {
       try { deps.lines.save(offIn(deps.lines.endpointPlan()), true) } finally {
         if (!deps.lines.isOfficialEnabled()) { deps.officialLocks.clear(); deps.logCommand('official', false, id || undefined, 'user') }
@@ -325,8 +346,21 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       case 'changePlan': {
         const c = cmd as Extract<LiveCommand, { kind: 'changePlan' }>
         if (!c.change || typeof c.change !== 'object') throw Error('不支持的订阅操作')
+        if ('remove' in c.change && c.change.keyStamp !== undefined) {
+          const change = c.change
+          if (change.remove.length !== 1 || !change.seen?.[0] || keyStamp(change.seen[0]) !== change.keyStamp)
+            throw Error(ACCOUNT_CHANGED)
+        }
         const fixedGroups = 'group' in c.change && 'limit' in c.change.set ? [c.change.group] : undefined
-        offNote = saveChecked(changePlan(deps.lines.endpointPlan(), c.change, deps.syncDiscovery()), false, fixedGroups); break
+        const next = changePlan(deps.lines.endpointPlan(), c.change, deps.syncDiscovery())
+        offNote = saveChecked(next, false, fixedGroups)
+        if ('addProvider' in c.change) {
+          // The returned view can include a later edit. Only the generation we just wrote can be undone.
+          const added = next.endpoints.at(-1)!
+          const stamp = deps.store.planStamp?.(added.id)
+          if (stamp?.revision === next.revision + 1) linkedAccount = { id: added.id, generation: stamp.generation }
+        }
+        break
       }
       case 'setOfficial': {
         const c = cmd as Extract<LiveCommand, { kind: 'setOfficial' }>
@@ -376,7 +410,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     const waitDetail = waiting ? deps.lines.waitDetail(id) : undefined
     return JSON.parse(JSON.stringify({
       ...view, updates: deps.updates?.view(),
-      editEpochs: editEpochs(view.endpointPlan, deps.store), editApplied,
+      editEpochs: editEpochs(view.endpointPlan, deps.store), editApplied, linkedAccount,
       ...(warmOffUnsaved && view.keepWarm ? { keepWarm: { ...view.keepWarm, offUnsaved: warmOffUnsaved } } : {}),
       ...(deps.runtimeVersion !== undefined ? { runtimeVersion: deps.runtimeVersion } : {}),
       projection: {

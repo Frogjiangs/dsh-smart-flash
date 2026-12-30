@@ -1,7 +1,8 @@
 /** Pure helpers for subscription/line-health.ts: quota/spent calculations, backoff jitter,
  * speed/degradation telemetry, and concurrency tightening (0 node:* imports, erasable TS). */
-import { periodEnd } from './lines-types.ts'
-export { isOld } from './lines-types.ts'
+import { isOld, periodEnd } from './lines-types.ts'
+import type { Pause, Rest } from './failures.ts'
+export { isOld }
 import type { LiveMeter, LiveRoute, LiveStatus, LiveStatusKind } from './contracts.ts'
 import { CACHE_WINDOW, WAIT, finite, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
 import { GO_PROVIDER, minUsdWarnOf } from './profiles/builtin.ts'
@@ -206,7 +207,7 @@ export function spentOf(m: LiveMeter, now: number, was?: Line['spent'], route?: 
   return { back, look: back, late, ...why }
 }
 
-export type LineFacts = Partial<Pick<Line, 'paused' | 'spent' | 'restUntil' | 'restKind' | 'guess' | 'retrySource' | 'recheck' | 'meter' | 'reading' | 'answered'>> & {
+export type LineFacts = Partial<Pick<Line, 'paused' | 'chatDenied' | 'spent' | 'restUntil' | 'restKind' | 'guess' | 'retrySource' | 'recheck' | 'meter' | 'reading' | 'answered'>> & {
   ep?: Pick<Line['ep'], 'route'>; route?: LiveRoute
   busy: number; limit: number; on: boolean; metered: boolean; insufficient?: boolean; confirm?: boolean; problem?: string | undefined; monthlyResetDay?: number
   manual?: LiveStatus['manual'] | 'fault' | 'consent'
@@ -225,6 +226,66 @@ export function saidBack(l: Pick<LineFacts, 'spent' | 'meter' | 'restKind' | 're
 export const READ_REFUSED: Readonly<Record<string, LiveStatusKind>> = {
   SERVICE_HTTP_401: 'key', INVALID_CREDENTIAL: 'key', NOT_CONFIGURED: 'key', SERVICE_HTTP_402: 'balance', SERVICE_HTTP_403: 'permission',
 }
+const PAUSE_KIND = { auth: 'key', login: 'signin', permission: 'permission', region: 'permission', model: 'model' } as const satisfies Record<Pause, LiveStatusKind>
+export const mismatchedBinding = (problem?: string) => problem === 'UNAPPROVED_PROVIDER_TARGET' || problem === 'INVALID_PROVIDER_BINDING'
+const PROBLEM_KIND: Readonly<Record<string, LiveStatusKind>> = { PROVIDER_REMOVED: 'gone', MODEL_NOT_CONFIGURED: 'model', MODEL_ABSENT: 'absent', LOGIN_CANNOT_PAY: 'login', CATALOG_UNREADABLE: 'fault' }
+const REST_KIND = { rate: 'rate', fault: 'fault', quota: 'quota', billing: 'balance' } as const satisfies Record<Rest, LiveStatusKind>
+
+/** The one judgement of a line's state, from what the router already knows: what only a person can fix, then what comes
+ * back by itself, then work, then the reading. It decides nothing: choose.ts never looks at it. */
+export function statusOf(l: LineFacts, now: number): LiveStatus {
+  if (l.on && l.problem === 'PAYMENT_SOURCE_UNAVAILABLE') return { kind: 'unset', paymentSourceUnavailable: true }
+  if (l.insufficient) return { kind: 'balance' }
+  const missing = l.problem === undefined ? undefined : PROBLEM_KIND[l.problem] ?? 'unset'
+  if (!l.on) return { kind: missing === 'login' || l.problem === 'PROVIDER_NOT_CONFIGURED' ? missing! : 'off' }
+  if (mismatchedBinding(l.problem)) return { kind: 'fault', bindingMismatch: true }
+  if (missing && l.manual !== 'fault' && l.manual !== 'consent') return { kind: missing, ...l.manual ? { manual: l.manual } : {} }
+  if (l.paused !== undefined) return { kind: PAUSE_KIND[l.paused] }
+  if (l.confirm) return { kind: 'off', confirm: true }
+  const m = l.meter, reset = l.spent && saidBack(l)
+  // Past its reset, a reading from before it says nothing any more: the next request reads again and goes out.
+  if (reset && reset <= now && !m!.quotaUnknown && (m!.lastAttemptAt ?? m!.checkedAt) < reset) l = { ...l, spent: undefined }
+  if (l.spent || (l.restUntil ?? 0) > now) {
+    const route = l.route ?? l.ep?.route
+    const minUsd = route === undefined ? 1 : minUsdWarnOf(route)
+    const floor = l.spent?.floor === true || (
+      minUsd !== undefined && !m?.windows?.length && m?.reason !== 'INSUFFICIENT_CREDITS'
+      && (m?.includedUsd ?? 0) > 0 && (m?.includedUsd ?? 0) < minUsd
+    )
+    const kind = !l.spent ? REST_KIND[l.restKind ?? 'fault'] : floor ? 'floor' : 'quota'
+    // Once the limiting period has ended, a failed check says nothing about the new one.
+    if (l.spent?.unread || (l.spent && !l.spent.billing && (m?.readFailed || m?.quotaUnknown) && reset !== undefined && reset <= now)) {
+      return { kind, usagePending: true }
+    }
+    const until = saidBack(l)
+    return {
+      kind, ...until !== undefined ? { until } : kind !== 'balance' && l.monthlyResetDay ? { day: l.monthlyResetDay } : {},
+      ...kind === 'rate' && l.retrySource ? { source: l.retrySource } : {}, ...l.spent?.billing ? { billing: true } : {},
+    }
+  }
+  const refused = m?.readFailed ? READ_REFUSED[m.reason ?? ''] : undefined
+  if (refused && (l.metered || refused === 'key') && !l.answered) return { kind: refused }
+  if (l.recheck === 'reading') return { kind: 'rate' }
+  if (l.busy > 0) return { kind: l.busy >= l.limit ? 'full' : 'running' }
+  const warning = l.chatDenied ? { chatDenied: true as const } : {}
+  if (!l.metered || m?.quotaUnknown) return { kind: 'ok', ...warning }
+  if (!m) return { kind: 'stale', ...l.reading && { reading: true as const }, ...warning }
+  return { kind: m.readFailed ? 'unread' : isOld(m, now) ? 'stale' : 'ok', ...warning }
+}
+
+/** Nearest to taking work first. Several keys of an account, or accounts of a line: as long as one can work, it works. */
+const NEAREST: readonly (readonly LiveStatusKind[])[] = [
+  ['running'], ['ok'], ['unread', 'stale'], ['full'], ['rate', 'quota', 'floor', 'fault'], ['balance', 'key', 'signin', 'permission', 'model'],
+  ['gone'], ['unset', 'login'], ['absent'], ['off'],
+]
+const ORDER = NEAREST.flat()
+export function nearestStatus(all: readonly LiveStatus[], busy: boolean): LiveStatus {
+  const place = (s: LiveStatus) => NEAREST.findIndex(kinds => kinds.includes(s.chatDenied ? 'stale' : s.kind))
+  const best = [...all].sort((a, b) => place(a) - place(b) || Number(!!a.chatDenied) - Number(!!b.chatDenied) || (a.until ?? Infinity) - (b.until ?? Infinity)
+    || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))[0] ?? { kind: 'off' as const }
+  return busy && place(best) <= 2 ? { kind: 'running' } : best
+}
+
 /** P2-14: separate next-probe backoff from future `back` time. Passive reads preserve future `look`;
  * due/early re-checks back off exponentially (10s -> 20s -> 40s ... capped at 5m) while keeping spent intact. */
 export function nextSpentFail(spent: NonNullable<Line['spent']>, now: number): NonNullable<Line['spent']> {

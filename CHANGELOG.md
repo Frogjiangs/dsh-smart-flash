@@ -7,6 +7,34 @@
 
 Only changes you can notice are listed. 0.6.13 was the first public release. 0.6.14 to 0.8.0 were development builds, and everything in them goes into the next public release.
 
+## [0.9.5] - 2026-12-30
+
+### 中文
+
+**用最近的对话试算同一份套餐额度在闲时和高峰各能用多少 token。断开工具时，也能看清哪些设置保留了。**
+
+- 在 ⚡ 面板的「最近的请求」里展开「订阅对话」。同一套餐、同一型号有两条可核算的 Flash 对话请求后，填入以美元计的套餐额度，就能比较两个时段的总 token 数。目前支持 OpenCode Go 和 Ollama Cloud。请填可用额度，实付月费可能与它不同。
+- 默认只算对话。勾选辅助请求，可以把同套餐、同型号的标题和摘要等也算进去。命中数缺失时按未命中估算，另标有多少条用了这一假设。试算只用最近 30 条记录里的计数，改数字不会发请求或改付款设置。
+- 面板会标出当前时段和下一次切换的本地时间。收起再展开时，额度和勾选项还在。关闭面板或切换对话后重置。
+- 若订阅对话曾被拒，或额度用完后还没读到新用量，自动选路可能用到已开启的官方余额。面板会在发送前提醒。重存密钥后不再显示旧余量，迟到的回复按发送时的账号配置统计。
+- 改了账号地区时，面板会提示如何重新接入。停止排队后不再提示会自动发送。改用其他模型时，面板会标明哪条是上次的智能订阅回复。
+- Zed 开启图片输入时保留配置注释。OpenClaw 保留相邻设置的位置。旧版本改过的配置如果与接入记录不符，「检查」会提示核对。断开时撤销访问权，保留无法确定归属的条目，并说明文件位置。
+- **从 0.9.0–0.9.3 升级前，请保留当前版本的安装包，关闭占用插件目录的终端和编辑器，再点「更新」。** 即使开启自动更新，这些版本也会先请你确认。更新时保持 DSH 运行，装好后完全退出所有 DSH 再重开。若要退回旧版，请先在新版断开已接入的工具。
+- 从本版向后更新时，若安装记录已变、旧版文件仍完整，面板可用本机核对过的原包修复记录。若从 0.9.4 升级时中断，或插件已经消失，请先按[恢复步骤](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.5/docs/TROUBLESHOOTING.zh-CN.md#更新后插件不见了)装回原包，再更改其他插件。
+
+### English
+
+**Use recent chat usage to compare off-peak and peak token totals for a plan allowance. When you disconnect a tool, see which settings remain.**
+
+- Expand **Subscription chat** under **Recent requests** in the ⚡ panel. After two eligible Flash chat requests on the same plan and model, enter an allowance in US dollars to compare total tokens. This works with OpenCode Go and Ollama Cloud. Use the allowance available to you, which may differ from the monthly fee.
+- The estimate starts with chat requests. You can include titles, summaries and other background work for the same plan and model. Missing cache counts are treated as misses, with the affected sample count shown. The estimate uses counters from up to 30 recent requests. Editing the amount sends no requests and leaves billing settings unchanged.
+- See the current rate and the next change in local time. Collapsing the section keeps your amount and checkbox selection until you close the panel or switch chats.
+- If a subscription refused a chat or needs a fresh reading after running out, Auto can use an enabled Official Balance. The panel warns you before sending. Saving a key clears the previous quota reading. Late replies count toward the account settings in use when you sent the request.
+- If you change regions, the panel explains how to reconnect. It no longer promises to resend a stopped message. When another model is selected, the last Smart Subscription reply is labelled separately.
+- Enabling image input preserves Zed comments and the position of neighboring OpenClaw settings. **Test connection** warns if the settings no longer match the connection record. Disconnecting revokes access and identifies entries left in place when ownership is uncertain.
+- **Before upgrading from 0.9.0–0.9.3, save the current package and close terminals and editors using the plugin folder before clicking Update.** These versions ask you to confirm even with automatic updates enabled. Keep DSH open during the update, then quit and reopen all instances. Disconnect tools in the newer version before rolling back.
+- For updates starting from this version, the panel can restore the installation record from a verified local backup if the earlier files are intact. If an update from 0.9.4 was interrupted or the plugin is missing, follow the [recovery steps](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.5/docs/TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update) to reinstall the original package before changing other plugins.
+
 ## [0.9.4] - 2026-12-30
 
 ### 中文

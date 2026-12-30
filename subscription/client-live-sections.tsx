@@ -69,10 +69,11 @@ export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|unde
   const group=held&&!fix?view.accounts?.filter(a=>a.route===route&&(!keys.length||keys.some(e=>e.group===a.group))):undefined
   const h=held&&group?.length&&group.every(a=>a.usable===false)?healthOf(held,undefined,'unavailable'):base
   const off=h.state==='disabled'
-  const num=(v:unknown,least=0):number|undefined=>!off&&finite(v)&&v>=least?v:undefined
-  const windows=off?[]:windowsOf(meter,now)
+  const hideReading=off||status?.usagePending===true
+  const num=(v:unknown,least=0):number|undefined=>!hideReading&&finite(v)&&v>=least?v:undefined
+  const windows=hideReading?[]:windowsOf(meter,now)
   const includedUsd=num(meter?.includedUsd),allowanceUsd=num(meter?.allowanceUsd,Number.MIN_VALUE)
-  const resetsAt=!off&&typeof meter?.resetsAt==='string'&&meter.resetsAt?meter.resetsAt:undefined
+  const resetsAt=!hideReading&&typeof meter?.resetsAt==='string'&&meter.resetsAt?meter.resetsAt:undefined
   const balanceCny=num(meter?.balanceCny),balanceUsd=num(meter?.balanceUsd)
   const hasAnyReading=windows.length>0||includedUsd!==undefined||balanceCny!==undefined||balanceUsd!==undefined
   const quotaUnknown=!off&&(meter?.quotaUnknown===true||(quota==='none'&&!hasAnyReading))
@@ -156,6 +157,9 @@ export function tightestWindow(diag:RouteMeterDiagnosis):WindowRow|undefined {
   if(!active.length)return undefined
   const blocking=active.filter(w=>w.limited||(w.percent!==undefined&&w.percent>=GO_BLOCK_PERCENT))
   if(blocking.length)return blocking.reduce((a,b)=>(b.resetAt??0)>(a.resetAt??0)?b:a)
+  // A provider can still report the last period as exhausted after its expected reset.
+  // A longer period with spare quota does not explain that hold.
+  if(diag.state==='exhausted'&&diag.windows.some(w=>w.expired))return undefined
   return active.reduce((a,b)=>(b.remaining??100)<(a.remaining??100)?b:a)
 }
 

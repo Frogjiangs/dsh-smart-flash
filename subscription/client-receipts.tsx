@@ -10,7 +10,8 @@ import {
 } from './client-live.tsx'
 import {endpointLabel} from './client-cells.tsx'
 import {hasSharedAccountCache,knownModelId} from './profiles/builtin.ts'
-import {allowanceEstimate} from './receipt-allowance.ts'
+import {allowanceCapacity,allowanceEstimate} from './receipt-allowance.ts'
+import {localBoundary,usePlanNow} from './client-plan-guide.tsx'
 import {summarizeRequests} from './client-metrics.ts'
 import {SrOnly,Tag,type Tone} from './client-ui.tsx'
 
@@ -81,7 +82,7 @@ function effortNote(effort?:string):JSX.Element|null {
 /** 这一步自己会接着来的几种；密钥、权限、地区、模型名、欠费要人动手，照旧写去哪儿处理。 */
 const GOES_ON:ReadonlySet<string|undefined>=new Set(['rate','quota','upstream','connect','request'])
 /** 等待原因在选路区显示，这里只读本会话实际请求。 */
-export function SentFacts({view,facts,waiting,told}:SessionProps&{waiting:boolean;told:LiveRoute|undefined}):JSX.Element {
+export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiting:boolean;told:LiveRoute|undefined;inactive?:boolean}):JSX.Element {
   useLocale()
   const run=facts.inFlight,last=facts.lastUsed,nextDiffers=run!==undefined&&facts.nextPick!=='auto'&&facts.nextPick!==run.route
   // Do not tell the user to submit again while the router is already trying the next subscription.
@@ -104,7 +105,7 @@ export function SentFacts({view,facts,waiting,told}:SessionProps&{waiting:boolea
         {(run.effort||nextDiffers)&&<>{' '}<span className="sfl-fact-meta">{effortNote(run.effort)}{run.effort&&nextDiffers?' ':null}{nextDiffers&&<span>{t('答完这条再换线路','Switching routes after this reply')}</span>}</span></>}</>
       :<span className="sfl-mute">{t('现在没有进行中的消息','No messages in progress')}</span>}</p>}
     {(last||showEmpty)&&<p data-sfl="last-used">{last
-      ?<><span className="sfl-fact-head"><span className="sfl-fact-main"><span className="sfl-fact-label">{t('上次回答','Last reply')}</span> <FactName fact={last} view={view}/></span>
+      ?<><span className="sfl-fact-head"><span className="sfl-fact-main"><span className="sfl-fact-label">{inactive?t('上次智能订阅回复','Last Smart Subscription reply'):t('上次回答','Last reply')}</span> <FactName fact={last} view={view}/></span>
         {last.state&&<>{' '}<Tag tone={lastTone}>{tr(stateText(last.state))}</Tag></>}</span>{' '}
         <span className="sfl-fact-meta"><span className={lastMissing?'sfl-mute':undefined}>{tr(tokenLine(last.input,last.output,last.cacheRead))}</span>
           {last.effort&&<>{' '}{effortNote(last.effort)}</>}</span></>
@@ -174,14 +175,79 @@ function revealReceipts(list:HTMLElement|null,title:HTMLElement|null):void {
   })
 }
 
-function SessionMetrics({rows,view}:{rows:LiveReceiptExt[];view:LiveViewExt}):JSX.Element|null {
+type SummaryProps={rows:LiveReceiptExt[];position:HomePosition}
+
+function rateDate(date:string):JSX.Element {
+  return <time dateTime={date} style={{whiteSpace:'nowrap'}}>{date}</time>
+}
+
+/** The clock stops on collapse. The draft lives only while this chat's panel stays open. */
+function Capacity({rows,position}:SummaryProps):JSX.Element|null {
+  const en=useLocale()==='en',now=usePlanNow(),inputId=useId()
+  const [amount,setAmount]=useState(position.allowance?.amount??'1')
+  const [includeAux,setIncludeAux]=useState(position.allowance?.includeAux??false)
+  useLayoutEffect(()=>{position.allowance={amount,includeAux}},[position,amount,includeAux])
+  const combined=rows.some(isAuxiliaryReceipt)?allowanceCapacity(rows,now,'with-auxiliary'):[]
+  const canInclude=combined.some(p=>p.auxiliarySamples>0)
+  const plans=includeAux&&canInclude?combined:allowanceCapacity(rows,now)
+  if(!plans.length)return null
+  const value=amount.trim(),valid=/^(?:[0-9]{1,9}(?:\.[0-9]{0,2})?|\.[0-9]{1,2})$/.test(value)&&Number(value)>0
+  const fmt=new Intl.NumberFormat(en?'en-US':'zh-CN',{notation:'compact',maximumSignificantDigits:3})
+  const total=(unit:number)=>fmt.format(unit*Number(value))
+  const asOf=plans.every(p=>p.asOf===plans[0]!.asOf)?plans[0]!.asOf:undefined
+  const partial=plans.some(p=>p.samples<p.eligible)
+  return <div data-sfl="allowance-capacity" className="sfl-rows" style={{marginTop:8}}>
+    <label className="sfl-topo-ep">
+      <b>{t('试算套餐额度（US$）','Plan allowance (US$)')}</b>
+      <input className="sfl-input" style={{width:96}} id={inputId} value={amount} inputMode="decimal" autoComplete="off"
+        onChange={e=>setAmount(e.currentTarget.value)} aria-invalid={!valid} aria-describedby={inputId+'-note'}
+        onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation()}}}/>
+    </label>
+    {canInclude&&<label className="sfl-note" style={{display:'flex',alignItems:'start',gap:5}}>
+      <input type="checkbox" id={inputId+'-aux'} checked={includeAux} onChange={e=>setIncludeAux(e.currentTarget.checked)}/>
+      {t('计入同套餐、同型号的辅助请求（标题和摘要等）','Include titles and summaries for the same plan and model')}
+    </label>}
+    {valid?<output htmlFor={canInclude?inputId+' '+inputId+'-aux':inputId} className="sfl-rows">
+      {plans.map(p=><span key={p.plan}>
+        <b>{p.plan}</b> · {p.busy?t('当前高峰','Peak now'):t('当前闲时','Off-peak now')}<br/>
+        {t('闲时约 ','Off-peak ≈ ')}<b>{total(p.standard)}</b>{t('，高峰约 ',' · Peak ≈ ')}<b>{total(p.peak)}</b> token{en?'s':''}
+        {p.nextAt!==undefined&&<><br/><time className="sfl-note" data-sfl="allowance-change" dateTime={new Date(p.nextAt).toISOString()}>
+          {en?(p.busy?'Peak ends ':'Peak starts ')+localBoundary(p.nextAt,true)
+            :'本地 '+localBoundary(p.nextAt,false)+(p.busy?' 恢复闲时':' 进入高峰')}
+        </time></>}
+        <br/><span className="sfl-note" title={tokens(p.total)+' tokens'}>
+          {en?`Based on ${p.samples}/${p.eligible} Flash requests · ${fmt.format(p.total)} tokens`
+            :`采用 ${p.samples}/${p.eligible} 条 Flash 记录，共 ${fmt.format(p.total)} token`}
+          {p.auxiliarySamples>0&&t(`，含 ${p.auxiliarySamples} 条辅助请求`,
+            `, including ${p.auxiliarySamples} auxiliary ${p.auxiliarySamples===1?'request':'requests'}`)}
+          {p.assumedMisses>0&&t(`。其中 ${p.assumedMisses} 条缺少缓存读数，按未命中估算。`,
+            `. Assumed no cache hits for ${p.assumedMisses} ${p.assumedMisses===1?'request':'requests'} with no cache reading.`)}
+          {!asOf&&<>{t(' · 参考价 ',' · Rates ')}{rateDate(p.asOf)}</>}
+        </span>
+      </span>)}
+    </output>:<p role="status" className="sfl-bad-text">{t('请填正数，最多两位小数。','Enter a positive amount with up to two decimal places.')}</p>}
+    <p className="sfl-note" id={inputId+'-note'}>
+      {includeAux&&canInclude?t('按本会话的输入、缓存命中和输出比例估算。','Based on this chat’s input, cache hits and output. ')
+        :t('按本会话的输入、缓存命中和输出比例估算，未计入标题和摘要。','Based on this chat’s input, cache hits and output, excluding titles and summaries. ')}
+      {t('套餐额度与实付月费不同，仍受时段限额约束。','Plan allowance differs from the fee paid. Usage limits still apply.')}
+      {partial&&t('用量不全或计数存疑的记录未计入。',' Records with incomplete or inconsistent usage are excluded.')}
+      {asOf&&<>{t('参考价日期 ',' Rates dated ')}{rateDate(asOf)}</>}
+    </p>
+  </div>
+}
+
+function SessionMetrics({rows,view,position}:SummaryProps&{view:LiveViewExt}):JSX.Element|null {
   const m=summarizeRequests(rows,view.channels)
-  if(m.completed<2&&!m.limited)return null
+  return m.completed<2&&!m.limited?null:<SessionSummary rows={rows} metrics={m} position={position}/>
+}
+
+function SessionSummary({rows,metrics:m,position}:SummaryProps&{metrics:ReturnType<typeof summarizeRequests>}):JSX.Element {
+  const [open,setOpen]=useState(false)
   const partial=m.reported<m.measured
   const cache=m.percent===undefined?t('没有缓存数据','No cache data')
     :m.percent===0&&m.hits>0?t(tokens(m.hits)+' 个 token 来自缓存',`${tokens(m.hits)} cached ${m.hits===1?'token':'tokens'}`)
     :(partial?t('至少 ','At least '):'')+m.percent+t('% 来自缓存','% cached')
-  return <details className="sfl-topo-details" data-sfl="session-metrics">
+  return <details className="sfl-topo-details" data-sfl="session-metrics" onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary>{t('订阅对话','Subscription chat')} · {cache}{m.limited>0?t(` · 限流 ${m.limited} 次`,` · Rate limited ${m.limited} ${m.limited===1?'time':'times'}`):''}</summary>
     <p className="sfl-note">
       {isEn()?<>
@@ -196,6 +262,7 @@ function SessionMetrics({rows,view}:{rows:LiveReceiptExt[];view:LiveViewExt}):JS
       {m.limited>0&&<>限流只算被服务商拒绝的，排队不算。</>}
       </>}
     </p>
+    {open&&<Capacity rows={rows} position={position}/>}
   </details>
 }
 
@@ -269,7 +336,7 @@ export function ReceiptList({view,facts,sets,jump,position}:SessionProps&{sets:R
         {(offerIssues||filter==='issues')&&filterButton('issues',issueRows.length)}
       </div>}
     </div>
-    {filter!=='issues'&&<SessionMetrics rows={mainRows} view={view}/>}
+    {filter!=='issues'&&<SessionMetrics rows={all} view={view} position={position}/>}
     {showAuxBanner&&<p className="sfl-aux" data-sfl="auxiliary">
       {t('标题、摘要等：','Titles, summaries and more: ')}<FactName fact={aux} view={view}/>{t('，',', ')}
       {facts.auxiliaryInFlight?t('在跑','Running'):tr(stateText(aux.state))}{t('，不算对话',', excluded from chat totals')}</p>}

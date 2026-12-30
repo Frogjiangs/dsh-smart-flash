@@ -66,7 +66,7 @@ function ratesOf(rate:NonNullable<PlanGuide['rate']>){
   </section>
 }
 
-function localBoundary(time:number,en:boolean):string{
+export function localBoundary(time:number,en:boolean):string{
   const date=new Date(time)
   try{
     const parts=new Intl.DateTimeFormat(en?'en-US':'zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',
@@ -120,8 +120,7 @@ function Schedule({route,model,embedded}:Props&{embedded:boolean}){
 }
 
 /** Re-read the local clock and time zone after sleep, a tab change or a clock correction. No network or model calls. */
-function PlanClock({route,model}:Props):JSX.Element|null{
-  const en=useLocale()==='en'
+export function usePlanNow():number{
   const [,tick]=useState(0)
   useEffect(()=>{
     let timer:ReturnType<typeof setTimeout>
@@ -141,7 +140,12 @@ function PlanClock({route,model}:Props):JSX.Element|null{
       window.removeEventListener('pageshow',refresh)
     }
   },[])
-  const now=Date.now(),p=planTime(route,now,model)
+  return Date.now()
+}
+
+function PlanClock({route,model}:Props):JSX.Element|null{
+  const en=useLocale()==='en'
+  const now=usePlanNow(),p=planTime(route,now,model)
   const product=getCatalogProfile(route)
   if(!product)return null
   const mimo=product.id.startsWith('mimo-')

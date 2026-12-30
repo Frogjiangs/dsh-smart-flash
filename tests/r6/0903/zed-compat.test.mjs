@@ -134,7 +134,7 @@ test('a Zed panel connection upgrades the old model on restart and refuses to ad
       const after = readFileSync(file, 'utf8')
       if (mustKeep) assert.equal(after, mine, mode)
       else {
-        if (mode !== 'vision') assert.match(after, /\/\* my note \*\//)
+        assert.match(after, /\/\* my note \*\//)
         assert.deepEqual(caps(parse(after)), { tools: true, images: mode === 'vision', chat_completions: false, parallel_tool_calls: false, prompt_cache_key: false })
         assert.equal((await f.command({ kind: 'gatewayCheck', clientId })).ok, true)
       }
@@ -143,6 +143,44 @@ test('a Zed panel connection upgrades the old model on restart and refuses to ad
       assert.ok(existsSync(file))
       assert.equal(parse(readFileSync(file)).theme, 'My Theme')
       if (mustKeep) assert.equal(readFileSync(file, 'utf8'), mine, mode)
+      assert.equal(f.sent.length, 0)
+    } finally { await f.close() }
+  }
+})
+
+test('a verified Zed image upgrade changes one boolean in place, even with comments and unrelated image flags', async () => {
+  for (const [wire, bucket] of [['openai-chat', 'openai_compatible'], ['openai-responses', 'openai_compatible'], ['anthropic-messages', 'anthropic_compatible']]) {
+    const sees = new Set(), f = await ownerFixture({ sees, readSight: async () => {} })
+    try {
+      const power = enabled => f.command({ kind: 'setGatewayEnabled', enabled })
+      const { ticket, error } = await f.command({ kind: 'gatewayPreview', harnessId: 'zed', model, wire })
+      assert.ok(ticket, error)
+      const { clientId } = await f.command({ kind: 'gatewayConnect', ticket })
+      const file = configTarget('zed', f.deps.connection).file
+      f.deps.port = f.initial.port
+      await power(false)
+      const root = JSON.parse(readFileSync(file))
+      root.my_settings = { images: false, info: '"images": false' }
+      const marker = '"im\\u0061ges" /* 我自己的说明 🎨 */ : false'
+      const source = '\uFEFF' + JSON.stringify(root, null, 2)
+        .replace('"tools": true', '/* "images": false */ "tools": true')
+        .replace(/(^\s*)"images": false/m, '$1' + marker)
+        .replace('"my_settings": {', '"my_settings": { // local images only')
+        .replaceAll('\n', '\r\n') + '\r\n'
+      assert.ok(source.includes(marker) && !parse(source).language_models[bucket].smart_flash.available_models[0].capabilities.images)
+      writeFileSync(file, source)
+      sees.add('nanoPlan')
+      const [{ connection }] = (await power(true)).clients
+      assert.deepEqual([connection.changed, connection.updateFailed], [false, false], wire)
+      const after = readFileSync(file, 'utf8')
+      assert.equal(after, source.replace(marker, marker.replace('false', 'true')), wire)
+      assert.equal((await f.command({ kind: 'gatewayCheck', clientId })).ok, true)
+      await power(false)
+      await power(true)
+      assert.equal(readFileSync(file, 'utf8'), after, wire)
+      const removed = await f.command({ kind: 'gatewayDisconnect', clientId })
+      assert.equal(removed.configLeft, false)
+      assert.deepEqual(parse(readFileSync(file)).my_settings, root.my_settings)
       assert.equal(f.sent.length, 0)
     } finally { await f.close() }
   }

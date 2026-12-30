@@ -91,12 +91,12 @@ export function pendingOff(state: LinesState) {
 
 /** lines.json: what was learned per line, and the mark of an off (402 or the owner's) endpoints.sqlite has not taken. */
 function linesBody(state: LinesState): object {
-  const now = Date.now(), lines: Record<string, { limit?: number; score?: number; scoreAt?: number; spent?: { back?: number; until?: number }; rekeyed?: number }> = {}
+  const now = Date.now(), lines: Record<string, { limit?: number; score?: number; scoreAt?: number; spent?: { back?: number; until?: number }; rekeyed?: number; chatDenied?: true }> = {}
   for (const [id, l] of state.lines) {
     const spent = state.paid(l) ? undefined : savedSpentOf(l, now), rekeyed = state.replay.seen.get(id)?.rekeyed
     // 哪一刻量的一起存：文件的时间是新的，光存快慢，重启后会被当成刚测的。
     const speed = l.score !== undefined && l.speedAt > 0 && now - l.speedAt <= PACE_KEEP_MS ? { score: Math.round(l.score), scoreAt: l.speedAt } : {}
-    lines[id] = { limit: state.limit(l), ...speed, ...spent ? { spent } : {}, ...rekeyed ? { rekeyed } : {} }
+    lines[id] = { limit: state.limit(l), ...speed, ...l.chatDenied && { chatDenied: true }, ...spent ? { spent } : {}, ...rekeyed ? { rekeyed } : {} }
   }
   // 设置库启动时不可读：保留替身计划外原有账号的限流/快慢/额度记录，防止写入清空 lines.json 和 .bak。
   for (const [id, raw] of Object.entries(state.bootLines ?? {})) {
@@ -108,8 +108,8 @@ function linesBody(state: LinesState): object {
     const scoreAt = score !== undefined && finite(r.scoreAt) && r.scoreAt > 0 ? r.scoreAt : undefined
     const restored = restoreSpent(r.spent, now), spent = restored ? savedSpentOf(restored, now) : undefined
     const rekeyed = state.replay.seen.get(id)?.rekeyed ?? (finite(r.rekeyed) && r.rekeyed > 0 ? Math.round(r.rekeyed) : undefined)
-    if (limit !== undefined || score !== undefined || spent || rekeyed) {
-      lines[id] = { ...limit !== undefined ? { limit } : {}, ...score !== undefined ? { score } : {}, ...scoreAt !== undefined ? { scoreAt } : {}, ...spent ? { spent } : {}, ...rekeyed ? { rekeyed } : {} }
+    if (limit !== undefined || score !== undefined || spent || rekeyed || r.chatDenied === true) {
+      lines[id] = { ...r.chatDenied === true && { chatDenied: true }, ...limit !== undefined ? { limit } : {}, ...score !== undefined ? { score } : {}, ...scoreAt !== undefined ? { scoreAt } : {}, ...spent ? { spent } : {}, ...rekeyed ? { rekeyed } : {} }
     }
   }
   // 删掉的账号也记着换密钥的时刻：加回来还是这个编号，重启后仍认得。

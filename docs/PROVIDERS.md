@@ -186,14 +186,23 @@ Synthetic shows its terms only after signing in, and the MiniMax user agreement 
 
 ## Peak hours
 
-Some plans count double at peak times. The panel marks these hours, and new tasks avoid them when they can.
+The panel uses the system clock and the schedule bundled for each plan. It shows the next change in local time. New tasks try to avoid double rates. The table covers common DeepSeek models. Check the plan card when changing models or regions.
 
 | Plan | Peak hours (UTC, Monday to Friday) |
 | --- | --- |
 | OpenCode Go, Command Code, StepFun, MiniMax, Tencent Cloud, Bailian Personal, DeepSeek official | 01:00–04:00 and 06:00–10:00 |
 | Ollama Cloud | 12:00–18:00 |
 
-DeepSeek's own peak hours exclude Chinese public holidays. Providers set these hours and may change them.
+Chinese public holiday exceptions apply to DeepSeek’s own service and the documented DeepSeek models on StepFun, MiniMax Global and eligible Bailian or Qwen plans. Step 5 has separate rules, and older StepFun China plans may differ. The panel identifies estimates or missing information for uncertain holiday and regional exceptions.
+
+**Estimate your own usage.** Expand **Subscription chat** under **Recent requests** and enter a plan allowance. Smart Flash computes separate results for OpenCode Go’s `deepseek-v4.1-flash` and Ollama Cloud’s `deepseek-v4.1-flash:1214`. The bundled rates below were checked on December 15, 2026. Each amount is in US dollars of allowance per million tokens.
+
+| Period | Uncached input | Cache read | Output |
+| --- | ---: | ---: | ---: |
+| Off-peak | 0.15 | 0.003 | 0.60 |
+| Peak | 0.30 | 0.006 | 1.20 |
+
+Input totals already include cache reads. [See a worked example](./INSTALL.md#estimate-tokens-for-a-plan-allowance). Rates and schedules ship with each version. Check your provider’s records for actual usage.
 
 ## Reference: endpoints and key formats
 

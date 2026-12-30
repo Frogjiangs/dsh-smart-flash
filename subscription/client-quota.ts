@@ -186,7 +186,7 @@ export const ownAccount=(view:LiveViewExt)=>view.pick==='auto'&&view.preferredEn
   ?view.endpoints.find(e=>e.id===view.preferredEndpoint&&!isPaygRoute(view,e.route)&&['ready','expired','unknown'].includes(statusHealth(e.status).state))
   :undefined
 /** 主面板和小条要显示的订阅线（官方余额等按量付费的线不在这里，它在底栏单独显示）。 */
-export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary):QuotaLine[] {
+export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,selected=true):QuotaLine[] {
   const draft=routesOf(view).filter(r=>!isPaygRoute(view,r)).map(route=>{
     const diag=diagnoseRouteMeter(view,route,now)
     const rows=rowsOf(view,route,now).map(a=>{
@@ -209,7 +209,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
   const anyBusy=draft.some(l=>l.rows.some(r=>r.busy))
   // 有自己的账号就标它，没有才标新对话会去的那个。
   const go=ownAccount(view)??view.nextAuto
-  const nextGroup=!anyBusy&&view.pick==='auto'?(go?.group??view.accounts?.find(a=>a.autoNext===true)?.group):undefined
+  const nextGroup=selected&&!anyBusy&&view.pick==='auto'?(go?.group??view.accounts?.find(a=>a.autoNext===true)?.group):undefined
   return draft.map(({route,diag,rows})=>{
     const mode:QuotaLine['mode']=quotaDisplayModeOf(route,diag.windows.length>0)
     // 表头只看还能显示数字的号：已失效、余额不足的号只剩旧窗口时不单独撑出一列。
@@ -225,7 +225,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
       const blocked=blockedAccount(health)
       const liveExhausted=!blocked&&!a.diag.status?.usagePending&&a.diag.status?.kind==='quota'&&!a.meters.some(m=>m.spent||(m.left!==undefined&&m.left<=0))&&!(mode==='money'&&a.diag.includedUsd!==undefined&&a.diag.includedUsd<=0)
       const left=blocked?undefined:liveExhausted?0:a.low?.left
-      const next=nextGroup!==undefined&&nextGroup===a.group&&(go===undefined||go.route===route)
+      const next=health.code!=='chat-denied'&&nextGroup!==undefined&&nextGroup===a.group&&(go===undefined||go.route===route)
       const kind=cellKind(health,left,stale,busy,next)
       const word=wordOf(a,health,kind,next,resetDay)
       const windows=columns.map((name):QuotaWindow=>{
