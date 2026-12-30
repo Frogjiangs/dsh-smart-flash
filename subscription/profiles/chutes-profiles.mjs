@@ -39,7 +39,7 @@ export const CHUTES_SUBSCRIPTION = Object.freeze({
   defaultLimit: 2,
   sharedAccountCache: false,
   quotaDisplay: 'windows',
-  keyPage: 'chutes.ai/app/api',
+  keyPage: 'chutes.ai/account/access/',
   intro: {
     zhName: 'Chutes 订阅', enName: 'Chutes Subscription',
     keywords: ['chutes ai', 'chutesai', '降落伞', 'jiangluosan'],

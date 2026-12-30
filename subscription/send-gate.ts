@@ -69,20 +69,29 @@ export function installSendGate(live: Live): SendGate {
     return a !== undefined && MESSAGES_PROVIDERS.has(a.lease.provider) ? a : undefined
   }
 
+  // Keep the public gate code, but distinguish a local payment hold from a provider rejecting a request.
+  function paymentHold(a: LiveAttempt, recorded: boolean) {
+    const message = recorded ? 'This step may already have a payment record.' : 'Could not save the payment record.'
+    return a.gate ??= tell({ code: LIVE_CODES.UNVERIFIED, message }, { paymentHold: true, own: recorded
+      ? ['这一步可能已在其他窗口使用官方余额，本窗口没有发送', '请先查看其他窗口的回复，避免重复扣费']
+      : ['暂时无法保存付款记录，本窗口没有发送', '请稍后再试，如仍失败请检查本机可用空间和写入权限'] })
+  }
+
   /** The send itself, the same on both gates: a step goes to the official line once (marked here, before anything goes
    * out), and the router has the last word. Undefined: it may go; otherwise why not. */
   function send(a: LiveAttempt): LiveAttempt['gate'] {
     const p = a.lease.provider
     const paidLine = isPaid(a.lease)
-    if (paidLine && ledger.has(a.sessionId, a.step)) {
-      return { code: LIVE_CODES.UNVERIFIED, message: `${p}: this step already went to the official balance once` }
-    }
+    if (paidLine && ledger.has(a.sessionId, a.step)) return paymentHold(a, true)
     let admitted = false
     try { admitted = a.lease.admit() === true } catch { admitted = false }
     if (!admitted) return { code: LIVE_CODES.NOT_ADMITTED, message: `${p}: the router withdrew this lease before sending` }
     if (paidLine) {
       try { ledger.add(a.sessionId, a.step) } catch {
-        return { code: LIVE_CODES.UNVERIFIED, message: 'Could not persist the paid step. Nothing was sent.' }
+        // A peer may have claimed the same step between has() and add(). This read can only refine the message.
+        let recorded = false
+        try { recorded = ledger.has(a.sessionId, a.step) } catch { /* still unsent */ }
+        return paymentHold(a, recorded)
       }
     }
     a.approved = true

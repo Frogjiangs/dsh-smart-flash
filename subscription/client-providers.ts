@@ -3,6 +3,7 @@ import {LIMIT_GUARD,beginsLikeKey,type EndpointConfig,type EndpointPlan} from '.
 import type {LiveChannelInfo,LiveView} from './contracts.ts'
 import type {PlanNoticeKey} from './probe-format-i18n.mjs'
 import {CORE_ROUTE_IDS,ROUTE_DEFAULT_PROVIDERS,ROUTE_LABELS} from './profiles/builtin.ts'
+import {addressLike} from './channels-helpers.ts'
 import {typedKey} from './secret-shape.ts'
 import {t,trBuiltinName} from './client-i18n.ts'
 
@@ -12,6 +13,7 @@ export const DEFAULT_REF:Readonly<Record<string,string>>=ROUTE_DEFAULT_PROVIDERS
 /** 每个人都有的两条订阅线，各要留一把密钥。 */
 export const CORE:readonly string[]=CORE_ROUTE_IDS
 export type RouteMeta=Readonly<Record<string,{name?:string;defaultProvider?:string|undefined;subscription?:boolean
+  model?:string
   /** Which plan notice to show (planNoticeKey), never the catalog code itself. */
   overageWarning?:PlanNoticeKey
   overageConsent?:LiveChannelInfo['overageConsent']}>>
@@ -62,11 +64,6 @@ export function choicesOf(plan:Rows,row:EndpointConfig,list:Providers,meta:Route
   for(const p of free)if(!same(p.id,def))out.push({value:p.id,text:p.label})
   return out
 }
-
-const TLD=/[A-Za-z0-9-]\.(?:com|net|org|io|ai|dev|app|cloud|cn|co|me|xyz|local|internal|lan|home|run|sh|so|top|tech|info|site|online)(?![A-Za-z0-9-])/i
-const PORT=/(?:端口|\bport)\s*[:：#]?\s*\d{2,5}|(?:^|\D)(?:11434|8080|8000|8443|8888|3000|5000|9000)(?!\d)/i
-const addressLike=(text:string):boolean=>/[:/\\@]/.test(text)||/^www\./i.test(text)||/(?:^|[^A-Za-z0-9-])localhost(?![A-Za-z0-9-])/i.test(text)
-  ||/(?:^|\D)\d{1,3}(?:\.\d{1,3}){3}(?!\d)/.test(text)||TLD.test(text)||PORT.test(text)
 
 /** 账号和密钥的名字最多几个字。加账号的表单和管理页共用 labelProblem：那边能起的名，这边也一定能用。 */
 export const LABEL_MAX=32

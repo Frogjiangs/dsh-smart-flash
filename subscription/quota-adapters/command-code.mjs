@@ -61,6 +61,7 @@ export function parseCommandCode(data, subscriptions, summary, now = Date.now())
     if (window?.status === 'ok' && isWindowExpired(window, now)) delete window.resetsAt
     if (window) windows.push(window)
   }
+  const fullWindow = windows.some(w => w.status !== 'ok')
   const monthly = credit(credits?.monthlyCredits)
   const free = credit(credits?.freeCredits)
   if (monthly === undefined && free === undefined && purchased === undefined && !windows.length) return
@@ -76,14 +77,17 @@ export function parseCommandCode(data, subscriptions, summary, now = Date.now())
   if (allowanceUsd && includedUsd !== undefined)
     windows.push(commandUsageWindow('monthly', Math.max(0, allowanceUsd - includedUsd), allowanceUsd, end, below))
   const exceeded = windowLimits?.exceeded
-  const exhausted = below || inactive || cashOnly || monthly === 0 || exceeded === true
-    || (typeof exceeded === 'string' && exceeded.length > 0)
+  const usedUp = below || monthly === 0 || exceeded === true || (typeof exceeded === 'string' && exceeded.length > 0)
+  const exhausted = usedUp || inactive || cashOnly
+  // Only for the words: a cancelled plan never refills; the others stop while quota is left.
+  const billing = inactive || (!usedUp && !fullWindow && (cashOnly || unproven))
   const eligible = !unproven && !exhausted && windows.every(w => windowAvailable(w, now))
   return {
     eligible, ...(windows.length ? { windows } : {}), ...(cashOnly ? { cashOnly: true } : {}),
     ...(end && !allowanceUsd && monthly !== undefined ? { resetsAt: end } : {}),
     ...(includedUsd !== undefined ? { includedUsd } : {}), ...(allowanceUsd ? { allowanceUsd } : {}),
     ...(exhausted ? { reason: 'INSUFFICIENT_CREDITS' } : unproven ? { reason: 'SUBSCRIPTION_UNPROVEN' } : {}),
+    ...(billing ? { billingUnverified: true } : {}),
   }
 }
 

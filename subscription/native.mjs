@@ -36,7 +36,8 @@ export function subscriptionProfile(route, ref, profile, registry = DEFAULT_REGI
   if (!isSafePublicHttpsUrl(has.baseURL)) throw Error('UNAPPROVED_PROVIDER_TARGET')
   if (channel.catalog) {
     const plan = matchPlan(ref, profile, channel.catalog, model)
-    if (!plan) throw Error('MODEL_NOT_CONFIGURED')
+    // A consent-gated plan without Flash 1214 can only answer when its model was explicitly selected.
+    if (!plan || (model === undefined && channel.catalog.overageConsent && !plan.isFlash1214)) throw Error('MODEL_NOT_CONFIGURED')
     return { route, ref, model: plan.model, baseURL: plan.baseURL }
   }
   if (!model && has.model.kind !== 'confirmed') throw Error('MODEL_NOT_CONFIGURED')

@@ -20,6 +20,7 @@ import {
   DEFAULT_COMPACTION_PRESET, JOIN_REQUIRED, LIVE_PROVIDER, LOGIN_CANNOT_PAY, OFFICIAL_UNSET, isCompactionPreset,
   type CompactionPreset, type LiveCommand, type LiveCompaction, type LiveModelRow, type LiveRoute, type LiveView,
 } from './contracts.ts'
+import { CATALOG_UNREADABLE_REASON } from './failures.ts'
 import { asObject, readUnversioned, writeUnversioned } from './files.ts'
 import {
   actualRef, routeProfile, waitAtMost,
@@ -109,7 +110,13 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
   const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
     const ch = deps.registry.get(ep.route)
     const firstOther = ch ? (row: Parameters<typeof otherModels>[0], ref: string) => otherModels(row, ch, ref, LIVE_CONTEXT_WINDOW).values().next().value : undefined
-    if (ch?.catalog?.flash1214Ids.length === 0) return routeProfile(providers, ep, deps.registry, deps.account, firstOther, locked)
+    if (ch?.catalog?.flash1214Ids.length === 0) {
+      try { return routeProfile(providers, ep, deps.registry, deps.account, firstOther, locked) } catch (err) {
+        const hint = ch.catalog.unsupportedModelHint
+        if (hint && err instanceof Error && (err.message === 'MODEL_ABSENT' || err.message === 'MODEL_NOT_CONFIGURED')) throw Error(hint)
+        throw err
+      }
+    }
     try { return routeProfile(providers, ep, deps.registry, deps.account, undefined, locked) } catch (err) {
       if (!(err instanceof Error) || err.message !== 'MODEL_NOT_CONFIGURED' || !ch?.catalog || !isSubscriptionChannel(ch)) throw err
       try { return routeProfile(providers, ep, deps.registry, deps.account, firstOther, locked) } catch (fallbackErr) {
@@ -219,9 +226,13 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         if (ep.enabled && !untouched) {
           const lockedOfficial = officialRow ? (pending?.id === ep.id ? pending.source : deps.officialLocks.get(ep.id)) : undefined
           try { checkBinding(pending?.providers ?? deps.providers, ep, lockedOfficial) } catch (err) {
-            const code = officialRow && err instanceof Error ? err.message : ''
-            if (code === 'LOGIN_CANNOT_PAY') throw Error(LOGIN_CANNOT_PAY + '，再打开。')
-            if (code === 'PROVIDER_NOT_CONFIGURED') throw Error(OFFICIAL_UNSET + '，再打开。')
+            const code = err instanceof Error ? err.message : ''
+            if (officialRow && code === 'LOGIN_CANNOT_PAY') throw Error(LOGIN_CANNOT_PAY + '，再打开。')
+            if (officialRow && code === 'PROVIDER_NOT_CONFIGURED') throw Error(OFFICIAL_UNSET + '，再打开。')
+            if (!officialRow && (code === 'MODEL_NOT_CONFIGURED' || code === 'MODEL_ABSENT')) throw Error('找不到模型：请到 DSH「设置 → 模型」核对模型名，改好后再打开。')
+            if (!officialRow && (code === 'PROVIDER_NOT_CONFIGURED' || code === 'PROVIDER_REMOVED')) throw Error('DSH 里找不到这个提供商：请到「设置 → 模型」核对后再打开。')
+            if (!officialRow && code === 'CATALOG_UNREADABLE') throw Error(CATALOG_UNREADABLE_REASON + '。')
+            if (!officialRow && (code === 'UNAPPROVED_PROVIDER_TARGET' || code === 'INVALID_PROVIDER_BINDING')) throw Error('这个账号的地址、接口或密钥配置不对：请到 DSH「设置 → 模型」核对后再打开。')
             throw err
           }
         }
@@ -302,6 +313,10 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       case 'setOverageConsent': {
         const c = cmd as Extract<LiveCommand, { kind: 'setOverageConsent' }>
         if (typeof c.endpoint !== 'string' || typeof c.allow !== 'boolean') throw Error('不支持的订阅操作')
+        if (c.allow) {
+          const ep = deps.lines.endpointPlan().endpoints.find(row => row.id === c.endpoint)
+          if (ep && deps.registry.get(ep.route)?.catalog?.unsupportedModelHint) checkBinding(deps.providers, ep)
+        }
         await deps.lines.setOverageConsent(c.endpoint, c.allow)
         if (!c.allow && !deps.lines.overageConsentSaved()) offNote = CONSENT_OFF_UNSAVED
         break

@@ -20,7 +20,6 @@ export const TENCENT_REJECTED_BASES = Object.freeze([
   'https://tokenhub.tencentmaas.com/plan/anthropic',
 ])
 export const BAIDU_QIANFAN_MODELS = Object.freeze([
-  'deepseek-v4.1-flash-1214',
   'deepseek-v4.1-flash-1017',
   'deepseek-v4-pro-0813',
   'ernie-5.5-flash-preview',
@@ -41,9 +40,6 @@ const TENCENT_MODEL_SPECS = Object.freeze({
   'minimax-m4': Object.freeze({ input: VISION }),
   'mimo-v2.6-flash': Object.freeze({ input: VISION }),
   'step-5': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 65_536 }),
-})
-const BAIDU_QIANFAN_MODEL_SPECS = Object.freeze({
-  'deepseek-v4.1-flash-1214': Object.freeze({ input: VISION, contextWindow: 1_000_000, maxTokens: 384_000 }),
 })
 
 /** Accepts ONLY `sk-tp-` TokenHub subscription keys; rejects PAYG and malformed keys. */
@@ -96,7 +92,7 @@ export const TENCENT_TOKENHUB_PERSONAL = Object.freeze({
   sharedAccountCache: false,
   quotaDisplay: 'none',
   maxOutputCap: 384_000,
-  keyPage: 'console.cloud.tencent.com/tokenhub',
+  keyPage: 'console.cloud.tencent.com/tokenhub/tokenplan/common',
   intro: {
     zhName: '腾讯云 TokenHub 通用 Token Plan（个人版）', enName: 'Tencent TokenHub Personal',
     keywords: ['腾讯云', '腾讯', 'tengxun', 'tengxunyun', 'token plan', '通用', '个人版', 'tencentmaas'],
@@ -127,8 +123,9 @@ export const BAIDU_QIANFAN_PERSONAL = Object.freeze({
   defaultProvider: 'baidu-qianfan-token-personal',
   providerIds: Object.freeze(['baidu-qianfan-token-personal']),
   supportedModelIds: BAIDU_QIANFAN_MODELS,
-  flash1214Ids: Object.freeze(['deepseek-v4.1-flash-1214']),
-  modelSpecs: BAIDU_QIANFAN_MODEL_SPECS,
+  flash1214Ids: EMPTY,
+  retiredFlashIds: Object.freeze(['deepseek-v4.1-flash-1214']),
+  unsupportedModelHint: '千帆个人版尚未核实 Flash 1214。若套餐有 Flash 1017，请在 DSH「设置 → 模型」添加 deepseek-v4.1-flash-1017，再手动选择。',
   meterMode: 'none',
   quota: 'none',
   billingBoundary: 'mixed',
@@ -145,8 +142,8 @@ export const BAIDU_QIANFAN_PERSONAL = Object.freeze({
     zhName: '百度千帆 Token Plan 个人版', enName: 'Baidu Qianfan Token Plan Personal',
     keywords: ['百度千帆', '百度', '千帆', '文心', 'baiduqianfan', 'wenxin', 'ernie', 'baidubce'],
     planNote: {
-      zh: '查不到余量，请到千帆控制台「我的订阅」看。只收个人版专属地址（/v2/tokenplan/personal），拒收企业版和按量地址；用完后若买过加油包会自动扣减。加完后到「管理线路和账号」逐号确认才会启用。尚未用真实账号实测。',
-      en: 'Quota cannot be read here; check My Subscriptions in the Qianfan console. Accepts only the Personal endpoint (/v2/tokenplan/personal), rejecting enterprise and pay-as-you-go URLs; purchased add-on packs auto-deduct if exhausted. Confirm each account in Manage routes & accounts before use. Not yet verified with a live account.',
+      zh: '只用个人版专属地址（/v2/tokenplan/personal）。现有资料确认 Flash 1017，尚未核实 1214。请在千帆「我的订阅」核对余量和计费规则，到「管理线路和账号」逐号确认，再手动选模型。尚未用真实账号实测。',
+      en: 'Personal endpoint only (/v2/tokenplan/personal). Our references cover Flash 1017. Flash 1214 remains unverified. Check quota and billing under My Subscriptions, confirm each account in Manage routes & accounts, then select a model. No live account test yet.',
     },
     tos: {
       zh: '千帆说明：个人版只能在兼容的 AI 工具里交互式使用，不可用于自动化脚本、应用后端或非交互式批量调用。',

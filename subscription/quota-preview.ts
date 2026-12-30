@@ -1,4 +1,5 @@
 import { savedProviderRow, record } from './account-plan.ts'
+import { materializeBuiltinProvider } from './accounts.ts'
 import { keyNamed, providerNamed, unsafeHeaders } from './channels.ts'
 import { LIVE_PROVIDER, type TestQuotaRead } from './contracts.ts'
 import type { QuotaReadHost } from './host-providers.ts'
@@ -11,8 +12,9 @@ import { DEFAULT_PROBE_TIMEOUT_MS, runQuotaReadProbe, type ProbeFetch, type Quot
 function savedBinding(ctx: QuotaReadHost, { providerRef, revision }: Pick<TestQuotaRead, 'providerRef' | 'revision'>) {
   const saved = savedProviderRow(providerRef, ctx.llm.listConfigurableProviders(), ctx.settings.describe({ redactSecrets: true }))
   if (saved.revision !== revision) throw Error('PROVIDER_CHANGED')
-  const { ns, row } = saved
-  if (!record(row) || !Object.keys(row).length || unsafeHeaders(row.headers)) throw Error('INVALID_PROVIDER_BINDING')
+  const { ns, row: rawRow } = saved
+  if (!record(rawRow) || !Object.keys(rawRow).length || unsafeHeaders(rawRow.headers)) throw Error('INVALID_PROVIDER_BINDING')
+  const row = materializeBuiltinProvider(providerRef, rawRow)
   const { api, baseURL, models, apiKeyEnv } = row
   if ((api !== undefined && typeof api !== 'string')
     || (baseURL !== undefined && typeof baseURL !== 'string') || (models !== undefined && !Array.isArray(models)))

@@ -16,6 +16,10 @@ export type PeakWindow = readonly [fromUtcHour: number, toUtcHour: number]
 export const DEFAULT_ROUTE_SAFETY = 10_000
 export { DEFAULT_SESSION_HEADER }
 
+const publicModelIds = new Set(CATALOG_PROFILES_0615.flatMap(plan => plan.supportedModelIds))
+/** The model field may contain user-defined strings. Only publish IDs from the bundled catalog. */
+export const knownModelId = (value?: string) => value && publicModelIds.has(value) ? value : undefined
+
 export const GO_PROVIDER = 'opencode-go'
 export const GO_FLASH_MODEL = 'deepseek-v4.1-flash'
 export const GO_SNAPSHOT = 'deepseek/deepseek-v4.1-flash-1214'
@@ -111,7 +115,7 @@ export const GO_TEAMS_BALANCE = '团队版（Go Teams）默认开着 Use balance
 
 // Metered plans can be enrolled before they have a reading. A route describes the
 // product, while a specific account must pass the live billing check before use.
-const optIn = CATALOG_PROFILES_0615.filter(p => p.tier === 'A' || (p.tier === 'B' && p.flash1214Ids.length))
+const optIn = CATALOG_PROFILES_0615.filter(p => p.tier === 'A' || (p.tier === 'B' && (p.flash1214Ids.length || p.overageConsent)))
   .map((p): BuiltinProfileDef => Object.freeze({
     id: p.id, name: p.name, shortName: p.shortName, defaultProvider: p.defaultProvider, catalog: p,
     match: Object.freeze({

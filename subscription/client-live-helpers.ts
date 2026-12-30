@@ -1,7 +1,7 @@
 /** Pure client helpers, naming, wait text, error text, formatters and quota-window helpers.
  * Leaf layer under client-live-sections.tsx and client-live.tsx (strictly acyclic DAG). */
 import type {SubscriptionProjection,SubscriptionWait} from './bridge-port.ts'
-import type {LiveCommand,LiveGroupSpeed,LiveMeter,LivePick,LiveRoute,LiveStatus,LiveView,LiveWaitDetail,LimitMode} from './contracts.ts'
+import type {LiveCommand,LiveGroupSpeed,LiveMeter,LivePick,LiveRoute,LiveStatus,LiveStatusKind,LiveView,LiveWaitDetail,LimitMode} from './contracts.ts'
 export type {DifferenceItem,LiveAccountMeter,LiveAutoNext,LiveCapacityHint,LiveGroupCache,LiveGroupSpeed,LiveGroupStatus,LiveIdleReason,LiveKeepAwake,LiveKeepAwakeState,LiveSharePolicy,EndpointCheckState,LiveChannelInfo,LimitMode,ShareMode} from './contracts.ts'
 import {
   CORE_LIVE_ROUTES,DEFAULT_REGISTRY,OFFICIAL_BALANCE_ROUTE,channelDisplayName,channelShortName,
@@ -124,6 +124,19 @@ export function routesOf(view:LiveViewExt):LiveRoute[] {
   return [...routes]
 }
 
+const COMES_BACK:ReadonlySet<LiveStatusKind|undefined>=new Set<LiveStatusKind>(['rate','fault','quota','floor','balance'])
+const WAITS_FOR_READING:ReadonlySet<LiveStatusKind|undefined>=new Set<LiveStatusKind>(['ok','running','full','unread','stale'])
+/** What the user's pick means right now, by the router's own rule (choose.ts able). `only`: one of its accounts takes the
+ * message, or will once it is back, and no other line does. `out`: none can, so other subscriptions answer until that is
+ * fixed. `first`: it goes first, but its quota has to be read before it is used, and others may answer meanwhile. */
+export function pickHold(view:Pick<LiveViewExt,'pick'|'endpoints'|'channels'>):'only'|'first'|'out' {
+  const rows=view.endpoints.filter(e=>e.route===view.pick)
+  const unproven=view.channels.find(c=>c.id===view.pick)?.billing==='unknown'
+  const resting=(e:Endpoint)=>e.state==='cooldown'&&COMES_BACK.has(e.status?.kind)
+  if(rows.some(e=>e.state==='ready'||e.state==='full'||e.status?.reading===true||resting(e)&&!unproven))return 'only'
+  return rows.some(e=>resting(e)||e.state==='cooldown'&&WAITS_FOR_READING.has(e.status?.kind))?'first':'out'
+}
+
 /** The official balance is Flash 1214's alone. */
 export const picksOf=(view:LiveViewExt):LivePick[]=>['auto',...routesOf(view).filter(r=>!view.model||!isOfficialBalanceRoute(r))]
 
@@ -210,10 +223,24 @@ export function lengthOf(ms:number):{text:string;exact:boolean} {
 export const anotherAccountHelps=(waiting:SubscriptionWait,view:LiveViewExt,sessionOnly=false):boolean=>
   !sessionOnly&&waiting.reason==='quota_reset'&&view.pick==='auto'&&!view.model&&!view.endpointsLocked
 
+/** A quota reset can release an exhausted account, but it cannot fix an unrelated billing issue. */
+function quotaHoldText(detail:SubscriptionWaitDetail|undefined,back:string|undefined):string|undefined {
+  const h=detail?.quotaHolds
+  if(!h)return
+  const parts=[
+    h.billing&&t('计费待核对。请核对服务商的套餐和超额计费设置，再刷新用量','Check billing. Check your plan and overage settings with the provider, then refresh usage'),
+    h.unread&&(h.billing?t('另有账号还没读到用量','Usage is not yet available for another account'):t('还没读到用量','Usage is not yet available')),
+    h.exhausted&&(t('另有账号额度用完','Another account has used up its quota')+(back?t('，',', ')+back:'')),
+  ]
+  return parts.filter(Boolean).join(t('。','. '))
+}
+
 /** The line above the composer while a message waits for a quota. DSH itself only shows that it is still working. */
 export function quotaWaitText(waiting:SubscriptionWait|undefined,view:LiveViewExt,now:number,sessionOnly=false):string|undefined {
   if(waiting?.reason!=='quota_reset')return undefined
   const back=waiting.until!==undefined&&waiting.until>now?backAt(waiting.until,now):undefined
+  const hold=quotaHoldText(view.projection?.waitDetail,back)
+  if(hold)return hold+t('。消息还在排队，不用重发。','. Your message is still queued. No need to resend.')
   return (isEn()?`Quota used up. ${back??'Recovery time unknown'}. This message then goes on by itself.`:`额度用完，${back??UNKNOWN_BACK}，到时这条自己接着答。`)
     +(anotherAccountHelps(waiting,view,sessionOnly)?t('点 ⚡ 加一个别家账号，现在就能接着答。',' To go on now, click ⚡ and add an account from another provider.'):'')
 }
@@ -245,8 +272,8 @@ export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWa
   let why:string
   if(waiting.reason==='quota_reset'){
     const back=waiting.until!==undefined&&waiting.until>now?backAt(waiting.until,now):undefined
-    why=isEn()?`${target?.trim()??'Subscription'} quota exhausted. ${back??'Recovery time unknown'}`
-      :`${target??'订阅'}${WORDS.quota.word}，${back??UNKNOWN_BACK}`
+    why=quotaHoldText(detail,back)??(isEn()?`${target?.trim()??'Subscription'} quota exhausted. ${back??'Recovery time unknown'}`
+      :`${target??'订阅'}${WORDS.quota.word}，${back??UNKNOWN_BACK}`)
   }else if(waiting.reason==='rate_limited'){
     const {causes,next}=waitCauses(waiting,view,paysNow,now)
     const who=target??(paysNow?t('订阅和官方余额都','Subscriptions and official balance'):t('订阅','Subscriptions'))
@@ -262,7 +289,7 @@ export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWa
   }
   if(waited)meta.push(waited)
   const other=view.pick!=='auto'&&waiting.route!==undefined&&view.endpoints.some(e=>e.state==='ready'&&!isPaygRoute(view,e.route)&&e.route!==waiting.route)
-  const more=anotherAccountHelps(waiting,view,sessionOnly)?t('加一个别家账号，这条会自己接着答','Add an account from another provider and this message goes on by itself'):undefined
+  const more=!detail?.quotaHolds&&anotherAccountHelps(waiting,view,sessionOnly)?t('加一个别家账号，这条会自己接着答','Add an account from another provider and this message goes on by itself'):undefined
   const stop=waiting.reason==='quota_reset'||waiting.reason==='rate_limited'?other?t('不想等可换线路，或点「停止生成」','To stop waiting, switch routes or click “Stop generating”'):t('不想等可点「停止生成」','To stop waiting, click “Stop generating”'):undefined
   if(isEn())return ['Queued. No need to resend',why+(meta.length?` (${meta.join(', ')})`:''),waiting.reason==='quota_reset'?undefined:cost,
     detail?.paidOnce?'Your official balance was already charged for this step. You won’t be charged again':undefined,more,stop].filter(Boolean).join('. ')+'.'

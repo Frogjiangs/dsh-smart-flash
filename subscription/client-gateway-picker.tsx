@@ -167,7 +167,9 @@ export function GatewayPicker({models,port,running,issuing,onChange,onIssue,tool
     if(n!==request.current)return
     setWaiting(false)
     if(raw?.ok===true&&typeof raw.ticket==='string'&&typeof raw.env==='string'&&typeof raw.windows==='boolean'
-      &&['created','updated','unchanged','launch'].includes(raw.action??'')&&(raw.action==='launch'||typeof raw.target==='string'))
+      &&['created','updated','unchanged','launch'].includes(raw.action??'')&&(raw.action==='launch'||typeof raw.target==='string')
+      &&(raw.paths===undefined||(Array.isArray(raw.paths)&&raw.paths.every(p=>typeof p==='string'&&p.length>0&&p.length<=256)))
+      &&(raw.settingsTarget===undefined||(typeof raw.settingsTarget==='string'&&raw.settingsTarget.length>0&&raw.settingsTarget.length<=256)))
       setReview(raw as GatewayPreview)
     else setProblem({key:setupError(raw?.error),target:typeof raw?.target==='string'?raw.target:undefined})
   }
@@ -187,6 +189,8 @@ export function GatewayPicker({models,port,running,issuing,onChange,onIssue,tool
     {review&&<div className="sfl-gateway-token" role="group" data-sfl="gateway-preview">
       <b>{gt('review',{name:row.label})}</b>
       <p>{gt(review.action==='launch'?'noFile':review.action,{file:review.target??''})}</p>
+      {review.paths&&review.paths.length>0&&review.action!=='unchanged'&&review.action!=='launch'&&<p data-sfl="gateway-preview-paths">{gt('previewPaths',{paths:review.paths.join(', ')})}</p>}
+      {review.settingsTarget&&<p data-sfl="gateway-preview-settings">{gt('previewSettings',{file:review.settingsTarget})}</p>}
       {review.extra&&<p>{gt(row.id==='codex-cli'?'profile':'wrapper',{file:review.extra})}</p>}
       <p>{gt('localToken')}</p><p>{gt(review.windows?'windows':'posix',{env:review.env})}</p>
       <div className="sfl-gateway-row">

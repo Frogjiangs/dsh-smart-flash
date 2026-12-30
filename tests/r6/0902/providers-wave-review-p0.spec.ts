@@ -157,7 +157,8 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
     ['zenmux-builder', 'sk-ss-v1-test1'],
   ] as const)('%s revokes on disable, cross-window disable, and disable->restart->re-enable, while pure restart preserves consent', async (routeId, token) => {
     const root = mkDir('sf-p02-'), p = getCatalogProfile(routeId)!
-    const base = p.exactBases[0]!, mdl = p.flash1214Ids[0]!, ref = p.defaultProvider
+    const base = p.exactBases[0]!, mdl = p.flash1214Ids[0] ?? p.supportedModelIds[0]!, ref = p.defaultProvider
+    const explicit = p.flash1214Ids.length ? undefined : mdl
     let plan = {
       revision: 1,
       groups: [{ id: 'g1', route: routeId, label: p.shortName, limit: 2 }],
@@ -181,7 +182,7 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
       disposers.push(() => lines.dispose())
       const gwRoutes = createGatewayRoutes({
         lines, registry, store: store as never,
-        profileOf: () => ({ profile, target }), otherModels: () => [], current: () => true,
+        profileOf: () => ({ profile, target }), otherModels: () => explicit ? [{ id: explicit }] : [], current: () => true,
         getProviderSeq: () => 1, resolveCredential: async () => ({ value: token }),
       }, new Map(), () => {})
       return { lines, gwRoutes }
@@ -198,7 +199,7 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
     expect([w1.lines.billingOf(routeId), w1.gwRoutes.rows().some(r => r.eligible)]).toEqual(['subscription', true])
     w1.lines.dispose()
     const w2 = makeWin()
-    const seat = await w2.lines.acquire('s-restart', new AbortController().signal, undefined, undefined, { until: Date.now() + 5000 })
+    const seat = await w2.lines.acquire('s-restart', new AbortController().signal, undefined, undefined, { until: Date.now() + 5000, model: explicit })
     expect([seat.endpointId, seat.admit()]).toEqual(['e1', true])
     seat.finish({ state: 'ok' })
 
@@ -209,7 +210,7 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
     const at2 = w2.lines.endpointPlan()
     w2.lines.save({ ...at2, endpoints: at2.endpoints.map(e => ({ ...e, enabled: true })) })
     expect([w2.lines.billingOf(routeId), w2.gwRoutes.rows().some(r => r.eligible)]).toEqual(['unknown', false])
-    await expect(w2.lines.acquire('s-reenable', new AbortController().signal, undefined, undefined, { until: Date.now() }))
+    await expect(w2.lines.acquire('s-reenable', new AbortController().signal, undefined, undefined, { until: Date.now(), model: explicit }))
       .rejects.toMatchObject({ code: 'SMART_FLASH_LIVE_NO_ROUTE' })
 
     // 3. Cross-window: Window A confirms, Window B disables & re-enables -> Window A cannot send
@@ -222,7 +223,7 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
     w3.lines.save({ ...b2, endpoints: b2.endpoints.map(e => ({ ...e, enabled: true })) })
     w2.lines.reload()
     expect([w2.lines.billingOf(routeId), w2.gwRoutes.rows().some(r => r.eligible)]).toEqual(['unknown', false])
-    await expect(w2.lines.acquire('s-cross', new AbortController().signal, undefined, undefined, { until: Date.now() }))
+    await expect(w2.lines.acquire('s-cross', new AbortController().signal, undefined, undefined, { until: Date.now(), model: explicit }))
       .rejects.toMatchObject({ code: 'SMART_FLASH_LIVE_NO_ROUTE' })
   })
 })

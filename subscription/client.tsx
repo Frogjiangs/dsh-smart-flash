@@ -247,7 +247,8 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
   // The entry has room for a day or an hour. The panel says both.
   const waitAtText=waitAt?tr(waitAt).replace(/ \d\d:\d\d$/,''):undefined
   const waitFault=Boolean(waiting&&view&&isWaitingFault(waiting,view,waitDetail?.paysFrom===0&&!waitDetail.waitsFor))
-  const waitText=!waiting?undefined:waiting.reason==='quota_reset'?(waitAtText?t('用完了，等 '+waitAtText,'Used up, back '+waitAtText):t('用完了，等恢复','Used up, waiting'))
+  const waitText=!waiting?undefined:waitDetail?.quotaHolds?.billing?t('排队 · 计费待核对','Queued · check billing')
+    :waitDetail?.quotaHolds?.unread?t('排队 · 查额度','Queued · checking'):waiting.reason==='quota_reset'?(waitAtText?t('用完了，等 '+waitAtText,'Used up, back '+waitAtText):t('用完了，等恢复','Used up, waiting'))
     :waiting.reason==='capacity'?t('排队 · 线路忙','Queued · busy'):waitFault?t('排队 · 线路故障','Queued · route error'):waiting.reason==='rate_limited'?t('排队 · 等线路恢复','Queued · cooling'):t('排队 · 查额度','Queued · checking')
   const pickDiag=view&&diags&&view.pick!=='auto'?diags[view.pick]:undefined
   const unset=view?.pick==='auto'?diags!==undefined&&noneAdded(diags,view):pickDiag!==undefined&&notSetUp(pickDiag)

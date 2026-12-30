@@ -1,8 +1,8 @@
 /** 选路下方的「线路详情」：每条线、每个账号、每把 Key 在跑几条、最多几条。 */
 import type {JSX,Ref} from 'react'
 import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
-import {isOfficialBalanceRoute,routeName,type CapacitySummary,type EndpointCapRow,type LiveViewExt,type ParentCapSummary} from './client-live.tsx'
-import {SUMMARY_ORDER,WORDS,healthCounts,statusHealth,withFlight,type Health} from './client-health.ts'
+import {isOfficialBalanceRoute,routeName,planHealth,usageHold,type CapacitySummary,type EndpointCapRow,type LiveViewExt,type ParentCapSummary} from './client-live.tsx'
+import {SUMMARY_ORDER,WORDS,healthCounts,healthOf,withFlight,type Health} from './client-health.ts'
 import {accountCache,accountSpeed} from './client-metrics.ts'
 import {endpointLabel} from './client-cells.tsx'
 import {Tag} from './client-ui.tsx'
@@ -58,6 +58,13 @@ function GroupMetrics({view,id}:{view:LiveViewExt;id:string}):JSX.Element|null {
   </p>
 }
 
+function keyHealth(view:LiveViewExt,ep:EndpointCapRow,now:number):Health {
+  const account=view.accounts?.find(a=>a.group===ep.group)
+  const h=planHealth(ep.route,ep.status,account?.meter,now)
+  const held=account?.usable===false&&!ep.fix&&usageHold(h,account.meter,view.channels.find(c=>c.id===ep.route)?.quota)
+  return held?healthOf(held,undefined,'unavailable'):h
+}
+
 function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;now:number}):JSX.Element {
   const official=isOfficialBalanceRoute(parent.route),status=view.routeStatus[parent.route]
   return <div className="sfl-topo-parent" data-sfl-parent={parent.route}>
@@ -72,7 +79,7 @@ function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;
     <div className="sfl-topo-groups">
       {parent.groups.map(g=>{
         const single=g.endpoints.length===1?g.endpoints[0]:undefined
-        const st=single&&statusHealth(single.status,now)
+        const st=single&&keyHealth(view,single,now)
         const tip=single?epTip(single):g.label!==g.id?g.id||undefined:undefined
         const draining=!g.enabledCount&&g.inFlight>0
         return <div key={g.id} className="sfl-topo-group" data-sfl-group={g.id} data-sfl-endpoint={single?.id}>
@@ -89,7 +96,7 @@ function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;
           {fixRow(single?.fix)}
           {!single&&<ul className="sfl-topo-eps">
             {g.endpoints.map(ep=>{
-              const h=withFlight(statusHealth(ep.status,now),ep.inFlight,ep.limit)
+              const h=withFlight(keyHealth(view,ep,now),ep.inFlight,ep.limit)
               const text=healthLabel(h),idle=h.code==='ok'&&!h.note
               return <li key={ep.id} className="sfl-topo-ep" data-sfl-endpoint={ep.id}>
                 <span className="sfl-topo-ep-main" title={epTip(ep)}>{endpointLabel(ep.label,ep)}</span>
@@ -110,7 +117,7 @@ function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;
 /** 常驻高度只计 summary，展开内容留在滚动区。 */
 export function TopologyView({view,cap,now,detailsRef,onToggle}:{view:LiveViewExt;cap:CapacitySummary;now:number;detailsRef:Ref<HTMLDetailsElement>;onToggle:(det:HTMLDetailsElement)=>void}):JSX.Element {
   useLocale()
-  const keys=Object.values(cap.routes).flatMap(r=>r.endpoints).filter(e=>e.enabled).map(e=>statusHealth(e.status))
+  const keys=Object.values(cap.routes).flatMap(r=>r.endpoints).filter(e=>e.enabled).map(e=>keyHealth(view,e,now))
   const notes=healthCounts(keys,['full',...SUMMARY_ORDER.filter(c=>c!=='unset'&&c!=='off')]).map(c=>t(c.count+' 个'+c.word,`${c.count} ${tr(c.word)}`))
   const timed=view.groups.some(g=>accountSpeed(g.speed)?.single)
   const hasCache=view.groups.some(g=>accountCache(g.cache))

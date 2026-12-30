@@ -267,6 +267,7 @@ const KEY_PREFIX_HINT:Readonly<Record<string,string>>={
 export function keyProblem(draft:string,subscription?:string):string|undefined {
   const v=draft.trim()
   if(!v)return '请填写 API 密钥'
+  if(/^sk-(?:mg-v1|nano-mgmt)-/.test(v))return '这是管理密钥，请填写对话密钥'
   if(/^[A-Z][A-Z0-9_]*=[^=]/.test(v)||/^(["'`]).*\1$/.test(v)||!/^[\x21-\x7E]+$/.test(v))return '密钥里有空格、引号或其他不能用的字符'
   const kind=subscription?getCatalogProfile(subscription)?.credentialKind:undefined
   if(kind&&!isValidCredentialForKind(kind,v)){

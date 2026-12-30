@@ -1,0 +1,172 @@
+// DSH owns credentials. Only a configured yes/no is kept in the account picker.
+import {PI_AI_NS,listSources,record,settingsOps,shownName,type AccountPlan,type AccountSource,type DirectoryRow,type Unavailable} from './account-plan.ts'
+import {keyNamed} from './channels-helpers.ts'
+
+export type Res<T>={ok:true;value:T}|{ok:false;error:{code?:string;message?:string}}
+export type NsView={ns:string;value?:unknown;user?:unknown;revision:number}
+export type AccountRemotes={
+  settings:{describe():Promise<Res<{namespaces:NsView[]}>>;mutate(ns:string,ops:unknown[],rev:number|undefined):Promise<Res<unknown>>}
+  credentials:{describe?(refs:string[]):Promise<Res<Record<string,{configured:boolean}>>>;set(ref:string,value:string):Promise<Res<unknown>>;unset?(ref:string):Promise<Res<unknown>>}
+  llm:{listConfigurableProviders():Promise<Res<DirectoryRow[]>>}
+}
+/** What the form needs from DSH; tests pass a fake. */
+export type AccountsApi={remotes:AccountRemotes;host(command:unknown):Promise<unknown>}
+export type Loaded={rows:DirectoryRow[];sources:AccountSource[];unavailable:Unavailable[];routes:string[];names:string[];refs:string[]}
+
+export function unwrap<T>(r:Res<T>|T):T {
+  if(r&&typeof r==='object'&&'ok' in r){
+    const res=r as Res<T>
+    if(res.ok)return res.value
+    throw Object.assign(Error('DSH_REFUSED'),{code:res.error.code})
+  }
+  return r as T
+}
+
+export async function loadAccounts(a:AccountsApi,options?:{includeCatalog?:boolean}):Promise<Loaded> {
+  const rows=unwrap(await a.remotes.llm.listConfigurableProviders())
+  const described=unwrap(await a.remotes.settings.describe())
+  const ns=described.namespaces.find(n=>n.ns===PI_AI_NS)
+  const value=ns?.value&&typeof ns.value==='object'?ns.value as {providers?:unknown}:{}
+  const profiles=value.providers&&typeof value.providers==='object'?value.providers as Record<string,unknown>:{}
+  const at=(v:unknown,path:readonly string[])=>path.reduce<unknown>((o,k)=>o&&typeof o==='object'?(o as Record<string,unknown>)[k]:undefined,v)
+  const elsewhere=new Set(rows.filter(r=>{
+    if(r.settingsNs===PI_AI_NS)return false
+    const v=at(described.namespaces.find(n=>n.ns===r.settingsNs)?.value,(r as {settingsPath?:readonly string[]}).settingsPath??[])
+    return !!v&&typeof v==='object'&&Object.keys(v).length>0
+  }).map(r=>r.provider))
+  const {sources,unavailable}=listSources(rows,profiles,elsewhere,options)
+  const names=[...rows.map(r=>shownName(r.provider,r.displayName)),...Object.values(profiles).map(p=>(p as {displayName?:unknown})?.displayName).filter((n):n is string=>typeof n==='string')]
+  // 「不能再加」 names only providers in the owner's own list: DSH's separate sections (DeepSeek API / Account)
+  // hold default settings even when never set up, so naming them listed providers the owner never configured.
+  const named=unavailable.filter(u=>Object.hasOwn(profiles,u.route))
+  return {rows,sources,unavailable:named,refs:providerRefs(profiles),routes:[...rows.map(r=>r.provider),...Object.keys(profiles)],names}
+}
+
+
+function providerRefs(providers:Record<string,unknown>):string[]{
+  return Object.values(providers).flatMap(p=>record(p)&&typeof p.apiKeyEnv==='string'&&keyNamed(p.apiKeyEnv)?[p.apiKeyEnv]:[])
+}
+
+/** DSH caps each read at 64. An unreadable state is distinct from a missing key. */
+export async function readKeyStates(a:AccountsApi,refs:readonly string[]):Promise<Map<string,boolean>>{
+  const states=new Map<string,boolean>(),credentials=a.remotes.credentials
+  if(!credentials.describe)return states
+  const unique=[...new Set(refs.filter(keyNamed))]
+  for(let i=0;i<unique.length;i+=64){
+    const batch=unique.slice(i,i+64)
+    try{
+      const result=unwrap(await credentials.describe(batch))
+      for(const ref of batch)if(Object.hasOwn(result,ref)&&typeof result[ref]?.configured==='boolean')
+        states.set(ref,result[ref]!.configured)
+    }catch{/* Unknown. A retry reads DSH again. */}
+  }
+  return states
+}
+
+const conflict=()=>Object.assign(Error('CONFLICT'),{code:'settings/conflict'})
+function providerLayer(layer:unknown){
+  if(!record(layer)||layer.providers!==undefined&&!record(layer.providers))throw Error('DSH_REFUSED')
+  return layer.providers??{}
+}
+async function snapshot(a:AccountsApi){
+  const described=unwrap(await a.remotes.settings.describe())
+  const ns=described.namespaces.find(n=>n.ns===PI_AI_NS)
+  if(!ns)throw Error('DSH_REFUSED')
+  const providers=providerLayer(ns.value)
+  // DSH expands the effective profile with defaults (limits, headers, model compat).
+  // Only the user layer describes the actual settings edit.
+  const user=ns.user===undefined?providers:providerLayer(ns.user)
+  return {providers,user,revision:ns.revision}
+}
+
+function otherRef(providers:Record<string,unknown>,ref:string,except?:string){
+  return Object.entries(providers).some(([id,p])=>id!==except&&record(p)&&typeof p.apiKeyEnv==='string'
+    &&p.apiKeyEnv.toUpperCase()===ref.toUpperCase())
+}
+
+export async function writeAccountConfig(a:AccountsApi,p:AccountPlan):Promise<void>{
+  const {providers,user,revision}=await snapshot(a)
+  for(const layer of [providers,user]){
+    if(Object.keys(layer).some(k=>k.toLowerCase()===p.route.toLowerCase()))throw conflict()
+    if(otherRef(layer,p.ref))throw Error('ACCOUNT_KEY_IN_USE')
+  }
+  if(a.remotes.credentials.describe){
+    const state=(await readKeyStates(a,[p.ref])).get(p.ref)
+    if(state!==false)throw Error(state?'ACCOUNT_KEY_IN_USE':'CANNOT_CHECK_KEY')
+  }
+  unwrap(await a.remotes.settings.mutate(PI_AI_NS,settingsOps(p),revision))
+}
+
+// A provider can be edited, moved or replaced between the settings write, saving a key and undo.
+// Do not rely on a fresh revision alone: that revision would authorize changing the replacement.
+function same(a:unknown,b:unknown):boolean{
+  if(a===b)return true
+  if(Array.isArray(a))return Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>same(v,b[i]))
+  if(!record(a)||!record(b))return false
+  return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]))
+}
+
+/** A settings read can fail or lag behind the other window. Only a confirmed absence ends a retry. */
+export async function accountRemoved(a:AccountsApi,p:AccountPlan):Promise<boolean>{
+  try{
+    const {providers,user}=await snapshot(a)
+    return !Object.hasOwn(providers,p.route)&&!Object.hasOwn(user,p.route)
+  }catch{return false}
+}
+
+/** Re-adding a deleted DSH profile may leave the Smart Flash row intact. Never turn an old one back on.
+ * A lost reply does not tell us who created it, so only an acknowledged addition can be undone here. */
+export async function linkFirstAccount(a:AccountsApi,p:AccountPlan){
+  try{
+    const view=await a.host({kind:'changePlan',change:{addProvider:p.route}}) as
+      {endpointPlan?:{endpoints?:{id:string;route:string;providerRef?:string}[]}}|undefined
+    const joined=view?.endpointPlan?.endpoints?.find(e=>e.route===p.subscription&&e.providerRef===p.route)
+    return {existing:false,id:joined?.id}
+  }catch(error){
+    // The same directory lookup also works on the Models page with no open chat.
+    const saved=await a.host({kind:'accountCatalog',provider:p.route}).catch(()=>undefined) as {taken?:string[]}|undefined
+    if(!saved?.taken?.includes(p.route))throw error
+    return {existing:true,id:undefined}
+  }
+}
+
+export async function checkAddedProfile(a:AccountsApi,p:AccountPlan,correcting=false){
+  const {providers,user,revision}=await snapshot(a)
+  const actual=providers[p.route],saved=user[p.route],expected=settingsOps(p)[0]!.value
+  // Only a key correction may keep a renamed row. Undo and the initial write require an exact match.
+  const matches=correcting&&record(saved)
+    ?same({...saved,displayName:undefined},{...expected,displayName:undefined}):same(saved,expected)
+  if(!Object.hasOwn(user,p.route)||!matches
+    ||!record(actual)||actual.apiKeyEnv!==p.ref||otherRef(providers,p.ref,p.route)||otherRef(user,p.ref,p.route)
+    ||actual.baseURL!==undefined&&actual.baseURL!==p.baseURL||actual.api!==undefined&&actual.api!==p.api
+    ||record(actual.headers)&&Object.keys(actual.headers).length)throw conflict()
+  return revision
+}
+
+export async function addKeyIfOwned(a:AccountsApi,p:AccountPlan,draft:string,replaceRefused=false):Promise<void>{
+  if(a.remotes.credentials.describe){
+    const state=(await readKeyStates(a,[p.ref])).get(p.ref)
+    if(state===undefined||state&&!replaceRefused)throw conflict()
+  }
+  await checkAddedProfile(a,p,replaceRefused)
+  unwrap(await a.remotes.credentials.set(p.ref,draft))
+}
+
+export async function removeAddedProfile(a:AccountsApi,p:AccountPlan):Promise<void>{
+  const revision=await checkAddedProfile(a,p)
+  unwrap(await a.remotes.settings.mutate(PI_AI_NS,[{op:'unset',path:['providers',p.route]}],revision))
+}
+
+export async function clearUnusedKey(a:AccountsApi,p:AccountPlan):Promise<void>{
+  if(!a.remotes.credentials.unset)throw Error('DSH_REFUSED')
+  const {providers,user}=await snapshot(a)
+  if([providers,user].some(layer=>Object.hasOwn(layer,p.route)||otherRef(layer,p.ref)))throw conflict()
+  unwrap(await a.remotes.credentials.unset(p.ref))
+}
+
+export async function stillConfigured(a:AccountsApi,s:AccountSource):Promise<boolean>{
+  const ref=s.profile.apiKeyEnv
+  if(typeof ref!=='string'||!(await readKeyStates(a,[ref])).get(ref))return false
+  const {providers}=await snapshot(a)
+  return Object.hasOwn(providers,s.route)&&same(providers[s.route],s.profile)
+}

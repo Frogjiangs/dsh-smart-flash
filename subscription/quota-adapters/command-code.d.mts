@@ -19,6 +19,8 @@ export declare function parseCommandCode(data: unknown, subscriptions?: unknown,
   includedUsd?: number
   allowanceUsd?: number
   reason?: 'INSUFFICIENT_CREDITS' | 'SUBSCRIPTION_UNPROVEN'
+  /** Stopped over the plan or its billing, not because its quota is used up. */
+  billingUnverified?: true
 } | undefined
 export declare function createCommandCodeAdapter(graceMs?: number): QuotaAdapter<'command-code'>
 export declare const commandCodeAdapter: QuotaAdapter<'command-code'>

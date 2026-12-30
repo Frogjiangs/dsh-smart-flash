@@ -11,9 +11,9 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { EndpointConfig, EndpointStore } from '../src/endpoints.ts'
 import { ACCOUNT_PROVIDER, MESSAGES_PROVIDERS, type AccountLine } from './account-line.ts'
-import { catalogOf, completeAccounts, type CatalogModel, type ProfileHost } from './accounts.ts'
+import { catalogOf, completeAccounts, materializeBuiltinProviders, type CatalogModel, type ProfileHost } from './accounts.ts'
 import {
-  discoverChannels, isOfficialBalanceRoute, isSubscriptionChannel, keyNamed, modelKey, otherModels, unsafeHeaders,
+  discoverChannels, isOfficialBalanceRoute, isReusableDiscovered, isSubscriptionChannel, keyNamed, modelKey, otherModels, unsafeHeaders,
   type AccountModel, type ChannelRegistry, type DiscoveredChannel, type StoredProviderProfile,
 } from './channels.ts'
 import { LIVE_CONTEXT_WINDOW, LIVE_DEFAULT_MAX_TOKENS } from './compaction.ts'
@@ -24,7 +24,7 @@ import { asObject, readUnversioned, writeUnversioned } from './files.ts'
 import { lineLevels } from './flash-model.ts'
 import { localeFromSections, type HostLocale } from './host-locale.ts'
 import {
-  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, effectiveProfileMatches, readLiveSnapshot, routeProfile, withTimeoutSignal,
+  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, consentIdentity, effectiveProfileMatches, readLiveSnapshot, resolveDirectoryProfiles, routeProfile, standaloneProviderIds, withTimeoutSignal,
   type DefaultModel, type EffectiveProfiles, type ImageLine, type Providers, type Windows,
 } from './host-providers-helpers.ts'
 import { watchQuotaCredentials } from './host-quota-credential.ts'
@@ -111,30 +111,19 @@ export function configuredSettings(ctx: Context, onDiff?: NoteDifference,
       }
       captureCompaction?.(sections)
       const section = sections.find(row => String(row.ns) === PROVIDERS_NS)
-      const rows = (section?.value as { providers?: Record<string, Profile> } | undefined)?.providers
+      const rows = materializeBuiltinProviders((section?.value as { providers?: Record<string, Profile> } | undefined)?.providers)
       const user = (section?.user as { providers?: unknown } | undefined)?.providers
       const raw = sections.find(row => String(row.ns) === DEFAULT_MODEL_NS)?.value as { provider?: unknown; model?: unknown } | undefined
       const provider = typeof raw?.provider === 'string' ? raw.provider : ''
       const model = typeof raw?.model === 'string' ? raw.model : ''
       // DSH can serve a provider from an independent row overriding the same name in the dict.
       // Share the expensive settings read, but keep only references for background requests.
-      const warm = new Map<string, { ref: string; url?: string }>(), effective = new Map<string, StoredProviderProfile>()
+      let warm = new Map<string, { ref: string; url?: string }>(), effective = new Map<string, StoredProviderProfile>()
       let directoryOk = false
       try {
         directory = sources()
         for (const { settingsNs } of directory) if (settingsNs) seenNs.add(settingsNs)
-        const values = new Map(sections.map(s => [String(s.ns), s.value]))
-        for (const { provider, settingsNs, settingsPath } of directory) {
-          if (!provider) continue
-          let profile: unknown = settingsNs && settingsPath ? values.get(settingsNs) : undefined
-          if (settingsPath) for (const part of settingsPath) { const o = asObject(profile); profile = o && Object.hasOwn(o, part) ? o[part] : undefined }
-          const row = asObject(profile)
-          if (!row) { effective.delete(provider); warm.delete(provider); continue }
-          effective.set(provider, row)
-          if (typeof row.apiKeyEnv === 'string' && row.apiKeyEnv && !unsafeHeaders(row.headers)) {
-            warm.set(provider, { ref: row.apiKeyEnv, ...typeof row.baseURL === 'string' ? { url: row.baseURL } : {} })
-          } else warm.delete(provider)
-        }
+        ;({ effective, warm } = resolveDirectoryProfiles(directory, sections))
         directoryOk = true
       } catch { directory = []; warm.clear(); effective.clear() }
       const reading: Reading = {
@@ -260,7 +249,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
   }
 
   let windowSeq = 0
-  ctx.on('llm/adapters-updated', () => { windowSeq++; linesRef?.invalidateQuotaProofs('adapters') })
+  ctx.on('llm/adapters-updated', () => { windowSeq++; discoveryDirty = true; linesRef?.invalidateQuotaProofs('adapters') })
   ctx.on('loader/volatile-update' as never, (() => linesRef?.invalidateQuotaProofs()) as never, { global: true })
   const cachedWindows = new Map<string, Windows>()
   let discoveryDirty = true
@@ -344,7 +333,8 @@ export function createHostProviders(deps: HostProvidersDeps) {
       const ref = actualRef(ep, registry)
       if (ref) boundProviders.set(ref.toLowerCase(), { route: ep.route, enabled: ep.enabled })
     }
-    const discovered = discoverChannels(rows, registry, { boundProviders })
+    const elsewhere = standaloneProviderIds(ctx as { llm?: { listConfigurableProviders?: () => unknown } })
+    const discovered = discoverChannels(rows, registry, { boundProviders }).map(d => elsewhere.has(d.providerId) ? { ...d, elsewhere: true } : d)
     const officialRef = (rows && OFFICIAL_PROVIDER_IDS.find(id => Object.hasOwn(rows, id))) ?? DEEPSEEK_PROVIDER
     linesRef?.syncOfficialDefault(officialRef)
     discoveryDirty = false
@@ -380,12 +370,17 @@ export function createHostProviders(deps: HostProvidersDeps) {
     return projectQuotaBinding(target, st, at)
   }
 
-  const keyStamp = async (ep: EndpointConfig): Promise<string | undefined> => {
-    const { profile, target } = meterProfile(ep, true), ref = profile?.apiKeyEnv, kind = registry.get(ep.route)?.catalog?.credentialKind
+  const keyStamp = async (ep: EndpointConfig, checking = false): Promise<string | undefined> => {
+    const { target, ref } = consentIdentity(ep, checking, meterProfile, registry, providers, effectiveProfiles), kind = registry.get(ep.route)?.catalog?.credentialKind
     if (!ref || !keyNamed(ref) || !kind) return undefined
     const key = await waitFor(ctx.credentials.resolve(ref as Parameters<typeof ctx.credentials.resolve>[0]), { ms: 8000, signal: endSignal })
-    const value = typeof key === 'symbol' ? undefined : key?.value
-    return isValidCredentialForKind(kind, value) ? planKey(target, ref, value) : undefined
+    const value: unknown = typeof key === 'symbol' ? undefined : key?.value
+    if (isValidCredentialForKind(kind, value)) return planKey(target, ref, value)
+    if (!checking && typeof value === 'string' && value.trim()) {
+      const code = !/^[!-~]+$/.test(value) ? 'INVALID_CREDENTIAL_CHARS' : 'INVALID_CREDENTIAL_KIND'
+      throw Object.assign(Error(code), { code })
+    }
+    return undefined
   }
   const credentialCheck = async (ep: EndpointConfig) => {
     const { profile, target } = meterProfile(ep, true)
@@ -465,6 +460,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
       ctx.on('credentials/reference-updated', ref => { void quota.referenceChanged(ref) })
     },
     check, keyStamp, credentialCheck, identifyCredential: (v: string) => reader.identify(v), canRestoreDefault, verifyRestoreDefault,
+    hasLinkable: (workRoutes?: ReadonlySet<string>) => syncDiscovery().some(d => isReusableDiscovered(d) && (!workRoutes || workRoutes.has(d.route!))),
     profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, invalidateDiscovery, completeProfiles, completeQuietly,
     resetModelsCache() { modelsIn = new WeakMap() },
     getProviderSeq: () => providerSeq,

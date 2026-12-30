@@ -7,18 +7,20 @@ import {QuotaProbeButton,type ProbeProvider} from './client-quota-probe.tsx'
 import {request} from '../src/client/remote.ts'
 import {JOIN_REQUIRED} from './contracts.ts'
 import {
-  PI_AI_NS,keyProblem,planAccount,subscriptionOf,suggestName,
+  PI_AI_NS,keyProblem,subscriptionOf,suggestName,
   type AccountPlan,type CatalogModel,
 } from './account-plan.ts'
-import {newAccountStepOf,postAddNoteOf} from './profiles/builtin.ts'
-import {getCatalogProfile} from './profiles/catalog-0615.mjs'
-import {isEn,t,useLocale} from './client-i18n.ts'
+import {newAccountStepOf} from './profiles/builtin.ts'
+import {t,useLocale} from './client-i18n.ts'
+import {CustomFields,EntryChoices,customChoice,emptyDraft,fromPlan,type Entry} from './client-account-entry.tsx'
+import {SavedAccounts,canReuse,reusableCopy,savedAccounts} from './client-account-saved.tsx'
+import {accountRemoved,addKeyIfOwned,checkAddedProfile,clearUnusedKey,linkFirstAccount,removeAddedProfile} from './account-storage.ts'
 import {openDshModelSettings} from './client-open-settings.ts'
-import {labelProblem,providerLabel} from './client-providers.ts'
+import {providerLabel} from './client-providers.ts'
 import {
-  AddAccountFields,AddAccountFooter,KEY_REFUSED,REGION_REFUSED,SUBSCRIPTION_REFUSED,
+  AddAccountFields,AddAccountFooter,checkResult,correctKey,rejectedAccount,type RejectedAccount,type AccountCheck,
   armFocusHandoff,errText,filterAccountSources,focusFallback,handleDialogKeyDown,loadAccounts,
-  reasonOf,reasonPair,shorten,trPlan,unwrap,writeAccountConfig,
+  linkFailedStep,presetAccount,shorten,trPlan,unfinishedStep,writeAccountConfig,
   type AccountRemotes,type AccountsApi,type FormProps,type InputEnterEvent,type Loaded,type Retry,type Step,
 } from './client-accounts-parts.tsx'
 
@@ -35,8 +37,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 let api:AccountsApi|undefined
 /** Routes written whose key or Smart Flash step did not finish, so reopening resumes them. Never holds a key. */
-type Unfinished={plan:AccountPlan;key:boolean;flash:boolean;share:boolean;source:string;bound?:string;verifyOnly?:boolean}
+type Unfinished={plan:AccountPlan;key:boolean;flash:boolean;share:boolean;source:string;custom?:boolean;bound?:string;verifyOnly?:boolean}
 const unfinished=new Map<string,Unfinished>()
+// A second chat can mount a new form while the first one is still saving.
+const writing=new WeakMap<AccountsApi,Promise<void>>()
 const hosts:((route?:string)=>boolean)[]=[]
 
 /** Open the form, optionally on one provider. False when no form host is on screen or DSH offers no way to write. */
@@ -49,6 +53,11 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
   const [data,setData]=useState<Loaded|{error:true}>()
   const [route,setRoute]=useState(props.route??'')
   const [search,setSearch]=useState('')
+  const [entry,setEntry]=useState<Entry>('new'),[custom,setCustom]=useState(emptyDraft)
+  const [linking,setLinking]=useState(false),[picked,setPicked]=useState<string>()
+  const beforeSearch=useRef(''),choices=useRef(new Map<string,{flash:boolean;share:boolean}>())
+  const chooseMode=props.subscriptions&&!props.route
+  const [offer,setOffer]=useState<RejectedAccount>()
   const [missingRequested,setMissingRequested]=useState<string>()
   const [name,setName]=useState('');const [named,setNamed]=useState(false)
   const [catalog,setCatalog]=useState<{route:string;models:CatalogModel[]|null;taken?:string[];error?:string}>()
@@ -67,19 +76,22 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
   // row this form added, which taking the account back also removes.
   const done=useRef<{plan?:AccountPlan;key?:boolean;stored?:boolean;bound?:string;checkedEndpoint?:string;removed?:boolean;verifyOnly?:boolean}>({})
   // Set in the same tick as the click: a second click lands before React disables the button.
-  const working=useRef(false)
+  const [pending,setPending]=useState(()=>writing.get(a))
 
   useEffect(()=>{
     let live=true
+    if(pending){
+      void pending.then(()=>{if(live)setPending(undefined)})
+      return ()=>{live=false}
+    }
     loadAccounts(a,{includeCatalog:props.subscriptions===true}).then(d=>{if(!live)return;setData(d)
       for(const r of [...unfinished.keys()])if(!d.routes.includes(r))unfinished.delete(r)
       const left=[...unfinished.values()][0]
       if(left){
+        if(left.custom){setEntry('custom');setCustom(fromPlan(left.plan))}
         done.current={plan:left.plan,key:left.key,stored:left.key,bound:left.bound,verifyOnly:left.verifyOnly}
         setRoute(left.source);setName(left.plan.displayName);setNamed(true);setFlash(left.flash);setShare(left.share)
-        setStep({kind:'fail',retry:left.key?'flash':'key',text:()=>isEn()
-          ?`"${left.plan.displayName}" wasn't finished. `+(left.key?'Click "Retry connect" to link Smart Flash, or delete it.':'Enter the API key and click "Retry key", or delete it.')
-          :`「${left.plan.displayName}」还没加完。`+(left.key?'点「只重试接入」接上 Smart Flash，或删除它。':'填好密钥后点「只重试密钥」，或删除它。')})
+        setStep(unfinishedStep(left.plan,left.key))
         return
       }
       if(props.route){
@@ -91,13 +103,20 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
         setRoute('');setMissingRequested(wantedName);return
       }
       setMissingRequested(undefined)
+      const declined=chooseMode&&!props.view?.endpointsLocked?rejectedAccount.latest(a,d.sources,props.view):undefined
+      if(declined){
+        setRoute(declined.plan.route);setOffer(declined);return
+      }
+      if(chooseMode&&!props.view?.endpointsLocked&&savedAccounts(d,props.view).some(r=>canReuse(r.item)))setEntry('saved')
       // In ⚡ the form starts on a provider that has no account yet: a second one of the same has its own button.
       setRoute(r=>d.sources.some(s=>s.route===r)?r:(props.subscriptions&&d.sources.find(s=>s.subscription&&s.first)||d.sources.find(s=>s.subscription)||d.sources[0])?.route??'')
     },()=>{if(live)setData({error:true})})
     return ()=>{live=false}
-  },[a,props.route])
+  },[a,props.route,pending])
   const loaded=data&&'rows' in data?data:undefined
-  const source=loaded?.sources.find(s=>s.route===route)
+  const saved=loaded&&chooseMode?savedAccounts(loaded,props.view):[]
+  const choice=loaded&&entry==='custom'?customChoice(custom,loaded):undefined
+  const source=entry==='new'?loaded?.sources.find(s=>s.route===route):undefined
   const suggestion=source&&loaded?suggestName(source,[...loaded.routes,...catalog?.taken??[]],loaded.names):undefined
   // 进 Smart Flash 的账号，名字和管理页用同一套规矩：这里起得了的，那边不会再说不行。
   const inFlash=!!source?.subscription&&!source.first
@@ -113,12 +132,15 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     return ()=>{live=false}
   },[a,source?.route])
   useEffect(()=>{
-    const onKey=(e:KeyboardEvent)=>handleDialogKeyDown(e,dialogRef.current,composingRef.current,step.kind==='busy',onClose)
+    const onKey=(e:KeyboardEvent)=>handleDialogKeyDown(e,dialogRef.current,composingRef.current,step.kind==='busy'||linking,onClose)
     window.addEventListener('keydown',onKey,true)
     return ()=>window.removeEventListener('keydown',onKey,true)
-  },[onClose,step.kind])
+  },[onClose,step.kind,linking])
   useEffect(()=>{
-    if(step.kind==='done')doneBtnRef.current?.focus({preventScroll:true})
+    if(step.kind==='done'){
+      doneBtnRef.current?.focus({preventScroll:true})
+      doneBtnRef.current?.scrollIntoView?.({block:'nearest'})
+    }
     else if(step.kind==='fail'&&step.retry==='key')keyRef.current?.focus({preventScroll:true})
   },[step])
   useEffect(()=>{
@@ -131,28 +153,17 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
   },[data])
 
   const ready=!!source&&(source.first||catalog?.route===source.route)
-  let plan:AccountPlan|undefined,planError:string|undefined
-  const badName=inFlash?labelProblem(name):null,dupNameErr=t('已有同名的账号，请换个名称。','An account with this name already exists. Choose another name.')
-  if(badName)planError=badName
-  else if(source&&ready&&suggestion){
-    // The route follows the typed name only while it is the suggested one; any other name keeps
-    // the suggested route, since a route is an id the user never sees.
-    try{plan=planAccount(source,{name,route:suggestion.route},catalog?.models??undefined,loaded?.rows.find(r=>r.provider===source.route))}
-    catch(e){
-      // Without an open conversation the catalog is unreadable: say that, not that the provider is.
-      planError=(e as Error)?.message==='SOURCE_INCOMPLETE'&&catalog?.error==='NO_OPEN_SESSION'
-        ?t('要读这家的模型，先打开一个对话，再回来添加。',"Open a chat first to load this provider's models, then return to add it.")
-        :reasonOf(e)??t('这家在这里加不了，请到「设置 → 模型」添加。','Cannot add this provider here. Add it in Settings → Models.')
-    }
-    const taken=name.trim().toLowerCase()
-    if(plan&&!source.first&&loaded!.names.some(n=>n.trim().toLowerCase()===taken)){plan=undefined;planError=dupNameErr}
-  }
+  const preset=source&&loaded&&suggestion&&ready
+    ?presetAccount(source,name,suggestion.route,loaded,catalog?.route===source.route?catalog:undefined):undefined
+  const repair=source&&offer?.plan.route===route&&!done.current.plan?offer:undefined
+  const plan=done.current.plan??(choice?choice.plan:repair?.plan??preset?.plan),planError=preset?.error
   const subscription=plan?.subscription,alsoDo=newAccountStepOf(source?.subscription??'')
 
   async function once(run:()=>Promise<void>):Promise<void> {
-    if(working.current)return
-    working.current=true
-    try{await run()}finally{working.current=false}
+    if(writing.has(a))return
+    const saved=Promise.withResolvers<void>()
+    writing.set(a,saved.promise)
+    try{await run()}finally{writing.delete(a);saved.resolve()}
   }
   const failure=step.kind==='fail'?step:undefined,retry=failure?.retry
   const partial=retry&&retry!=='all'?retry:undefined
@@ -167,11 +178,21 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       const problem=keyProblem(draft,p.keyPlan??p.subscription??p.route)
       if(problem){setStep({kind:'fail',text:()=>trPlan(problem),...retry?{retry}:{}});keyInput?.focus();return}
     }
+    if(repair){
+      setStep({kind:'busy',text:()=>t('正在核对原账号…','Checking the original account…')})
+      const result=await correctKey(a,repair,draft.trim())
+      if(keyInput)keyInput.value=''
+      setStep(result);onChanged?.();return
+    }
     if(!retry||retry==='all'){
       setStep({kind:'busy',text:()=>t('正在保存账号…','Saving account…')})
-      try{await writeAccountConfig(a,p);done.current={plan:p};unfinished.set(p.route,{plan:p,key:false,flash:!!p.subscription&&flash,share,source:route})}
+      try{await writeAccountConfig(a,p);done.current={plan:p};unfinished.set(p.route,{plan:p,key:false,flash:!!p.subscription&&flash,share,source:route,custom:entry==='custom'})}
       catch(e){
         const conflict=(e as {code?:string}).code==='settings/conflict'
+        if(e instanceof Error&&e.message==='ACCOUNT_KEY_IN_USE'){
+          setStep({kind:'fail',text:()=>t('DSH 已有这把密钥。请到「设置 → 模型」核对已有账号，原密钥已保留。','DSH already has a key for this name. Check the account under Settings → Models. The key was left unchanged.')})
+          return
+        }
         // A conflict leaves nothing written: reload so the next try plans against the new state.
         if(conflict)loadAccounts(a,{includeCatalog:props.subscriptions===true}).then(d=>setData(d),()=>{})
         setStep({kind:'fail',retry:'all',text:()=>conflict?t('设置刚被别处改过，没有保存。请重试。','Settings changed elsewhere; nothing was saved. Try again.'):t('没有保存，账号还没加上。请重试；还不行就重启 DSH 再加。','Could not save the account. Try again, or restart DSH and retry.')})
@@ -181,8 +202,13 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     if(!done.current.key){
       setStep({kind:'busy',text:()=>t('正在保存密钥…','Saving API key…')})
       let stored=false
-      try{stored=(await a.remotes.credentials.set(p.ref,draft.trim())).ok}catch{stored=false}
-      // Never show the Host's credential diagnostic: it is the one message that could quote input.
+      try{await addKeyIfOwned(a,p,draft.trim(),!!done.current.stored);stored=true}catch{stored=false}
+      if(!stored&&await accountRemoved(a,p)){
+        unfinished.delete(p.route);rejectedAccount.forget(a,p);if(keyInput)keyInput.value=''
+        setStep({kind:'done',tone:'warn',text:()=>t(`「${p.displayName}」已在别处删除。这次没有保存密钥，请重新添加账号。`,`"${p.displayName}" was deleted elsewhere. The key was not saved. Add the account again.`)})
+        onChanged?.();return
+      }
+      // Do not expose a credential diagnostic: it could quote input.
       if(!stored){setStep({kind:'fail',retry:'key',text:()=>t(`「${p.displayName}」已加上，但密钥没存上。请点「只重试密钥」。`,`"${p.displayName}" was added, but the API key could not be saved. Click "Retry key".`)});return}
       done.current.key=done.current.stored=true
       const left=unfinished.get(p.route);if(left)left.key=true
@@ -190,15 +216,14 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     }
     if(p.subscription&&flash){
       setStep({kind:'busy',text:()=>t('正在接入 Smart Flash…','Connecting to Smart Flash…')})
-      let bound:{endpointId?:string;verified?:boolean;reason?:string}|undefined
+      let bound:AccountCheck|undefined
       // After an uncertain write, retry only verification. The other window may have removed the link.
-      const verifyOnly=!!done.current.verifyOnly
+      let verifyOnly=!!done.current.verifyOnly
       try{
         if(p.first&&p.optIn&&!done.current.bound&&!verifyOnly){
-          const view=await a.host({kind:'changePlan',change:{addProvider:p.route}}) as
-            {endpointPlan?:{endpoints?:{id:string;route:string;providerRef?:string}[]}}|undefined
-          const joined=view?.endpointPlan?.endpoints?.find(e=>e.route===p.subscription&&e.providerRef===p.route)
-          if(joined?.id){
+          const joined=await linkFirstAccount(a,p)
+          verifyOnly=joined.existing
+          if(joined.id){
             done.current.bound=joined.id
             const left=unfinished.get(p.route);if(left)left.bound=joined.id
           }
@@ -211,7 +236,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       catch(e){if(!p.first||p.optIn||(e as Error)?.message!=='NO_OPEN_SESSION'){
         const cause=(e as Error)?.message
         if(cause==='ACCOUNT_LINK_CHANGED'){
-          unfinished.delete(p.route)
+          unfinished.delete(p.route);rejectedAccount.forget(a,p)
           setStep({kind:'done',tone:'warn',text:()=>t('账号已存入 DSH。','Account saved in DSH. ')+errText(cause)})
           onChanged?.()
           return
@@ -221,47 +246,21 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
           done.current.verifyOnly=true
           const left=unfinished.get(p.route);if(left)left.verifyOnly=true
         }
-        const why=reasonPair(e)
-        setStep({kind:'fail',retry:'flash',text:()=>isEn()
-          ?`"${p.displayName}" was added, but Smart Flash could not connect${why?': '+why[1]:'. Click "Retry connect", or restart DSH and try again.'}`
-          :`「${p.displayName}」已加上，Smart Flash 没接上${why?'：'+why[0]:'。请点「只重试接入」；还不行就重启 DSH 再试。'}`});return}}
+        setStep(linkFailedStep(p,e));return}}
       unfinished.delete(p.route)
       if(bound?.endpointId)done.current.checkedEndpoint=bound.endpointId
       // 第一个核心账号用的是原来就有的那一行，撤销时不删它；非核心 opt-in 账号新建了一行，撤销时删掉。
-      if(bound?.endpointId&&(!p.first||p.optIn))done.current.bound=bound.endpointId
-      if(bound?.verified===false&&KEY_REFUSED.test(bound.reason??'')){
+      if(bound?.endpointId&&!verifyOnly&&(!p.first||p.optIn))done.current.bound=bound.endpointId
+      const result=checkResult(p,bound)
+      if(result.kind==='fail'&&result.added){
         done.current.key=false
-        setStep({kind:'fail',retry:'key',added:true,text:()=>t(`「${p.displayName}」已加上，但密钥没通过检查。请重新贴一次，并确认开通了订阅；不想加了就点「撤销这次添加」。`,`"${p.displayName}" was added, but key verification failed. Paste the key again and confirm your subscription is active, or click "Undo add".`)})
-      }else if(bound?.verified===false&&REGION_REFUSED.test(bound.reason??'')){
-        setStep({kind:'done',tone:'warn',text:()=>t(
-          `「${p.displayName}」已加上，但还没选 Global：用 1214 前先在 Privacy › Regions 选 Global，再点「刷新用量」。`,
-          `"${p.displayName}" was added, but Global region is not selected yet. Before using Flash 1214, select Global under Privacy › Regions, then click "Refresh usage".`)})
-      }else if(getCatalogProfile(p.subscription)?.requirePrepaid&&bound?.verified===false){
-        setStep({kind:'done',tone:'bad',text:()=>t(
-          '账号已添加，但未核实为预付费，暂不使用。请检查账号类型后刷新用量。',
-          'Account added. It stays off until prepaid billing is verified. Check the account type and refresh usage.')})
-      }else if(getCatalogProfile(p.subscription)?.overageConsent&&(bound?.verified!==false||bound.reason==='UNSUPPORTED_QUOTA_KIND'||bound.reason==='QUOTA_KEY_NOT_CONFIGURED')){
-        setStep({kind:'done',tone:'warn',text:()=>t(
-          `「${p.displayName}」已加上，还没开始用。请点输入栏的闪电，到「管理线路和账号」勾上它的确认。`,
-          `"${p.displayName}" was added but is not used yet. Click the lightning icon in the input bar and confirm it in Manage routes & accounts.`)})
-      }else if(bound?.verified===false&&bound.reason==='UNSUPPORTED_QUOTA_KIND'){
-        setStep({kind:'done',tone:'warn',text:()=>t(
-          `「${p.displayName}」已加上。这家不支持查询额度，首次请求时才会验证密钥。`,
-          `Added "${p.displayName}". This provider doesn't support quota checks. The key will be checked on the first request.`)})
-      }else if(bound?.verified===false){
-        // The Host read the quota once with the new key: report that reading, never a promise.
-        const refused=SUBSCRIPTION_REFUSED.test(bound.reason??'')
-        setStep({kind:'done',tone:refused?'bad':'warn',text:()=>refused
-          ?t(`「${p.displayName}」已加上，但现在用不了：可能没开通订阅，或余额不足。请先看订阅，再到「设置 → 模型」核对密钥。`,`"${p.displayName}" was added, but cannot be used right now: subscription may be inactive or balance insufficient. Check your plan, then verify the key in Settings → Models.`)
-          :t(`「${p.displayName}」已加上。没查到额度，还不知道密钥能不能用。请稍后点输入栏的闪电，再点右上角「刷新用量」。`,`"${p.displayName}" was added. Quota could not be read yet to verify the key—open the lightning button later and click "Refresh usage".`)})
-      }else{
-        const note=bound?.verified===true&&bound.reason!=='QUOTA_LOW'?postAddNoteOf(p.subscription):undefined
-        setStep({kind:'done',tone:bound?.verified===true&&bound.reason!=='QUOTA_LOW'?'ok':'warn',text:()=>isEn()
-          ?`Added "${p.displayName}". `+(bound?.verified!==true?'It will be used once key and quota are verified.':bound.reason==='QUOTA_LOW'?'Quota is exhausted; it will not be used for now.':'Key verified and ready to use.'+(note?' '+note[1]:''))
-          :`已加上「${p.displayName}」。`+(bound?.verified!==true?'核对过密钥和额度后才会用它。':bound.reason==='QUOTA_LOW'?'额度用完，暂时不会用它。':'密钥已通过检查，可以用了。'+(note?note[0]:''))})
-      }
-    }else{unfinished.delete(p.route);setStep({kind:'done',tone:'ok',text:()=>t(`已加上「${p.displayName}」。`,`Added "${p.displayName}".`)
-      +(props.subscriptions&&!p.subscription?t('Smart Flash 不会用它发消息。',' Smart Flash does not send messages with it.'):'')})}
+        if(bound?.endpointId)rejectedAccount.set(a,{plan:p,endpointId:bound.endpointId,source:route,share})
+      }else rejectedAccount.forget(a,p)
+      setStep(result)
+    }else{unfinished.delete(p.route);setStep({kind:'done',tone:'ok',text:()=>entry==='custom'?
+      t('已保存到 DSH。未发送对话，未加入 Smart Flash 选路。','Saved in DSH. No chat sent. Smart Flash routing stays off.'):t(`已加上「${p.displayName}」。`,`Added "${p.displayName}".`)
+      +(props.subscriptions&&!p.subscription&&reusableCopy(p)?t('要让 Smart Flash 使用，请重新打开「加账号」，在「已有账号」里接入。',' To use it in Smart Flash, reopen Add account and link it under Saved.')
+      :props.subscriptions&&!p.subscription?t('Smart Flash 不会用它发消息。',' Smart Flash does not send messages with it.'):'')})}
     onChanged?.()
   }
 
@@ -271,10 +270,13 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     const p=done.current.plan
     if(!p)return
     const added=undo?{added:true as const}:{}
+    rejectedAccount.forget(a,p)
     unfinished.delete(p.route)
     if(keyRef.current)keyRef.current.value=''
     setStep({kind:'busy',text:()=>undo?t('正在撤销…','Undoing…'):t('正在删除…','Deleting…')})
+    if(!done.current.removed&&await accountRemoved(a,p))done.current.removed=true
     if(done.current.bound)try{
+      if(!done.current.removed)await checkAddedProfile(a,p)
       await a.host({kind:'changePlan',change:{remove:[done.current.bound],seen:[p.route]}})
       delete done.current.bound;delete done.current.checkedEndpoint
       onChanged?.()
@@ -283,9 +285,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       return
     }
     if(!done.current.removed)try{
-      const described=unwrap(await a.remotes.settings.describe())
-      const ns=described.namespaces.find(n=>n.ns===PI_AI_NS)
-      unwrap(await a.remotes.settings.mutate(PI_AI_NS,[{op:'unset',path:['providers',p.route]}],ns?.revision))
+      await removeAddedProfile(a,p)
       unfinished.delete(p.route);done.current.removed=true
       onChanged?.()
     }catch(e){
@@ -296,15 +296,26 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     }
     if(done.current.stored){
       let gone=false
-      try{gone=(await a.remotes.credentials.unset?.(p.ref))?.ok===true}catch{gone=false}
+      try{await clearUnusedKey(a,p);gone=true}catch{gone=false}
       if(!gone){setStep({kind:'fail',retry:'unset',text:()=>t(`「${p.displayName}」已删除，但密钥还在 DSH 里。请点「只重试删密钥」。`,`"${p.displayName}" was deleted, but its API key remains in DSH. Click "Retry delete key".`)});return}
     }
     done.current={}
     setStep({kind:'done',tone:'ok',text:()=>undo?t(`已撤销，「${p.displayName}」没有加上，密钥也删了。`,`Undone. "${p.displayName}" was not added and its API key was removed.`):t(`已删除「${p.displayName}」。`,`Deleted "${p.displayName}".`)})
   }
 
-  const busy=step.kind==='busy',finished=step.kind==='done',locked=busy||finished||!!done.current.plan
-  const nameInvalid=!source?.first&&!done.current.plan&&(!!badName||planError===dupNameErr||planError===errText('BAD_NAME'))
+  function reset(){
+    if(keyRef.current)keyRef.current.value=''
+    setStep({kind:'idle'});setModelsFallback(false)
+  }
+  function selectRoute(next:string){
+    if(route)choices.current.set(route,{flash,share})
+    const savedChoice=choices.current.get(next)
+    reset();setRoute(next);setMissingRequested(undefined);setNamed(false)
+    if(chooseMode&&!props.view?.endpointsLocked)setOffer(rejectedAccount.get(a,next))
+    setFlash(savedChoice?.flash??true);setShare(savedChoice?.share??false)
+  }
+  const busy=step.kind==='busy'||linking,finished=step.kind==='done',locked=busy||finished||!!done.current.plan
+  const nameInvalid=!source?.first&&!done.current.plan&&!!preset?.nameInvalid
   const keyInvalid=step.kind==='fail'&&(!retry||retry==='key'),statusTone=step.kind==='done'?step.tone:step.kind==='fail'?'bad':step.kind==='busy'?'busy':undefined
   const onInputEnter=(e:InputEnterEvent)=>{
     if(e.key!=='Enter'||composingRef.current||e.nativeEvent.isComposing||e.keyCode===229)return
@@ -325,42 +336,58 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
         onCompositionStart={()=>{composingRef.current=true}}
         onCompositionEnd={()=>{composingRef.current=false}}>
         <header className="sfl-acc-head">
-          <h2 id={id+'t'}>{source&&!source.first?t('再加一个账号','Add another account'):t('加账号','Add account')}</h2>
+          <h2 id={id+'t'}>{repair?t('更正密钥','Correct key'):source&&!source.first?t('再加一个账号','Add another account'):t('加账号','Add account')}</h2>
           <button ref={closeBtnRef} type="button" className="sfl-acc-x" data-sfl="acc-close" aria-label={t('关闭','Close')} disabled={busy} onClick={onClose}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
           </button>
         </header>
-        {!data?<p className="sfl-acc-sub">{t('正在读取提供商…','Loading providers…')}</p>:'error' in data?<p className="sfl-acc-err" data-sfl="acc-error" role="alert">{t('读不到 DSH 里的提供商。请关掉这个窗口再打开；还不行就重启 DSH。','Could not load providers from DSH. Close and reopen this dialog, or restart DSH.')}</p>
+        {!data?<p className="sfl-acc-sub" role="status">{pending?t('上一个窗口还在保存账号，完成后会自动更新。','Another window is still saving the account. This list will update when it finishes.'):t('正在读取提供商…','Loading providers…')}</p>:'error' in data?<p className="sfl-acc-err" data-sfl="acc-error" role="alert">{t('读不到 DSH 里的提供商。请关掉这个窗口再打开；还不行就重启 DSH。','Could not load providers from DSH. Close and reopen this dialog, or restart DSH.')}</p>
+          :<>
+          {chooseMode&&<EntryChoices value={entry} saved={saved.length} disabled={locked} onChange={next=>{reset();setEntry(next)}}/>}
+          {entry==='saved'?<SavedAccounts api={a} rows={saved} picked={picked} onSelect={setPicked} busy={busy} readOnly={!!props.view?.endpointsLocked} onBusy={setLinking} onChanged={onChanged} onClose={onClose}/>
+          :choice?<CustomFields draft={custom} choice={choice} keyRef={keyRef} locked={locked}
+            keyLocked={retry==='remove'||retry==='unset'||busy||finished||!!done.current.key||!plan} keyInvalid={keyInvalid} hasKey={!!done.current.key}
+            onInputEnter={onInputEnter} onKeyChange={()=>{if(!done.current.plan)setStep({kind:'idle'})}}
+            onDraft={next=>{
+              if(next.baseURL!==custom.baseURL||next.api!==custom.api||next.keep!==custom.keep)reset()
+              setCustom(next)
+            }}
+            onPreset={next=>{selectRoute(next);setSearch('');setEntry('new')}}/>
           :<AddAccountFields id={id} loaded={loaded!} route={route} search={search} requestedRoute={props.route} subscriptions={props.subscriptions} missingRequested={missingRequested}
+            addSeparate={repair?()=>{reset();setOffer(undefined)}:undefined}
             source={source} name={name} nameInvalid={nameInvalid} keyInvalid={keyInvalid} locked={locked} busy={busy} finished={finished}
             hasPlan={!!done.current.plan} hasKey={!!done.current.key} removing={retry==='remove'||retry==='unset'} addedFailed={!!failure?.added} ready={ready} plan={plan} planError={planError}
             subscription={subscription} alsoDo={alsoDo} flash={flash} share={share} keyRef={keyRef}
             onSearchChange={q=>{
+              if(!search.trim())beforeSearch.current=route
               setSearch(q)
               const matches=filterAccountSources(loaded!.sources,props.subscriptions,route,q)
-              if(matches.length&&!matches.some(s=>s.route===route)){
-                setRoute(matches[0]!.route);setMissingRequested(undefined);setNamed(false);setStep({kind:'idle'})
+              if(!q.trim()&&!route&&loaded!.sources.some(s=>s.route===beforeSearch.current)){
+                selectRoute(beforeSearch.current)
+              }else if(matches.length&&!matches.some(s=>s.route===route)){
+                selectRoute(matches[0]!.route)
               }else if(!matches.length&&q.trim()){
-                setRoute('')
+                selectRoute('')
               }
             }}
-            onRouteChange={next=>{setRoute(next);setMissingRequested(undefined);setNamed(false);setStep({kind:'idle'})}}
+            onRouteChange={selectRoute}
             onNameChange={next=>{setName(next);setNamed(true)}} onKeyChange={()=>{if(step.kind==='fail'&&!done.current.plan)setStep({kind:'idle'})}}
             onInputEnter={onInputEnter} onFlashChange={setFlash} onShareChange={setShare}
-            onOpenModels={props.subscriptions?openModels:undefined} modelsFallback={modelsFallback}/>}
-        <div className="sfa-status sfl-acc-status" data-sfl="acc-status" data-tone={statusTone} role="status" aria-live="polite">
+            onOpenModels={props.subscriptions?openModels:undefined} modelsFallback={modelsFallback}/>}</>}
+        {entry!=='saved'&&<><div className="sfa-status sfl-acc-status" data-sfl="acc-status" data-tone={statusTone} role="status" aria-live="polite">
           {step.kind==='fail'?<span className="sfl-acc-err" data-sfl="acc-error">{step.text()}</span>:step.kind!=='idle'?step.text():null}
         </div>
-        <AddAccountFooter finished={finished} busy={busy} hasPlan={!!done.current.plan} canSubmit={!!plan} doneBtnRef={doneBtnRef}
+        {finished&&done.current.key&&subscription&&<p className="sfl-acc-note" data-sfl="acc-chat-status">{t('本次添加未发送对话。','No chat was sent during setup.')}</p>}
+        <AddAccountFooter correcting={!!repair} finished={finished} busy={busy} hasPlan={!!done.current.plan} canSubmit={!!plan} doneBtnRef={doneBtnRef}
           failure={failure} retry={retry} partial={partial} onClose={onClose}
-          onDiscard={()=>void once(()=>remove(failure?.added===true))} onSubmit={()=>void submit()}/>
+          onDiscard={()=>void once(()=>remove(failure?.added===true))} onSubmit={()=>void submit()}/></>}
       </div>
     </div>
   )
 }
 
 /** Mount point for the form. The newest host on screen receives openAddAccount. */
-export function AccountDialogHost(props:Partial<Pick<FormProps,'api'|'onChanged'|'subscriptions'>>={}):JSX.Element|null {
+export function AccountDialogHost(props:Partial<Pick<FormProps,'api'|'onChanged'|'subscriptions'|'view'>>={}):JSX.Element|null {
   useLocale()
   const [open,setOpen]=useState<{route?:string}>()
   // Whatever opened the form gets focus back when it closes, so keyboard users land where they started.
@@ -403,7 +430,7 @@ export function AccountDialogHost(props:Partial<Pick<FormProps,'api'|'onChanged'
   },[cancelHandoff])
   const using=props.api??api
   if(!open||!using)return null
-  return createPortal(<div className="sfl sfl-acc"><AddAccountDialog api={using} {...open.route?{route:open.route}:{}} onClose={close} subscriptions={props.subscriptions===true} onChanged={notifyChanged}/></div>,document.body)
+  return createPortal(<div className="sfl sfl-acc"><AddAccountDialog api={using} view={props.view} {...open.route?{route:open.route}:{}} onClose={close} subscriptions={props.subscriptions===true} onChanged={notifyChanged}/></div>,document.body)
 }
 
 export function AccountsFooter():JSX.Element {

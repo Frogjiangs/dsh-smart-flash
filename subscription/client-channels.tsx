@@ -320,7 +320,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
   },[unbound,landing])
   // 同一线路还有其他订阅时，换址的账号可能既没有线路编号也没有移除按钮，仍要显示停用原因。
   const extra=items.filter(d=>d.bound?d.billing==='payg'&&d.status==='excluded'
-    :d.status!=='auto-enrolled'||!isCoreBuiltinRoute(d.route??''))
+    :d.status!=='auto-enrolled'||!isCoreBuiltinRoute(d.route??'')||d.bound===false)
   if(extra.length===0)return null
   return <section ref={root} className="sfl-parent" aria-labelledby={headingId} data-sfl="discovered-channels">
     <header>
@@ -338,7 +338,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
         // except plans with neither Flash 1214 nor verified subscription-only billing (e.g. Kimi Code),
         // which cannot pass save validation and only support direct quota preview.
         const canAdd=canRoute||(available&&(needsConsent||plan?.meterMode==='http'&&!(noFlash&&needsProof)))
-        const detail=noFlash?canAdd?tr('可查套餐积分，此模型不提供 Flash 1214。')
+        const detail=noFlash?canAdd?discoveryReason(item.reason)??(plan?.meterMode==='http'?tr('可查套餐积分，此模型不提供 Flash 1214。'):undefined)
           :plan?.meterMode==='http'?t('只能看额度，不能用来跑对话。','Quota view only; cannot be used for chats.')
           :tr('此套餐不提供 Flash 1214，无法加入选路。')
           :notice==='paidPack'||needsConsent?undefined

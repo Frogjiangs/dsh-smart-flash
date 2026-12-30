@@ -66,8 +66,8 @@ const MIMO_TOS = Object.freeze({
   en: 'Xiaomi says plan quota is for coding tools only, not for automation scripts or app backends.',
 })
 const MIMO_GLOBAL_NOTE = Object.freeze({
-  zh: '要用 tp- 开头的个人版密钥（拒收 ttp- 团队密钥和按量域）。套餐只有 MiMo V2.6 模型，没有 Flash 1214。尚未用真海外账号实测。',
-  en: 'Needs a personal tp- key (rejects ttp- team keys and pay-as-you-go domains). MiMo V2.6 models only, not Flash 1214. Not yet verified with a live overseas account.',
+  zh: '要用 tp- 开头的个人版密钥（拒收 ttp- 团队密钥和按量域）。套餐只有 MiMo V2.6 模型，没有 Flash 1214。官方的查余量说明只写了中国区，“只扣套餐、用完就停”也没写明适用海外，尚未用真海外账号核实。读不到余量就不会用它。',
+  en: 'Needs a personal tp- key (rejects ttp- team keys and pay-as-you-go domains). MiMo V2.6 models only, not Flash 1214. Xiaomi documents the quota check for China only and does not say that plan-only billing applies overseas. Not yet verified with a live overseas account, so it is used only while its quota can be read.',
 })
 const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
 const PEAK_OLLAMA = Object.freeze([Object.freeze([12, 18])])
@@ -128,7 +128,9 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     id: 'ollama-cloud', aliases: ['ollama'], variant: 'default', tier: 'legacy', name: 'Ollama Cloud', shortName: 'Ollama',
     exactBases: ['https://ollama.com/v1'], enrollment: 'auto-builtin',
     supportedModelIds: ['deepseek-v4.1-flash:1214'],
-    modelSpecs: Object.freeze({ 'deepseek-v4.1-flash:1214': Object.freeze({ input: VISION }) }),
+    // docs.ollama.com/cloud, 2026-12-15: "Cloud models currently do not support structured outputs", with no exception for json_object.
+    // It says nothing about strict tools, so those go out as before.
+    modelSpecs: Object.freeze({ 'deepseek-v4.1-flash:1214': Object.freeze({ input: VISION, responseFormats: Object.freeze(['text']), strictTools: true }) }),
     quota: 'ollama', billingBoundary: 'mixed',
     keyPage: 'ollama.com/settings/keys', peakRules: PEAK_OLLAMA, defaultLimit: 3, core: true,
     minUsdWarn: 1, quotaDisplay: 'money',
@@ -294,15 +296,15 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     id: 'volcengine-ark-coding', aliases: ['ark-coding', 'doubao-coding'], variant: 'cn-beijing', tier: 'B',
     name: 'Volcengine Ark Coding Plan', shortName: 'Ark', credentialKind: 'bearer-ark',
     exactBases: ['https://ark.cn-beijing.volces.com/api/coding/v3'],
-    // The same endpoint and key can switch to postpaid billing after quota exhaustion.
+    // Notes say it pauses at the limit, but no official page is saved and postpaid overage is not ruled out.
     supportedModelIds: [FLASH_1214], billingBoundary: 'requires-proof',
-    overageWarning: 'verify-overage-postpaid', keyPage: 'console.volcengine.com/ark',
+    overageWarning: 'ark-coding-overage-unconfirmed', keyPage: 'console.volcengine.com/ark',
     intro: {
       zhName: '火山方舟 Coding Plan（只作参考）', enName: 'Volcengine Ark Coding Plan (reference only)',
       keywords: ['火山方舟', '火山', '方舟', '豆包', 'huoshan', 'fangzhou', 'huoshanfangzhou', 'doubao', 'volces'],
       planNote: {
-        zh: '只作参考。查不到余量，也查不到超额后付费有没有开，所以不会用它跑对话。',
-        en: 'Reference only. Smart Flash cannot read its quota or tell whether postpaid overage is on, so chats never use it.',
+        zh: '只作参考。现有资料称套餐用完会暂停，不扣余额。官方原文和超额后付费规则尚未核实，余量也查不到。Smart Flash 不会用它发消息。',
+        en: 'Reference only. This plan is reported to pause at its limit without charging your balance. The official terms and overage options are unverified. Smart Flash cannot read its quota and will not use it for chat.',
       },
       tos: {
         zh: '火山方舟条款：禁止用拆分多账号、共享凭证、请求聚合、流量转发来扩大用量。',
@@ -314,14 +316,15 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     id: 'volcengine-ark-agent', aliases: ['ark-agent', 'ark-afp'], variant: 'cn-beijing-agent', tier: 'B',
     name: 'Volcengine Ark Agent Plan', shortName: 'Ark Agent', credentialKind: 'bearer-ark',
     exactBases: ['https://ark.cn-beijing.volces.com/api/plan/v3'],
+    // With overage on in the console, the same endpoint and key switch to postpaid billing after quota exhaustion.
     supportedModelIds: [FLASH_1214], billingBoundary: 'requires-proof',
     overageWarning: 'verify-overage-postpaid', keyPage: 'console.volcengine.com/ark',
     intro: {
       zhName: '火山方舟 Agent Plan（只作参考）', enName: 'Volcengine Ark Agent Plan (reference only)',
       keywords: ['火山方舟', '火山', '方舟', 'agent', 'afp', 'agent plan', 'volces'],
       planNote: {
-        zh: '只作参考。同地址同密钥可能开启超额后付费，且查余量需 IAM 密钥，所以不会用它跑对话。',
-        en: 'Reference only. The same URL and key can bill postpaid overage and quota checks require IAM keys, so chats never use it.',
+        zh: '只作参考。用完默认停。如果在火山控制台打开“超额后付费”，同一把密钥会继续产生费用。这里看不到开关状态，查余量还需要 IAM 密钥。Smart Flash 不会用它发消息。',
+        en: 'Reference only. It stops at its limit by default. If you enable postpaid overage in the Volcengine console, the same key can incur extra charges. Smart Flash cannot see that setting. Reading quota requires IAM credentials. Chats never use this plan.',
       },
       tos: {
         zh: '火山方舟条款：禁止用拆分多账号、共享凭证、请求聚合、流量转发来扩大用量。',

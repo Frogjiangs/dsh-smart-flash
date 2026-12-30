@@ -77,7 +77,7 @@ export function choose(ask: Ask, lines: readonly LineNow[], rule: Rule, now: num
   const waits = well && !sharedPool && !siblingSpill && !peakBreak.length && now < homeBy
 
   const [from, moved]: readonly [readonly Place[], LiveRouteReason | undefined] = quicker.length ? [quicker, 'quicker']
-    : peakBreak.length ? [peakBreak, undefined]
+    : peakBreak.length ? [peakBreak, 'peak']
     : sharedPool ? [sameRouteFree, undefined]
     : siblingSpill ? [sameRouteFree, 'wait-expired']
     : well && home.seat === 'free' ? [[home], undefined]

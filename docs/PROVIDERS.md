@@ -2,14 +2,15 @@
 
 **English** · [简体中文](./PROVIDERS.zh-CN.md) · [Back to the home page](../README.md)
 
-Check how far your plan is supported first, then read the details below. Being able to read a plan's quota does not mean it can be used for chats. It must also be clear that it will not charge extra.
+Find your plan and region below. Quota checks, DSH chats and other tools have separate requirements. Even when a quota reading is available, check your overage settings in the provider console.
 
 | Plan | Quota reading | DSH chats | Other coding tools |
 | --- | :---: | :---: | :---: |
 | OpenCode Go | ✅ | ✅ | ✅ after you confirm overage is off |
 | Ollama Cloud | ✅ | ✅ | ✅ after you confirm overage is off |
 | NanoGPT subscription | ✅ | ✅ when verified | ✅ when verified |
-| Xiaomi MiMo CN / SGP / AMS Personal | ✅ | ✅ MiMo models | ✅ MiMo models |
+| Xiaomi MiMo Personal (CN) | ✅ | ✅ MiMo models | ✅ MiMo models |
+| Xiaomi MiMo Personal (SGP / AMS) | Unverified | MiMo models with available quota confirmed | Same check |
 | Command Code (GOAT+) | ✅ | ✅ | — |
 | Synthetic | ✅ | ✅ | — |
 | StepFun Step Plan CN | ✅ | ✅ | ✅ |
@@ -18,13 +19,15 @@ Check how far your plan is supported first, then read the details below. Being a
 | MiniMax M (CN and Global) | ✅ | ✅ after you confirm | ✅ same confirmation |
 | Tencent Cloud Token Plan Personal | — | ✅ after you confirm | ✅ same confirmation |
 | Alibaba Bailian / Qwen Token Plan Personal (CN and Global) | — | ✅ after you confirm | ✅ same confirmation |
-| Baidu Qianfan Token Plan Personal | — | ✅ after you confirm | ✅ same confirmation |
+| Baidu Qianfan Token Plan Personal | — | Select a model after confirming | Same confirmation, select a model |
 | ZenMux Builder Plan | Optional management key | ✅ after you confirm | ✅ same confirmation |
 | Kimi Code (CN and Global) | ✅ | — | — |
-| Qwen / Bailian Team, Bailian Coding, Volcengine Ark Coding / Agent | — | — | — |
+| Qwen / Bailian Team, Bailian Coding | — | — | — |
+| Volcengine Ark Coding Plan | — | — | — |
+| Volcengine Ark Agent Plan | — | — | — |
 | StepFun Step Plan Global | Account type only | ✅ prepaid + confirmation | ✅ same checks |
 
-A dash means it cannot be read, or the plan is recognised but not used for now. NanoGPT, Xiaomi MiMo (CN/SGP/AMS), Synthetic, StepFun, Chutes, Venice.ai, MiniMax, Tencent Cloud, Alibaba Bailian Personal, Baidu Qianfan Personal and ZenMux were built from the official docs and have not been checked with a real account yet. The GLM Coding Plan may only be used in listed tools and DSH is not one of them, so it is not included. Pay-as-you-go endpoints that are not listed here never take part in routing.
+A dash means it cannot be read, or the plan is recognised but not used for now. NanoGPT, Xiaomi MiMo (CN/SGP/AMS), Synthetic, StepFun, Chutes, Venice.ai, MiniMax, Tencent Cloud, Alibaba Bailian Personal, Baidu Qianfan Personal and ZenMux are based on the references bundled with this release. These plans have yet to be tested with live accounts. The GLM Coding Plan may only be used in listed tools and DSH is not one of them, so it is not included. Pay-as-you-go endpoints that are not listed here never take part in routing.
 
 ## Notes for each provider
 
@@ -48,10 +51,10 @@ Every use is checked: the subscription must be active and overage must be off. I
 
 ### Xiaomi MiMo Personal (CN, SGP and AMS)
 
-- The plan simply stops when it is used up.
+- In China, only plan quota is used. Requests stop when it runs out.
 - Only personal `tp-` keys are accepted (`ttp-` team keys, `sk-` keys and the pay-as-you-go domain `api.xiaomimimo.com` are rejected).
-- It does not include Flash 1214. Select a MiMo V2.6 model (supports images) in the model menu.
-- Singapore (SGP) and Amsterdam (AMS) reuse the `/v1/platform/token_plan` quota API; neither has been verified with a live overseas account yet.
+- It does not include Flash 1214. Select a MiMo V2.6 model (supports images) in the model menu. Bare built-in MiMo Personal accounts in DSH inherit DSH's installed MiMo model catalog read-only without editing your settings, and fail closed with a notice if the catalog cannot be read.
+- For Singapore (SGP) and Amsterdam (AMS), Smart Flash tries `/v1/platform/token_plan`. The available instructions cover China only. Both the quota check and billing after exhaustion are unverified overseas. Smart Flash skips the account unless it can confirm available quota. Check the terms in your regional console before use.
 
 ### Command Code
 
@@ -101,14 +104,14 @@ Output is limited to 65,536 tokens per request. Weekly quota comes back graduall
 
 ### Alibaba Bailian / Qwen Token Plan Personal (CN and Global)
 
-- Only `sk-sp-` keys and the dedicated Token Plan URLs are accepted (`dashscope.aliyuncs.com` and `coding*` URLs are rejected). Supports `deepseek-v4.1-flash-1214` with vision and standard DeepSeek peak hours.
+- Only `sk-sp-` keys and the dedicated Token Plan URLs are accepted (`dashscope.aliyuncs.com` and `coding*` URLs are rejected). Supports `deepseek-v4.1-flash-1214` with vision and standard DeepSeek peak hours. Bare built-in Bailian Personal accounts in DSH inherit DSH's installed model catalog read-only (including `deepseek-v4.1-flash-1017`, not `1214`) without editing your settings, and fail closed with a notice if the catalog cannot be read.
 - Never falls back to pay-as-you-go (`429 insufficient_quota` stops the account), but purchased add-on packs auto-deduct with no toggle, and Personal shares URLs with Team plans. Confirm each account as Personal under **Manage routes and accounts** before use.
 - Quota cannot be read with a `sk-sp-` key; check the Bailian / Model Studio console. Team Token Plans and Bailian Coding Plan stay disabled. Not yet tested with a live account.
 
 ### Baidu Qianfan Token Plan Personal
 
-- Includes `deepseek-v4.1-flash-1214` (vision). Only the dedicated Personal endpoint (`/v2/tokenplan/personal`) is accepted; enterprise (`/v2/tokenplan/team`) and pay-as-you-go (`/v2`) URLs are rejected.
-- Quota cannot be read here; check **My Subscriptions** in the Qianfan console. Purchased add-on packs auto-deduct after plan quota runs out, so confirm each account under **Manage routes and accounts** before use. Not yet tested with a live account.
+- Only the Personal endpoint (`/v2/tokenplan/personal`) is accepted. Enterprise (`/v2/tokenplan/team`) and pay-as-you-go (`/v2`) addresses are rejected. Check quota, add-ons and overage terms under **My Subscriptions** in Qianfan, then confirm each account under **Manage routes and accounts**. No live account test yet.
+- Our references confirm Flash 1017. Support for 1214 is unverified. New accounts start with `deepseek-v4.1-flash-1017`. Upgrades preserve your configuration. If you configured only 1214 and your plan includes 1017, add the model above in DSH **Settings → Models** and select it manually. A 1214 request never goes to Qianfan or automatically switches to 1017.
 
 ### ZenMux Builder Plan
 
@@ -125,15 +128,17 @@ Quota reading only. Its API does not say whether extra usage is off, so it is no
 
 - **Qwen and Bailian Team Token Plans** stay disabled (select Personal instead if you have a Personal plan).
 - **Bailian Coding Plan** stops when it is used up, but it may only be used in interactive coding tools and does not include Flash 1214.
-- **Volcengine Ark Coding Plan (`/api/coding/v3`) and Agent Plan (`/api/plan/v3`)** can switch the same key to postpaid billing once the plan runs out, and quota APIs require IAM keys rather than the inference key, so both stay unused.
+- **Volcengine Ark Coding Plan (`/api/coding/v3`)** is reported to pause at the limit. Overage terms remain unverified and Smart Flash cannot read its quota. It is listed for reference only.
+- **Volcengine Ark Agent Plan (`/api/plan/v3`)** pauses at the limit by default. If you enable postpaid overage in the console, the same key can incur charges. Smart Flash cannot see that setting and quota checks require IAM credentials. Chats skip this plan.
 
-## How extra charges are avoided
+## How Smart Flash checks for overage charges
 
-Smart Flash sorts plans into five groups:
+Some checks run automatically. Others require you to review the plan in the provider console.
 
 | Kind of plan | What happens | Which ones |
 | --- | --- | --- |
-| Stops when used up | Used directly | Xiaomi MiMo CN / SGP / AMS, StepFun CN |
+| Stops at the limit | No additional confirmation needed | Xiaomi MiMo CN, StepFun CN |
+| Overseas terms unverified | Check billing in the console. Smart Flash only checks for available quota | Xiaomi MiMo SGP / AMS |
 | Can be checked on the spot | Used only when overage is confirmed off | NanoGPT, Chutes, Venice.ai |
 | May go over, but you can turn that off | Used for DSH chats. For other tools, you first confirm it is off | OpenCode Go, Ollama Cloud |
 | May go over, and we cannot see whether that is off | Used only after you confirm on the account card. One confirmation covers DSH chats and other tools | MiniMax M, Tencent Cloud Personal, Bailian Personal, Baidu Qianfan Personal, ZenMux Builder, StepFun Global |

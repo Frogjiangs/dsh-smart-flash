@@ -134,10 +134,13 @@ export class LinesState {
 
   constructor(d: LinesDeps, wake: () => void, apply: (officialOffNote?: string) => void) {
     this.d = d
-    this.consent = new PlanConsent(d.file && join(dirname(d.file), 'plan-consent.json'), async id => {
+    this.consent = new PlanConsent(d.file && join(dirname(d.file), 'plan-consent.json'), async (id, checking) => {
       const line = this.lines.get(id)
-      return line && await d.keyStamp?.(line.ep)
-    }, d.store.consentEpoch?.bind(d.store))
+      return line && await d.keyStamp?.(line.ep, checking)
+    }, d.store.consentEpoch?.bind(d.store), id => {
+      const line = this.lines.get(id), plan = line && DEFAULT_REGISTRY.get(line.ep.route)?.catalog
+      return !!plan?.retiredFlashIds?.length && !plan.flash1214Ids.length
+    })
     d.registry.attachProof?.(route => this.provenRoute(route))
     this.wake = wake
     this.apply = apply
@@ -296,7 +299,7 @@ export class LinesState {
   }
 
   /** Enabled and allowed, but DSH has no such provider (yet): the panel says 「未接入」, never 「已停用」. */
-  notSetUp(line: Line): boolean { return this.on(line.ep) && this.safeTarget(line) === undefined }
+  notSetUp(line: Line, model?: string): boolean { return this.on(line.ep) && this.safeTarget(line, model) === undefined }
 
   /** Why DSH's settings cannot serve this line, its switch aside (index.ts routeProfile's code). For the view only. */
   problem(l: Line, model?: string): string | undefined {
@@ -374,7 +377,7 @@ export class LinesState {
         paid: this.paid(l), on: this.on(l.ep) && !this.needsConsent(l), at: ready.get(line), busy: l.slots.busy, limit: this.limit(l),
         groupLimit: this.groupCap(l.ep.group),
         // 账号在，只是模型名没写或写错：和发出去才发现“找不到模型”的一样说。
-        paused: l.paused ?? (this.notSetUp(l) && this.problem(l, model) === 'MODEL_NOT_CONFIGURED' ? 'model' : undefined), restUntil: l.restUntil, restKind: l.restKind, guess: l.guess, strikes: l.strikes, lifted: l.lifted,
+        paused: l.paused ?? (this.notSetUp(l, model) && this.problem(l, model) === 'MODEL_NOT_CONFIGURED' ? 'model' : undefined), restUntil: l.restUntil, restKind: l.restKind, guess: l.guess, strikes: l.strikes, lifted: l.lifted,
         silent: l.silent, spent: l.spent, reading: l.reading !== undefined, recheck: (l.reading || silent(l)) && this.needsProof(l) ? 'reading' : l.recheck, meter: l.meter,
         score: l.score, ttft: l.ttft, ...l.score !== undefined ? { speedAt: l.speedAt } : {},
         sees: d.supportsImage?.(l.ep, model) === true, window: d.contextWindow?.(l.ep, model) ?? 0,
@@ -394,12 +397,29 @@ export class LinesState {
     }
   }
 
+  /** An upgrade must not replace a retired automatic subscription with a charge. A user may still explicitly
+   * pick the balance. While DSH settings load, an incomplete model list is no proof the old entry was removed. */
+  manualPaymentFor(model?: string): LiveRoute | undefined {
+    if (model !== undefined) return
+    for (const { ep } of this.lines.values()) {
+      if (!ep.enabled) continue
+      const retired = DEFAULT_REGISTRY.get(ep.route)?.catalog?.retiredFlashIds
+      if (!retired?.length) continue
+      let models
+      try { models = this.d.configuredModels?.(ep) } catch { return ep.route }
+      if (!Array.isArray(models) || !models.length || models.some(m => typeof m?.id !== 'string' || retired.includes(m.id.trim()))) return ep.route
+    }
+    return
+  }
+
   /** What a request wants, and what its conversation remembers now. */
   who(want: Want): Who {
     const { account, sent, receipts, declined }: Partial<Sess> = this.sessions.get(want.sessionId) ?? {}
     const declinedRoute = declined && declined.model === want.model && want.inputTokens !== undefined && want.inputTokens >= declined.inputTokens
       ? declined.route : undefined
-    return { ...want, pick: this.pickOf(want.sessionId, want.model), account, sent, receipts, declinedRoute }
+    const pick = this.pickOf(want.sessionId, want.model)
+    const pay = want.pay !== 'never' && pick === 'auto' && this.manualPaymentFor(want.model) ? 'never' : want.pay
+    return { ...want, pick, pay, account, sent, receipts, declinedRoute }
   }
 
   get rule(): Rule {

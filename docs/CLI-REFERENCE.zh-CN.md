@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **单独装一份。** 想在任何地方敲 `smart-flash`，装到全局：
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.4/dsh-smart-flash-0.9.4.tgz
 ```
 
 这里只是用 npm 来安装，文件来自 GitHub Releases（发布页）。本项目不在 npm 上。
@@ -139,6 +139,7 @@ smart-flash probe --format-sample
 smart-flash caps list
 smart-flash caps set openclaw --max-concurrent 1 --max-per-window 20
 smart-flash caps clear openclaw
+smart-flash caps clear --all
 ```
 
 限制某个工具同时最多几条（1 到 32），以及 10 秒内最多几次（1 到 600）。不设就不限。改完要重启网关。DSH 里的对话不受影响。
@@ -173,5 +174,6 @@ smart-flash completion pwsh | Out-String | Invoke-Expression           # PowerSh
 | `GATEWAY_OFF` | 本机网关没开 | 到 DSH 里打开 |
 | `TOKEN_MISSING`、`TOKEN_INVALID` | 没读到令牌，或者格式不对 | 新开终端，或重新设置变量 |
 | `STORE_CORRUPT` | 上限文件坏了 | 运行 `smart-flash caps clear --all` |
+| `STORE_BUSY` | 上限文件正被另一个进程锁定 | 稍后重试；确认没有运行中的 Smart Flash 进程后可删除残留的 `.lock` 文件 |
 
 `--json` 的字段见 [JSON 与存储格式](./SCHEMA-CONTRACTS-V1.md)（英文）。

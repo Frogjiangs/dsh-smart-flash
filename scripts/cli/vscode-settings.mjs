@@ -37,41 +37,34 @@ function toCliError(err) {
   return new CliError('CONFIG_INVALID')
 }
 
-/** Plan safe JSONC merge of `"chat.agentHost.byokModels.enabled": true` into VS Code settings.json. */
+const member = '"' + BYOK_SETTING_KEY + '": true'
+const newSettings = nl => '{' + nl + '  ' + member + nl + '}' + nl
+
+// Add one contiguous member at the start. Other members, trailing commas, comments and line endings stay byte-for-byte.
+function firstMember(block, hasOthers, nl) {
+  return (block ? nl + '  ' : '') + member + (hasOthers ? block ? ',' : ', ' : '')
+}
+
+/** Plan safe JSONC merge of the VS Code switch. */
 export function planVscodeByokEnable(original) {
   try {
-    if (original === undefined) {
-      return { status: 'created', bytes: Buffer.from(`{\n  "${BYOK_SETTING_KEY}": true\n}\n`, 'utf8') }
-    }
+    if (original === undefined) return { status: 'created', bytes: Buffer.from(newSettings('\n')) }
     const { data, bom, source, nl } = decodeText(original)
     if (!source.trim()) {
-      return { status: 'updated', bytes: Buffer.from(`${bom}{${nl}  "${BYOK_SETTING_KEY}": true${nl}}${nl}`, 'utf8') }
+      const bytes = Buffer.from(bom + source + newSettings(nl))
+      fail(bytes.length <= MAX_BYTES)
+      return { status: 'updated', bytes, blank: true }
     }
-    const doc = parseJson(source, 'zed')
-    if (Object.hasOwn(doc.root, BYOK_SETTING_KEY)) {
-      if (doc.root[BYOK_SETTING_KEY] === true) return { status: 'unchanged', bytes: data }
+    const { root } = parseJson(source, 'zed')
+    if (Object.hasOwn(root, BYOK_SETTING_KEY)) {
+      if (root[BYOK_SETTING_KEY] === true) return { status: 'unchanged', bytes: data }
       throw new CliError('CONFIG_CONFLICT')
     }
-    const closeAt = doc.offsets.get(doc.root)
-    const noComments = stripJsoncComments(source)
-    let at = closeAt
-    while (at > 0 && /[ \t\r\n]/.test(source[at - 1])) at--
-    if (source[at - 1] === '{') at = closeAt
-    const member = `${nl}  "${BYOK_SETTING_KEY}": true`
-    const tail = (at === closeAt ? nl : '') + source.slice(at)
-    let next
-    if (Object.keys(doc.root).length > 0) {
-      let lastCode = closeAt - 1
-      while (lastCode >= 0 && /[ \t\r\n]/.test(noComments[lastCode])) lastCode--
-      next = noComments[lastCode] === ','
-        ? source.slice(0, at) + member + tail
-        : source.slice(0, lastCode + 1) + ',' + source.slice(lastCode + 1, at) + member + tail
-    } else {
-      next = source.slice(0, at) + member + tail
-    }
-    const expected = { ...doc.root, [BYOK_SETTING_KEY]: true }
-    const bytes = Buffer.from(bom + next, 'utf8')
-    fail(bytes.length <= MAX_BYTES && same(parseJson(next, 'zed').root, expected))
+    const at = stripJsoncComments(source).indexOf('{') + 1
+    const rest = source.slice(at)
+    const next = source.slice(0, at) + firstMember(/^[ \t]*\r?\n/.test(rest), Object.keys(root).length > 0, nl) + rest
+    const bytes = Buffer.from(bom + next)
+    fail(bytes.length <= MAX_BYTES && same(parseJson(next, 'zed').root, { ...root, [BYOK_SETTING_KEY]: true }))
     return { status: 'updated', bytes }
   } catch (err) {
     throw toCliError(err)
@@ -117,26 +110,35 @@ function trimLineGap(left, right) {
 }
 
 /** Plan safe removal of ONLY `"chat.agentHost.byokModels.enabled": true`, keeping all other settings and comments intact. */
-export function planVscodeByokDisable(original, deleteIfOnly = true) {
+export function planVscodeByokDisable(original, deleteIfOnly = true, blank = false) {
   if (original === undefined) return { status: 'absent', nextBytes: undefined, changed: false }
   try {
-    const { data, bom, source } = decodeText(original)
+    const { data, bom, source, nl } = decodeText(original)
     if (!source.trim()) return { status: 'absent', nextBytes: data, changed: false }
     const doc = parseJson(source, 'zed')
     if (!Object.hasOwn(doc.root, BYOK_SETTING_KEY) || doc.root[BYOK_SETTING_KEY] !== true) {
       return { status: 'absent', nextBytes: data, changed: false }
     }
     const noComments = stripJsoncComments(source)
+    if (blank && source.endsWith(newSettings(nl))) {
+      const prior = source.slice(0, -newSettings(nl).length)
+      if (!prior.trim()) return { status: 'removed', nextBytes: Buffer.from(bom + prior), changed: true }
+    }
     if (deleteIfOnly && Object.keys(doc.root).length === 1 && noComments === source) {
       return { status: 'deleted', nextBytes: undefined, changed: true }
     }
     const span = findRootTrueEntry(noComments, BYOK_SETTING_KEY)
     fail(Boolean(span))
     const { start, end } = span
+    const others = Object.keys(doc.root).length > 1
+    const at = noComments.indexOf('{') + 1
+    const own = firstMember(start !== at, others, nl)
     const left = source.slice(0, start), right = source.slice(end)
     const rightCode = noComments.slice(end), leftCode = noComments.slice(0, start)
     let next
-    if (rightCode.trimStart().startsWith(',')) {
+    if (source.startsWith(own, at) && (others || !rightCode.trimStart().startsWith(','))) {
+      next = source.slice(0, at) + source.slice(at + own.length)
+    } else if (rightCode.trimStart().startsWith(',')) {
       const comma = rightCode.indexOf(',')
       next = trimLineGap(left, right.slice(0, comma) + right.slice(comma + 1))
     } else if (leftCode.trimEnd().endsWith(',')) {

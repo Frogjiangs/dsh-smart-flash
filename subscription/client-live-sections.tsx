@@ -2,12 +2,13 @@
  * Middle layer of the client-live DAG: depends only on client-live-helpers.ts and lower leaf modules. */
 import type {SubscriptionDispatch} from './bridge-port.ts'
 import type {LimitMode,LiveMeter,LivePick,LiveRefusalReason,LiveRoute,LiveStatus,LiveStatusKind} from './contracts.ts'
-import {SIGN_IN} from './contracts.ts'
+import {CATALOG_UNREADABLE_REASON,SIGN_IN} from './contracts.ts'
 import {ACCOUNT_PROVIDER,DEFAULT_REGISTRY,DEFAULT_ROUTE_SAFETY,QUOTA_UNKNOWN,isOfficialBalanceRoute,type LimitSource} from './channels.ts'
 import {CUSTOM_HOST_RULES,minUsdWarnOf,quotaDisplayModeOf} from './profiles/builtin.ts'
-import {FLOOR_NOTE,WORDS,clock,statusHealth,type HealthCode,type LineState} from './client-health.ts'
+import {FLOOR_NOTE,WARNING_ORDER,WORDS,clock,healthOf,statusHealth,type Health,type HealthCode,type LineState} from './client-health.ts'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import type {Tone} from './client-ui.tsx'
+import {readHold,type ReadHold} from './quota-adapters/read-hold.mjs'
 import {
   GO_BLOCK_PERCENT,PAYS_NEXT,displayGroupLabel,finite,formatOfficialBalance,isPaygRoute,isUnnamed,lengthOf,remainNow,remainText,remainTone,
   resetTime,routeName,routesOf,safeRawText,usd,windowsOf,
@@ -33,14 +34,40 @@ export interface RouteMeterDiagnosis {
   quotaUnknown?:boolean
   /** The account check explains why there is no quota reading. */
   quotaNote?:string
+  /** An explicit billing denial takes priority over a pending user confirmation. */
+  notPrepaid?:true
+  /** There is nothing to read, now or later: this plan has no quota lookup, or a custom line has none set up. */
+  noQuotaLookup?:'plan'|'custom'
 }
 
 /** Pauses only the user can lift: the Host's sentence says where to go. Keep sanitized raw text so consumers look up/translate once. */
 export const fixText=(e:{status?:LiveStatus;reason?:string}|undefined):string|undefined=>
-  e?.status?.kind==='key'||e?.status?.kind==='signin'||e?.status?.kind==='permission'||e?.status?.kind==='model'?safeRawText(e.reason,100):undefined
+  e?.status?.kind==='key'||e?.status?.kind==='signin'||e?.status?.kind==='permission'||e?.status?.kind==='model'
+    ||(e?.status?.kind==='fault'&&e.reason===CATALOG_UNREADABLE_REASON)?safeRawText(e.reason,100):undefined
+
+/** A provider denial needs attention. A timeout still uses the normal automatic retry message. */
+export function planHealth(route:LiveRoute,status:LiveStatus|undefined,meter:LiveMeter|undefined,now?:number):Health {
+  const h=statusHealth(status,now)
+  if((h.code!=='unread'&&h.code!=='confirm')||!meter?.readFailed||meter.reason!=='BILLING_DENIED')return h
+  if(!DEFAULT_REGISTRY.get(route)?.catalog?.requirePrepaid)return healthOf('billing',undefined,'unavailable')
+  const word=t('暂不使用','Not used for now')
+  return {...healthOf('billing',t('未核实为预付费','Prepaid billing not verified'),'unavailable'),word,text:word}
+}
+
+export function usageHold(h:Health,meter:LiveMeter|undefined,quota:string|undefined):ReadHold|undefined {
+  if(!meter?.readFailed)return
+  const held=readHold(meter.reason,quota)
+  if(h.code==='unread'||h.code==='ok'||(held==='refused'&&(h.code==='confirm'||h.code==='permission')))return held
+}
 
 export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|undefined,meter:LiveMeter|undefined,keys:readonly Endpoint[],now:number):RouteMeterDiagnosis {
-  const h=statusHealth(status)
+  const base=planHealth(route,status,meter)
+  const quota=view.channels.find(c=>c.id===route)?.quota
+  const fix=keys.filter(e=>e.status?.kind===status?.kind).map(fixText).find(Boolean)
+  const held=usageHold(base,meter,quota)
+  // A failed reading must not hide a working sibling or a more specific provider error.
+  const group=held&&!fix?view.accounts?.filter(a=>a.route===route&&(!keys.length||keys.some(e=>e.group===a.group))):undefined
+  const h=held&&group?.length&&group.every(a=>a.usable===false)?healthOf(held,undefined,'unavailable'):base
   const off=h.state==='disabled'
   const num=(v:unknown,least=0):number|undefined=>!off&&finite(v)&&v>=least?v:undefined
   const windows=off?[]:windowsOf(meter,now)
@@ -48,26 +75,28 @@ export function diagnose(view:LiveViewExt,route:LiveRoute,status:LiveStatus|unde
   const resetsAt=!off&&typeof meter?.resetsAt==='string'&&meter.resetsAt?meter.resetsAt:undefined
   const balanceCny=num(meter?.balanceCny),balanceUsd=num(meter?.balanceUsd)
   const hasAnyReading=windows.length>0||includedUsd!==undefined||balanceCny!==undefined||balanceUsd!==undefined
-  const quota=view.channels.find(c=>c.id===route)?.quota
   const quotaUnknown=!off&&(meter?.quotaUnknown===true||(quota==='none'&&!hasAnyReading))
+  const catalog=DEFAULT_REGISTRY.get(route)?.catalog
+  const noQuotaLookup=off||hasAnyReading||quota!=='none'||isOfficialBalanceRoute(route)?undefined:catalog?.meterMode==='none'?'plan' as const:'custom' as const
+  // `reason` is always the latest check's, also when an older reading was kept and marked stale.
+  const notPrepaid=base.code==='billing'&&catalog?.requirePrepaid===true
   // A failed check can retain the previous prepaid flag. Never present it as a successful check.
   const unmetered=(h.state==='ready'||status?.confirm)&&meter?.quotaUnknown&&meter.eligible&&!meter.readFailed&&!meter.stale&&!hasAnyReading
   const quotaNote=unmetered&&meter.reason==='QUOTA_KEY_NOT_CONFIGURED'?tr('未配置管理密钥（可选）')
     :unmetered&&meter.prepaid?tr('已核实为预付费账号，余量未知')
-    :status?.confirm&&DEFAULT_REGISTRY.get(route)?.catalog?.requirePrepaid&&meter?.readFailed&&!meter.stale&&meter.reason==='BILLING_DENIED'
-      ?t('未核实为预付费','Prepaid billing not verified'):undefined
+    :notPrepaid?h.note:undefined
   const overageHint=quotaUnknown&&h.state==='ready'&&CUSTOM_HOST_RULES.some(r=>r.quota===quota)
     ?t('额度未知，仍会发送请求。超出套餐的用量可能由服务商另行计费。','Quota unknown. Requests still route here. Your provider may charge for overages.'):undefined
   const checkedAt=hasAnyReading?num(meter?.checkedAt,1):undefined
-  const fix=keys.filter(e=>e.status?.kind===status?.kind).map(fixText).find(Boolean)
   const moneyMode=quotaDisplayModeOf(route,windows.length>0)==='money'
   return {
     status,state:h.state==='expired'&&!hasAnyReading?'unknown':h.state,code:h.code,tone:h.tone,
-    tag:tr(h.text)+(h.code==='ok'&&quotaUnknown&&!isOfficialBalanceRoute(route)?' · '+(quotaNote??t(QUOTA_UNKNOWN,'Quota unavailable')):''),
+    tag:notPrepaid&&quotaNote?quotaNote:tr(h.text)+(h.code==='ok'&&quotaUnknown&&!isOfficialBalanceRoute(route)?' · '+(quotaNote??t(QUOTA_UNKNOWN,'Quota unavailable')):''),
     windows,includedUsd,allowanceUsd,...resetsAt?{resetsAt}:{},balanceCny,balanceUsd,realZero:moneyMode&&includedUsd===0,
     expired:hasAnyReading&&h.state!=='unavailable'&&h.state!=='exhausted'&&(h.state==='expired'||meter?.stale===true),
     checkedAt,checkedText:clock(checkedAt),
     ...overageHint?{overageHint}:{},...quotaUnknown?{quotaUnknown}:{},...quotaNote?{quotaNote}:{},...fix?{fix}:{},
+    ...notPrepaid?{notPrepaid}:{},...noQuotaLookup?{noQuotaLookup}:{},
   }
 }
 
@@ -161,7 +190,7 @@ export function routeAccountsStatus(diag:RouteMeterDiagnosis,accounts:readonly A
   const say=(tags:readonly string[],mixed:string)=>(tags.length===total?'':tags.length+'/'+total+' ')+(new Set(tags).size===1?tags[0]!:mixed)
   const bad=tagsOf(d=>d.tone==='bad')
   if(bad.length)return {tag:say(bad,bad.length===total?t('不可用','Unavailable'):t('要处理','Action needed')),tone:'bad'}
-  const waits=(['quota','fault','rate'] as const).map(code=>({code,tags:tagsOf(d=>d.code===code)})).filter(w=>w.tags.length>0)
+  const waits=WARNING_ORDER.map(code=>({code,tags:tagsOf(d=>d.code===code)})).filter(w=>w.tags.length>0)
   if(waits.length)return {tag:(waits[0]!.code==='quota'?waits.slice(0,1):waits).map(w=>say(w.tags,'')).join(t('、',', ')),tone:'warn'}
   return {tag:tr(diag.tag),tone:diag.tone}
 }
@@ -187,7 +216,7 @@ export function accountsStatus(view:LiveViewExt|undefined,now=Date.now()):{tag:s
       ||usableSubs.every(({a,diag})=>leastMeter(remainMeters(a.route,diag,view).filter(m=>m.left!==undefined))?.tone==='warn')
     return {tag:t(subs.length+' 个里 '+usableSubs.length+' 个可用',`${usableSubs.length} of ${subs.length} accounts ready`),tone:warn?'warn':'ok'}
   }
-  return paygs.some(works)&&!subs.some(({diag})=>diag.state==='expired'||diag.state==='unknown')?PAYS_NEXT:undefined
+  return !view?.manualPaymentFor&&paygs.some(works)&&!subs.some(({diag})=>diag.state==='expired'||diag.state==='unknown')?PAYS_NEXT:undefined
 }
 
 /** One short line for tight layouts: tightest window, money balance and share, official balance, or quota-unknown hint. */
@@ -231,7 +260,7 @@ export interface CapacitySummary {
 }
 
 const DEAD_CAP_CODES:ReadonlySet<HealthCode>=new Set([
-  'rate','fault','quota','balance','key','signin','permission','model','gone','unset','off','absent',
+  'rate','fault','quota','balance','key','signin','permission','model','manual','gone','unset','off','absent',
 ])
 
 const isDeadAccount=(acct:LiveViewExt['accounts'][number]|undefined):boolean=>!acct?false
@@ -316,17 +345,21 @@ const receiptToFact=({route,endpointId,label,provider,at,state,input,output,cach
 const isPendingState=(s:unknown):boolean=>s==='pending'||s==='running'
 export const isSettledState=(s:unknown):boolean=>typeof s==='string'&&s!=='unsent'&&!isPendingState(s)
 
-function findMatchingReceipt(rows:LiveReceiptExt[],d:DispatchFact):LiveReceiptExt|undefined {
+function findMatchingReceipt(rows:LiveReceiptExt[],d:DispatchFact,model:string):LiveReceiptExt|undefined {
   if(!d.provider||!d.state)return undefined
-  return rows.find(r=>r.endpointId===d.endpointId&&r.route===d.route&&r.provider===d.provider
+  // Several replies can share a provider and token totals. Never copy details from an unrelated send.
+  const matches=rows.filter(r=>r.endpointId===d.endpointId&&r.route===d.route&&r.provider===d.provider
+    &&(!model||!r.model||r.model===model)
+    &&(d.at===undefined||r.sentAt===undefined||(r.sentAt<=d.at&&(r.endedAt===undefined||r.endedAt<r.sentAt||d.at<=r.endedAt)))
     &&(d.state==='pending'?isPendingState(r.state):r.state===d.state)
     &&(d.input===undefined||r.input===undefined||r.input===d.input)
     &&(d.output===undefined||r.output===undefined||r.output===d.output))
+  return matches.length===1?matches[0]:undefined
 }
 
 function dispatchToFact(d:SubscriptionDispatch,view:LiveViewExt,rows:LiveReceiptExt[],state?:string,input?:number,output?:number):DispatchFact {
   const fact:DispatchFact={route:d.route,endpointId:d.endpointId,provider:d.provider,at:d.admittedAt,state,input,output}
-  const match=findMatchingReceipt(rows,fact)
+  const match=findMatchingReceipt(rows,fact,d.model)
   if(match)fact.label=match.label
   else{
     const ep=findEndpoint(view,d.route,d.endpointId)
@@ -344,7 +377,9 @@ function dispatchToFact(d:SubscriptionDispatch,view:LiveViewExt,rows:LiveReceipt
 }
 
 export const recentReceipts=(view:LiveViewExt,limit=10):LiveReceiptExt[]=>
-  view.receipts.map((r,i)=>({r,i})).sort((a,b)=>b.r.at-a.r.at||b.i-a.i).slice(0,limit).map(x=>x.r)
+  view.receipts.map((r,i)=>({r,i}))
+    .sort((a,b)=>(a.r.localSequence!==undefined&&b.r.localSequence!==undefined?b.r.localSequence-a.r.localSequence:b.r.at-a.r.at)||b.i-a.i)
+    .slice(0,limit).map(x=>x.r)
 
 /** Derive main in-flight, main last-used, next pick, and auxiliary facts without conflation. */
 export function sessionFacts(view:LiveViewExt):SessionFacts {
@@ -386,7 +421,7 @@ const ROUTE_REASON:Readonly<Record<RouteReason,()=>string>>={
   first:()=>t('自动分配','Auto-assigned'),retained:()=>t('沿用原账号','Kept current account'),
   manual:()=>t('按指定线路','Selected route'),checkpoint:()=>t('压缩后重选','Re-selected after compaction'),
   'wait-expired':()=>t('等不到空位，换了别的订阅','No free slot in time; switched subscription'),
-  quicker:()=>t('换到答得更快的','Switched to faster account'),retry:()=>t('上次没成功，换到这个账号','Previous attempt failed; switched account'),
+  quicker:()=>t('换到答得更快的','Switched to faster account'),peak:()=>t('避开 2× 峰时，换了 1× 订阅','Avoiding 2× peak; switched to 1× subscription'),retry:()=>t('上次没成功，换到这个账号','Previous attempt failed; switched account'),
   unavailable:()=>t('原账号用不了，换到这个账号','Original account unavailable; switched account'),
 }
 export const routeReasonName=(why:RouteReason|undefined):string|undefined=>why===undefined?undefined:ROUTE_REASON[why]()

@@ -329,6 +329,6 @@ export function SettingsInfo({hub,close}:{hub?:SettingsHub;close?:()=>void}={}):
       </div>
     </div>
     <SettingsGuide keepWarm={view?.keepWarm!==undefined}/>
-    {hub&&<AccountDialogHost subscriptions onChanged={()=>load(sessionId,view?'refresh':'read')}/>}
+    {hub&&<AccountDialogHost subscriptions view={view??undefined} onChanged={()=>load(sessionId,view?'refresh':'read')}/>}
   </section>
 }

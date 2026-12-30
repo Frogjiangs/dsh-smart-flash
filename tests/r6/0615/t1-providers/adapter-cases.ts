@@ -108,7 +108,7 @@ export function adapterCases(test: Register) {
       assert.deepEqual([found.route, found.enrollment, found.enabled, found.status, found.quota],
         [id, 'opt-in', false, 'opt-in-required', 'none'])
       if (id === 'volcengine-ark-coding') {
-        assert.equal(found.overageWarning, 'verify-overage-postpaid')
+        assert.equal(found.overageWarning, 'ark-coding-overage-unconfirmed')
         assert.equal(p.billingBoundary, 'requires-proof')
       } else assert.ok(found.overageWarning?.includes('paid-addon-packs'))
       assert.throws(() => subscriptionProfile(id, ref, { ...row, models: [{ id: 'ep-unconfirmed' }] }, registry))

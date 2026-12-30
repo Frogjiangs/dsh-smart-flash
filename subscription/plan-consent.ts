@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { CATALOG_UNREADABLE_REASON } from './failures.ts'
 import { asObject, renameWithRetry, withJournalLock, writeDurableFile, type FileRetryOptions } from './files.ts'
 import { digest } from './gateway-state.ts'
 import { ensurePrivateFile } from './posix-perms.mjs'
@@ -17,6 +18,23 @@ const wordFor = (id: string, stamp: string, epoch: number) => digest(epoch ? [id
 type Words = Map<string, string>
 const HEX = /^[a-f0-9]{64}$/
 const RETRY_READ_MS = 1_000
+const WRONG_KIND = Symbol('wrong-kind'), BAD_CHARS = Symbol('bad-chars'), CATALOG_UNREADABLE = Symbol('catalog-unreadable')
+
+// Keep host error messages free of `sk-` stubs so client secret-redaction never drops them;
+// the client UI enriches these exact messages with the required key prefix.
+const PLAN_KEY_WRONG_KIND: Readonly<Record<string, string>> = {
+  'bearer-sk-ss-v1': '这把不是订阅密钥（不能用按量或管理密钥）。请到 DSH「设置 → 模型」换成订阅专用密钥后再勾。',
+  'bearer-sk-tp': '这把不是腾讯云套餐专用密钥（不能用按量密钥）。请到 DSH「设置 → 模型」更换后再勾。',
+  'bearer-sk-sp': '这把不是百炼套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。',
+  'bearer-sk-cp': '这把不是 MiniMax 套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。',
+  'bearer-sk-kimi': '这把不是 Kimi Code 套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。',
+  'bearer-tp': '这把不是小米个人版套餐专用密钥（需要 tp- 开头）。请到 DSH「设置 → 模型」更换后再勾。',
+}
+export const wrongPlanKeyMessage = (kind?: string, mode: boolean | 'catalog' = false): string =>
+  mode === 'catalog' ? CATALOG_UNREADABLE_REASON + '。'
+    : mode ? '这把密钥里有空格、换行或其他不能用的字符。请到 DSH「设置 → 模型」重新粘贴后再勾。'
+      : (kind && Object.hasOwn(PLAN_KEY_WRONG_KIND, kind) ? PLAN_KEY_WRONG_KIND[kind]!
+        : '这把密钥类型不对（不能用管理密钥或按量专用密钥）。请到 DSH「设置 → 模型」核对并更换后再勾。')
 
 /** Missing or damaged means empty. An unsupported file grants nothing and must not be replaced. */
 function readWords(file: string): Words | undefined {
@@ -56,7 +74,8 @@ function writeWords(file: string, words: Words, opts?: FileRetryOptions): boolea
 
 export class PlanConsent {
   readonly #file: string | undefined
-  readonly #stamp: (id: string, epoch: number) => Promise<string | undefined>
+  readonly #stamp: (id: string, epoch: number, existing?: string) => Promise<string | typeof WRONG_KIND | typeof BAD_CHARS | typeof CATALOG_UNREADABLE | undefined>
+  readonly #manualOnly: (id: string) => boolean
   readonly #epoch: (id: string) => number | undefined
   #words: Words | undefined
   #readAt = 0
@@ -74,11 +93,31 @@ export class PlanConsent {
   readonly #asked = new Map<string, symbol>()
 
   /** `stamp`: account, provider, address and key in one text. Undefined while the key cannot be read, or is no plan's key. */
-  constructor(file: string | undefined, stamp: (id: string) => Promise<string | undefined>, epoch?: (id: string) => number) {
+  constructor(file: string | undefined, stamp: (id: string, checking: boolean) => Promise<string | undefined>,
+    epoch?: (id: string) => number, manualOnly: (id: string) => boolean = () => false) {
+    this.#manualOnly = manualOnly
     this.#file = file
     this.#epoch = id => { try { return epoch ? epoch(id) : 0 } catch { return undefined } }
-    this.#stamp = async (id, generation) => { try { const s = await stamp(id); return s && wordFor(id, s, generation) } catch { return undefined } }
+    this.#stamp = async (id, generation, existing) => {
+      try {
+        const s = await stamp(id, existing !== undefined)
+        return s && this.#word(id, s, generation, existing)
+      } catch (err) {
+        if (existing !== undefined) return undefined
+        const code = (err as { code?: unknown } | null)?.code
+        if (code === 'INVALID_CREDENTIAL_CHARS') return BAD_CHARS
+        if (code === 'INVALID_CREDENTIAL_KIND') return WRONG_KIND
+        return err instanceof Error && err.message === 'CATALOG_UNREADABLE' ? CATALOG_UNREADABLE : undefined
+      }
+    }
     if (file === undefined) this.#words = new Map()
+  }
+
+  /** Prior approval already covered the manually selected models. A new, narrower grant must not authorize
+   * the retired automatic model on downgrade. The file format and other providers' grants stay unchanged. */
+  #word(id: string, stamp: string, epoch: number, existing?: string): string {
+    const word = wordFor(id, stamp, epoch)
+    return this.#manualOnly(id) && word !== existing ? digest([word, 'manual-models-only']) : word
   }
 
   #disk(): Words | undefined {
@@ -121,7 +160,9 @@ export class PlanConsent {
   }
   matches(id: string, stamp: string): boolean {
     const epoch = this.#epoch(id)
-    return epoch !== undefined && !this.#marked(id, epoch) && this.#read()?.get(digest(id)) === wordFor(id, stamp, epoch) && this.#stillSaved(id)
+    if (epoch === undefined || this.#marked(id, epoch)) return false
+    const existing = this.#read()?.get(digest(id))
+    return existing === this.#word(id, stamp, epoch, existing) && this.#stillSaved(id)
   }
   cancelPending(id: string): void { this.#asked.delete(id) }
   lastApproval(id: string): number | undefined {
@@ -173,18 +214,18 @@ export class PlanConsent {
       }
       const epoch = this.#epoch(id)
       if (epoch === undefined) { this.#checked.delete(id); return false }
-      const now = await this.#stamp(id, epoch)
+      const now = await this.#stamp(id, epoch, word)
       if (round !== this.#round || this.#words?.get(key) !== word) continue
       if (now === word && epoch === this.#epoch(id)) this.#verified(id, epoch, word)
       else this.#checked.delete(id)
-      if (now === undefined || now === word) return false
+      if (now === undefined || now === WRONG_KIND || now === BAD_CHARS || now === CATALOG_UNREADABLE || now === word) return false
       this.#removed.set(key, word)
       this.#words!.delete(key)
       return true
     }
   }
   /** The user's yes. It counts once `save` has it on the disk. */
-  async give(id: string, save: () => boolean, expected?: number): Promise<'given' | 'taken' | 'changed' | 'unread' | 'unsaved'> {
+  async give(id: string, save: () => boolean, expected?: number): Promise<'given' | 'taken' | 'changed' | 'unread' | 'wrong-kind' | 'bad-chars' | 'catalog' | 'unsaved'> {
     const mine = Symbol(), key = digest(id)
     if (this.#withdrawals.has(key)) this.committed()
     const epoch = this.#epoch(id)
@@ -206,6 +247,9 @@ export class PlanConsent {
     if (this.#asked.get(id) !== mine) return 'taken'
     if (epoch !== this.#epoch(id) || this.#marked(id, epoch)) return 'changed'
     if (word === undefined) return 'unread'
+    if (word === WRONG_KIND) return 'wrong-kind'
+    if (word === BAD_CHARS) return 'bad-chars'
+    if (word === CATALOG_UNREADABLE) return 'catalog'
     const words = this.#read()
     if (!words) return 'unsaved'
     const adding = this.#adding = { id, epoch, key, word, before, changed: false }

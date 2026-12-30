@@ -17,6 +17,7 @@ import { runStatus } from './cli/status-cmd.mjs'
 import { doctor } from './cli/doctor.mjs'
 
 const RESERVED_MODELS = new Set(['__proto__', 'prototype', 'constructor', 'true', 'false', 'null'])
+const MODEL_SECRET_RE = /^(?:sk[-_](?:(?:sp|ss-v1|mg-v1|ai-v1|tp|kimi|cp|nano|proj|ant)[-_][a-z0-9._-]{4,}|[a-z0-9._-]{16,})|(?:pk|rk)_(?:live|test)_[a-z0-9._-]{8,}|(?:gh[pousr]|github_pat|whsec|npm|gsk)_[a-z0-9._-]{8,}|(?:glpat|xox[abprs])-[a-z0-9._-]{8,}|hf_[a-z0-9]{16,}|xai-[a-z0-9]{20,}|oc_sk_[a-z0-9._-]{6,}|cpk_[a-z0-9._-]{8,}|(?:syn|cmd)_(?=[a-z0-9._-]*\d)[a-z0-9._-]{8,}|t?tp-(?=[a-z0-9]*\d)[a-z0-9]{16,}|eyj[\w-]{8,}|(?:akia|asia)[a-z0-9]{12,}|aiza[a-z0-9_-]{10,}|[a-f0-9]{32}\.)/i
 
 const options = {
   help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, lang: { type: 'string' },
@@ -156,7 +157,7 @@ function parse(args) {
   if (values.model) {
     requireOption(!RESERVED_MODELS.has(values.model) && !/^[a-z]:\//i.test(values.model) &&
       /^[a-zA-Z0-9][a-zA-Z0-9.:_+/-]{0,127}$/.test(values.model) &&
-      !values.model.split('/').some(part => !part || part === '.' || part === '..' || /^[\w-]{43}$/.test(part)))
+      !values.model.split('/').some(part => !part || part === '.' || part === '..' || /^[\w-]{43}$/.test(part) || MODEL_SECRET_RE.test(part)))
   }
   return { action, id, extra, values, help }
 }

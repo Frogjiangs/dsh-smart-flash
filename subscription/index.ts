@@ -115,8 +115,8 @@ export function apply(ctx: Context, options: {
     onExternalPlan(next, namesOnly) { bindings = next; officialLocks.refresh?.(); if (!namesOnly) hp.invalidateDiscovery() },
     paymentCurrent: officialLocks.current,
     onSettlement: savings.settle,
-    store, registry, check: hp.check, keyStamp: hp.keyStamp, credentialCheck: hp.credentialCheck, identifyCredential: hp.identifyCredential,
-    models: () => hp.otherModels().map(m => m.id),
+    store, registry, check: hp.check, keyStamp: hp.keyStamp, credentialCheck: hp.credentialCheck, identifyCredential: hp.identifyCredential, hasLinkable: hp.hasLinkable,
+    models: () => hp.otherModels().map(m => m.id), configuredModels: ep => providers()?.[actualRef(ep, registry) ?? '']?.models,
     yieldWarm: () => { sessionWarmer.yieldSeat(); gateway.yieldWarm() },
     target: (ep, model, strict) => { const { target: { ref, ...target } } = hp.profileOf(ep, model, strict); return { ...target, provider: ref } },
     contextWindow: hp.contextWindow, supportsImage: hp.supportsImage,
@@ -480,7 +480,7 @@ export function apply(ctx: Context, options: {
     // This context is on its way out, so the root one holds the place.
     const models = hp.otherModels(), lang = hostLocale.get()
     stand = standIn(lang, stream => host.llm.registerAdapter([LIVE_PROVIDER],
-      Object.assign(new LiveFlashAdapter(undefined, { otherModels: () => models }, undefined, () => lang), { stream: stream as LiveFlashAdapter['stream'] })))
+      Object.assign(new LiveFlashAdapter(undefined, { otherModels: () => models }, undefined, () => lang), { stream: stream as LiveFlashAdapter['stream'] })), buildVersion)
   }, 'smart-flash: answer until the updated copy loads')
   registerRemote(ctx, createRemoteHandler({
     owner: gateway, updates,

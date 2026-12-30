@@ -62,10 +62,10 @@ describe('0900 UI: Add Account search, key pages, ToS one-liners & Go Teams warn
     expect(search).toBeTruthy()
 
     for (const [q, wantRoute, wantKeyPage, wantTos] of [
-      ['jieyue', 'stepfun-step-plan-cn', 'platform.stepfun.com/step-plan', /令牌轮换|密钥轮换/],
-      ['chutes', 'chutes-subscription', 'chutes.ai/app/api', /多订阅|多账号/],
-      ['稀宇', 'minimax-m-plan-cn', 'platform.minimaxi.com', /交互式/],
-      ['tengxun', 'tencent-tokenhub-personal', 'console.cloud.tencent.com/tokenhub', /非交互/],
+      ['jieyue', 'stepfun-step-plan-cn', 'platform.stepfun.com/interface-key', /令牌轮换|密钥轮换/],
+      ['chutes', 'chutes-subscription', 'chutes.ai/account/access/', /多订阅|多账号/],
+      ['稀宇', 'minimax-m-plan-cn', 'platform.minimax.cn/console/plan', /交互式/],
+      ['tengxun', 'tencent-tokenhub-personal', 'console.cloud.tencent.com/tokenhub/tokenplan/common', /非交互/],
       ['火山方舟', 'volcengine-ark-coding', 'console.volcengine.com/ark', /请求聚合/],
     ] as const) {
       await setInput(search, q)

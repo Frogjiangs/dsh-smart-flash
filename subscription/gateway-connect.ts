@@ -3,20 +3,22 @@ import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Dependencies, Flags, WritableClient } from '../scripts/cli/contracts.js'
-import { configTarget } from '../scripts/cli/config-targets.mjs'
+import { planPatch } from '../scripts/cli/config-patch.mjs'
+import { configTarget, snapshot } from '../scripts/cli/config-targets.mjs'
 import { doctor } from '../scripts/cli/doctor.mjs'
 import { init, settingsFor } from '../scripts/cli/init.mjs'
 import { registry } from '../scripts/cli/registry.mjs'
 import { runScan } from '../scripts/cli/scan-cmd.mjs'
 import { runStatus } from '../scripts/cli/status-cmd.mjs'
-import { publicCode } from '../scripts/cli/usage.mjs'
+import { CliError, publicCode } from '../scripts/cli/usage.mjs'
+import { planVscodeByokEnable, vscodeSettingsTarget } from '../scripts/cli/vscode-settings.mjs'
 import { writeDurableFile } from './files.ts'
 import { isRetiredGemini, tokenVariable, type GatewayClientSummary, type GatewayModelSummary, type GatewayPreview, type GatewaySelection } from './gateway-contract.ts'
 import { wireOf, type GatewayGrants } from './gateway-grants.ts'
 import { windowsUserEnv, type UserEnv } from './gateway-user-env.ts'
 import type { Gateway } from './harness/gateway-server.mjs'
 import { formerLimits, getHarness, takesContextWindow, takesOutputLimit } from './harness/templates/index.mjs'
-import { entry, removeEntry, removeStart, saveReceipt, upgrade, type Receipt } from './gateway-upgrade.ts'
+import { entry, removeByokSetting, removeEntry, removeStart, saveReceipt, upgrade, type Receipt } from './gateway-upgrade.ts'
 import { hermesElsewhere } from './hermes-elsewhere.ts'
 import { besideState, contentDigest, extraState, installExtra, launcher, removeExtra, startTarget, written } from './gateway-launch.ts'
 
@@ -26,6 +28,8 @@ export interface ConnectionOptions extends Pick<Dependencies, 'env' | 'homedir' 
 }
 
 type Preview = GatewaySelection & GatewayPreview & { receipt: Receipt }
+// Older releases can remove all of a client's entries or none. Never grant them ownership of a partial pair.
+const hasEntry = (r: Receipt) => r.owned || !!r.jsonScope
 const failed = (error = 'WRITE_FAILED') => ({ ok: false as const, error })
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0
 
@@ -50,7 +54,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
     receipts.clear()
     changed.clear()
     updateFailed.clear()
-    for (const { clientId } of grants.list()) {
+    for (const { clientId, harnessId } of grants.list()) {
       const path = file(clientId), stat = lstatSync(path, { throwIfNoEntry: false })
       if (!stat?.isFile() || stat.nlink !== 1 || stat.size > 8192) continue
       try {
@@ -64,6 +68,12 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
           [r.extraBytes, r.contextWindow].every(v => v === undefined || positive(v)) &&
           (r.maxOutputTokens === undefined || positive(r.maxOutputTokens)) &&
           (r.images === undefined || typeof r.images === 'boolean') &&
+          (r.jsonScope === undefined || ((r.owned || (harnessId === 'nanobot' && r.created === false && r.jsonScope?.added?.length === 1)) &&
+            Array.isArray(r.jsonScope?.added) && r.jsonScope.added.length > 0 &&
+            r.jsonScope.added.length <= 2 && r.jsonScope.added.every((p: unknown) => typeof p === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(p)) &&
+            typeof r.jsonScope.digest === 'string' && /^[a-f0-9]{64}$/.test(r.jsonScope.digest))) &&
+          (r.byokListCreated === undefined || (r.byokListCreated === true && r.created === true && r.owned)) &&
+          (r.byokBlank === undefined || (r.byokBlank === true && r.byokSetting === 'updated')) &&
           (r.byokSetting === undefined || r.byokSetting === 'created' || r.byokSetting === 'updated')) receipts.set(clientId, r)
       } catch { /* A damaged receipt never authorizes a configuration edit. */ }
     }
@@ -125,7 +135,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
 
   async function rendered(c: GatewaySelection, r: Receipt, former = false) {
     const { extra } = connection(c, r, former), { row, settings } = recipe(c, r, former)
-    return { extra, settings, patch: r.owned ? (await (await cli).plan(row, settings)).patch : undefined }
+    return { extra, settings, patch: hasEntry(r) ? (await (await cli).plan(row, settings)).patch : undefined }
   }
 
   /** Connected before its model was known to take pictures. Once told, a tool stays told: without such an account the gateway explains. */
@@ -148,8 +158,8 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
           const id = harnessId as WritableClient
           const previous = id === 'cline' && r.target !== display(id) ? configTarget(id, deps, true) : undefined
           if (previous && (!r.owned || r.target !== previous.display)) throw Error('CONFIG_CHANGED')
-          if (r.owned && (!patch || (!previous && r.target !== display(id)))) throw Error('CONFIG_CHANGED')
-          const former = r.owned && !r.mainDigest || extra && !r.extraDigest ? await rendered(c, r, true) : undefined
+          if (hasEntry(r) && (!patch || (!previous && r.target !== display(id)))) throw Error('CONFIG_CHANGED')
+          const former = hasEntry(r) && !r.mainDigest || extra && !r.extraDigest ? await rendered(c, r, true) : undefined
           const priorBeside = extra?.beside && !r.besideDigest
             ? (was === r.images ? extra.beside : (await rendered(c, { ...r, images: was })).extra?.beside)
             : undefined
@@ -176,14 +186,29 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
   }
 
   async function inspect(scope: GatewaySelection, r: Receipt) {
-    const { row, flags, env } = recipe(scope, r)
+    const { row, flags, env, settings } = recipe(scope, r)
     if (!row.patch) return { action: 'launch' as const, env }
     const target = display(row.id)
     const result = await init(row.id, { ...flags, write: true, 'dry-run': true }, 'en', deps, await cli)
     if (!result.ok) return { ...failed(result.error), target }
-    const action = result.write?.action ?? 'unchanged'
-    if (action !== 'created' && action !== 'updated' && action !== 'unchanged') return failed()
-    return { action, target, env } as const
+    const rawAction = result.write?.action ?? 'unchanged'
+    if (rawAction !== 'created' && rawAction !== 'updated' && rawAction !== 'unchanged') return failed()
+    let action: 'created' | 'updated' | 'unchanged' = rawAction
+    const paths = Array.isArray(result.write?.paths) && result.write.paths.length ? result.write.paths : undefined
+    let settingsTarget: string | undefined
+    if (row.id === 'copilot-byok') {
+      const mainTarget = configTarget(row.id as WritableClient, deps)
+      const plannedPatch = (await (await cli).plan(row, settings)).patch
+      if (!plannedPatch) return failed()
+      const mainPlan = planPatch(snapshot(mainTarget).bytes, row.id, plannedPatch, settings)
+      if (mainPlan.status !== 'created' && mainPlan.status !== 'updated' && mainPlan.status !== 'unchanged') return failed()
+      // Main file action must never inherit settings.json's 'created' state, or disconnect would delete pre-existing user models.
+      action = mainPlan.status
+      const vsTarget = vscodeSettingsTarget(mainTarget, (deps as Dependencies).platform)
+      const vsPlan = planVscodeByokEnable(snapshot(vsTarget).bytes)
+      if (vsPlan.status !== 'unchanged') settingsTarget = target.replace(/[^/]+$/, 'settings.json')
+    }
+    return { action, target, env, ...(paths && { paths }), ...(settingsTarget && { settingsTarget }) } as const
   }
 
   function eligible(scope: GatewaySelection, models: readonly GatewayModelSummary[]) {
@@ -257,7 +282,11 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
     try {
       const now = await inspect(plan, receipt)
       if ('error' in now) return now
-      if (now.action !== plan.action || now.target !== plan.target || gateway.port !== receipt.port) return failed(reason)
+      const sameTarget = ('target' in now ? now.target : undefined) === plan.target
+      const samePaths = JSON.stringify(('paths' in now ? now.paths : undefined) ?? []) === JSON.stringify(plan.paths ?? [])
+      // Allow connect when a previewed settings.json edit is no longer needed (user enabled it), but reject newly needed unpreviewed edits.
+      const extraSettings = !plan.settingsTarget && 'settingsTarget' in now && now.settingsTarget !== undefined
+      if (now.action !== plan.action || !sameTarget || !samePaths || extraSettings || gateway.port !== receipt.port) return failed(reason)
       const model = eligible(plan, models())
       if (!active() || model.contextWindow !== receipt.contextWindow || model.maxOutputTokens !== receipt.maxOutputTokens) return failed(reason)
       reason = 'STORE_ERROR'
@@ -276,14 +305,26 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
         installExtra(extra)
         installed = extra
       }
-      if (receipt.owned) {
+      if (receipt.owned || plan.settingsTarget) {
         reason = 'WRITE_FAILED'
         const { flags, settings } = recipe(plan, receipt)
         const result = await init(id, { ...flags, write: true }, 'en', { ...deps,
-          onPlannedWrite(bytes, extra) {
-            receipt.mainDigest = entry(id as WritableClient, settings, bytes).digest
-            if (receipt.created) receipt.createdDigest = contentDigest(bytes)
-            if (extra?.byokSetting) receipt.byokSetting = extra.byokSetting
+          onPlannedWrite(bytes, edit) {
+            // Saving the user environment may take time. Recheck the writer's actual plan before touching either file.
+            if (edit.action !== plan.action || (edit.byokSetting && !plan.settingsTarget) ||
+              JSON.stringify(edit.paths) !== JSON.stringify(plan.paths ?? [])) throw new CliError('CONFIG_CHANGED')
+            if (id === 'copilot-byok' && edit.action === 'created') receipt.byokListCreated = true
+            if (receipt.owned) {
+              const config = entry(id as WritableClient, settings, bytes, edit.jsonAdded)
+              receipt.mainDigest = config.digest
+              if (config.jsonScope) {
+                receipt.jsonScope = config.jsonScope
+                if (id === 'nanobot' && edit.paths.length === 1) receipt.owned = false
+              }
+              if (receipt.created) receipt.createdDigest = contentDigest(bytes)
+            }
+            if (edit.byokSetting) receipt.byokSetting = edit.byokSetting
+            if (edit.byokBlank) receipt.byokBlank = true
             saveReceipt(file(made.clientId), receipt)
           },
           async beforePublish() {
@@ -293,7 +334,7 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
         }, await cli)
         published = !!result.write?.published
         if (!result.ok) { reason = result.error ?? reason; throw Error(reason) }
-        if (!receipt.mainDigest) throw Error('CONFIG_CHANGED')
+        if (hasEntry(receipt) && !receipt.mainDigest) throw Error('CONFIG_CHANGED')
       }
       return made
     } catch (e) {
@@ -349,14 +390,14 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
       const { extra } = connection(c, r)
       if (extra?.target.display !== r.extra || (extra && !['ours', 'grown'].includes(extraState(extra, r))) ||
           (extra?.beside && besideState(extra, r) === 'changed') ||
-          (r.owned && (!r.mainDigest || r.target !== display(row.id)))) {
+          (hasEntry(r) && (!r.mainDigest || r.target !== display(row.id)))) {
         changed.add(c.clientId)
         return failed('CONFIG_CHANGED')
       }
       const token = windows ? await userEnv.read(env) : session.get(c.clientId) ?? deps.env?.[env] ?? process.env[env]
       if (!token || grants.issuer.verify('Bearer ' + token) !== c.clientId) return failed('TOKEN_MISSING')
       const verifyEntry = (bytes: Buffer) => entry(row.id as WritableClient, settings, bytes).digest === r.mainDigest
-      const local = await doctor(row, settings, false, { ...deps, ...(r.owned && { verifyEntry }),
+      const local = await doctor(row, settings, false, { ...deps, ...(hasEntry(r) && { verifyEntry }),
         env: { ...deps.env ?? process.env, [env]: token } }, await cli)
       if (!local.ok) {
         if (local.error?.startsWith('CONFIG_')) changed.add(c.clientId)
@@ -394,12 +435,15 @@ export function createConnections(dir: string, options: ConnectionOptions = {}) 
     }
     let leftTarget = r.target
     try {
-      if (remove && r.owned) {
+      if (remove && hasEntry(r)) {
         if (display(id) !== r.target) throw Error('CONFIG_CHANGED')
         const target = configTarget(id as WritableClient, deps)
         const settings = legacy ? { port: r.port, model: c.model, tokenEnvVar: tokenVariable(id), wire: 'gemini' as const, lang: 'en' as const }
           : recipe(c, r).settings
         await removeEntry(id as WritableClient, settings, target, r, deps)
+      } else if (remove && id === 'copilot-byok' && r.byokSetting) {
+        if (display(id) !== r.target) throw Error('CONFIG_CHANGED')
+        await removeByokSetting(configTarget(id as WritableClient, deps), r, deps)
       }
     } catch (err) {
       configLeft = true

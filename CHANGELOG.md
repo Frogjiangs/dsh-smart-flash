@@ -7,6 +7,38 @@
 
 Only changes you can notice are listed. 0.6.13 was the first public release. 0.6.14 to 0.8.0 were development builds, and everything in them goes into the next public release.
 
+## [0.9.4] - 2026-12-30
+
+### 中文
+
+**DSH 里已有的账号可以直接接入。发完消息，能看到实际使用的账号、模型和计费时段。**
+
+- **点「更新」前，先关闭占用插件目录的终端和编辑器，保留当前版本的安装包。** 从 0.9.0–0.9.3 升级需要你点击确认。旧版遇到文件占用时，更新可能中断并留下不完整的插件。
+- 从本版向后更新时，Smart Flash 会提前核对新旧安装包并在本地保留副本。Windows 如果不能替换插件目录，会先停下来提示你。运行版本与 DSH 记录不一致时会给出恢复步骤。
+- **升级后请完全退出所有 DSH 窗口再重开。** 百炼个人版以前只填过密钥、没填接口地址的账号，现在沿用 DSH 内置地址。请在「管理线路和账号」重新确认一次付款条件。
+- 「加账号」提供三种入口。有兼容账号就选「已有账号」，不用再贴密钥。新账号从「推荐配置」选服务商和套餐，查看地址、模型、价格与条款。需要自己填地址时选「自定义」。
+- 改选服务商、地区或地址会清空未提交的密钥。输错后可以只改对应账号的密钥。中途关掉弹窗再打开，之前选好的分组和用途会保留。撤销接入会保留原有 DSH 账号。
+- 百炼和小米 MiMo 个人版可以沿用本机 DSH 的模型列表。套餐没有 Flash 1214 时，按提示手选支持的型号。千帆个人版尚未核实支持 1214。升级保留原设置，套餐含 Flash 1017 时可手动选用。
+- 展开「最近的请求」可查看发送时段、避开忙时换账号的原因，以及随版本提供的单价、倍率和资料日期。资料过期或相互矛盾时不显示估算金额。实际扣费以服务商账单为准。
+- 连接工具前会列出准备修改的配置。断开 VS Code 或 Nanobot 时保留原有模型和共用设置。若准备退回旧版，请先在新版断开这些工具，再回退并重新连接。
+- 多个窗口同时尝试用官方余额发送同一步时，没有发出请求的窗口会提示核对另一窗口的回复。它不会把账号误判为故障。修复了多个命令行进程同时修改并发上限时可能丢失设置的问题。
+
+### English
+
+**Link an account you already use in DSH. After a reply, check which account, model and billing window the request used.**
+
+- **Before clicking Update, close terminals and editors using the plugin folder and keep your current package.** Versions 0.9.0–0.9.3 will ask you to click Update. A locked file can leave those versions partially installed.
+- For subsequent updates, Smart Flash verifies both packages first and stores local copies. On Windows it stops if the folder cannot be replaced. The panel explains recovery when the running version differs from the source recorded by DSH.
+- **Quit all running copies of DSH after updating, then reopen them.** Bailian Personal accounts saved without a base URL now use the address built into DSH. Confirm the billing terms once more in Manage routes & accounts.
+- Open Add account and choose Saved to link a compatible DSH account without entering its key again. For a new account, choose Presets to review the provider, plan, endpoint, model and pricing. Use Custom to enter your own endpoint.
+- Changing the provider, region or endpoint clears an unsaved key. Correct a rejected key on its original account. Reopening an unfinished setup keeps your routing and sharing choices. Undoing a link keeps the existing DSH account.
+- Bailian and Xiaomi MiMo Personal can use the model list installed with DSH. If Flash 1214 is unavailable, pick a supported model as prompted. Flash 1214 support on Qianfan Personal is unconfirmed. Choose Flash 1017 manually if included. Your saved settings stay in place.
+- Expand a recent request to see when it was sent, why a route changed to avoid peak hours, and the bundled rates, multipliers and reference date. Smart Flash omits estimates when rates conflict or expire. Check your provider’s bill for actual charges.
+- Review the settings a tool connection will change before you connect. Disconnecting VS Code or Nanobot preserves existing models and shared settings. Before rolling back, disconnect these tools in the new version and reconnect them after the downgrade.
+- When two windows try the same step on Official Balance, the window that held back tells you to check the other one. The account stays available. Concurrent command-line changes to account limits no longer overwrite each other.
+
+<!-- manual -->
+
 ## [0.9.3] - 2026-12-29
 
 ### 中文

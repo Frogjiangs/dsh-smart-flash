@@ -9,7 +9,8 @@ import {
   type DispatchFact,type LiveReceiptExt,type LiveViewExt,type SessionFacts,
 } from './client-live.tsx'
 import {endpointLabel} from './client-cells.tsx'
-import {hasSharedAccountCache} from './profiles/builtin.ts'
+import {hasSharedAccountCache,knownModelId} from './profiles/builtin.ts'
+import {allowanceEstimate} from './receipt-allowance.ts'
 import {summarizeRequests} from './client-metrics.ts'
 import {SrOnly,Tag,type Tone} from './client-ui.tsx'
 
@@ -134,8 +135,11 @@ function ReceiptDetail({receipt:r}:{receipt:LiveReceiptExt}):JSX.Element|null {
   const missing=!nonnegative(r.input)&&!nonnegative(r.output),showUsage=!missing||isSettledState(r.state)
   const refusal=trOpt(refusalName(r.refusal,r.provider)),reason=refusal?t('原因：','Reason: ')+refusal:r.state==='refused'?t('没记下原因','No reason recorded'):undefined
   const causeTone=r.state==='refused'?refusalTone(r.refusal):'warn',wait=trOpt(retryAfterText(r)),why=trOpt(routeReasonName(r.routeReason))
-  if(!showUsage&&!reason&&!wait&&!why)return null
-  return <span className="sfl-receipt-tokens">
+  const model=r.state==='unsent'?undefined:knownModelId(r.model)
+  const estimate=allowanceEstimate(r,isEn()?'en':'zh')
+  if(!showUsage&&!reason&&!wait&&!why&&!model)return null
+  return <div className="sfl-receipt-tokens">
+    {model&&<span className="sfl-mute" data-sfl="receipt-model">{t('模型','Model')} · <bdi>{model}</bdi></span>}
     {(reason||wait)&&<span className="sfl-receipt-cause">
       {reason&&<span className={causeTone==='bad'?'sfl-bad-text sfl-receipt-reason':'sfl-warn-text sfl-receipt-reason'}>{reason}</span>}
       {reason&&wait?' ':null}{wait&&<span className="sfl-receipt-retry" data-sfl="retry-after">{wait}</span>}</span>}
@@ -143,7 +147,11 @@ function ReceiptDetail({receipt:r}:{receipt:LiveReceiptExt}):JSX.Element|null {
     {(showUsage||why)&&<span className="sfl-receipt-meta">
       {showUsage&&<span className={missing?'sfl-mute':undefined}>{tr(tokenLine(r.input,r.output,r.cacheRead))}</span>}
       {showUsage&&why?' ':null}{why&&<span className="sfl-receipt-why" data-sfl="route-reason">{why}</span>}</span>}
-  </span>
+    {estimate&&<details className="sfl-topo-details" data-sfl={estimate.detail?'receipt-estimate':'receipt-unpriced'}>
+      <summary>{estimate.summary}</summary>
+      <span>{estimate.basis}</span>
+    </details>}
+  </div>
 }
 
 /** 只在点击时聚焦，下一帧若用户已滚动则不再补位。 */
@@ -269,7 +277,7 @@ export function ReceiptList({view,facts,sets,jump,position}:SessionProps&{sets:R
       {t(`这一类没有记录。点「全部」看全部 ${all.length} 条。`,`No matching requests. Select All to see all ${all.length}.`)}</p>}
     {rows.length>0&&<ol id={listId}>{rows.map(r=>{
       const isAux=isAuxiliaryReceipt(r),{name,tip,showBadge}=receiptDisplay(r,view)
-      return <li key={`${r.at}:${r.endpointId}:${r.route}:${r.state}`} data-sfl="receipt-row" data-sfl-aux={isAux?'true':undefined}>
+      return <li key={`${r.at}:${r.endpointId}:${r.route}:${r.localSequence??view.receipts.indexOf(r)}`} data-sfl="receipt-row" data-sfl-aux={isAux?'true':undefined}>
         <span className="sfl-mute sfl-receipt-time">{clock(r.at,true)??'—'}</span>
         <span className="sfl-receipt-head" title={tip}>{isAux&&<span className="sfl-mute">{t('标题、摘要等 · ','Titles, summaries and more · ')}</span>}{name}</span>
         <span className="sfl-receipt-tags">{showBadge&&<> <Tag tone="warn" data-sfl="receipt-official">{t('官方余额','Official Balance')}</Tag></>}<Tag tone={r.state==='refused'?refusalTone(r.refusal):stateTone(r.state)}>{tr(stateText(r.state))}</Tag></span>

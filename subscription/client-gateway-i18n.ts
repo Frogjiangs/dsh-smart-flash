@@ -99,6 +99,8 @@ const COPY={
   created:['新建 {file}。','Create {file}.'],
   updated:['更新 {file}，在同一目录保留最近 3 份备份。','Update {file} and keep the 3 latest backups in the same folder.'],
   unchanged:['沿用 {file} 中的现有设置，不改文件。','Use the existing settings in {file} without editing it.'],
+  previewPaths:['只写入条目：{paths}，文件中的其他设置保持不变。','Writes only {paths}; other settings in this file stay unchanged.'],
+  previewSettings:['同时在 {file} 开启 chat.agentHost.byokModels.enabled。','Also enables chat.agentHost.byokModels.enabled in {file}.'],
   connecting:['正在接好…','Connecting…'],
   profile:['新建 {file}，只在使用此配置启动时选择模型并关闭自带的联网搜索。','Create {file}. This profile selects the model and turns off the built-in web search only for this launch.'],
   wrapper:['在网关目录创建启动文件 {file}，不含令牌。断开时删除。','Create {file} in the gateway folder. It contains no token and is removed on disconnect.'],

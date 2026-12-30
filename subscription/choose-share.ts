@@ -25,7 +25,7 @@ export interface LineNow {
   readonly paused?: Pause
   readonly restUntil: number; readonly restKind?: Rest; readonly guess?: boolean; readonly strikes: number
   readonly silent?: boolean
-  readonly spent?: { readonly back?: number; readonly look: number }
+  readonly spent?: { readonly back?: number; readonly look: number; readonly billing?: true; readonly unread?: true }
   readonly reading: boolean; readonly recheck?: 'due' | 'reading'
   readonly lifted?: number
   readonly score?: number; readonly ttft?: number; readonly speedAt?: number

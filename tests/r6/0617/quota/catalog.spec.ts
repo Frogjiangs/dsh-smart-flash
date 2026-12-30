@@ -27,7 +27,7 @@ const CHUTES = ['deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE', 'deepseek-ai/DeepSee
 const VENICE = ['deepseek-v4-1-flash-1214', 'z-ai-glm-5-4', 'kimi-k3-2-flash', 'kimi-k3-1-pro', 'minimax-m4', 'minimax-m3-1-flash', 'xiaomi-mimo-v2-6-flash']
 const ZENMUX = ['deepseek/deepseek-v4.1-flash']
 const TENCENT = [FLASH, 'deepseek/deepseek-flash', 'hy4-flash', 'glm-5.4', 'kimi-k3.1-pro', 'minimax-m4', 'mimo-v2.6-flash', 'step-5']
-const QIANFAN = [FLASH, 'deepseek-v4.1-flash-1017', 'deepseek-v4-pro-0813', 'ernie-5.5-flash-preview', 'ernie-light-dt-1.0', 'glm-5.3', 'glm-5.3-flash']
+const QIANFAN = ['deepseek-v4.1-flash-1017', 'deepseek-v4-pro-0813', 'ernie-5.5-flash-preview', 'ernie-light-dt-1.0', 'glm-5.3', 'glm-5.3-flash']
 // Written out by hand: a changed region, model, meter or billing rule has to be reviewed here too.
 const products: [id: string, tier: string, quota: string, billing: string, key: string, bases: string[], models: string[]][] = [
   ['opencode-go', 'legacy', 'go', 'mixed', 'bearer', ['https://opencode.ai/inference/go/openai/v1'], ['deepseek-v4.1-flash']],

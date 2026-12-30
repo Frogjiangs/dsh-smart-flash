@@ -12,14 +12,14 @@ import {
   matchCustomHost,
   type ProfileBillingKind, type ProfileLimitSource, type ProfileQuotaKind,
 } from './profiles/builtin.ts'
-import { getCatalogProfileByBase } from './profiles/catalog-0615.mjs'
+import { getCatalogProfile, getCatalogProfileByBase } from './profiles/catalog-0615.mjs'
 import { matchPlan, optInProduct } from './profiles/resolve.ts'
 import { unsupportedTencentUrlReason } from './profiles/tencent-profiles.mjs'
 import type { ChannelDescriptor, StoredProviderProfile, DiscoveredChannel } from './quota-dto.ts'
 export type { ChannelMatchRule, ChannelDescriptor, StoredProviderProfile, DiscoveryStatus, DiscoveredChannel } from './quota-dto.ts'
 import {
-  LIVE_MODEL_ID, SUPPORTED_NEW_APIS, UNSUPPORTED_API_REASON,
-  customBaseURL, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelKey,
+  LIVE_CONTEXT_WINDOW, LIVE_MODEL_ID, SUPPORTED_NEW_APIS, UNSUPPORTED_API_REASON,
+  addressLike, customBaseURL, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelKey,
   nonEmptyStr, otherModels, providerName, providerNamed, stripTrailingSlashes, unsafeHeaders,
 } from './channels-helpers.ts'
 import { typedKey } from './secret-shape.ts'
@@ -58,6 +58,15 @@ export function needsPlanKey(channel: ChannelDescriptor | undefined): boolean {
 /** Registered routes include disabled custom accounts so their bindings remain visible. */
 export const isAllowedChannel = (channel: Pick<ChannelDescriptor, 'id' | 'billing' | 'custom' | 'catalog'> | undefined): boolean =>
   channel !== undefined && (isSubscriptionChannel(channel) || channel.id === OFFICIAL_BALANCE_ROUTE || channel.custom === true)
+/** True when a discovered DSH provider can be linked directly from "Saved accounts" without entering a new key. */
+export function isReusableDiscovered(d: DiscoveredChannel): boolean {
+  if (!d.route || d.status === 'excluded' || d.bound || d.elsewhere || isOfficialBalanceRoute(d.route)) return false
+  if (!providerNamed(d.providerId) || typedKey(d.providerId) || addressLike(d.providerId)) return false
+  const plan = getCatalogProfile(d.route)
+  if (plan?.billingBoundary === 'requires-proof') return false
+  if (plan && !plan.flash1214Ids.length && (!d.model || !plan.supportedModelIds.includes(d.model))) return false
+  return d.billing === 'subscription' || !!plan?.overageConsent
+}
 
 const RESERVED_ROUTES: ReadonlySet<string> = new Set(['auto', 'official'])
 const ROUTE_ID_RE = /^(?=.*[a-z])[a-z0-9][a-z0-9-]{0,31}$/
@@ -372,11 +381,15 @@ export function discoverChannels(
     const has = readProfile(id, profile, channel)
     const product = channel.catalog
     const plan = product && matchPlan(id, profile, product)
+    // An individual Token Plan can offer an earlier, explicitly selectable Flash. Never alias that model to 1214.
+    const manual = product?.overageConsent === 'bailian-personal-plan' && plan && !plan.isFlash1214
+      && [...otherModels(profile, channel, id, LIVE_CONTEXT_WINDOW).values()].some(m => matchPlan(id, profile, product, m.id))
     const shape = !providerNamed(id) ? '这个名称用不了，不参与自动选路'
       : !keyNamed(profile.apiKeyEnv) ? '密钥没填或格式不对，不参与自动选路'
       : has.ownHeaders ? '供应商配置包含自定义请求头，不参与自动选路' : undefined
-    const reason = shape ?? (product && !plan && (has.model.kind === 'none' || has.model.kind === 'confirmed') ? '请核对此套餐的接口、地址和模型。'
-      : has.model.kind !== 'confirmed' && !(product && plan && has.model.kind === 'none') && product?.flash1214Ids.length !== 0 ? has.model.reason
+    const reason = shape ?? (product?.unsupportedModelHint && !plan && has.protocol && has.baseURL ? product.unsupportedModelHint
+      : product && !plan && (has.model.kind === 'none' || has.model.kind === 'confirmed') ? '请核对此套餐的接口、地址和模型。'
+      : !manual && has.model.kind !== 'confirmed' && !(product && plan && has.model.kind === 'none') && product?.flash1214Ids.length !== 0 ? has.model.reason
       : has.unsupported ? UNSUPPORTED_API_REASON
       : !has.protocol ? '协议不受支持，不参与自动选路'
       : has.baseURL === undefined ? '供应商地址不是获准入口，不参与自动选路' : undefined)
@@ -389,7 +402,8 @@ export function discoverChannels(
       ...(product || shape || has.model.kind === 'none' ? {} : { model: has.model.model }),
       ...(reason !== undefined ? { status: 'excluded', reason, ...registry.boundCustom && bound ? { bound: true } : {} }
         : product ? { status: 'opt-in-required', bound: !!bound,
-          ...!product.flash1214Ids.length ? { reason: '可查套餐积分，此模型不提供 Flash 1214。' } : {} }
+          ...manual || !product.flash1214Ids.length ? { reason: product.meterMode === 'http'
+            ? '可查套餐积分，此模型不提供 Flash 1214。' : '请手动选择套餐支持的模型，余量请到供应商控制台查看。' } : {} }
         : { status: 'auto-enrolled', route: channel.id, ...(bound ? { bound: true, enabled: bound.enabled } : { bound: false, enabled: true }) }),
     })
   }

@@ -25,5 +25,5 @@ export type DiscoveredChannel = {
   providerId: string; name: string; route?: string; model?: string
   enrollment?: BuiltinProfileDef['enrollment']; overageWarning?: BuiltinProfileDef['overageWarning']
   billing: BillingKind; quota: QuotaKind; status: DiscoveryStatus; reason?: string
-  limit: number; limitSource: LimitSource; bound?: boolean; enabled?: boolean
+  limit: number; limitSource: LimitSource; bound?: boolean; enabled?: boolean; elsewhere?: boolean
 }

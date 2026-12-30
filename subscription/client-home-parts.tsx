@@ -64,8 +64,9 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
     :hasSingle?{...SPEED,gridTemplateColumns:'0 6.6em',columnGap:0}
     :{...SPEED,gridTemplateColumns:'4.6em 0',columnGap:0}
   const [why,setWhy]=useState<string>()
-  const peak=line.peak&&t('2× 峰时','2× Peak')+(line.peakUntil?t(' · 到 ',' · until ')+line.peakUntil:'')
-  const peakTip=line.peak?t('2× 峰时：现在用量按 2 倍算','2× Peak: usage currently counts at 2×')+(line.peakUntil?t('，到 ',', until ')+line.peakUntil:''):undefined
+  const peak=line.peak&&(line.peakEstimate?t('预估 2×','Est. 2×'):t('2× 峰时','2× Peak'))+(line.peakUntil?t(' · 到 ',' · until ')+line.peakUntil:'')
+  const estimated=t('实际倍率待核实，避峰按 2 倍计算','Actual rate unconfirmed. Peak avoidance assumes 2×')
+  const peakTip=line.peak?(line.peakEstimate?estimated:t('2× 峰时：现在用量按 2 倍算','2× Peak: usage currently counts at 2×'))+(line.peakUntil?t('，到 ',', until ')+line.peakUntil:''):undefined
   const sharedTip=line.shared?t('共享池：同线账号共用缓存，满了直接换另一个','Shared pool: accounts on this route share cache and fail over when full'):undefined
   return <div className="sfl-qline" role="group" aria-label={[line.speech,peakTip,sharedTip].filter(Boolean).join(t('；','; '))} data-sfl-line={line.route} data-sfl-mode={line.mode} data-sfl-pace={line.pace?'true':undefined}>
     <div className="sfl-qhead" data-sfl-base="">
@@ -80,18 +81,19 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
     {line.accounts.length>0&&<ul className="sfl-qrows" style={cols} aria-label={line.accounts.some(a=>a.speed?.single)?t('各账号的单路速度按一条请求计算','Per-account single-stream speed is measured per request'):undefined}>
       {(line.columns.length>0||line.pace)&&<li className="sfl-qrow sfl-qcols" data-sfl-base="" aria-hidden="true"><span/>{line.columns.map(c=><span key={c} data-sfl-column={c}>{shortWindow(c)}</span>)}{line.pace&&line.mode==='money'&&<span/>}{line.pace&&<span data-sfl="pace-head">{t('预计','Est.')}</span>}</li>}
       {line.accounts.map(a=>{
-        const fix=credentialProblem(a.health)?repair:undefined,ask=a.health.code==='confirm'
+        const fix=credentialProblem(a.health)?repair:undefined,ask=a.health.code==='confirm',review=a.health.code==='billing'
         const {inFlight:flightNum,limit,speed,cache,idleReason}=a
         const over=flightNum!==undefined&&limit!==undefined&&flightNum>limit
         const slow=speed?.quality==='degraded',rawWord=a.word?.text||a.health.text||'—',word=tr(rawWord),tone=a.word?.tone??a.health.tone
         const hasRunPrefix=/^(?:在跑|已满)/.test(rawWord)||/^(?:Running|Full)\b/.test(word),acctLabel=a.label
         // 前面的状态词已经说了额度用完、限流或故障，就不再说一遍。
-        const idle=idleReason===a.health.code?undefined:idleReason
+        const idle=idleReason===a.health.code||a.health.code==='manual'?undefined:idleReason
+        const idleWhy=idle==='peak-2x'&&line.peakEstimate?estimated:idle&&IDLE_WHY[idle]
         const cap=limit===undefined||flightNum===undefined?undefined:flightNum===0
           ?t('在跑 0 条，上限 '+limit+' 条','No requests running, limit '+limit):t('上限 '+limit+' 条','Limit '+limit)
         const waiting=over?t(`等 ${flightNum-limit} 条结束`,`Waiting for ${flightNum-limit} to finish`):undefined
         const spoken=[a.speech,cap,waiting,cache?.text,
-          idle?t('没派活，'+IDLE_WHY[idle],'Not dispatched: '+tr(IDLE_WHY[idle])):slow&&t('最近比平时慢','Slower than usual lately'),trOpt(speed?.speech),trOpt(a.pace?.speech)].filter(Boolean).join(t('，',', '))
+          idleWhy?t('没派活，'+idleWhy,'Not dispatched: '+tr(idleWhy)):slow&&t('最近比平时慢','Slower than usual lately'),trOpt(speed?.speech),trOpt(a.pace?.speech)].filter(Boolean).join(t('，',', '))
         return <li key={a.group} className={fix||ask?'sfl-qrow sfl-key-repair':'sfl-qrow'} data-sfl-account={a.group} data-sfl-base="" data-kind={a.kind} style={{minHeight:58,alignItems:fix||ask?undefined:'baseline'}}
         data-sfl-left={a.left===undefined?'unknown':String(remainNow(a.left))}
         data-sfl-inflight={flightNum===undefined?undefined:String(flightNum)}
@@ -118,8 +120,9 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
               data-sfl-quality={speed?.quality} aria-hidden="true"><span>{trOpt(speed?.first)}</span><span>{trOpt(speed?.single)}</span></span>}
           </span>}
         </span>
-        {fix?<CredentialSettings account={a.label} repair={fix}/>:ask?<button type="button" className="sfl-btn" data-sfl="confirm-account"
-          aria-label={t(`去确认 ${acctLabel}`,`Confirm ${acctLabel}`)} onClick={e=>openManage({group:a.group},e)}>{t('去确认','Confirm')}</button>:<>
+        {fix?<CredentialSettings account={a.label} repair={fix}/>:ask||review?<button type="button" className="sfl-btn" data-sfl={review?'review-billing':'confirm-account'}
+          aria-label={review?t(`核对账号 ${acctLabel}`,`Review account ${acctLabel}`):t(`去确认 ${acctLabel}`,`Confirm ${acctLabel}`)}
+          onClick={e=>openManage({group:a.group},e)}>{review?t('核对账号','Review account'):t('去确认','Confirm')}</button>:<>
         {a.unread||a.quotaNote?<span className="sfl-qcell" data-sfl="remain-unread" style={{gridColumn:'span '+Math.max(1,line.columns.length),whiteSpace:'normal'}} aria-hidden="true">{a.quotaNote??t(UNREAD_CELL,'Quota pending')}</span>
           :a.windows.map(w=><span key={w.key} className="sfl-qcell" data-sfl-window={w.key} data-tight={w.tight||undefined} data-label={tr(w.name)} data-kind={w.kind} aria-hidden="true">
           {w.kind!=='bad'&&<><b>{w.text}</b><KindBar kind={w.kind} left={w.left}/></>}</span>)}

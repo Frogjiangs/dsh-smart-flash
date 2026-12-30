@@ -18,4 +18,4 @@ export function planWrite25Remove<T extends Uint8Array | string | undefined>(
 
 /** Host only. Validate the collected entry against its receipt before using nextBytes. */
 export function inspectWrite25Entry(original: Buffer, id: Write25Id, opts: Write25Options,
-  record: (path: string, text: string) => void): Write25Removal
+  record: (path: string, text: string, kept?: boolean) => void, jsonAdded?: readonly string[]): Write25Removal

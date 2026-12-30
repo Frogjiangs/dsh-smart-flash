@@ -181,8 +181,9 @@ export function positive(raw, max = Number.MAX_SAFE_INTEGER) {
   requireOption(/^\d+$/.test(raw) && Number.isSafeInteger(number) && number > 0 && number <= max)
   return number
 }
+const ENV_SECRET_RE = /^(?:(?:syn|cmd)_(?=[a-zA-Z0-9_]*\d)[a-zA-Z0-9_]{8,}|oc_sk_[a-zA-Z0-9_]{6,}|cpk_[a-zA-Z0-9_]{8,}|(?:sk|pk|rk)_(?:live|test)_[a-zA-Z0-9_]{8,}|(?:gh[pousr]|github_pat|whsec|npm|gsk)_[a-zA-Z0-9_]{8,}|hf_[a-zA-Z0-9]{16,})$/
 export function envName(name) {
-  requireOption(/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+  requireOption(/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !ENV_SECRET_RE.test(name))
   return name
 }
 export function config(values) {

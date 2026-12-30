@@ -5,7 +5,7 @@ import {ROUTES} from '../src/contracts.ts'
 import type {EndpointPlan} from '../src/endpoints.ts'
 
 export type PlanChange=
-  |{addProvider:string}
+  |{addProvider:string;expected?:Pick<DiscoveredChannel,'route'|'model'|'billing'>}
   |{group:string;set:{label:string}|{limit:number}}
   /** providerRef 空着：用这条线默认的提供商。 */
   |{key:string;set:{label:string}|{providerRef:string}|{enabled:boolean}}
@@ -31,6 +31,8 @@ export function changePlan(plan:EndpointPlan,change:PlanChange,discovered:readon
     const d=discovered.find(x=>x.providerId===change.addProvider)
     if(!d?.route||d.status==='excluded'||isOfficialBalanceRoute(d.route))throw Error(d?.reason??'加入失败，请到「设置 → 模型」检查这个提供商。')
     if(d.bound)throw Error('这个提供商已经在用，请换一个。')
+    const seen=change.expected
+    if(seen&&(seen.route!==d.route||seen.model!==d.model||seen.billing!==d.billing))throw Error('这个账号刚被另一个窗口改过。')
     const {route,providerId,limit,limitSource}=d
     const names=new Set([...groups,...endpoints].filter(r=>r.route===route).map(r=>r.label.toLowerCase()))
     const name=[...d.name],labelFor=(suffix:string)=>name.slice(0,32-suffix.length).join('').trim()+suffix

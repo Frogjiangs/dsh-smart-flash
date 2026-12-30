@@ -35,6 +35,8 @@ export interface CatalogModelSpec {
   readonly contextWindow?: number
   readonly maxTokens?: number
   readonly responseFormats?: readonly ('text' | 'json_object' | 'json_schema')[]
+  /** Takes tools marked strict. Unless said here, only a model that takes a JSON schema does. */
+  readonly strictTools?: boolean
   readonly toolChoices?: readonly ('auto' | 'required' | 'function')[]
   readonly parallelToolCalls?: boolean
 }
@@ -68,12 +70,16 @@ export interface CatalogProfile {
   readonly allowBuiltinBare: boolean
   readonly supportedModelIds: readonly string[]
   readonly flash1214Ids: readonly string[]
+  /** Previously routed by default. Never accepted for discovery, probing or sending. */
+  readonly retiredFlashIds?: readonly string[]
   readonly modelSpecs?: Readonly<Record<string, CatalogModelSpec>>
+  readonly unsupportedModelHint?: string
   readonly meterMode: CatalogMeterMode
   readonly quota: CatalogQuotaKind
   readonly billingBoundary: CatalogBillingBoundary
   readonly overageConsent?: CatalogOverageConsent
   readonly overageWarning?: 'paid-addon-packs-auto-deducted' | 'verify-paid-addon-packs' | 'verify-overage-postpaid'
+    | 'ark-coding-overage-unconfirmed'
     | 'interactive-coding-tools-only' | 'paid-credit-packs-auto-deducted' | 'kimi-extra-usage-auto-deducted'
     | 'stepfun-global-unmetered' | 'tencent-personal-unmetered' | 'qianfan-no-flash-1214'
     | 'bailian-personal-unmetered' | 'qianfan-personal-unmetered' | 'zenmux-extra-usage-unmetered'

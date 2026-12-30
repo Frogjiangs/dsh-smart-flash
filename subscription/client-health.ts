@@ -11,15 +11,20 @@ const entry=<T extends Tone,R extends number>(zh:string,en:string,tone:T,rank:R)
 export const WORDS={
   ok:entry('可用','Available','ok',3),running:entry('在跑','Running','busy',3),full:entry('已满','Full','busy',3),
   unread:entry('待更新','Update pending','mute',3),reading:entry('读取中','Reading','mute',3),
+  billing:entry('计费待核对','Check billing','warn',1),terms:entry('套餐或余额待核对','Check plan or balance','warn',1),
+  'usage-key':entry('管理密钥无效','Invalid management key','warn',1),refused:entry('用量查询被拒','Usage check denied','warn',1),
   rate:entry('限流中','Rate limited','warn',1),fault:entry('线路故障','Route error','warn',1),quota:entry('额度用完','Quota exhausted','warn',1),
   key:entry('密钥无效','Invalid key','bad',0),signin:entry('登录已过期','Sign-in expired','bad',0),permission:entry('没权限','Access denied','bad',0),model:entry('找不到模型','Model not found','bad',0),
   gone:entry('已删除','Removed','bad',0),balance:entry('余额不足','Insufficient balance','bad',0),
-  unset:entry('未接入','Not connected','mute',2),off:entry('已停用','Disabled','mute',4),absent:entry('没有这个模型','Model unavailable','mute',2),confirm:entry('待确认','Not confirmed','warn',1),
+  unset:entry('未接入','Not connected','mute',2),off:entry('已停用','Disabled','mute',4),absent:entry('没有这个模型','Model unavailable','mute',2),confirm:entry('待确认','Not confirmed','warn',1),manual:entry('要手选模型','Model not selected','warn',1),
   // 不是服务报的状态：开关正在存；主面板和小条上的提示。none 不画标签。
   saving:entry('保存中…','Saving…','mute',3),low:entry('快用完','Low quota','warn',2),next:entry('下一条用它','Up next','busy',3),
   none:{word:'',tone:'mute',rank:3},
 } as const satisfies Readonly<Record<string,{word:string;tone:Tone;rank:number}>>
 export type HealthCode=keyof typeof WORDS
+const USAGE_CHECKS=['billing','terms','usage-key','refused'] as const
+export const needsUsageCheck=(code:HealthCode)=>USAGE_CHECKS.some(c=>c===code)
+export const WARNING_ORDER=['quota','fault','rate',...USAGE_CHECKS] as const
 
 /** state：能不能派活，线路级的提示按它分。 */
 export type LineState='ready'|'expired'|'unknown'|'exhausted'|'unavailable'|'disabled'
@@ -56,6 +61,9 @@ export function statusHealth(status:LiveStatus|undefined,now?:number):Health {
     return {...healthOf('unset',undefined,'unavailable'),word:text,text,tone:'warn'}
   }
   if(status?.confirm)return healthOf('confirm',undefined,'disabled')
+  if(status?.manual)return healthOf('manual',undefined,'unavailable')
+  if(status?.billing)return healthOf('billing',undefined,'unavailable')
+  if(status?.usagePending)return healthOf('unread',t('还没读到用量','No usage data yet'),'unknown')
   const k=status&&Object.hasOwn(KIND,status.kind)?KIND[status.kind]:undefined
   if(!k)return healthOf('none')
   const back=now===undefined?undefined
@@ -74,7 +82,7 @@ export const brokenKeys=(code:HealthCode,keys:readonly (LiveStatus|undefined)[])
   healthCounts(badKeys(code,keys)).map(c=>isEn()?`${c.word} × ${c.count}`:c.count+' 个'+c.word).join(' · ')||undefined
 
 /** 组标题的计数顺序；可用、在跑、已满不算问题。 */
-export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','gone','balance','confirm','quota','fault','rate','off','unset','unread','reading']
+export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','gone','balance',...USAGE_CHECKS,'confirm','manual','quota','fault','rate','off','unset','unread','reading']
 export const healthCounts=(list:readonly Health[],order=SUMMARY_ORDER):{word:string;count:number;tone:Tone}[]=>
   order.map(code=>({word:WORDS[code].word,count:list.filter(h=>h.code===code).length,tone:WORDS[code].tone})).filter(x=>x.count>0)
 

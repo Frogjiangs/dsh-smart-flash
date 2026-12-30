@@ -4,9 +4,10 @@
  */
 import { defaultEndpoints, type EndpointConfig, type EndpointPlan } from '../src/endpoints.ts'
 import { ACCOUNT_MODEL, ACCOUNT_PROVIDER, ACCOUNT_URL, officialProvider, type AccountLine } from './account-line.ts'
+import { isCatalogUnreadable, materializeBuiltinProvider, materializeBuiltinProviders } from './accounts.ts'
 import {
   UNSUPPORTED_API_REASON, customBaseURL, isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute, isSubscriptionChannel,
-  keyNamed, providerName, readProfile, stripTrailingSlashes, unsafeHeaders,
+  keyNamed, providerName, providerNamed, readProfile, stripTrailingSlashes, unsafeHeaders,
   type AccountModel, type ChannelRegistry, type StoredProviderProfile,
 } from './channels.ts'
 import { LIVE_PROVIDER, type LiveRoute, type LiveView } from './contracts.ts'
@@ -23,6 +24,22 @@ export type Windows = { key: string; map: Map<string, number>; images: Map<strin
 
 export const PROVIDERS_NS = 'llm-pi-ai'
 export const DEFAULT_MODEL_NS = 'agent-default-model'
+
+/** Providers served by a standalone DSH settings namespace rather than `llm-pi-ai` (unavailable in "Saved accounts"). */
+export function standaloneProviderIds(ctx: { llm?: { listConfigurableProviders?: () => unknown } }): ReadonlySet<string> {
+  try {
+    const dir = ctx.llm?.listConfigurableProviders?.()
+    if (!Array.isArray(dir)) return new Set()
+    const piAi = new Set<string>(), other = new Set<string>()
+    for (const e of dir as { provider?: unknown; settingsNs?: unknown }[]) {
+      if (typeof e?.provider !== 'string' || !e.provider) continue
+      if (e.settingsNs === PROVIDERS_NS) piAi.add(e.provider)
+      else if (typeof e.settingsNs === 'string' && e.settingsNs) other.add(e.provider)
+    }
+    for (const id of piAi) other.delete(id)
+    return other
+  } catch { return new Set() }
+}
 
 export function planForDesktop(registry: ChannelRegistry): EndpointPlan {
   const plan = defaultEndpoints()
@@ -64,6 +81,34 @@ export function configuredProviders(
     const route = ch?.id
     return { id, name: providerName(profile, ch?.name ?? id), ...(route ? { route } : {}), ...(fill.has(id) ? { fill: true as const } : {}) }
   })
+}
+
+/** Only a recheck of an existing consent may look up the owner without a model. It returns no send target.
+ * The effective DSH row can override a key. Both rows must identify the same configured plan and address. */
+export function consentIdentity(
+  ep: EndpointConfig, checking: boolean, resolve: (ep: EndpointConfig, strict: boolean) => { profile: Profile | undefined; target: Target },
+  registry: ChannelRegistry, providers: Providers, effective?: (strict: boolean) => EffectiveProfiles | undefined,
+): { ref?: string; target: Pick<Target, 'route' | 'ref' | 'baseURL'> } {
+  try {
+    const { profile, target } = resolve(ep, true)
+    return { ref: profile?.apiKeyEnv, target }
+  } catch (err) {
+    if (!checking || !(err instanceof Error) || (err.message !== 'MODEL_ABSENT' && err.message !== 'MODEL_NOT_CONFIGURED')) throw err
+    const channel = registry.get(ep.route), ref = actualRef(ep, registry)
+    if (!ep.enabled || !channel?.catalog?.overageConsent || !ref || !providerNamed(ref) || registry.driftedCustom?.().has(ref)) throw err
+    const rows = providers(), row = rows && Object.hasOwn(rows, ref) ? rows[ref] : undefined
+    const live = effective ? effective(true)?.get(ref) : row
+    if (!row || !live || typeof live.apiKeyEnv !== 'string' || !keyNamed(live.apiKeyEnv)) throw err
+    const address = (profile: StoredProviderProfile) => {
+      const info = readProfile(ref, profile, channel)
+      if (info.unsupported || !info.protocol || info.ownHeaders || unsafeHeaders(profile.headers)
+        || registry.matchProvider(ref, profile)?.id !== ep.route) throw err
+      return info.baseURL
+    }
+    const baseURL = address(row)
+    if (!baseURL || address(live) !== baseURL) throw err
+    return { ref: live.apiKeyEnv, target: { route: ep.route, ref, baseURL } }
+  }
 }
 
 /** Verify a resolved target against the host's actual effective provider config (including standalone ProviderRow overrides). */
@@ -138,6 +183,7 @@ export function routeProfile(
     throw Error(canLoginPay ? 'LOGIN_CANNOT_PAY' : defaultProvider && provider !== defaultProvider ? 'PROVIDER_REMOVED' : 'PROVIDER_NOT_CONFIGURED')
   }
   const profile = rows[provider]!
+  if (isCatalogUnreadable(profile)) throw Error('CATALOG_UNREADABLE')
   if (readProfile(provider, profile, channel!).unsupported) throw Error(UNSUPPORTED_API_REASON)
   const found = other?.(profile, provider)
   if (other && !found) throw Error('MODEL_ABSENT')
@@ -168,6 +214,28 @@ export function routeProfile(
   return { profile: used, target: caps.length ? { ...target, maxTokens: Math.min(...caps) } : target }
 }
 
+/** Resolve effective standalone/directory rows and warm cache entries, materializing built-in pi-ai defaults read-only. */
+export function resolveDirectoryProfiles(
+  directory: readonly { provider: string; settingsNs: string; settingsPath?: readonly string[] }[],
+  sections: readonly unknown[],
+): { effective: Map<string, StoredProviderProfile>; warm: Map<string, { ref: string; url?: string }> } {
+  const values = new Map(sections.map(s => { const o = asObject(s); return [String(o?.ns), o?.value] as const }))
+  const effective = new Map<string, StoredProviderProfile>(), warm = new Map<string, { ref: string; url?: string }>()
+  for (const { provider, settingsNs, settingsPath } of directory) {
+    if (!provider) continue
+    let profile: unknown = settingsNs && settingsPath ? values.get(settingsNs) : undefined
+    if (settingsPath) for (const part of settingsPath) { const o = asObject(profile); profile = o && Object.hasOwn(o, part) ? o[part] : undefined }
+    const raw = asObject(profile)
+    if (!raw) { effective.delete(provider); warm.delete(provider); continue }
+    const row = materializeBuiltinProvider(provider, raw)
+    effective.set(provider, row)
+    if (typeof row.apiKeyEnv === 'string' && row.apiKeyEnv && !unsafeHeaders(row.headers)) {
+      warm.set(provider, { ref: row.apiKeyEnv, ...typeof row.baseURL === 'string' ? { url: row.baseURL } : {} })
+    } else warm.delete(provider)
+  }
+  return { effective, warm }
+}
+
 /** Read live provider dictionary and effective standalone rows directly from a surviving root host context. */
 export function readLiveSnapshot(host: {
   settings?: { describe(opts: { redactSecrets: boolean }): unknown }
@@ -179,21 +247,17 @@ export function readLiveSnapshot(host: {
     const raw = host.llm.listConfigurableProviders()
     if (!Array.isArray(sections) || !Array.isArray(raw)) return undefined
     const section = sections.find(row => String(asObject(row)?.ns) === PROVIDERS_NS)
-    const rows = asObject(asObject(section)?.value)?.providers as Record<string, Profile> | undefined
-    const values = new Map(sections.map(s => { const o = asObject(s); return [String(o?.ns), o?.value] as const }))
-    const effective = new Map<string, StoredProviderProfile>()
-    for (const item of raw) {
-      const e = asObject(item), provider = typeof e?.provider === 'string' ? e.provider : ''
-      const settingsNs = typeof e?.settingsNs === 'string' ? e.settingsNs : ''
-      const p = e?.settingsPath
-      const settingsPath = Array.isArray(p) && p.every((s): s is string => typeof s === 'string') ? p : undefined
-      if (!provider) continue
-      let profile: unknown = settingsNs && settingsPath ? values.get(settingsNs) : undefined
-      if (settingsPath) for (const part of settingsPath) { const o = asObject(profile); profile = o && Object.hasOwn(o, part) ? o[part] : undefined }
-      const row = asObject(profile)
-      if (!row) effective.delete(provider)
-      else effective.set(provider, row)
-    }
+    const rawRows = asObject(asObject(section)?.value)?.providers as Record<string, Profile> | undefined
+    const rows = materializeBuiltinProviders(rawRows)
+    const directory = raw.map(item => {
+      const e = asObject(item), p = e?.settingsPath
+      return {
+        provider: typeof e?.provider === 'string' ? e.provider : '',
+        settingsNs: typeof e?.settingsNs === 'string' ? e.settingsNs : '',
+        settingsPath: Array.isArray(p) && p.every((s): s is string => typeof s === 'string') ? p : undefined,
+      }
+    })
+    const { effective } = resolveDirectoryProfiles(directory, sections)
     return { rows: rows && typeof rows === 'object' ? rows : undefined, effective }
   } catch { return undefined }
 }

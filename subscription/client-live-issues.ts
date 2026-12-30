@@ -1,11 +1,11 @@
 /** Pure route issues and status text. Reads only the supplied snapshot and the active UI locale. */
 import {t,tr,trOpt} from './client-i18n.ts'
-import type {LivePick,LiveRoute} from './contracts.ts'
+import type {LivePick,LiveRoute,LiveStatus} from './contracts.ts'
 import {LOGIN_CANNOT_PAY,OFFICIAL_UNSET,SIGN_IN} from './contracts.ts'
 import {QUOTA_UNKNOWN_TEXT,isOfficialBalanceRoute} from './channels.ts'
 import type {SettingsPage} from './client-open-settings.ts'
 import type {Tone} from './client-ui.tsx'
-import {UNREAD_NOTE,WORDS,backTime,clock,paymentGuide,statusHealth} from './client-health.ts'
+import {UNREAD_NOTE,WARNING_ORDER,WORDS,backTime,clock,needsUsageCheck,paymentGuide,statusHealth} from './client-health.ts'
 import {
   PAYS_NEXT,REFRESH_HINT,accountShort,cutOffText,isPaygRoute,pickShort,routeName,troubleFor,type LiveViewExt,
 } from './client-live-helpers.ts'
@@ -44,6 +44,12 @@ export function connectionIssue(error:string):ActionableIssue {
 const confirmNext=()=>({next:t('到「管理线路和账号」勾上确认，才会用它。','It is used only after you confirm it in Manage routes and accounts.'),action:manageAction()})
 /** An account of a plan that can also bill is there, and the user has not confirmed it. */
 const unconfirmed=(view:LiveViewExt|undefined):boolean=>view?.accounts?.some(a=>a.status?.confirm)===true
+/** The plan has no Flash 1214: what is left before one of its own models can be used. Its row in DSH is not at fault. */
+const MANUAL_NEXT:Readonly<Record<NonNullable<LiveStatus['manual']>,()=>Pick<ActionableIssue,'next'|'action'>>>={
+  add:()=>({next:t('请到 DSH「设置 → 模型」给这个账号加上套餐支持的模型，再到「管理线路和账号」勾选。','Add a model from the plan to this account in DSH Settings → Models, then tick it in Manage routes and accounts.'),action:{kind:'settings',label:t('去设置','Open settings')}}),
+  tick:()=>({next:t('到「管理线路和账号」的「模型菜单里放哪些」勾选一个，再到输入栏模型菜单的「智能订阅」下面选它。','Tick a model under “Models in menu” in Manage routes and accounts, then select it under Smart Subscription in the model menu.'),action:manageAction()}),
+  choose:()=>({next:t('在输入栏的模型菜单里，选「智能订阅」下面你勾选过的模型。','Open the model menu in the input bar and select a model you ticked under Smart Subscription.')}),
+}
 /** Actionable guidance for a single route when it is disabled, expired, unknown, exhausted or failing. */
 export function routeIssue(
   route:LiveRoute,diag:RouteMeterDiagnosis,otherReady:boolean,pinnedHere:boolean,now=Date.now(),view?:LiveViewExt,
@@ -53,7 +59,25 @@ export function routeIssue(
   const auto={kind:'pick-auto',label:t('切回自动','Switch to Auto')} as const,refresh=refreshAction()
   if(diag.code==='absent')return {kind:'disabled',tone:'mute',summary:t(name+' 的账号都没有这个模型',`No ${name} account offers this model`),
     ...toAuto?{next:t('切回「自动」换一条线路。','Switch to Auto to use another route.'),action:auto}:absent()}
+  if(diag.code!=='billing'&&needsUsageCheck(diag.code))return {
+    kind:'unavailable',tone:'warn',summary:name+' · '+diag.tag,
+    next:diag.code==='usage-key'?t('请在「管理线路和账号」更换查用量的管理密钥。','Replace the management key used for usage checks in Manage routes and accounts.')
+      :diag.code==='refused'?t('请在服务商控制台核对账号状态和密钥权限，再刷新用量。','Check the account status and key permissions in the provider console, then refresh usage.')
+      :t('请到「管理线路和账号」查看这份套餐对账号和余额的要求。','Check the plan and balance requirements in Manage routes and accounts.'),
+    action:toAuto?auto:manageAction(),
+  }
   if(diag.code==='confirm')return {kind:'disabled',tone:'warn',summary:t(name+' 的账号待确认',`${name} is not confirmed yet`),...confirmNext()}
+  if(diag.notPrepaid)return {
+    kind:'unavailable',tone:'warn',summary:t(name+' 未核实为预付费，暂不使用',`${name} is not used: prepaid billing not verified`),
+    next:t('只用预付费账号。请检查账号类型，再点「刷新用量」。','Only prepaid accounts are used. Check the account type, then click Refresh usage.')
+      +(toAuto?t('也可以切回「自动」换一条线路。',' You can also switch to Auto to use another route.'):''),
+    action:toAuto?auto:refresh,
+  }
+  if(diag.code==='billing')return {
+    kind:'unavailable',tone:'warn',summary:t(name+' 计费待核对',`Check billing for ${name}`),
+    next:t('请到服务商控制台核对套餐和超额计费设置。','Check the plan and overage settings in the provider console.'),
+    action:toAuto?auto:manageAction(),
+  }
   if(diag.state==='disabled'){
     if(isOfficialBalanceRoute(route)){
       return {
@@ -102,7 +126,12 @@ export function routeIssue(
     }
   }
   if(kind===undefined||diag.state!=='unavailable')return undefined
-  if(kind==='rate'||kind==='fault'){
+  if(diag.status?.manual){
+    const {next,action}=MANUAL_NEXT[diag.status.manual](),act=toAuto?auto:action
+    return {kind:'unavailable',tone:'warn',summary:t(name+' 不能用 Flash 1214，要手动选模型',`${name} can’t use Flash 1214. Select one of its own models`),
+      next:next+(toAuto?t('也可以切回「自动」换一条线路。',' You can also switch to Auto to use another route.'):''),...act?{action:act}:{}}
+  }
+  if(kind==='rate'||(kind==='fault'&&!diag.fix)){
     const back=backTime(diag.status!,now)
     return {kind:'unavailable',tone:'warn',summary:name+' '+tr(diag.tag)+(back?t('（'+back+'）',' ('+back+')'):''),
       next:t('排队的消息恢复后自动发。','Queued messages will be sent automatically when the route recovers.')+(toAuto?t('不想等，可以切回「自动」换一条线路。',' To skip the wait, switch to Auto.'):''),...toAuto?{action:auto}:{}}
@@ -116,6 +145,7 @@ export function routeIssue(
       'Check that this account has a subscription, or switch accounts in DSH Settings → Models.'),settings])
     :kind==='model'?[diag.fix?'':t('请到 DSH「设置 → 模型」核对模型名，改好后自动恢复。','Check the model name in DSH Settings → Models. The route will resume automatically once fixed.'),settings]
     :kind==='login'?[t(LOGIN_CANNOT_PAY+'。','This version of DSH can’t bill a signed-in account. Add a DeepSeek API key in Settings → Models.'),settings]
+    :kind==='fault'&&diag.fix?['',settings]
     :[t('请到「管理线路和账号」换一个账号，或到 DSH「设置 → 模型」添加。','Switch accounts in Manage routes and accounts, or add one in DSH Settings → Models.'),endpoints]
   return {kind:'unavailable',tone:diag.tone,action,next,summary:trOpt(diag.fix)??(kind==='gone'?t(name+' 的账号已在 DSH 里删除',`The ${name} account was removed from DSH`):name+' '+tr(diag.tag))}
 }
@@ -134,6 +164,13 @@ export function activePickIssue(
     }
   }
   const routes=Object.keys(cap.routes).filter(r=>diags[r]!==undefined)
+  const retired=view.manualPaymentFor
+  if(retired&&(view.pick==='auto'||view.pick===retired)&&!routes.some(r=>!isPaygRoute(view,r)&&diags[r]!.state==='ready')){
+    return {kind:'unavailable',tone:'warn',route:retired,
+      summary:t('千帆个人版尚未核实 Flash 1214，不会自动使用官方余额','Flash 1214 is unverified for Qianfan Personal. We won’t automatically charge your official balance.'),
+      next:tr('若套餐包含 Flash 1017，请在 DSH「设置 → 模型」添加 deepseek-v4.1-flash-1017 并手动选择')+t('。','.'),
+      action:{kind:'settings',label:t('去设置','Open settings')}}
+  }
   const official=routes.find(r=>isOfficialBalanceRoute(r)&&cap.routes[r]!.enabledCount>0&&notSetUp(diags[r]!)&&(view.pick==='auto'||view.pick===r))
   if(official&&routes.every(r=>diags[r]!.state==='disabled'||notSetUp(diags[r]!)))
     return {...routeIssue(official,diags[official]!,false,false,now,view)!,route:official}
@@ -157,8 +194,9 @@ export function activePickIssue(
       return {kind:'all-expired',tone:'warn',summary:t('显示的是上次的用量','Showing the last usage reading'),next:refreshNow(),action:refreshAction()}
     }
     const configured=routes.filter(r=>diags[r]!.state!=='disabled'&&!notSetUp(diags[r]!))
-    if(configured.length===1){
-      const sole=configured[0]!
+    const steps=configured.map(r=>diags[r]!.status?.manual)
+    if(configured.length===1||(steps.length>0&&!steps.includes(undefined))){
+      const ticked=steps.indexOf('choose'),sole=configured[Math.max(0,ticked<0?steps.indexOf('tick'):ticked)]!
       if((diags[sole]!.state==='unavailable'||diags[sole]!.status?.kind==='balance')&&cap.routes[sole]){
         const issue=routeIssue(sole,diags[sole]!,false,false,now,view)
         if(issue)return {...issue,route:sole}
@@ -173,11 +211,14 @@ export function activePickIssue(
   if(subRoutes.length>0&&paidRoutes.length>0&&subRoutes.every(r=>hardBlocked(r))&&paidRoutes.some(r=>diags[r]!.state==='ready')){
     const on=subRoutes.map(r=>diags[r]!).filter(d=>d.state!=='disabled')
     const stopped=(d:RouteMeterDiagnosis)=>d.code==='key'||d.code==='permission'||(d.code==='model'&&d.fix!==undefined)
-    const tries=on.some(stopped)&&on.every(d=>stopped(d)||d.code==='model'||d.code==='gone')
+    const tries=on.some(stopped)&&on.every(d=>stopped(d)||d.code==='model'||d.code==='manual'||d.code==='gone')
     return {
       kind:'payg-fallback',tone:'warn',summary:tries?t('下一条'+PAYS_NEXT.tag,'The next message may charge your official balance'):t('下一条会用官方余额，会扣费','The next message will charge your official balance'),
       next:(tries?t('订阅有空位会先试一次；没空位，或者还是不行，才扣费。','We’ll try a subscription first. You’ll only be charged if no slot is free or the attempt fails. ')
-        :on.length===0?t('没有开着的订阅账号。','No subscription accounts are enabled. '):t('订阅恢复后自动切回。','We’ll switch back automatically when a subscription becomes available. '))
+        :on.length===0?t('没有开着的订阅账号。','No subscription accounts are enabled. ')
+        :on.every(d=>d.notPrepaid)?t('订阅账号未核实为预付费，暂不使用。','Your subscription is not used: prepaid billing not verified. ')
+        :on.every(d=>d.status?.manual)?t('想用套餐，要手动选它的模型。','To use your plan, select one of its own models. ')
+        :on.some(needsAttention)?t('到「管理线路和账号」查看订阅停用原因。','Check Manage routes and accounts to see why your subscription is unavailable. '):t('订阅恢复后自动切回。','We’ll switch back automatically when a subscription becomes available. '))
         +t('不想扣费，可直接关掉，或用左下角开关。','To avoid charges, turn it off here or use the switch at the bottom left.'),
       action:{kind:'official-off',label:t('关掉官方余额','Turn off official balance')},
     }
@@ -204,7 +245,7 @@ const unreadWord=(all:readonly RouteMeterDiagnosis[]):string=>WORDS[all.some(d=>
 export function pickStatus(pick:LivePick,diags:Record<LiveRoute,RouteMeterDiagnosis>,view?:LiveViewExt):{tag:string;tone:Tone} {
   if(pick!=='auto'){const d=diags[pick];return d?{tag:tr(d.tag),tone:d.tone}:{tag:t('未知','Unknown'),tone:'mute'}}
   const routes=Object.keys(diags)
-  const enabled=routes.filter(r=>diags[r]!.state!=='disabled'&&!notSetUp(diags[r]!))
+  const enabled=routes.filter(r=>diags[r]!.state!=='disabled'&&!notSetUp(diags[r]!)&&(!view?.manualPaymentFor||!isPaygRoute(view,r)))
   if(enabled.length===0)return {
     tag:view?.endpointsLocked?t('设置读不了','Settings unreadable'):noneAdded(diags,view)?WORDS.unset.word:routes.some(r=>diags[r]!.code==='absent')?WORDS.absent.word:unconfirmed(view)?WORDS.confirm.word:t('全部已停用','All disabled'),
     tone:view?.endpointsLocked?'warn':'mute',
@@ -236,7 +277,7 @@ export function pickStatus(pick:LivePick,diags:Record<LiveRoute,RouteMeterDiagno
   const codes=new Set(rest.map(d=>d.code))
   if(codes.has('full'))return {tag:WORDS.full.word,tone:'busy'}
   if(rest.every(d=>d.tone==='bad'))return {tag:t('不可用','Unavailable'),tone:'bad'}
-  const waits=(['quota','fault','rate'] as const).filter(c=>codes.has(c))
+  const waits=WARNING_ORDER.filter(c=>codes.has(c))
   if(waits.length)return {tag:(waits[0]==='quota'?waits.slice(0,1):waits).map(c=>WORDS[c].word).join(t('、',', ')),tone:'warn'}
   const bad=rest.find(d=>d.tone==='bad')
   return {tag:trOpt(bad?.tag)??t('未知','Unknown'),tone:bad?.tone??'mute'}
@@ -245,6 +286,7 @@ export function pickStatus(pick:LivePick,diags:Record<LiveRoute,RouteMeterDiagno
 export type Failure={kind:'pick'|'refresh';text:string}|null
 export interface StatusLine {text:string;tone:Tone}
 
+const needsAttention=(d:RouteMeterDiagnosis)=>needsUsageCheck(d.code)
 export function statusLine({view,diags,error,viewAt,refreshing,failure,switching,told,now=Date.now()}:{
   view:LiveViewExt|undefined;diags:Record<LiveRoute,RouteMeterDiagnosis>|undefined;error:string;viewAt:number
   refreshing:boolean;failure:Failure;switching:boolean;now?:number;told?:LiveRoute|undefined
@@ -261,9 +303,12 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
   if(shown.every(notSetUp))return {text:noneAdded(diags,view)?t('还没加订阅账号','No subscription accounts added yet'):Object.values(diags).some(d=>d.code==='absent')?noneHas()
     :unconfirmed(view)?t('订阅账号待确认','Account not confirmed'):t('没有开着的订阅账号','No subscription accounts enabled'),tone:'mute'}
   if(shown.some(d=>d.status?.reading))return {text:t('正在读取用量…','Reading usage…'),tone:'busy'}
-  const old=(d:RouteMeterDiagnosis)=>d.expired||d.status?.kind==='unread'
+  // Name an explicit refusal. Only a missing or late reading suggests a retry.
+  const old=(d:RouteMeterDiagnosis)=>!needsAttention(d)&&(d.expired||d.status?.kind==='unread')
+  const fault=(d:RouteMeterDiagnosis)=>d.tone==='bad'||needsAttention(d)
   const staleRoutes=new Set(shownEntries.filter(([,d])=>old(d)).map(([r])=>r))
-  const faultRoutes=new Set(shownEntries.filter(([r,d])=>r!==told&&!old(d)&&d.tone==='bad').map(([r])=>r))
+  const faultRoutes=new Set(shownEntries.filter(([r,d])=>r!==told&&!old(d)&&fault(d)).map(([r])=>r))
+  const faults=[...faultRoutes].map(r=>diags[r]!)
   const staleNames=[...staleRoutes].map(r=>pickShort(r,view))
   const faultParts=[...faultRoutes].map(r=>pickShort(r,view)+' '+tr(diags[r]!.tag))
   // Default routes can stay in the picker without an account. Refresh cannot add a key or a quota API.
@@ -279,17 +324,23 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
       }
       const name=a.unnamed?routeName(r,view):accountShort(view,{route:r,label:a.label})
       if(old(a.diag)){if(!staleRoutes.has(r))staleNames.push(name)}
-      else if(a.diag.tone==='bad'&&!faultRoutes.has(r))faultParts.push(name+' '+tr(a.diag.tag))
+      else if(fault(a.diag)&&!faultRoutes.has(r)){faultParts.push(name+' '+tr(a.diag.tag));faults.push(a.diag)}
     }
   }
   const issueText=[...faultParts,staleNames.length?staleNames.join(t('、',', '))+' '+WORDS.unread.word:''].filter(Boolean).join(' · ')
   const issueTone:Tone=faultParts.length>0?'warn':'mute'
+  const onlyAttention=!staleNames.length&&faults.every(needsAttention)
   if(!read.length){
+    // No lookup exists, so another refresh cannot help. A reading that is only missing still asks for one below.
+    if(!issueText&&configured.length&&configured.every(d=>d.noQuotaLookup==='plan'))
+      return {text:t('套餐不提供余量查询，请到服务商控制台看','This plan has no quota lookup. Check the provider console.'),tone:'mute'}
     if(!issueText&&configured.length&&configured.every(d=>d.quotaNote))return {text:t('暂无可用的余量读数','No quota readings available'),tone:'mute'}
-    if(!issueText&&shown.length>0&&shown.every(d=>d.quotaUnknown&&d.tone!=='bad'))return {text:t(QUOTA_UNKNOWN_TEXT,'Quota unknown. Send a request to check availability.'),tone:'mute'}
+    if(!issueText&&(shown.every(d=>d.quotaUnknown&&d.tone!=='bad')||configured.length>0&&configured.every(d=>d.noQuotaLookup&&d.tone!=='bad')))
+      return {text:t(QUOTA_UNKNOWN_TEXT,'Quota unknown. Send a request to check availability.'),tone:'mute'}
+    if(!issueText&&configured.length&&configured.every(d=>d.quotaNote||d.noQuotaLookup))return {text:t('暂无可用的余量读数','No quota readings available'),tone:'mute'}
     if(faultParts.length){
       const readyCount=shown.filter(d=>d.state==='ready').length
-      return {text:faultParts.join(' · ')+(readyCount>0?t(' · 另有 '+readyCount+' 条线路可用',` · ${readyCount} other ${readyCount===1?'route':'routes'} available`):''),tone:'bad'}
+      return {text:faultParts.join(' · ')+(readyCount>0?t(' · 另有 '+readyCount+' 条线路可用',` · ${readyCount} other ${readyCount===1?'route':'routes'} available`):''),tone:onlyAttention?'warn':'bad'}
     }
     if(told!==undefined)return {text:t('还没读到用量','No usage data yet'),tone:'mute'}
     if(shown.some(d=>d.status?.kind==='unread'))return {text:issueText+' · '+t(UNREAD_NOTE,'Could not read usage. Retrying automatically.'),tone:'mute'}
@@ -300,6 +351,6 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
   const asOf=t(when+' 的用量','Usage as of '+when)
   if(told!==undefined&&!issueText)return {text:asOf,tone:'mute'}
   return issueText
-    ?{text:issueText+' · '+asOf+t(' · 稍后自动更新',' · Will update automatically'),tone:issueTone}
+    ?{text:issueText+' · '+asOf+(onlyAttention?'':t(' · 稍后自动更新',' · Will update automatically')),tone:issueTone}
     :{text:t('自动更新 · ','Auto-updated · ')+times[times.length-1],tone:'mute'}
 }

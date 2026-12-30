@@ -101,6 +101,20 @@ Of the 13 skipped tests, 9 are cases that do not apply to some APIs. The other 4
 
 **Usage by tool, in a real window.** December 28, 2026, a development build of 0.9.2 in a real DSH 0.4.0-rc.1 window on Linux, with simulated replies. DSH, Claude Code and OpenCode each sent requests. All 64 checks passed, 32 in each language: every token was counted once, the rows added up to the monthly total, and the numbers were the same after a restart.
 
+**0.9.4 development dual-host full suite and real-window first-use tests.** December 29, 2026, with simulated replies (real-account coverage remains the 3 providers listed above).
+
+| Check | Result |
+| --- | --- |
+| DSH 0.4.0-rc.1 full suite + dual type checks | 9,557 passed, 0 failed, 13 skipped |
+| DSH 0.3.0-rc.2 full suite + dual type checks | 9,557 passed, 0 failed, 13 skipped |
+| Separate offline tests (57 files) | 2,809 passed, 0 failed, 7 skipped |
+| Interface checks (EN/ZH, light/dark, narrow/wide) | 344 passed, 0 browser errors |
+| DSH 0.4.0-rc.1 real desktop window first-use setup (Saved / Presets / Custom) | 152 passed (75 ZH + 75 EN independent validation, 40 screenshots, 48 layouts) |
+| 0.9.3 ↔ 0.9.4 upgrade/rollback, multi-key, local gateway & CLI cross-host audit (Windows, DSH 0.3 & 0.4) | 572 scenarios per host; spend safety 796/796, multi-key 667/667, upgrade/rollback 3,186/3,186 each |
+| Panel update and recovery on Windows (DSH 0.4.0-rc.1) | 66 checks passed across 6 cases covering open files, a terminal in the folder, a failed download, a successful update, offline rollback after activation failure and inconsistent version records |
+
+These tests used successive 0.9.4 development builds. The full suites ran before the last changes to update protection. Recovery tests used the real DSH package manager with a local release server and simulated model replies. A URL installation may still check its old source before replacement. In a separate test, losing connectivity then prevented the update and left the old version usable. Power loss during replacement may still require [manual recovery from the backup](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
+
 ## Simulated workdays
 
 We built a simulator that creates a busy day: a few main chats and a batch of background tasks, with per-minute rate limits, a used-up 5-hour quota, a route that is down for 20 minutes, 5 minutes without network and an expired key. Time is virtual and answers are fake. Routing, queueing and billing run the real code.

@@ -63,7 +63,8 @@ function sanitizeWindow(w) {
   return Object.freeze(out)
 }
 
-const resolveBillingGuard = (r, p) => r?.spendPolicy === 'balance-allowed' ? 'warn-hybrid'
+// The overseas MiMo meter reports credits, with no indication of the overage policy in those regions.
+const resolveBillingGuard = (r, p) => (p?.quota === 'mimo' && p.variant !== 'cn-personal') || r?.spendPolicy === 'balance-allowed' ? 'warn-hybrid'
   : (r?.spendPolicy === 'balance-denied' || (p?.tier === 'B' && p.billingBoundary === 'hard-stop')) ? 'subscription-only' : 'warn-hybrid'
 
 function mapReasonCode(r, status) {

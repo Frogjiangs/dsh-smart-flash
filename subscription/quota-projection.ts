@@ -8,6 +8,7 @@ export function projectQuotaBinding(target: Target, st: QuotaReading & { account
     ...(st.reason ? { reason: st.reason === 'OFFICIAL_BALANCE_INSUFFICIENT' ? '官方余额不足' : st.reason } : {}),
     ...(st.quotaUnknown ? { quotaUnknown: true } : {}), ...(st.transientError ? { transientError: true } : {}),
     ...(st.prepaid ? { prepaid: true } : {}),
+    ...(st.billingUnverified ? { billingUnverified: true } : {}),
     ...(st.windows ? { windows: st.windows } : {}), ...(st.proof ? { proof: st.proof } : {}),
     ...(st.includedUsd === undefined ? {} : { includedUsd: st.includedUsd }),
     ...(st.allowanceUsd === undefined ? {} : { allowanceUsd: st.allowanceUsd }),

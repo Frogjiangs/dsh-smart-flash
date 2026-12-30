@@ -405,11 +405,12 @@ test('Add-account searchability (CN/EN/pinyin/aliases), ToS one-liners, and Ark/
   // Ark ToS explicitly mentions request aggregation & multi-account splitting
   assert.match(providerSearchMeta('volcengine-ark-coding').tos.zh, /请求聚合/)
   assert.match(providerSearchMeta('volcengine-ark-coding').tos.zh, /多账号/)
-  // Ark Coding & Agent stay read-only / outside gateway; Qianfan Personal is promoted to 4-tier consent with Flash 1214
+  // Ark stays read-only. Qianfan supports explicit models after account confirmation.
   assert.equal(gatewayProduct('volcengine-ark-coding'), undefined)
   assert.equal(gatewayProduct('volcengine-ark-agent'), undefined)
   assert.ok(gatewayProduct('baidu-qianfan-token-personal'))
-  assert.deepEqual(getCatalogProfile('baidu-qianfan-token-personal').flash1214Ids, ['deepseek-v4.1-flash-1214'])
+  assert.deepEqual(getCatalogProfile('baidu-qianfan-token-personal').flash1214Ids, [])
+  assert.equal(getCatalogProfile('baidu-qianfan-token-personal').supportedModelIds[0], 'deepseek-v4.1-flash-1017')
   // One list, read off the catalog: whatever has an `intro` or can join is offered, and nothing else is.
   const { sources } = listSources([], {}, new Set(), { includeCatalog: true })
   const offered = CATALOG_PROFILES_0615.filter(p => p.intro).map(p => p.defaultProvider)

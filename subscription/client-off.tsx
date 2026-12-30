@@ -15,29 +15,54 @@ const nameOf=(catalog:Catalog|undefined,m:ModelChoice|undefined)=>
 const serves=(catalog:Catalog|undefined,m:{provider:string;model?:string}|undefined)=>
   m!==undefined&&catalog?.groups?.some(g=>g.id===m.provider&&(m.model===undefined?Boolean(g.models?.length):g.models?.some(x=>x.id===m.model)))===true
 
+const pendingCheck=(v:LiveView):boolean=>{
+  const provider=v.whenOff?.kind==='paid'?v.whenOff.model?.provider:undefined
+  if(!provider||!Array.isArray(v.endpoints)||!Array.isArray(v.channels))return false
+  return v.endpoints.some(ep=>{
+    if(!ep.enabled)return false
+    const ch=v.channels.find(c=>c.id===ep.route)
+    const ref=ep.providerRef??ch?.defaultProvider
+    return ref===provider&&ch?.billing==='subscription'&&!ch.overageConsent&&ch.quota!=='none'
+      &&(ep.status?.kind==='stale'||ep.status?.kind==='unread'||(ep.status?.kind==='model'&&ep.status.manual!==undefined))
+  })
+}
+
 export function OffNote({read,models}:{read:()=>Promise<LiveView>;models:ReadModels}):JSX.Element {
   useLocale()
   const [off,setOff]=useState<LiveView['whenOff']>()
+  const [checking,setChecking]=useState(false)
   const [catalog,setCatalog]=useState<Catalog>()
   useEffect(()=>{
-    let live=true
-    void read().then(v=>{if(live)setOff(v.whenOff)},()=>{})
+    let live=true,timer:ReturnType<typeof setTimeout>|undefined
+    const delays=[120,300,700,1500]
+    const poll=(step:number)=>{
+      void read().then(v=>{
+        if(!live)return
+        setOff(v.whenOff)
+        const waitMore=step<delays.length&&pendingCheck(v)
+        setChecking(waitMore)
+        if(waitMore)timer=setTimeout(()=>poll(step+1),delays[step])
+      },()=>{if(live)setChecking(false)})
+    }
+    poll(0)
     void models().then(r=>{if(live)setCatalog(r?.value)},()=>{})
-    return ()=>{live=false}
+    return ()=>{live=false;clearTimeout(timer)}
   },[read,models])
   const name=nameOf(catalog,off?.model)
-  const chats=off&&{
+  const shownKind=checking&&off?.kind==='paid'?'checking':off?.kind==='paid'&&catalog&&!serves(catalog,off.model)?'ask':off?.kind
+  const chats=off&&shownKind&&{
+    checking:t(`正在核对你的「${name}」套餐状态…`,`Checking your ${name} plan status…`),
     keep:t(`新对话用的是「${name}」，不受影响。`,`New chats use ${name} and are not affected.`),
     back:t(`新对话会自动换回你原来的「${name}」。以后重新启用，再换回 Smart Flash。`,`New chats go back to ${name}, the model you had before. When you enable the plugin again, they return to Smart Flash.`),
     paid:t(`新对话要先点输入框右下角的「请选择模型」选一次。你原来的「${name}」可能按量扣费，所以不自动换回去。`,`For new chats, click Select model at the bottom right of the message box and pick one. ${name}, the model you had before, may charge per use, so it is not switched back by itself.`),
     ask:t('新对话要先点输入框右下角的「请选择模型」选一次。','For new chats, click Select model at the bottom right of the message box and pick one.'),
   // DSH names a default of its own before anybody has set it up. Nobody misses that one.
-  }[off.kind==='paid'&&catalog&&!serves(catalog,off.model)?'ask':off.kind]
+  }[shownKind]
   const p={margin:'0 0 8px'} as const
   return <div data-sfl="off-note" style={{fontSize:14,lineHeight:1.6,color:'var(--dsw-alias-label-secondary,inherit)',overflowWrap:'anywhere'}}>
     <p style={{...p,marginBottom:16}}>{t('账号和额度点输入框旁的 ⚡ 看。接编程工具和其他设置在「设置 → Flash 1214 · 订阅线路」。','For accounts and quota, click ⚡ next to the message box. Coding tools and other settings are under Settings → Flash 1214 · Subscription Routes.')}</p>
     <h3 style={{margin:'0 0 6px',fontSize:14,fontWeight:600,color:'var(--dsw-alias-label-primary,inherit)'}}>{t('停用或卸载以后','After you disable or uninstall it')}</h3>
-    {chats&&<p style={p} data-sfl={'off-'+off!.kind}>{chats}</p>}
+    {chats&&<p style={p} data-sfl={'off-'+shownKind}>{chats}</p>}
     <p style={p}>{t('用过 Smart Flash 的旧对话，点输入框右下角的「请选择模型」选一个，就能接着聊，内容都在。','In older chats that used Smart Flash, click Select model at the bottom right of the message box, pick one and carry on. Nothing in them is lost.')}</p>
     {catalog?.auxiliarySlots!==undefined&&<p style={p} data-sfl="off-helpers">{t('起标题这类小活会回到 DSH 自己挑的模型，登录了 DeepSeek 账号的话，可能从余额扣。介意就先到「设置 → 模型 → 辅助模型」改好。','Small jobs such as chat titles go back to the model DSH picks, which may use your DeepSeek balance if you are signed in. To avoid that, first set one under Settings → Models → Auxiliary model.')}</p>}
     <p style={p}>{t('账号、密钥和设置都留着，重新装上接着用。','Accounts, keys and settings stay for when you come back.')}</p>

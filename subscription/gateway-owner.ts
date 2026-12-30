@@ -107,7 +107,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       telemetry?.refuse(clientId, { reason: why, ...(about.at !== undefined && { at: about.at }), ...(about.guess && { guess: true }) })
       return gatewayRefusal(why, { lang, ...about })
     }
-    if (reason === 'search') return gatewayRefusal('search', { lang })
+    if (reason === 'search' || reason === 'format') return gatewayRefusal(reason, { lang })
     if (status === 413) return gatewayRefusal('large', { lang })
     if (reason === 'crowded') return gatewayRefusal('crowded', { lang })
     if (!running()) return say(phase === 'starting' ? 'moment' : 'closing')
@@ -457,7 +457,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
           telemetry?.removeClient(clientId)
           engine?.warmer.forget(clientId)
           // Re-read before editing so revoking a grant preserves changes made by the CLI.
-          try { openClientCapsStore(d.root).clearClient(clientId) }
+          try { openClientCapsStore(d.root, { waitMs: 150 }).clearClient(clientId) }
           catch { /* A stale cap cannot authorize a request. */ }
         }
         return !liveGrants.get(clientId)

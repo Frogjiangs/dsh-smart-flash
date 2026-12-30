@@ -143,7 +143,7 @@ describe('what a tool prints when no account can answer', () => {
     expect(gatewayRefusal('limits', { at: later, now })).toContain('around Jan 22, 08:05')
     expect(gatewayRefusal('limits', { lang: 'zh', at: new Date(2026, 11, 28, 23, 31).getTime(), guess: true, now })).toContain('23:31 后再试')
     // Nobody knows, or a provider that sends nonsense.
-    for (const at of [undefined, Infinity, 1e18]) expect(gatewayRefusal('limits', { at, now })).toBe('Smart Flash: all accounts used up. See ⚡ in DSH.')
+    for (const at of [undefined, Infinity, 1e18]) expect(gatewayRefusal('limits', { at, now })).toBe('Smart Flash: eligible accounts reached their limits. See ⚡ in DSH.')
     for (const reason of GATEWAY_REFUSALS) for (const lang of ['zh', 'en'] as const) {
       const text = gatewayRefusal(reason, { lang, model: 'deepseek-v4.1-flash-1214', at: new Date(2027, 11, 30, 8, 5).getTime(), now })
       expect(text, reason).toContain('Smart Flash')

@@ -2,7 +2,7 @@
  * speed/degradation telemetry, and concurrency tightening (0 node:* imports, erasable TS). */
 import { periodEnd } from './lines-types.ts'
 export { isOld } from './lines-types.ts'
-import type { LiveMeter, LiveRoute, LiveStatusKind } from './contracts.ts'
+import type { LiveMeter, LiveRoute, LiveStatus, LiveStatusKind } from './contracts.ts'
 import { CACHE_WINDOW, WAIT, finite, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
 import { GO_PROVIDER, minUsdWarnOf } from './profiles/builtin.ts'
 import { save } from './state-files.ts'
@@ -190,25 +190,26 @@ export function spentOf(m: LiveMeter, now: number, was?: Line['spent'], route?: 
   const blocking = blockingOf(m)
   // An expired reading alone is not a refusal. An explicit account limit or unproven spend policy still applies to open windows.
   if (m.windows?.length && !blocking.length && m.reason !== 'INSUFFICIENT_CREDITS' && m.reason !== 'SUBSCRIPTION_UNPROVEN') return undefined
-  const at = resetTimes(blocking)
+  const at = resetTimes(blocking), why = m.billingUnverified ? { billing: true as const } : {}
   if (!at.length) {
     const minUsd = route === undefined ? 1 : minUsdWarnOf(route)
     const floor = minUsd !== undefined && !m.windows?.length && m.reason !== 'INSUFFICIENT_CREDITS'
       && (m.includedUsd ?? 0) > 0 && (m.includedUsd ?? 0) < minUsd
-    return floor ? { look: now + WAIT.readEveryMs, floor: true } : { look: now + WAIT.readEveryMs }
+    return { look: now + WAIT.readEveryMs, ...floor ? { floor: true as const } : {}, ...why }
   }
   if (at.every(t => t > now)) {
     const back = Math.min(Math.max(...at), now + MAX_REST_MS)
-    return { back, look: back }
+    return { back, look: back, ...why }
   }
   const late = (was?.late ?? 0) + 1
   const back = now + Math.min(WAIT.restMaxMs, WAIT.lateLookMs * 2 ** (late - 1))
-  return { back, look: back, late }
+  return { back, look: back, late, ...why }
 }
 
 export type LineFacts = Partial<Pick<Line, 'paused' | 'spent' | 'restUntil' | 'restKind' | 'guess' | 'retrySource' | 'recheck' | 'meter' | 'reading' | 'answered'>> & {
   ep?: Pick<Line['ep'], 'route'>; route?: LiveRoute
   busy: number; limit: number; on: boolean; metered: boolean; insufficient?: boolean; confirm?: boolean; problem?: string | undefined; monthlyResetDay?: number
+  manual?: LiveStatus['manual'] | 'fault' | 'consent'
 }
 
 /** When a resting line comes back, as the user is told: for a used-up quota the window's own reset, however far,

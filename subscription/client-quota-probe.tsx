@@ -38,7 +38,7 @@ export function QuotaProbeCard({result,lang,accountName,route,warningShown}:{
 }):JSX.Element {
   const current=useLocale()
   const plan=planOf(result.adapterId)??planOf(route)
-  const formatted=formatQuotaProbeResult({...result,overageWarning:result.overageWarning??plan?.overageWarning,
+  const formatted=formatQuotaProbeResult({...result,adapterId:plan?.id??result.adapterId,overageWarning:result.overageWarning??plan?.overageWarning,
     accountName:accountName??result.accountName},lang??current)
   const d=PROBE_I18N[formatted.lang]
   const {warning}=formatted

@@ -7,6 +7,8 @@ import type { ChannelDescriptor, StoredProviderProfile } from './quota-dto.ts'
 import { hideSecrets, typedKey } from './secret-shape.ts'
 
 export const LIVE_MODEL_ID = 'flash-1214'
+/** The least a line must offer to be used, and what is declared while no line can be read. */
+export const LIVE_CONTEXT_WINDOW = 128_000
 export const SUPPORTED_NEW_APIS: ReadonlySet<string> = new Set(['openai-completions'])
 export const UNSUPPORTED_API_REASON = '这种接口这一版还没支持'
 
@@ -21,6 +23,12 @@ export const nonEmptyStr = (v: unknown): string | undefined => typeof v === 'str
 export const providerNamed = (id: unknown): boolean => typeof id === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(id)
 export const keyNamed = (env: unknown): boolean => typeof env === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(env)
 export const stripTrailingSlashes = (url: string): string => url.replace(/\/+$/, '')
+
+const ADDR_TLD = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|dev|app|cloud|cn|co|me|xyz|local|internal|lan|home|run|sh|so|top|tech|info|site|online)(?![A-Za-z0-9-])/i
+const ADDR_PORT = /(?:端口|\bport)\s*[:：#]?\s*\d{2,5}|(?:^|\D)(?:11434|8080|8000|8443|8888|3000|5000|9000)(?!\d)/i
+export const addressLike = (text: string): boolean => /[:/\\@]/.test(text) || /^www\./i.test(text)
+  || /(?:^|[^A-Za-z0-9-])localhost(?![A-Za-z0-9-])/i.test(text) || /(?:^|\D)\d{1,3}(?:\.\d{1,3}){3}(?!\d)/.test(text)
+  || ADDR_TLD.test(text) || ADDR_PORT.test(text)
 
 const unsafeHeader = /^(?:authorization|proxy-authorization|host|cookie|x-api-key|api-key|x-auth-token|x-access-token|x-secret-key|x-token|x-goog-api-key|anthropic-api-key|ocp-apim-subscription-key)$/i
 const OFFICIAL_API_HOST = new URL(DEEPSEEK_CHAT_URL).hostname.toLowerCase()

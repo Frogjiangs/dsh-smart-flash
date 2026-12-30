@@ -128,7 +128,7 @@ export function rowCapabilities(id: string, row: Pick<ModelRow, 'product' | 'mod
     deepseekThinking: mimo || (flash && product.id === 'opencode-go'),
     jsonObject,
     jsonSchema,
-    strictSchema: jsonSchema,
+    strictSchema: spec?.strictTools ?? jsonSchema,
     responseFormats,
     toolChoices,
     parallelToolCalls,
@@ -141,12 +141,10 @@ export function describeModel(id: string, rows: ModelRow[], wires: GatewayWire[]
   const contextWindow = min(rows.map(r => r.contextWindow)), maxOutputTokens = min(rows.map(r => r.maxOutputTokens))
   const caps = rows.map(r => rowCapabilities(id, r))
   const reasoning = caps.length > 0 && caps.every(c => c.reasoning)
-  const jsonObject = caps.length === 0 || caps.every(c => c.jsonObject)
-  const jsonSchema = caps.length > 0 && caps.every(c => c.jsonSchema)
-  const strictSchema = caps.length > 0 && caps.every(c => c.strictSchema)
+  // As with pictures, one account is enough: the engine gives a request for JSON only to those that can return it.
+  const responseFormats: string[] = caps.length ? [...new Set(caps.flatMap(c => [...c.responseFormats]))] : ['json_object']
+  const strictSchema = caps.some(c => c.strictSchema)
   const parallelToolCalls = caps.length === 0 || caps.every(c => c.parallelToolCalls)
-  const rawFormats = caps.length ? caps[0]!.responseFormats.filter(f => caps.every(c => c.responseFormats.includes(f))) : ['json_object']
-  const responseFormats = rawFormats.length ? rawFormats : caps.some(c => c.responseFormats.includes('text')) ? ['text'] : []
   const rawTools = caps.length ? caps[0]!.toolChoices.filter(tc => caps.every(c => c.toolChoices.includes(tc))) : ['required', 'function']
   const toolChoices = rawTools.length ? rawTools : caps.some(c => c.toolChoices.includes('auto')) ? ['auto'] : []
   const allowedBetas = caps.length ? caps[0]!.allowedBetas.filter(b => caps.every(c => c.allowedBetas.includes(b))) : []
@@ -161,8 +159,8 @@ export function describeModel(id: string, rows: ModelRow[], wires: GatewayWire[]
     id, ...(contextWindow && { contextWindow }), ...(maxOutputTokens && { maxOutputTokens }),
     // Requests with pictures go to the accounts that take them, so one is enough.
     images: rows.some(r => r.sees),
-    capabilities: { wires, toolWires: wires, streaming: true, reasoning, json_object: jsonObject,
-      json_schema: jsonSchema, parallel_tool_calls: parallelToolCalls },
+    capabilities: { wires, toolWires: wires, streaming: true, reasoning, json_object: responseFormats.includes('json_object'),
+      json_schema: responseFormats.includes('json_schema'), parallel_tool_calls: parallelToolCalls },
     policy: Object.fromEntries(wires.map(wire => [wire, wire === 'gemini' ? { ...policy, thinkingModes: [] } : policy])),
   }
 }

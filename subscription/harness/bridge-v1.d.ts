@@ -144,7 +144,7 @@ export type LiveView = {
     input?: number, output?: number, cacheRead?: number, auxiliary?: boolean, effort?: string,
     refusal?: 'auth' | 'billing' | 'permission' | 'region' | 'rate' | 'quota' | 'connect' | 'upstream' | 'model' | 'request',
     retryAfterMs?: number,
-    routeReason?: 'first' | 'retained' | 'manual' | 'checkpoint' | 'wait-expired' | 'quicker' | 'retry' | 'unavailable'
+    routeReason?: 'first' | 'retained' | 'manual' | 'checkpoint' | 'wait-expired' | 'quicker' | 'peak' | 'retry' | 'unavailable'
   }[]
   message?: string
   providers?: { id: string, name: string, route?: LiveRoute, fill?: true }[]

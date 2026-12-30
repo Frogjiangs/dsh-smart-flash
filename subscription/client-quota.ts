@@ -2,16 +2,17 @@
 import type {Tone} from './client-ui.tsx'
 import {DEFAULT_REGISTRY} from './channels.ts'
 import {doubleNow} from './double-hours.ts'
+import {peakIsEstimate} from './plan-time.ts'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import {accountCache,accountSpeed} from './client-metrics.ts'
 import {hasSharedAccountCache,quotaDisplayModeOf} from './profiles/builtin.ts'
-import {WORDS,backAt,brokenKeys,clock,dayText,healthCounts,healthOf,isBusy,statusHealth,type Health} from './client-health.ts'
+import {WARNING_ORDER,WORDS,backAt,brokenKeys,clock,dayText,healthCounts,healthOf,isBusy,needsUsageCheck,statusHealth,type Health} from './client-health.ts'
 import {
-  QUOTA_UNKNOWN,WINDOW,accountsOf,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,
+  QUOTA_UNKNOWN,WINDOW,accountsOf,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,planHealth,usageHold,
   isPaygRoute,isRecord,notSetUp,pickShort,remainText,remainTone,routeName,routesOf,usd,windowRank,
   type AccountRemain,type CapacitySummary,type LiveViewExt,
 } from './client-live.tsx'
-import type {LiveIdleReason,LivePick,LiveRoute} from './contracts.ts'
+import type {LiveIdleReason,LivePick,LiveRoute,QuotaKind} from './contracts.ts'
 import {cycleOfDay,cycleOfReset,paceWords,weekOfReset,windowPace,type Cycle} from './client-pace.ts'
 import {PROBE_I18N,type ProbeI18nKey} from './probe-format-i18n.mjs'
 
@@ -66,6 +67,7 @@ export interface QuotaLine {
   /** 这条线上有号在跑，或下一个号在这条线（小条线名加深）。 */
   on:boolean
   pace:boolean;peak?:boolean
+  peakEstimate?:boolean
   /** 峰时到几点结束（HH:MM）。宿主没报或已经过了就没有。 */
   peakUntil?:string
   shared?:boolean;speech:string
@@ -92,10 +94,15 @@ export const UNREAD_CELL='余量待更新',NOT_READ='还没读到用量'
 const notRead=()=>t(NOT_READ,'No usage data yet')
 
 /** 要先核对清楚才用的套餐（MiniMax、Chutes），这一刻为什么没在用：读数过期，正在重读；或者账户里有余额之类，会多扣钱。 */
-function notUsed(h:Health,account:LiveViewExt['accounts'][number]|undefined):Health {
-  if(account?.usable!==false||h.code!=='unread'&&h.code!=='ok')return h
-  const {meter}=account,why=PROBE_I18N[isEn()?'en':'zh'][`detail_${meter?.reason}` as ProbeI18nKey]
-  if((meter?.reason?.startsWith('CHUTES_')||meter?.reason?.startsWith('VENICE_'))&&why){const word=t('暂不使用','Not used for now');return {...healthOf('unread',why),word,text:word,tone:'warn'}}
+function notUsed(h:Health,account:LiveViewExt['accounts'][number]|undefined,quota:QuotaKind|undefined):Health {
+  const text=(reason:string|undefined)=>PROBE_I18N[isEn()?'en':'zh'][`detail_${reason}` as ProbeI18nKey]
+  if(h.code==='billing'&&account?.status?.billing)return {...h,note:text('SUBSCRIPTION_UNPROVEN')}
+  if(account?.usable!==false)return h
+  const {meter}=account,held=usageHold(h,meter,quota)
+  if(!held&&h.code!=='unread'&&h.code!=='ok')return h
+  const why=!held?undefined:text(meter?.reason)??(held==='usage-key'?t('查用量的管理密钥无效，请更换这个账号的管理密钥。','The management key for reading usage is invalid. Replace the management key of this account.')
+    :held==='refused'?t('服务商拒绝了用量查询。请到服务商控制台核对账号状态和密钥权限。','The provider refused the usage check. Check the account status and key permissions in the provider console.'):undefined)
+  if(held){const word=t('暂不使用','Not used for now');return {...healthOf(held,why??WORDS[held].word,'unavailable'),word,text:word}}
   return h.note?h:healthOf('unread',meter&&t('读数过期，正在重读','Out-of-date reading, reading it again'),'expired')
 }
 /** 一个账号现在怎样，主面板、管理页和读屏同用这一份：服务给的词，小字写恢复时刻和坏掉的其他密钥。
@@ -103,7 +110,7 @@ function notUsed(h:Health,account:LiveViewExt['accounts'][number]|undefined):Hea
 export function accountStatus(view:LiveViewExt,group:string,now:number):Health {
   const keys=view.endpoints.filter(e=>isRecord(e)&&e.group===group)
   const account=view.accounts?.find(a=>a.group===group),status=account?.status??keys[0]?.status
-  const h=notUsed(statusHealth(status,now),account)
+  const h=notUsed(account?planHealth(account.route,status,account.meter,now):statusHealth(status,now),account,view.channels.find(c=>c.id===account?.route)?.quota)
   const flight=keys.reduce((n,e)=>n+(finite(e.inFlight)?e.inFlight:0),0)
   const paying=h.code==='off'&&flight>0&&isOfficialBalanceRoute(keys[0]?.route)
     ?t('已发出的 '+flight+' 条仍在扣费',`${flight} active ${flight===1?'request is':'requests are'} still billable`):undefined
@@ -130,7 +137,7 @@ function rowsOf(view:LiveViewExt,route:LiveRoute,now:number):AccountRemain[] {
 }
 
 export const credentialProblem=(h:Health)=>h.code==='key'
-const blockedAccount=(h:Health)=>h.tone==='bad'||h.code==='absent'
+const blockedAccount=(h:Health)=>h.tone==='bad'||h.code==='absent'||needsUsageCheck(h.code)
 
 const cellKind=(h:Health,left:number|undefined,stale:boolean,busy:boolean,next:boolean):CellKind=>
   h.code==='absent'?'unknown':h.tone==='bad'?'bad':h.code==='quota'?'out':h.tone==='warn'?'lim'
@@ -185,7 +192,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
     const rows=rowsOf(view,route,now).map(a=>{
       const listed=view.accounts?.find(x=>x.route===route&&x.group===a.group)
       // 没单列的（整条线一个号，或几个号全停用）说这条线自己的状态。
-      const health=listed?accountStatus(view,a.group,now):statusHealth(a.diag.status,now)
+      const health=listed?accountStatus(view,a.group,now):planHealth(route,a.diag.status,view.meters[route],now)
       // 复用线路详情的账号汇总。每把密钥会重复带同一份 groupInFlight，不再相加。
       const capGrp=cap?.routes[route]?.groups.find(g=>g.id===a.group)
       const grp=view.groups?.find(g=>g.id===a.group)
@@ -216,7 +223,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
       // 已失效、余额不足：上次的金额、百分比和细条都不再画、不再念，只留名字和原因（小条那格本来就是空红框）。
       // 实时 429 判成额度用完（status.kind==='quota'，不含 $1 保护线 floor）而旧表仍是正数余量：清掉旧百分比和细条，按 0% 算合计。
       const blocked=blockedAccount(health)
-      const liveExhausted=!blocked&&a.diag.status?.kind==='quota'&&!a.meters.some(m=>m.spent||(m.left!==undefined&&m.left<=0))&&!(mode==='money'&&a.diag.includedUsd!==undefined&&a.diag.includedUsd<=0)
+      const liveExhausted=!blocked&&!a.diag.status?.usagePending&&a.diag.status?.kind==='quota'&&!a.meters.some(m=>m.spent||(m.left!==undefined&&m.left<=0))&&!(mode==='money'&&a.diag.includedUsd!==undefined&&a.diag.includedUsd<=0)
       const left=blocked?undefined:liveExhausted?0:a.low?.left
       const next=nextGroup!==undefined&&nextGroup===a.group&&(go===undefined||go.route===route)
       const kind=cellKind(health,left,stale,busy,next)
@@ -272,13 +279,18 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary)
     const ch=view.channels.find(c=>c.id===route)
     const modelId=view.model?.id
     const shared=accounts.length>0&&hasSharedAccountCache(route)
-    const peak=accounts.length>0&&(ch?.peakMultiplier!==undefined?ch.peakMultiplier===2
+    const ends=ch?.peakEndsAt
+    const fresh=ch?.peakMultiplier!==undefined&&(!finite(ends)||ends>now)
+    const peak=accounts.length>0&&(fresh?ch.peakMultiplier===2
       :doubleNow(route,now,modelId)||ch?.quota!==undefined&&doubleNow(ch.quota,now,modelId))
-    const ends=ch?.peakEndsAt,peakUntil=peak&&finite(ends)&&ends>now?clock(ends):undefined
+    const peakUntil=peak&&finite(ends)&&ends>now?clock(ends):undefined
+    const peakKey=doubleNow(route,now,modelId)?route:ch?.quota!==undefined&&doubleNow(ch.quota,now,modelId)?ch.quota:route
+    const peakEstimate=peak&&peakIsEstimate(peakKey,now,modelId)
     const remaining=pool===undefined?note??notRead():isEn()?remainText(pool)+' left'+(old?' ('+old+')':''):'余 '+remainText(pool)+(old?'（'+old+'）':'')
     const speech=name+(count?' '+count:'')+' '+remaining
     return {route,name,short:pickShort(route,view),mode,columns,accounts,...scope?{scope}:{},...pool!==undefined?{pool}:{},poolKind,
-      ...note!==undefined?{note:{text:note,tone:'mute' as const}}:{},on,pace:accounts.some(x=>x.pace!==undefined),...peak?{peak:true}:{},...peakUntil?{peakUntil}:{},...shared?{shared:true}:{},speech}
+      ...note!==undefined?{note:{text:note,tone:'mute' as const}}:{},on,pace:accounts.some(x=>x.pace!==undefined),
+      ...peak?{peak:true}:{},...peakEstimate?{peakEstimate:true}:{},...peakUntil?{peakUntil}:{},...shared?{shared:true}:{},speech}
   })
 }
 
@@ -303,7 +315,7 @@ export function chipWord(lines:readonly QuotaLine[]):{text:string;tone:Tone}|und
     :{text:hit.length===1&&!hit[0]!.unnamedMulti&&wide(hit[0]!.label)<=8?hit[0]!.label+' '+word:t(hit.length+' 个'+word,word+' × '+hit.length),tone}
   const bad=all.filter(a=>a.kind==='bad'),reds=healthCounts(bad.map(a=>a.health))
   if(bad.length)return say(bad,reds.length===1?reds[0]!.word:t('要处理','Needs attention'),'bad')
-  for(const code of ['quota','fault','rate'] as const){
+  for(const code of WARNING_ORDER){
     const hit=say(all.filter(a=>a.health.code===code),WORDS[code].word,'warn')
     if(hit)return hit
   }

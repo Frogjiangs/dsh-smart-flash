@@ -93,8 +93,9 @@ it.each(['postpaid', 'ok', 'missing', '503'])('unconfirmed StepFun with %s only 
     setLocale(lang)
     const { line, html } = home(view)
     const account = line.accounts[0]!
-    expect(account.health.code).toBe('confirm')
-    expect(html).toContain('data-sfl="confirm-account"')
+    expect(account.health.code).toBe(mode === 'postpaid' ? 'billing' : 'confirm')
+    expect(html).toContain(mode === 'postpaid' ? 'data-sfl="review-billing"' : 'data-sfl="confirm-account"')
+    if (mode === 'postpaid') expect(html).not.toContain('data-sfl="confirm-account"')
     if (mode === 'postpaid') expect(account.word?.text).toContain(lang === 'en' ? 'Prepaid billing not verified' : '未核实为预付费')
     else if (mode === 'ok') expect(account.word?.text).toContain(lang === 'en' ? 'Prepaid account verified' : '已核实为预付费')
     else expect(account.word?.text).not.toMatch(/预付费|prepaid/i)

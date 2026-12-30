@@ -1,10 +1,11 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState,type JSX,type KeyboardEvent,type MouseEvent} from 'react'
+import {isReusableDiscovered} from './channels.ts'
 import {LIVE_MODEL,LIVE_PROVIDER,SIGN_IN,type LivePick} from './contracts.ts'
 import {
   AWAKE_FAILED,LIVE_MODEL_NAME,OFFICIAL_BALANCE_ROUTE,accountShort,accountsOf,accountsStatus,autoSpeedInfo,calloutIssue,
-  anotherAccountHelps,formatWaitingText,isOfficialBalanceRoute,isPaygRoute,noneAdded,notSetUp,pickName,pickShort,pickStatus,picksOf,plainRoute,
+  anotherAccountHelps,formatWaitingText,isOfficialBalanceRoute,isPaygRoute,noneAdded,notSetUp,pickHold,pickName,pickShort,pickStatus,picksOf,plainRoute,
   routeAccountsStatus,routeName,safeRawText,safeText,sessionFacts,toldRoute,
-  type ActionableIssue,type CapacitySummary,type IssueAction,type LiveViewExt,
+  type ActionableIssue,type CapacitySummary,type IssueAction,type LiveViewExt,type RouteMeterDiagnosis,
 } from './client-live.tsx'
 import type {Diags,HomePosition,OpenManage,PanelProps} from './client-panel-types.ts'
 import {usesShortNameInPickedNote} from './profiles/builtin.ts'
@@ -24,24 +25,34 @@ import {isEn,t,tr,useLocale} from './client-i18n.ts'
 
 export {TWO_LINES} from './client-home-parts.tsx'
 
-export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number};channels?:readonly {id:string;name:string}[]}):string{
+/** 手选的线路现在接不了：别的订阅会先接，不能再写「只用」。能接，或等恢复后仍由它接，就没有这一段。 */
+function pickedAway(view:LiveViewExt,diag:RouteMeterDiagnosis|undefined):{why?:string}|undefined {
+  const hold=view.pick==='auto'?'only':diag?.notPrepaid?'out':pickHold(view)
+  if(hold==='only')return undefined
+  if(hold==='first')return {}
+  const why=diag?.notPrepaid?t('它未核实为预付费','It is not verified as prepaid'):diag?.code==='confirm'?t('它还没确认','It is not confirmed yet'):t('它现在用不了','It cannot be used now')
+  if(!view.accounts.some(a=>a.usable&&a.route!==view.pick&&!isPaygRoute(view,a.route)))return {why}
+  return {why:why+(isOfficialBalanceRoute(view.pick)?t('，先用订阅账号',', so subscriptions are used for now'):t('，先用别的订阅账号',', so other subscriptions are used for now'))}
+}
+
+export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number};channels?:readonly {id:string;name:string}[]},away?:{why?:string}):string{
   const p=view.picked
   if(!p||typeof p.at!=='number'||!Number.isFinite(p.at)||p.at<=0)return ''
   const valid=plainRoute(view.pick)
   const routeLabel=usesShortNameInPickedNote(view.pick)?pickShort(view.pick):isOfficialBalanceRoute(view.pick)?routeName(view.pick)
     :view.channels?.find(c=>c.id===view.pick)?.name??routeName(view.pick)
-  const to=view.pick==='auto'?t('「自动」','Auto'):!valid?undefined:t('只用 '+routeLabel,`${routeLabel} only`)
+  const to=view.pick==='auto'?t('「自动」','Auto'):!valid?undefined:away?t('优先用 '+routeLabel,'prefer '+routeLabel):t('只用 '+routeLabel,`${routeLabel} only`)
   if(to===undefined)return ''
   const d=new Date(p.at)
   const hm=[d.getHours(),d.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':')
   const sameDay=d.toDateString()===new Date().toDateString()
   if(isEn()){
     const day=sameDay?'':`${d.getMonth()+1}/${d.getDate()} `
-    return p.by==='t3'?`Automation switched route to ${to} at ${day}${hm}`
-      :p.by==='user'?`You switched route to ${to} at ${day}${hm}`:`Switched route to ${to} at ${day}${hm}`
+    return (p.by==='t3'?`Automation switched route to ${to} at ${day}${hm}`
+      :p.by==='user'?`You switched route to ${to} at ${day}${hm}`:`Switched route to ${to} at ${day}${hm}`)+(away?.why?'. '+away.why:'')
   }
   const day=sameDay?'':`${d.getMonth()+1}月${d.getDate()}日 `
-  return `${p.by==='t3'?'自动任务':p.by==='user'?'你':''}在 ${day}${hm} 把线路改成了${to}`
+  return `${p.by==='t3'?'自动任务':p.by==='user'?'你':''}在 ${day}${hm} 把线路改成了${to}${away?.why?'；'+away.why:''}`
 }
 
 export const PICK_REACH='换线路时，这个会话和它派出的任务一起换，已发出的消息不变'
@@ -55,7 +66,8 @@ export function pickScope(view:LiveViewExt):ScopePart[]|undefined {
   if(isOfficialBalanceRoute(view.pick))return [{text:en?`${who} will also use Official Balance (billed).`:`${who}也会用官方余额，同样扣费。`,warn:true}]
   const offShort=pickShort(OFFICIAL_BALANCE_ROUTE,view)
   const cost:ScopePart[]=!view.model&&officialRow(view)?.on
-    ?[{text:en?` Choosing Auto or ${offShort} may also bill tasks.`:`选「自动」或「${offShort}」，任务也可能扣费。`,warn:true}]:[]
+    ?view.manualPaymentFor?[{text:en?` Choosing ${offShort} may also bill tasks.`:`选「${offShort}」，任务也可能扣费。`,warn:true}]
+    :[{text:en?` Choosing Auto or ${offShort} may also bill tasks.`:`选「自动」或「${offShort}」，任务也可能扣费。`,warn:true}]:[]
   const at=(f.accounts??[]).flatMap(({group,count}):{count:number;part:ScopePart}[]=>{
     const a=view.accounts?.find(x=>x.group===group)
     // Switched off, its account is no longer listed, yet a request already out still pays.
@@ -120,6 +132,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const taskCost=sessionOnly&&!view.model&&officialRow(view,now)?.on
     ?isOfficialBalanceRoute(view.pick)
       ?t('当前线路是官方余额，用到会扣费。','The current route uses Official Balance and is billed.')
+      :view.manualPaymentFor?t('「自动」不会使用官方余额。','Auto won’t use Official Balance.')
       :t('选「自动」时，订阅不够用可能会扣费。','Auto may bill Official Balance when subscriptions cannot cover the request.')
     :undefined
   const session={view,facts:sessionFacts(view)}
@@ -216,7 +229,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const foldDiff=Boolean(unreadDiffs.length>0&&(callout||quietLoginNotice))
   const differenceCard=unreadDiffs.length>0&&<DifferenceCard secondary={foldDiff||useModelPrimary} items={unreadDiffs} view={view}
     otherReady={otherReady} draftHost={props.draftHost} onAck={props.onAckDiffs} onClose={onClose}/>
-  const picked=pickedNote(view)
+  const picked=pickedNote(view,pickedAway(view,diags[view.pick]))
   const awakeFailed=view.keepAwake?.enabled&&view.keepAwake.state==='failed'
   const moreNotices=Boolean(foldDiff||goneEps.length||awakeFailed)
   const moreNoticesSummary=callout&&differenceCard?t(`另有 ${unreadDiffs.length} 项变化`,`${unreadDiffs.length} more change${unreadDiffs.length===1?'':'s'}`)
@@ -260,7 +273,9 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
       {!sessionOnly&&noneSetUp&&<div className="sfl-empty" data-sfl="setup-empty">
         <ol className="sfl-empty-steps">
           <li>
-            <b>{t('添加一个订阅账号，填入 API 密钥。','Add a subscription account and enter its API key.')}</b>
+            <b>{view.discovered?.some(isReusableDiscovered)
+              ?t('DSH 里已有可接入的订阅账号，点「加账号」核对密钥后接入。','DSH already has a subscription account you can link. Click “Add account” to check its key and connect it.')
+              :t('添加一个订阅账号，填入 API 密钥。','Add a subscription account and enter its API key.')}</b>
             <button type="button" className="sfl-btn sfl-btn-primary" data-sfl="setup-add"
               aria-disabled={busy!==null||openingSettings||undefined} aria-busy={openingSettings||undefined}
               onClick={e=>addAccount(e.currentTarget.ownerDocument)}>{openingSettings?t('正在打开设置…','Opening settings…'):t('加账号','Add account')}</button>
@@ -345,7 +360,7 @@ function nextAutoText(next:NonNullable<LiveViewExt['nextAuto']>,view:LiveViewExt
 
 function autoSpeech(view:LiveViewExt,all:readonly string[],nextLine:string|undefined):string {
   // 没钱自动关掉的官方还列着，好让人看到原因，但不会用到它。
-  const official=officialRow(view)?.on?all.filter(r=>isOfficialBalanceRoute(r)):[],subscriptions=all.filter(r=>!isOfficialBalanceRoute(r))
+  const official=!view.manualPaymentFor&&officialRow(view)?.on?all.filter(r=>isOfficialBalanceRoute(r)):[],subscriptions=all.filter(r=>!isOfficialBalanceRoute(r))
   const sep=t('、',', '),names=(rs:readonly string[])=>rs.map(r=>routeName(r,view)).join(sep)
   const spd=autoSpeedInfo(view)
   const mode=shareModeLabel(view.sharePolicy?.mode??'balance')

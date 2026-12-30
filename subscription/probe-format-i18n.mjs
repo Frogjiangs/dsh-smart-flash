@@ -14,18 +14,20 @@ export const PROBE_I18N = Object.freeze({
     noQuotaKey: 'No management key configured (optional)', prepaid: 'Prepaid account verified', denied: 'Prepaid account required',
     statusOk: 'Quota read succeeded', statusFailed: 'Quota read failed',
     paidPack: 'Qwen and Bailian overages may automatically use paid add-on packs. Smart Flash cannot verify subscription-only billing, so neither automatic nor manual routing will use this plan.',
-    overagePostpaid: 'Volcengine Ark may switch to postpaid billing and charge extra after plan quota runs out. This cannot be confirmed online, so neither automatic nor manual routing will use it.',
+    overagePostpaid: 'Volcengine Ark Agent Plan stops at its limit by default. If you enable postpaid overage in the console, Ark may switch to postpaid billing on the same key. That setting cannot be confirmed online, so neither automatic nor manual routing will use it.',
+    arkCodingUnconfirmed: 'Volcengine Ark Coding Plan is reported to pause at its limit without charging your balance. The official terms and overage options are unverified. Smart Flash cannot read its quota, so neither automatic nor manual routing will use it.',
     paidCreditPack: 'Once the plan is used up, MiniMax takes from your paid credit packs by default, and Smart Flash cannot see whether that is off. An account is used only after you confirm it in Manage routes and accounts.',
     kimiExtraUsage: KIMI_NOTICE.en,
     stepfunGlobalUnmetered: 'StepFun Global has no public quota endpoint. Only verified prepaid accounts can be used. Confirm your Step Plan and check add-on packs before use.',
     tencentPersonalUnmetered: 'Tencent Cloud offers no way to read the quota here (check it in the console: TokenHub › Token Plan › General Token Plan). Only the Personal plan is supported, as Enterprise plans can bill for overage. An account is used only after you confirm it in Manage routes and accounts.',
-    qianfanNoFlash1214: 'Baidu Qianfan Token Plan Personal currently includes Flash 1017 only (no Flash 1214) and has no API-key quota endpoint, so neither automatic nor manual routing will use it.',
+    qianfanNoFlash1214: 'Flash 1214 is unverified for Qianfan Personal. If your plan includes Flash 1017, add it in DSH Settings → Models and select it manually.',
     bailianPersonalUnmetered: 'Alibaba Bailian Token Plan Personal has no API-key quota endpoint (check the Bailian console). It does not fall back to pay-as-you-go, though purchased add-on packs auto-deduct. An account is used only after you confirm it in Manage routes and accounts.',
-    qianfanPersonalUnmetered: 'Baidu Qianfan Token Plan Personal has no API-key quota endpoint (check My Subscriptions in the console). It uses a dedicated personal URL and does not fall back to pay-as-you-go, though purchased add-on packs auto-deduct. An account is used only after you confirm it in Manage routes and accounts.',
+    qianfanPersonalUnmetered: 'Check quota and billing under My Subscriptions in Qianfan. Confirm each Personal account under Manage routes and accounts. Select Flash 1017 manually. Flash 1214 is unverified.',
     zenmuxExtraUsageUnmetered: 'A ZenMux management key can read usage but cannot check Extra Usage. Turn off Extra Usage and confirm each account.',
     codingToolsOnly: 'Bailian Coding Plan is for interactive coding tools only. Do not use it for scripts or batch jobs.',
     goTeamsBalance: 'Go Teams turns on “Use balance” by default—turn it off first.',
     guardSubOnly: 'Subscription only (balance spend blocked)',
+    guardMimoOverseas: 'MiMo overseas overage rules are unverified. Check your plan before sending.',
     guardWarnHybrid: 'Cannot verify whether extra balance or paid add-on packs may be charged.',
     guardPostpaid: 'Cannot confirm online whether overage will be billed as postpaid.',
     guardCodingHardStop: 'Hard-stop plan quota (no paid add-on packs); interactive coding tools only.',
@@ -71,18 +73,20 @@ export const PROBE_I18N = Object.freeze({
     noQuotaKey: '未配置管理密钥（可选）', prepaid: '已核实为预付费账号', denied: '仅限预付费账号',
     statusOk: '已读取', statusFailed: '读取失败',
     paidPack: '千问或百炼套餐超额后可能自动扣除付费附加包额度。无法确认仅扣订阅，自动和手动选路都不会使用此套餐。',
-    overagePostpaid: '火山方舟套餐额度用完后，可能转为后付费并产生额外费用。此处无法在线确认，因此自动和手动选路都不会使用它。',
+    overagePostpaid: '火山方舟 Agent Plan 用完默认停。如果在控制台打开“超额后付费”，同一把密钥会继续产生费用。这里无法在线确认，因此自动和手动选路都不会使用它。',
+    arkCodingUnconfirmed: '现有资料称火山方舟 Coding Plan 用完会暂停，不扣余额。官方原文和超额后付费规则尚未核实，余量也查不到。自动和手动选路都不会使用它。',
     paidCreditPack: 'MiniMax M Plan 额度用完后，默认会接着扣你买的积分包，这里查不到有没有关掉。到「管理线路和账号」里给账号勾上确认，才会用它。',
     kimiExtraUsage: KIMI_NOTICE.zh,
     stepfunGlobalUnmetered: '阶跃星辰国际区暂无公开额度查询接口。只用已核实的预付费账号，请逐号确认套餐和加油包扣减规则。',
     tencentPersonalUnmetered: '腾讯云不提供查余量的接口，余量请到控制台「大模型服务平台 › 通用套餐」看。只支持个人版，因为企业版可以开超额按量付费。到「管理线路和账号」里给账号勾上确认，才会用它。',
-    qianfanNoFlash1214: '百度千帆个人套餐当前仅含旧版快速模型（不含 Flash 1214）且无密钥额度查询接口，自动和手动选路都不会使用它。',
+    qianfanNoFlash1214: '千帆个人版尚未核实 Flash 1214。如果套餐支持 1017，请到模型设置中添加并手动选择。',
     bailianPersonalUnmetered: '阿里云百炼个人套餐无密钥额度查询接口（请到百炼控制台查看），不静默转按量，但买过用量包会自动抵扣。到「管理线路和账号」里给账号勾上确认，才会用它。',
-    qianfanPersonalUnmetered: '百度千帆个人套餐无密钥额度查询接口（请到千帆控制台「我的订阅」查看），使用专属个人地址且不转按量，但买过加油包会自动扣减。到「管理线路和账号」里给账号勾上确认，才会用它。',
+    qianfanPersonalUnmetered: '请到千帆控制台「我的订阅」核对余量和计费规则，在「管理线路和账号」逐号确认个人版。Flash 1214 尚未核实。若套餐含 1017，请手动选择。',
     zenmuxExtraUsageUnmetered: '管理密钥能查用量，查不到 Extra Usage 是否已关。请在控制台关闭 Extra Usage，再逐号确认。',
     codingToolsOnly: '百炼编程套餐仅限在交互式编程工具中使用，请勿用于脚本或批量任务。',
     goTeamsBalance: '团队版默认开着 Use balance（超额扣费），先去关掉。',
     guardSubOnly: '仅订阅（禁扣余额）',
+    guardMimoOverseas: '海外区的超额扣费规则未核实。发送前请先核对套餐条款。',
     guardWarnHybrid: '无法确认是否会扣除额外余额或付费附加包额度。',
     guardPostpaid: '无法在线确认超额后是否转为后付费。',
     guardCodingHardStop: '套餐额度用尽硬停（无付费附加包）；仅限交互式编程工具。',
@@ -174,6 +178,7 @@ function formatWindow(w, d, lang, now, flows) {
 const PLAN_NOTICES = Object.freeze({
   'paid-addon-packs-auto-deducted': 'paidPack', 'verify-paid-addon-packs': 'paidPack',
   'verify-overage-postpaid': 'overagePostpaid', 'interactive-coding-tools-only': 'codingToolsOnly',
+  'ark-coding-overage-unconfirmed': 'arkCodingUnconfirmed',
   'paid-credit-packs-auto-deducted': 'paidCreditPack',
   'kimi-extra-usage-auto-deducted': 'kimiExtraUsage',
   'stepfun-global-unmetered': 'stepfunGlobalUnmetered',
@@ -200,10 +205,12 @@ export function formatQuotaProbeResult(result, lang = 'en', now = Date.now()) {
   const statusLabel = result?.detailReason === 'QUOTA_KEY_NOT_CONFIGURED' ? d.noQuotaKey
     : account && result?.detailReason === 'BILLING_DENIED' ? d.denied
     : ok ? account ? d.prepaid : d.statusOk : (reasonLabel ?? d.statusFailed)
-  const billingGuard = result?.billingGuard === 'subscription-only' ? 'subscription-only' : 'warn-hybrid'
+  // An old probe may still say “subscription-only” for either overseas endpoint.
+  const overseas = typeof result?.adapterId === 'string' && /^(?:mimo|xiaomi-token-plan)-(?:sgp|ams)$/.test(result.adapterId)
+  const billingGuard = !overseas && result?.billingGuard === 'subscription-only' ? 'subscription-only' : 'warn-hybrid'
   const notice = planNoticeKey(result?.overageWarning) ?? (hasPaidPackRisk(result?.adapterId) ? 'paidPack' : undefined)
-  const billingGuardLabel = billingGuard === 'subscription-only' ? d.guardSubOnly
-    : notice === 'overagePostpaid' ? d.guardPostpaid
+  const billingGuardLabel = overseas ? d.guardMimoOverseas : billingGuard === 'subscription-only' ? d.guardSubOnly
+    : notice === 'overagePostpaid' || notice === 'arkCodingUnconfirmed' ? d.guardPostpaid
     : notice === 'codingToolsOnly' ? d.guardCodingHardStop : d.guardWarnHybrid
   const accountName = nonEmpty(result?.accountName) ? result.accountName : undefined
   const model = nonEmpty(result?.model) ? result.model : undefined

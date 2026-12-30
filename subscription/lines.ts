@@ -17,6 +17,7 @@ import {
   stopOfficial, syncOfficialDefault, syncPlan, type SharePolicyInput,
 } from './owner-settings.ts'
 import { view, waitDetail, waiting, type LinesView } from './panel-view.ts'
+import { wrongPlanKeyMessage } from './plan-consent.ts'
 import { restoreReplay, syncReplay } from './replay-epoch.ts'
 import { detachDisposed, forgetSession, parsePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
 import { sharedOf } from './shared-settings.ts'
@@ -31,12 +32,9 @@ export { keepOfficial, validateSharePolicyInput } from './owner-settings.ts'
 export { nearestStatus, statusOf } from './panel-view.ts'
 export { WORK_SESSION_PREFIX, isBackgroundAuxiliary, isBackgroundSession, isChildSession } from './sessions.ts'
 
-// ------------------------------------------------------------------ the account table
-
 function ref(state: LinesState, ep: EndpointConfig): string | undefined { return ep.providerRef ?? state.d.registry.get(ep.route)?.defaultProvider }
 /** Shorter than two gateway refresh ticks, so timer jitter cannot postpone a reading by a whole tick. */
-const GATEWAY_READ_MS = 50_000
-const watch = <T>(set: Set<T>, fn: T): (() => void) => { set.add(fn); return () => { set.delete(fn) } }
+const GATEWAY_READ_MS = 50_000, watch = <T>(set: Set<T>, fn: T): (() => void) => { set.add(fn); return () => { set.delete(fn) } }
 
 function fileMtimeMs(file: string | undefined): number {
   if (!file) return 0
@@ -61,7 +59,7 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
     const epCap = Math.min(cap, gCap, Math.max(1, Math.round(ep.limit)))
     const keptScore = finite(keep?.score) ? keep.score : undefined
     const keptSpeedAt = keptScore !== undefined ? (finite(keep?.scoreAt) ? keep.scoreAt : savedAt) : 0
-    // 开机那一刻可能还读不到供应商设置，认不出这条线路：先信存下的“已用完”，读到余量再说。
+    // 旧记录只保存暂停时间。先保留暂停，读到用量后再说明原因。
     const ch = state.d.registry.get(ep.route)
     const keptSpent = !was && state.d.check && !isOfficialBalanceRoute(ep.route)
       && (!ch || (ch.billing === 'subscription' || ch.catalog?.billingBoundary === 'requires-proof' || ch.catalog?.overageConsent !== undefined) && ch.quota !== 'none')
@@ -72,7 +70,7 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
       limit: Math.min(epCap, Math.max(1, finite(keep?.limit) ? Math.round(keep.limit) : ep.limit)),
       restUntil: 0, strikes: 0, samples: 0, speedAt: keptSpeedAt, okRun: 0, full: false, decAt: 0, readAt: 0,
       ...keptScore !== undefined ? { score: keptScore } : {},
-      ...keptSpent,
+      ...keptSpent && { ...keptSpent, spent: { ...keptSpent.spent, unread: true as const } },
     }
     // Sync paid line reset initiated by owner-settings.ts when official balance is re-enabled after 402.
     if (was && state.paid(line) && line.meter === undefined && line.readAt === 0 && (line.acct.restUntil > 0 || line.acct.paused !== undefined)) {
@@ -369,6 +367,7 @@ export class Lines {
     }
     const said = await state.consent.give(id, () => { save(state, 'consent'); return !state.unsaved.has('consent') }, epoch)
     if (said === 'unread') throw Error('没读到这个套餐的密钥。请检查密钥，再勾一次。')
+    if (said === 'wrong-kind' || said === 'bad-chars' || said === 'catalog') throw Error(wrongPlanKeyMessage(state.d.registry.get(line.ep.route)?.catalog?.credentialKind, said === 'catalog' ? 'catalog' : said === 'bad-chars'))
     if (said === 'changed') throw Error('这个账号刚被另一个窗口改过。')
     if (said === 'unsaved') throw Error('磁盘写不进去。请稍后再试一次。')
     if (said !== 'given' || !state.current(line)) return

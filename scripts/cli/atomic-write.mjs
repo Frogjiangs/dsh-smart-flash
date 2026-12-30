@@ -190,6 +190,7 @@ export async function writeConfig(id, patch, settings, dryRun, deps) {
   try {
     const original = snapshot(target)
     const plan = planPatch(original.bytes, id, patch, settings)
+    if (plan.jsonAdded) write.paths = write.paths.filter(path => plan.jsonAdded.some(p => path === p || path.startsWith(p + '.')))
     let vsTarget, vsOriginal, vsPlan
     if (id === 'copilot-byok') {
       vsTarget = vscodeSettingsTarget(target, deps.platform)
@@ -212,7 +213,7 @@ export async function writeConfig(id, patch, settings, dryRun, deps) {
     }
     const action = plan.status !== 'unchanged' ? plan.status : vsPlan.status
     if (dryRun) return { ok: true, write: { ...write, status: 'dry-run', action } }
-    deps.onPlannedWrite?.(plan.bytes, vsChanged ? { byokSetting: vsPlan.status } : undefined)
+    deps.onPlannedWrite?.(plan.bytes, { action: plan.status, paths: write.paths, jsonAdded: plan.jsonAdded, ...vsChanged && { byokSetting: vsPlan.status, byokBlank: vsPlan.blank } })
     write.published = false
     if (plan.status !== 'unchanged') {
       await publish(target, original, plan.bytes, write, deps, final => {

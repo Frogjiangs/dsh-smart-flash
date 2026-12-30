@@ -25,7 +25,7 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
   // 只在真的有设置正在存时锁；刷新用量不挡着人改。
   const locked=props.busy!==null
   const groups=view.groups?.length?view.groups:undefined
-  const routeMeta=Object.fromEntries(view.channels.map(c=>[c.id,{name:c.name,defaultProvider:c.defaultProvider,
+  const routeMeta=Object.fromEntries(view.channels.map(c=>[c.id,{name:c.name,defaultProvider:c.defaultProvider,...view.model?.id?{model:view.model.id}:{},
     subscription:c.billing==='subscription'||c.enrollment==='opt-in',...c.overageWarning?{overageWarning:planNoticeKey(c.overageWarning)}:{},
     ...c.overageConsent?{overageConsent:c.overageConsent}:{}}]))
   // 同址多个号共用一条线路。换址后发现结果可能没有线路，仍要按原提供商找到停用的绑定。
@@ -151,19 +151,19 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.3',notes:[
-  'ZenMux 可单独添加管理密钥，查看 5 小时和 7 天用量。',
-  '阶跃星辰国际区 Step Plan 查验为预付费并经你确认后可用。',
-  '付款来源缺少授权时，面板和对话会提示如何恢复。',
-  '修复 Zed、Hermes、Octofriend 和 mini-SWE-agent 的启动与配置问题。',
-  'Docker Agent、OpenClaude 和 mini-SWE-agent 的旧 Gemini 连接请断开，改用 Chat、Responses 或 Messages。',
+export const RELEASE={version:'0.9.4',notes:[
+  '「加账号」可直接接入 DSH 已有账号，也可选推荐配置或自定义地址。',
+  '「最近的请求」显示实际账号、模型、发送时段和可用的参考价。',
+  '百炼和小米沿用本机模型列表。千帆个人版请手选套餐支持的 Flash 1017。',
+  '连接工具前可查看改动。断开 VS Code 或 Nanobot 时保留原有配置。',
+  '更新后请完全退出所有 DSH 再重开。未填地址的百炼个人版需重新确认付款条件。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'Add a separate ZenMux management key to see 5-hour and 7-day usage.',
-  'StepFun Global requires a verified prepaid account and your confirmation.',
-  'The panel and chat explain how to restore missing payment approval.',
-  'Fixed startup and settings for Zed, Hermes, Octofriend and mini-SWE-agent.',
-  'Disconnect old Gemini entries for Docker Agent, OpenClaude and mini-SWE-agent. Reconnect with Chat, Responses or Messages.',
+  'Link a saved DSH account, choose a preset or enter a custom endpoint.',
+  'Recent requests show the account, model, time window and available reference rates.',
+  'Bailian and Xiaomi use local model lists. Select Flash 1017 for Qianfan Personal if included.',
+  'Preview tool settings before connecting. Disconnecting VS Code or Nanobot keeps existing entries.',
+  'Restart all copies of DSH after updating. Reconfirm Bailian Personal accounts saved without a URL.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)

@@ -28,7 +28,7 @@ import { LIVE_CONTEXT_WINDOW, LIVE_DEFAULT_MAX_TOKENS } from './compaction.ts'
 import { LIVE_MODEL, LIVE_PROVIDER, type LiveAcquireHandover, type LiveLease, type LiveRoute, type LiveRouting } from './contracts.ts'
 import { isChatCatalogModel } from './dsh-compat.mjs'
 import { UNLOADED, aborted, closedError, continuable, failureOf, handoverFailure, offline, refusal, terminal } from './endings.ts'
-import { LIVE_CODES, tell } from './failures.ts'
+import { LIVE_CODES, tell, toldOf } from './failures.ts'
 import { LiveFlashAdapter, NOT_OFFERED } from './flash-model.ts'
 import { hideKeys } from './hide-keys.ts'
 import { analyzeHistory, lastSubscription, unseenImage, type FinishChunk } from './history.ts'
@@ -190,7 +190,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   const scope = new CallScope(ephemeral ? AbortSignal.any([caller, AbortSignal.timeout(STREAM_STALL_TIMEOUT_MS)]) : caller)
   scopes.add(scope)
   try {
-    let prior: Deferred | undefined
+    let prior: Deferred | undefined, paymentHeld = false
     while (true) {
       if (scope.signal.aborted) {
         yield aborted(scope.signal)
@@ -205,9 +205,9 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         until: Math.min(until, elsewhereBy ?? until), ...outer.model === LIVE_MODEL ? {} : { model: outer.model },
         ...account ? { answered: account } : {},
         ...unattended ? { unattended } : {}, ...requireImage ? { requireImage } : {},
-        ...(routing.subscriptionOnly || aux) ? { subscriptionOnly: true, allowOfficialFallback: false } : {},
+        ...(routing.subscriptionOnly || aux || paymentHeld) ? { subscriptionOnly: true, allowOfficialFallback: false } : {},
         ...paidStep() ? { subscriptionOnly: true, paidOnce: true } : {},
-        ...paidRedo ? { noQuotaWait: true } : {}, ...elsewhereBy === undefined ? {} : { subscriptionOnly: true, ...unattended ? {} : { noQuotaWait: true } },
+        ...(paidRedo || paymentHeld) ? { noQuotaWait: true } : {}, ...elsewhereBy === undefined ? {} : { subscriptionOnly: true, ...unattended ? {} : { noQuotaWait: true } },
         ...minContextTokens !== undefined ? { minContextTokens } : {},
         estimatedInputTokens: inputTokens,
         ...timedOutOthers.length ? { timedOutOthers } : {},
@@ -263,6 +263,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
       if (deferred === undefined) return
       const failure = deferred.finish.reason.kind === 'error' ? deferred.finish.reason.failure : undefined
       if (failure !== undefined && isPaid(acquired.lease)) {
+        if (toldOf(failure).paymentHold) paymentHeld = true
         // Tried only when no subscription could be: its failure never keeps the step from one that is free now.
         failedAgain.clear()
         if (notTaken(failure)) {

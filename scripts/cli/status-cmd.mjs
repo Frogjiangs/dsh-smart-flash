@@ -55,7 +55,7 @@ function failureCode(error) {
 
 const positive = value => Number.isSafeInteger(value) && value > 0
 // A misconfigured server can return a credential in place of a public model ID.
-const SECRET_MODEL = /(?:^|[^a-z0-9])(?:sk|tp|pk|rk|ak|gh[pousr]|github_pat|glpat|xox[abprs]|gsk|hf|xai|whsec|npm)[-_]|bearer|eyj[\w-]{8}|akia|aiza|[0-9a-f]{32}|[\w-]{43,}/i
+const SECRET_MODEL = /(?:^|[^a-z0-9])(?:(?:sk|tp|pk|rk|ak|gh[pousr]|github_pat|glpat|xox[abprs]|gsk|hf|xai|whsec|npm)[-_]|oc_sk_|(?:syn|cmd|oc)_(?=[a-z._-]*\d))|bearer|eyj[\w-]{8}|akia|aiza|[0-9a-f]{32}|[\w-]{43,}/i
 function publicModel(row, token) {
   if (typeof row?.id !== 'string' || !/^[a-z0-9][a-z0-9.:_+/-]{0,127}$/i.test(row.id)) return
   if (row.id.includes(token) || SECRET_MODEL.test(row.id)) return

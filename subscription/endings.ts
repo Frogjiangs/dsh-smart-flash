@@ -48,6 +48,7 @@ export function closedError(message: string): LlmError {
 export function handoverFailure(prior: Deferred, next: FinishChunk): FinishChunk {
   if (prior.finish.reason.kind !== 'error' || next.reason.kind !== 'error') return prior.finish
   const from = prior.finish.reason.failure, then = next.reason.failure
+  if (toldOf(from).paymentHold) return prior.finish
   // A code DSH words itself would hide ours (「设置 → 模型」): the router's code goes instead, the status stays.
   const code = HOST_WORDED.has(from.code) ? then.code : from.code
   // Preserve the original code, status and text on "from" for public classification. "then" explains the failed handover.

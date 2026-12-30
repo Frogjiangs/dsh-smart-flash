@@ -1,9 +1,13 @@
 // Host side of a second account: Smart Flash binding, the pi-ai catalog and account completion.
 // The planning the settings-page form also uses lives in account-plan.ts and is re-exported here
 // unchanged, so the client bundle never reaches the Host loader below.
+import {existsSync,realpathSync} from 'node:fs'
+import {createRequire} from 'node:module'
+import {dirname,join} from 'node:path'
 import type {EndpointConfig,EndpointPlan,PlanStamp} from '../src/endpoints.ts'
 import {DEFAULT_REGISTRY,isLiveRouteId,isOfficialBalanceRoute} from './channels.ts'
 import {ROUTE_DEFAULT_PROVIDERS,coreSubscriptionOf} from './profiles/builtin.ts'
+import {getCatalogProfile,normalizeExactBase} from './profiles/catalog-0615.mjs'
 import {filterOfferedCompat,isChatCatalogModel,normalizeOfferedEfforts} from './dsh-compat.mjs'
 import {hideSecrets} from './secret-shape.ts'
 import {
@@ -71,33 +75,77 @@ export type AccountHost={
  */
 // Keep DSH-dependent imports on the host. The settings form uses account-plan.ts.
 const hostModule=<T,>(id:string):Promise<T>=>import(id) as Promise<T>
-async function piAiRows(provider:string):Promise<unknown[]|undefined> {
-  const [{createRequire},{dirname,join},{existsSync,realpathSync},{pathToFileURL}]=await Promise.all([
-    hostModule<typeof import('node:module')>('node:module'),hostModule<typeof import('node:path')>('node:path'),
-    hostModule<typeof import('node:fs')>('node:fs'),hostModule<typeof import('node:url')>('node:url')])
-  const req=createRequire(import.meta.url)
-  for(const anchor of ['@deepseek-ai/dsh-llm-pi-ai/package.json','@deepseek-ai/dsh-llm/package.json']){
+const PI_AI_ANCHORS=['@deepseek-ai/dsh-llm-pi-ai/package.json','@deepseek-ai/dsh-llm/package.json'] as const
+let cachedDistDirs:readonly string[]|undefined
+function piAiDistDirs():readonly string[] {
+  if(cachedDistDirs)return cachedDistDirs
+  const req=createRequire(import.meta.url),found:string[]=[],seen=new Set<string>()
+  for(const anchor of PI_AI_ANCHORS){
     let dir:string
     try{dir=dirname(realpathSync(req.resolve(anchor)))}catch{continue}
     for(;;){
       const dist=join(dir,'node_modules','@earendil-works','pi-ai','dist')
-      const table=join(dist,'models.generated.js')
-      if(existsSync(table)){
+      if(!seen.has(dist)&&(existsSync(join(dist,'models.generated.js'))||existsSync(join(dist,'providers','all.js')))){
+        seen.add(dist);found.push(dist)
+      }
+      const up=dirname(dir)
+      if(up===dir)break
+      dir=up
+    }
+  }
+  return cachedDistDirs=found
+}
+function piAiRowsSync(provider:string):unknown[]|undefined {
+  const req=createRequire(import.meta.url)
+  for(const dist of piAiDistDirs()){
+    const table=join(dist,'models.generated.js')
+    if(existsSync(table)){
+      try{
+        const {MODELS}=req(table) as {MODELS?:unknown}
+        if(record(MODELS)){
+          const rows=Object.hasOwn(MODELS,provider)?MODELS[provider]:undefined
+          return record(rows)?Object.values(rows):undefined
+        }
+      }catch{ /* Try the same installed adapter's provider catalog below. */ }
+    }
+    const providers=join(dist,'providers','all.js')
+    if(existsSync(providers)){
+      try{
+        const catalog=req(providers) as {getBuiltinModels?(provider:string):unknown}
+        const rows=catalog.getBuiltinModels?.(provider)
+        if(Array.isArray(rows)&&rows.length)return rows
+      }catch{ /* Fall through to async import if needed. */ }
+    }
+  }
+  return undefined
+}
+async function piAiRows(provider:string):Promise<unknown[]|undefined> {
+  const [{createRequire:loadRequire},{dirname:dirOf,join:joinPath},{existsSync:hasFile,realpathSync:realPath},{pathToFileURL:toUrl}]=await Promise.all([
+    hostModule<typeof import('node:module')>('node:module'),hostModule<typeof import('node:path')>('node:path'),
+    hostModule<typeof import('node:fs')>('node:fs'),hostModule<typeof import('node:url')>('node:url')])
+  const req=loadRequire(import.meta.url)
+  for(const anchor of PI_AI_ANCHORS){
+    let dir:string
+    try{dir=dirOf(realPath(req.resolve(anchor)))}catch{continue}
+    for(;;){
+      const dist=joinPath(dir,'node_modules','@earendil-works','pi-ai','dist')
+      const table=joinPath(dist,'models.generated.js')
+      if(hasFile(table)){
         try{
-          const {MODELS}=await hostModule<{MODELS?:unknown}>(pathToFileURL(table).href)
+          const {MODELS}=await hostModule<{MODELS?:unknown}>(toUrl(table).href)
           if(record(MODELS)){
             const rows=Object.hasOwn(MODELS,provider)?MODELS[provider]:undefined
             return record(rows)?Object.values(rows):undefined
           }
         }catch{ /* Try the same installed adapter's provider catalog below. */ }
       }
-      const providers=join(dist,'providers','all.js')
-      if(existsSync(providers)){
-        const catalog=await hostModule<{getBuiltinModels?(provider:string):unknown}>(pathToFileURL(providers).href)
+      const providers=joinPath(dist,'providers','all.js')
+      if(hasFile(providers)){
+        const catalog=await hostModule<{getBuiltinModels?(provider:string):unknown}>(toUrl(providers).href)
         const rows=catalog.getBuiltinModels?.(provider)
         return Array.isArray(rows)&&rows.length?rows:undefined
       }
-      const up=dirname(dir)
+      const up=dirOf(dir)
       if(up===dir)break
       dir=up
     }
@@ -121,6 +169,105 @@ export function copyChatCatalog(rows:readonly unknown[]):CatalogModel[] {
       ...compat?{compat}:{},
       ...input?{input}:{}}
   })
+}
+
+const builtinCatalogCache=new Map<string,readonly CatalogModel[]|undefined>()
+/** Synchronous cached lookup of DSH's installed pi-ai catalog for a built-in provider; never mutates settings. */
+export function builtinCatalogOf(provider:string):readonly CatalogModel[]|undefined {
+  if(builtinCatalogCache.has(provider))return builtinCatalogCache.get(provider)
+  let result:readonly CatalogModel[]|undefined
+  try{
+    const rows=piAiRowsSync(provider)
+    result=rows?copyChatCatalog(rows):undefined
+  }catch{result=undefined}
+  builtinCatalogCache.set(provider,result)
+  return result
+}
+
+const UNREADABLE_CATALOG_PROFILES=new WeakSet<object>()
+export const isCatalogUnreadable=(profile:unknown):boolean=>!!profile&&typeof profile==='object'&&UNREADABLE_CATALOG_PROFILES.has(profile)
+
+/**
+ * Fill omitted api, baseURL and models for a built-in Tier A/B catalog provider from DSH's installed pi-ai table
+ * without mutating stored settings. Fails closed if the installed table is missing or disagrees with approved bases.
+ */
+export function materializeBuiltinProvider<T extends Record<string,unknown>>(
+  providerId:string,
+  row:T,
+  readCatalog:(provider:string)=>readonly CatalogModel[]|undefined=builtinCatalogOf,
+):T {
+  if(!record(row))return row
+  const product=getCatalogProfile(providerId.toLowerCase())
+  if(!product||(product.tier!=='A'&&product.tier!=='B')||product.defaultProvider!==providerId)return row
+  if(row.api!==undefined&&row.api!==product.api)return row
+  if(row.baseURL!==undefined){
+    const norm=normalizeExactBase(row.baseURL)
+    if(!norm||!(product.exactBases as readonly string[]).includes(norm))return row
+  }
+  if(row.models!==undefined&&!Array.isArray(row.models))return row
+  // If a bare/no-URL Tier A/B built-in cannot verify its catalog, block allowBuiltinBare from fabricating exactBases[0]/1214.
+  const failClosed=():T=>{
+    if(!product.allowBuiltinBare||row.baseURL!==undefined)return row
+    const closed={...row,baseURL:''}
+    UNREADABLE_CATALOG_PROFILES.add(closed)
+    return closed
+  }
+  const catalog=readCatalog(providerId)
+  if(!catalog?.length)return failClosed()
+  const apis=new Set<string>(),bases=new Set<string>()
+  for(const m of catalog){
+    const normBase=normalizeExactBase(m.baseURL)
+    if(typeof m.api!=='string'||!m.api||!normBase)return failClosed()
+    apis.add(m.api);bases.add(normBase)
+  }
+  if(apis.size!==1||bases.size!==1)return failClosed()
+  const [sharedApi]=apis,[sharedBase]=bases
+  if(sharedApi!==product.api||!(product.exactBases as readonly string[]).includes(sharedBase!))return failClosed()
+  const byId=new Map(catalog.map(m=>[m.id,m]))
+  const overrides=record(row.modelOverrides)?row.modelOverrides:undefined
+  const existing=Array.isArray(row.models)?row.models:undefined
+  const models=existing&&existing.length>0
+    ?existing.map(item=>{
+      if(!record(item)||typeof item.id!=='string')return item
+      const c=byId.get(item.id.trim())
+      if(!c)return item
+      return {
+        ...item,
+        ...(item.name===undefined&&c.name!==undefined?{name:c.name}:{}),
+        ...(item.api===undefined&&c.api!==undefined?{api:c.api}:{}),
+        ...(item.contextWindow===undefined&&c.contextWindow!==undefined?{contextWindow:c.contextWindow}:{}),
+      }
+    })
+    :catalog.map(c=>{
+      const ov=overrides&&Object.hasOwn(overrides,c.id)&&record(overrides[c.id])?overrides[c.id] as Record<string,unknown>:undefined
+      return {
+        ...(ov?Object.fromEntries(Object.entries(ov).filter(([k,v])=>v!==undefined&&k!=='id'&&k!=='__proto__'&&k!=='constructor'&&k!=='prototype')):{}),
+        id:c.id,
+        ...(c.name!==undefined&&ov?.name===undefined?{name:c.name}:{}),
+        ...(c.api!==undefined&&ov?.api===undefined?{api:c.api}:{}),
+        ...(c.contextWindow!==undefined&&ov?.contextWindow===undefined?{contextWindow:c.contextWindow}:{}),
+      }
+    })
+  return {
+    ...row,
+    ...(row.api===undefined?{api:sharedApi}:{}),
+    ...(row.baseURL===undefined?{baseURL:sharedBase}:{}),
+    models,
+  }
+}
+
+export function materializeBuiltinProviders<T extends Record<string,unknown>>(
+  rows:Record<string,T>|undefined,
+  readCatalog:(provider:string)=>readonly CatalogModel[]|undefined=builtinCatalogOf,
+):Record<string,T>|undefined {
+  if(!rows||typeof rows!=='object')return rows
+  let changed=false
+  const entries=Object.entries(rows).map(([id,row]):[string,T]=>{
+    const next=materializeBuiltinProvider(id,row,readCatalog)
+    if(next!==row)changed=true
+    return [id,next]
+  })
+  return changed?Object.fromEntries(entries):rows
 }
 
 /** Missing or incompatible local catalogs never trigger a network discovery or a settings write. */
@@ -153,9 +300,14 @@ export function completionOps(route:string,profile:StoredProfile,catalog:readonl
   })
 }
 
-/** Whether this plugin added the account: the key name it gives one, and a Smart Flash endpoint using it. */
+/** Older copies used the catalog provider, a numbered display name and the matching key reference.
+ * DSH derives the same key names for hand-written providers. Leave unrecognized rows for explicit completion. */
 export function addedHere(route:string,profile:StoredProfile,bound:readonly string[]):boolean {
-  return profile.apiKeyEnv===keyRefOf(route)&&bound.some(ref=>ref.toLowerCase()===route.toLowerCase())
+  const provider=sourceOf(route,profile),product=DEFAULT_REGISTRY.get(subscriptionOf(route,profile)??'')
+  if(!provider||!product||!route.startsWith(provider+'-'))return false
+  const n=route.slice(provider.length+1)
+  return /^(?:[2-9]|[1-9]\d{1,2})$/.test(n)&&profile.displayName===product.name+' '+n
+    &&profile.apiKeyEnv===keyRefOf(route)&&bound.some(ref=>ref.toLowerCase()===route.toLowerCase())
 }
 
 /** The catalog provider a second account copies its models from; none for the provider itself. */
@@ -228,8 +380,9 @@ export async function runAccountCommand(cmd:AccountCommand,host:AccountHost):Pro
 async function verifySaved(ep:EndpointConfig,verify:NonNullable<AccountHost['verify']>){
   const done={endpointId:ep.id}
   try{
-    const r=await verify(ep) as {eligible?:boolean;prepaid?:boolean;quotaUnknown?:boolean;transientError?:boolean;reason?:string;windows?:{status?:unknown;percent?:unknown}[]}|undefined
+    const r=await verify(ep) as {eligible?:boolean;prepaid?:boolean;billingUnverified?:boolean;quotaUnknown?:boolean;transientError?:boolean;reason?:string;windows?:{status?:unknown;percent?:unknown}[]}|undefined
     if(r?.transientError===true||(r?.quotaUnknown===true&&!(r.prepaid===true&&r.eligible===true)))return {...done,verified:false,reason:hideSecrets(str(r.reason)??'QUOTA_UNAVAILABLE')}
+    if(r?.billingUnverified)return {...done,verified:false,reason:'SUBSCRIPTION_UNPROVEN'}
     // Expired-only windows (all ok and <100%) are still routable, not exhausted.
     const staleOnly=r?.eligible===false&&!r.reason&&Array.isArray(r.windows)&&r.windows.length>0
       &&r.windows.every(w=>w?.status==='ok'&&typeof w.percent==='number'&&w.percent<100)

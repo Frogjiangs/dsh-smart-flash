@@ -97,7 +97,8 @@ test('doctor gives a usable Zed upgrade command for a custom port, model and vis
 })
 
 test('a Zed panel connection upgrades the old model on restart and refuses to adopt edits', async () => {
-  for (const mode of ['receipt', 'pre-digest', 'vision', 'edited']) {
+  for (const mode of ['receipt', 'pre-digest', 'vision', 'edited', 'stale-scope']) {
+    const mustKeep = mode === 'edited' || mode === 'stale-scope'
     const sees = new Set(), f = await ownerFixture({ sees, readSight: async () => {} })
     try {
       const power = enabled => f.command({ kind: 'setGatewayEnabled', enabled })
@@ -109,6 +110,9 @@ test('a Zed panel connection upgrades the old model on restart and refuses to ad
       f.deps.port = f.initial.port
       await power(false)
       const r = JSON.parse(readFileSync(receipt))
+      // The old releases never recorded JSON ownership. Keep the new scope only for the
+      // contradictory case: even a matching main digest must not override a stale scope.
+      if (mode !== 'stale-scope') delete r.jsonScope
       const original = old(JSON.parse(readFileSync(file)))
       const bytes = Buffer.from(JSON.stringify(original, null, 2) + '\n')
       const opts = { ...settings, port: r.port, wire: 'responses' }
@@ -126,19 +130,19 @@ test('a Zed panel connection upgrades the old model on restart and refuses to ad
       writeFileSync(file, mine)
       if (mode === 'vision') sees.add('nanoPlan')
       const [{ connection }] = (await power(true)).clients
-      assert.deepEqual([connection.changed, connection.updateFailed], [mode === 'edited', false])
+      assert.deepEqual([connection.changed, connection.updateFailed], [mustKeep, false], mode)
       const after = readFileSync(file, 'utf8')
-      if (mode === 'edited') assert.equal(after, mine)
+      if (mustKeep) assert.equal(after, mine, mode)
       else {
         if (mode !== 'vision') assert.match(after, /\/\* my note \*\//)
         assert.deepEqual(caps(parse(after)), { tools: true, images: mode === 'vision', chat_completions: false, parallel_tool_calls: false, prompt_cache_key: false })
         assert.equal((await f.command({ kind: 'gatewayCheck', clientId })).ok, true)
       }
       const gone = await f.command({ kind: 'gatewayDisconnect', clientId })
-      assert.deepEqual([gone.revoked, gone.configLeft], [true, mode === 'edited'])
+      assert.deepEqual([gone.revoked, gone.configLeft], [true, mustKeep], mode)
       assert.ok(existsSync(file))
       assert.equal(parse(readFileSync(file)).theme, 'My Theme')
-      if (mode === 'edited') assert.equal(readFileSync(file, 'utf8'), mine)
+      if (mustKeep) assert.equal(readFileSync(file, 'utf8'), mine, mode)
       assert.equal(f.sent.length, 0)
     } finally { await f.close() }
   }

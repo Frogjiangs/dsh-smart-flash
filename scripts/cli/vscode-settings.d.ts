@@ -5,8 +5,9 @@ export declare function vscodeSettingsTarget(copilotTarget: ConfigTarget, platfo
 export declare function planVscodeByokEnable(original: Buffer | undefined): {
   status: 'created' | 'updated' | 'unchanged'
   bytes: Buffer
+  blank?: true
 }
-export declare function planVscodeByokDisable(original: Buffer | undefined, deleteIfOnly?: boolean): {
+export declare function planVscodeByokDisable(original: Buffer | undefined, deleteIfOnly?: boolean, blank?: boolean): {
   status: 'absent' | 'removed' | 'deleted'
   nextBytes: Buffer | undefined
   changed: boolean

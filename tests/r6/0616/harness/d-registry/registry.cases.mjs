@@ -63,7 +63,13 @@ export function registerRegistry(test) {
     assert.deepEqual(Object.keys(PROBE_I18N.en), Object.keys(PROBE_I18N.zh))
     assert.doesNotMatch(JSON.stringify(PROBE_I18N.en), cjk)
     // Product and feature names stay in English.
-    for (const label of Object.values(PROBE_I18N.zh)) assert.doesNotMatch(label.replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance|Flash 1214/g, ''), /[A-Za-z]/)
+    for (const [key, label] of Object.entries(PROBE_I18N.zh)) {
+      // Keep the two distinct plan names searchable, only in their respective notices.
+      const plan = key === 'overagePostpaid' ? '火山方舟 Agent Plan' : key === 'arkCodingUnconfirmed' ? '火山方舟 Coding Plan' : undefined
+      if (plan) assert.ok(label.includes(plan), key)
+      const text = plan ? label.replace(plan, '') : label
+      assert.doesNotMatch(text.replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance|Flash 1214/g, ''), /[A-Za-z]/)
+    }
     for (const [category, names] of Object.entries(categories)) {
       for (const lang of ['en', 'zh']) {
         const rows = listHarnesses({ category, lang })

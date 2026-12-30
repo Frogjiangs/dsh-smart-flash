@@ -49,7 +49,7 @@ export const MINIMAX_M_PLAN_CN = Object.freeze({
   ...SHARED, id: 'minimax-m-plan-cn', aliases: Object.freeze(['minimax-token-plan-cn']), variant: 'cn',
   name: 'MiniMax M Plan CN', shortName: 'MiniMax CN', exactBases: Object.freeze(['https://api.minimax.cn/v1']),
   defaultProvider: 'minimax-m-plan-cn', providerIds: Object.freeze(['minimax-m-plan-cn']),
-  keyPage: 'platform.minimaxi.com/docs/m-plan/other-tools',
+  keyPage: 'platform.minimax.cn/console/plan',
   intro: {
     zhName: 'MiniMax M Plan（中国区）', enName: 'MiniMax M Plan CN',
     keywords: ['稀宇', 'xiyu', '迷你麦', 'm plan', 'token plan', '中国区', 'minimaxi'],
@@ -61,7 +61,7 @@ export const MINIMAX_M_PLAN_GLOBAL = Object.freeze({
   ...SHARED, id: 'minimax-m-plan-global', aliases: Object.freeze(['minimax-token-plan-global']), variant: 'global',
   name: 'MiniMax M Plan Global', shortName: 'MiniMax', exactBases: Object.freeze(['https://api.minimax.io/v1']),
   defaultProvider: 'minimax-m-plan-global', providerIds: Object.freeze(['minimax-m-plan-global']),
-  keyPage: 'platform.minimax.io/docs/m-plan/intro',
+  keyPage: 'platform.minimax.io/console/plan',
   intro: {
     zhName: 'MiniMax M Plan（国际区）', enName: 'MiniMax M Plan Global',
     keywords: ['稀宇', 'xiyu', '迷你麦', 'm plan', 'minimax io', '国际区'],

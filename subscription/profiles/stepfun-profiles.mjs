@@ -61,7 +61,7 @@ export const STEPFUN_STEP_PLAN_CN = Object.freeze({
   billingBoundary: 'hard-stop',
   quotaDisplay: 'windows',
   dailyModelCapRest: true,
-  keyPage: 'platform.stepfun.com/step-plan',
+  keyPage: 'platform.stepfun.com/interface-key',
   intro: {
     zhName: '阶跃星辰 Step Plan（中国区）', enName: 'StepFun Step Plan CN',
     keywords: ['阶跃星辰', '阶跃', 'jieyuexingchen', 'jieyue', 'jyx', 'step-plan', 'step plan', '中国区'],

@@ -43,10 +43,12 @@ describe('Batch 1 · modelSpecs vision/limits, MiniMax Flash restrictions, Comma
       ['mimo-cn-personal', 'mimo-v2.6-flash'], ['mimo-sgp', 'mimo-v2.6-flash'], ['mimo-ams', 'mimo-v2.6-pro'],
       ['venice-subscription', 'deepseek-v4-1-flash-1214'],
       ['qwen-token-plan-individual-cn', 'deepseek-v4.1-flash-1214'], ['qwen-token-plan-individual', 'deepseek-v4.1-flash-1214'],
-      ['baidu-qianfan-token-personal', 'deepseek-v4.1-flash-1214'], ['zenmux-builder', 'deepseek/deepseek-v4.1-flash'],
+      ['zenmux-builder', 'deepseek/deepseek-v4.1-flash'],
     ] as const) expect(modelOf(route, id)?.input, `${route}/${id}`).toEqual(['text', 'image'])
     expect(getCatalogProfile('synthetic')?.modelSpecs?.['syn:large:text']).toMatchObject({ input: ['text', 'image'], contextWindow: 524_288, maxTokens: 65_536 })
 
+    expect(modelOf('baidu-qianfan-token-personal', FLASH_PUBLIC)).toBeUndefined()
+    expect(modelOf('baidu-qianfan-token-personal', 'deepseek-v4.1-flash-1017')).toEqual({ id: 'deepseek-v4.1-flash-1017' })
     // Text-only models explicitly declare ['text']
     expect(modelOf('chutes-subscription', 'deepseek-ai/DeepSeek-V3.2-TEE')?.input).toEqual(['text'])
     expect(modelOf('stepfun-step-plan-cn', 'step-3.5-flash')?.input).toEqual(['text'])
@@ -183,7 +185,8 @@ describe('Batch 1 · Xiaomi MiMo Global (SGP / AMS) Tier A hard-stop promotion',
         return { status: 200, json: async () => mimoBody }
       },
     })
-    expect([probe.ok, probe.state, probe.billingGuard, probe.redactedEndpoint]).toEqual([true, 'measured', 'subscription-only', endpoint])
+    // A fresh overseas usage reading is not a statement about how Xiaomi bills overages.
+    expect([probe.ok, probe.state, probe.billingGuard, probe.redactedEndpoint]).toEqual([true, 'measured', 'warn-hybrid', endpoint])
     expect(gatewayQuota(p, { eligible: true, checkedAt: T0, windows: [...probe.windows] as never }, false, T0)).toBe(true)
 
     // Red-lines: reject ttp- team key, sk- PAYG key, empty tp-, PAYG domain, cross-region URL with 0 network calls
@@ -389,14 +392,17 @@ describe('Batch 2 · 4-tier overageConsent promotions (Bailian Personal, Baidu Q
     await assertConsentLifecycle('qwen-token-plan-individual-cn', 'sk-sp-test1', FLASH_PUBLIC, 'b1')
   })
 
-  it('Baidu Qianfan Personal: includes Flash 1214 (vision), locks /v2/tokenplan/personal, blocks enterprise/PAYG, enforces consent', async () => {
+  it('Baidu Qianfan Personal: requires explicit Flash 1017, locks /v2/tokenplan/personal, blocks enterprise/PAYG, enforces consent', async () => {
     const p = getCatalogProfile('baidu-qianfan-token-personal')!
-    expect([p.billingBoundary, p.overageConsent, p.flash1214Ids]).toEqual(['mixed', 'qianfan-personal-plan', [FLASH_PUBLIC]])
+    const older = 'deepseek-v4.1-flash-1017'
+    expect([p.billingBoundary, p.overageConsent, p.flash1214Ids]).toEqual(['mixed', 'qianfan-personal-plan', []])
     expect(gatewayProduct('baidu-qianfan-token-personal')?.id).toBe('baidu-qianfan-token-personal')
     expect(planNoticeKey(p.overageWarning)).toBe('qianfanPersonalUnmetered')
 
-    const ok = resolveProfileBinding({ baseURL: 'https://qianfan.baidubce.com/v2/tokenplan/personal', api: 'openai-completions', model: FLASH_PUBLIC, token: 'bce-test-1' })
-    expect([ok.ok, ok.ok && ok.isFlash1214]).toEqual([true, true])
+    const entry = { baseURL: 'https://qianfan.baidubce.com/v2/tokenplan/personal', api: 'openai-completions', model: older, token: 'bce-test-1' }
+    expect(resolveProfileBinding(entry)).toMatchObject({ ok: true, model: older, isFlash1214: false })
+    expect(resolveProfileBinding({ ...entry, model: FLASH_PUBLIC }).ok).toBe(false)
+    expect(resolveProfileBinding({ ...entry, requireFlash1214: true }).ok).toBe(false)
 
     for (const badBase of [
       'https://api.baiduqianfan.ai/v2/tokenplan/team',
@@ -404,10 +410,11 @@ describe('Batch 2 · 4-tier overageConsent promotions (Bailian Personal, Baidu Q
       'https://qianfan.baidubce.com/v2/tokenplan',
       'https://qianfan.baidubce.com/v2/tokenplan/team',
     ]) {
+      expect(resolveProfileBinding({ ...entry, baseURL: badBase }).ok, badBase).toBe(false)
       expect(resolveProfileBinding({ baseURL: badBase, api: 'openai-completions', model: FLASH_PUBLIC }).ok, badBase).toBe(false)
     }
 
-    await assertConsentLifecycle('baidu-qianfan-token-personal', 'bce-test-1', FLASH_PUBLIC, 'q1')
+    await assertConsentLifecycle('baidu-qianfan-token-personal', 'bce-test-1', older, 'q1')
   })
 
   it('ZenMux Builder Plan: strict sk-ss-v1- prefix (rejects sk-ai-v1- & sk-mg-v1-), consent gate, 402 quote_exceeded & 404 model_not_available', async () => {

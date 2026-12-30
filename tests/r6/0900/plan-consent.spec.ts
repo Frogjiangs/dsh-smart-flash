@@ -445,7 +445,8 @@ describe('What the host says about a key', () => {
     expect(await stamp('K1')).toBe(one)
     keys.K1 = 'sk-cp-two'
     expect(await stamp('K1')).not.toBe(one)
-    expect([await stamp('K2'), await stamp('K3')]).toEqual([undefined, undefined])
+    await expect(stamp('K2')).rejects.toMatchObject({ code: 'INVALID_CREDENTIAL_KIND' })
+    expect([await hp.keyStamp(plan.endpoints[1] as never, true), await stamp('K3')]).toEqual([undefined, undefined])
     hp.dispose()
   })
 })

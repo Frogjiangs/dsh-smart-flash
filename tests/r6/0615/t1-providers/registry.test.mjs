@@ -115,7 +115,7 @@ test('command-code.mjs preserves 0.6.14 cashOnly, canceled/past_due/unpaid, over
   }
   assert.equal(parseCommandCode({ payAsYouGoCredits: 50 }, [], {}, T0).cashOnly, true)
   assert.equal(parseCommandCode({ credits: { monthlyCredits: -0.05, purchasedCredits: 50 } }, [], {}, T0).eligible, false)
-  assert.deepEqual(parseCommandCode({ credits: { freeCredits: 5, purchasedCredits: 50 } }, [], {}, T0), { eligible: false, reason: 'SUBSCRIPTION_UNPROVEN' })
+  assert.deepEqual(parseCommandCode({ credits: { freeCredits: 5, purchasedCredits: 50 } }, [], {}, T0), { eligible: false, reason: 'SUBSCRIPTION_UNPROVEN', billingUnverified: true })
   const staleOk = parseCommandCode({ credits: { monthlyCredits: 10, monthlyAllowance: 20 }, windowLimits: { fiveHour: { used: 0, cap: 10, exceeded: false, resetAt: past } } },
     [{ status: 'active', currentPeriodEnd: past }], {}, T0)
   assert.deepEqual([staleOk.eligible, staleOk.windows[0].resetsAt, staleOk.windows[1].resetsAt], [false, undefined, undefined])

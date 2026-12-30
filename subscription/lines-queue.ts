@@ -12,7 +12,7 @@ import {
 } from './lines-state.ts'
 import { disableOfficialInsufficient, syncPlan } from './owner-settings.ts'
 import { endFacts, noLineFacts, reportGone, reportWaits } from './panel-view.ts'
-import { hasSharedAccountCache } from './profiles/builtin.ts'
+import { hasSharedAccountCache, knownModelId } from './profiles/builtin.ts'
 import { canReplay, syncReplay } from './replay-epoch.ts'
 import { WORK_SESSION_PREFIX, isBackgroundAuxiliary, sessOf, sweepDisposed } from './sessions.ts'
 import { save } from './state-files.ts'
@@ -270,6 +270,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
   // Keep the lease's own receipt for settlement and usage, but never evict a request for a cache warm.
   if (!want.cacheWarm) {
     const receipts = s.receipts ??= []
+    row.localSequence = (receipts.at(-1)?.localSequence ?? 0) + 1
     receipts.push(row)
     if (receipts.length > 30) receipts.shift()
   }
@@ -305,7 +306,10 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       catch { /* Statistics must never interfere with a settlement. */ }
     }
     row.state = result.state
+    if (admitted && result.state !== 'unsent') row.endedAt = Date.now()
     if (admitted && result.state === 'unsent') {
+      delete row.sentAt
+      delete row.model
       delete row.routeReason
       if (!want.aux) s.sent = (s.sent ?? 1) - 1
     }
@@ -325,6 +329,13 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       row.input = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
       row.output = usage.outputTokens
       if (usage.cacheReadTokens !== undefined) row.cacheRead = usage.cacheReadTokens
+      if (usage.cacheWriteTokens !== undefined) row.cacheWrite = usage.cacheWriteTokens
+      // Some adapters clamp a negative prompt remainder to zero or drop an invalid cache count.
+      // Preserve the counters as reported, but do not quote an allowance for ambiguous usage.
+      if (!Number.isSafeInteger(usage.inputTokens) || usage.inputTokens <= 0 ||
+          (usage.totalTokens !== undefined && usage.totalTokens !== row.input + usage.outputTokens) ||
+          (usage.reasoningTokens !== undefined && (!Number.isSafeInteger(usage.reasoningTokens)
+            || usage.reasoningTokens < 0 || usage.reasoningTokens > usage.outputTokens))) row.usageUncertain = true
     }
     sweepDisposed(state, entry.sessionId)
     if (state.current(line)) {
@@ -395,13 +406,19 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       if (state.modes.totalLimit !== undefined && state.admittedTotal + 1 > state.modes.totalLimit) return false
       if (state.groupAdmitted(line.ep.group) + 1 > state.groupCap(line.ep.group)) return false
       if (line.slots.admitted + 1 > state.limit(line)) return false
-      if (paid && pick === 'auto' && subscriptionFree(state.who(want), state.facts(want.model), state.rule, at)) return false
+      if (paid && pick === 'auto') {
+        const who = state.who(want)
+        if (who.pay === 'never' || subscriptionFree(who, state.facts(want.model), state.rule, at)) return false
+      }
       if (paid && state.d.paymentCurrent && !state.d.paymentCurrent(line.ep.id, target.provider)) return false
       if (store.planStamp) {
         const current = store.planStamp(line.ep.id)
         if (!current || current.revision !== state.storedPlan.revision || current.generation !== generation) return false
       }
       admitted = true
+      row.sentAt = at
+      const modelId = knownModelId(target.model)
+      if (modelId) row.model = modelId
       line.slots.admitted++
       state.admittedTotal++
       lastAlive = at

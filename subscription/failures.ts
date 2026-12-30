@@ -3,7 +3,8 @@
 import { planError, providerError } from './gateway-refusal.ts'
 export { RATE_LIMIT_TEXT } from './gateway-refusal.ts'
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
-import { SIGN_IN, type LiveNoLineTimedOut, type LiveRefusalReason } from './contracts.ts'
+import { CATALOG_UNREADABLE_REASON, SIGN_IN, type LiveNoLineTimedOut, type LiveRefusalReason } from './contracts.ts'
+export { CATALOG_UNREADABLE_REASON }
 import { ALLOW_GLOBAL } from './profiles/builtin.ts'
 import { LOCAL_PATH, REDACT_MAX_CHARS, UNSEEN, redactSecrets } from './failure-redact.ts'
 import { localizeHostText, type HostLocale } from './host-locale.ts'
@@ -96,13 +97,16 @@ export function classify429(f: { code?: string; message?: string }): 'quota' | '
 type Words = readonly [what: string, next: string]
 /** What can stop a line, for one failure and for a line that rests or is paused. */
 export type LineTrouble = 'auth' | 'login' | 'billing' | 'permission' | 'region' | 'model' | 'quota' | 'rate' | 'fault'
-type Kind = LineTrouble | 'connect' | 'silent' | 'empty' | 'request' | 'long' | 'tool' | 'nokey' | 'content' | 'upgrade' | 'plan_upgrade' | 'session_id' | 'waf'
+/** `plan`: stopped over its plan or billing while quota is left (Line.spent.billing). `unread`: stopped before the restart and not
+ * read since (Line.spent.unread), over either. No single failure is called so. */
+type Listed = LineTrouble | 'plan' | 'unread'
+type Kind = Listed | 'connect' | 'silent' | 'empty' | 'request' | 'long' | 'tool' | 'nokey' | 'content' | 'upgrade' | 'plan_upgrade' | 'session_id' | 'waf'
 
 /** The same troubles in a word: the panel's own words (client-health.ts WORDS), held together by one-word.spec.ts. */
 const BRIEF = {
   auth: '密钥无效', login: '登录已过期', billing: '余额不足', permission: '没权限', region: '没权限', model: '找不到模型',
-  quota: '额度用完', rate: '限流中', fault: '线路故障',
-} as const satisfies Readonly<Record<LineTrouble, string>>
+  quota: '额度用完', rate: '限流中', fault: '线路故障', plan: '计费待核对', unread: '还没读到用量',
+} as const satisfies Readonly<Record<Listed, string>>
 /** Refusals only a person can fix: the line pauses (no timer) until DSH's settings change or ↻ 刷新. */
 export const PAUSED = {
   auth: `${BRIEF.auth}：请到 DSH「设置 → 模型」核对密钥，改好后自动恢复`,
@@ -120,13 +124,16 @@ export type Rest = keyof typeof RESTING
 export const OFFICIAL_EMPTY = '官方余额不足', NOT_IN_DSH = 'DSH 中没有这个供应商'
 /** Every reason a line's row can give (the run log takes no other text). */
 export const PAYMENT_SOURCE_UNAVAILABLE = '付款来源待确认'
-export const LINE_REASONS: readonly string[] = [...Object.values(PAUSED), ...Object.values(RESTING), OFFICIAL_EMPTY, NOT_IN_DSH, PAYMENT_SOURCE_UNAVAILABLE]
+export const LINE_REASONS: readonly string[] = [...Object.values(PAUSED), ...Object.values(RESTING), OFFICIAL_EMPTY, NOT_IN_DSH, PAYMENT_SOURCE_UNAVAILABLE, CATALOG_UNREADABLE_REASON]
 
 /** Said only when it helps (`NoLine.swap`): 「自动」 has tried every line by itself. */
 const SWAP = '，或点输入栏的闪电换一条线路'
 /** Where a sentence names the line that failed: `sentence` fills in which one it was. */
 export const LINE = '{line}'
 const REFRESH = '再点输入栏的闪电，点右上角「刷新用量」，然后再发一次'
+/** Also for an account that was never let in (panel-view.ts NONE_WORDS). */
+export const CHECK_PLAN = '请在服务商控制台核对套餐和超额计费设置，然后刷新用量'
+export const READ_AGAIN = '请点输入栏的闪电，点右上角「刷新用量」，还是不行就到「管理线路和账号」看它的提示'
 /** How a stopped answer goes on: DSH's button is an icon, and its name shows only under the mouse. */
 const GO_ON = '点右下角的 ▶（继续生成）'
 /** With messages waiting behind the failed one DSH shows no such button and does not go on by itself: sending anything does it. */
@@ -136,6 +143,8 @@ const SAY: Readonly<Record<Kind, Words>> = {
   auth: [`${LINE}的密钥无效，已暂停`, '请到 DSH「设置 → 模型」核对密钥，改好后再发一次'],
   login: ['DeepSeek 登录已过期，官方余额已暂停', `${SIGN_IN}，再发一次`],
   billing: [`${LINE}余额不足或没付款，已暂停`, `请到服务商那里充值或付款，${REFRESH}`],
+  plan: [`${LINE}的计费状态需要核对`, CHECK_PLAN],
+  unread: [`${LINE}还没读到用量`, READ_AGAIN],
   permission: [`${LINE}没权限，已暂停`, `请确认这个账号开通了订阅，${REFRESH}`],
   region: [`${LINE}没权限，已暂停`, `请${ALLOW_GLOBAL}，${REFRESH}`],
   // A 403 that is a web page: something between here and the provider stopped it, whatever the account may do.
@@ -171,7 +180,7 @@ export const OURS: Readonly<Record<string, Words>> = {
 export const ourError = (code: 'SMART_FLASH_LIVE_BUSY' | 'SUBSCRIPTION_ONLY'): Error =>
   Object.assign(Error(OURS[code]!.join('。')), { code })
 /** Troubles only a person can fix: waiting is no advice. */
-const TO_FIX: ReadonlySet<string> = new Set<Kind>(['auth', 'login', 'billing', 'permission', 'region', 'model', 'upgrade', 'plan_upgrade', 'waf'])
+const TO_FIX: ReadonlySet<string> = new Set<Kind>(['auth', 'login', 'billing', 'plan', 'permission', 'region', 'model', 'upgrade', 'plan_upgrade', 'waf'])
 /** What the router's list calls a trouble that has words of its own here. */
 const LISTED_AS: Readonly<Partial<Record<Kind, LineTrouble>>> = { upgrade: 'model', plan_upgrade: 'permission', waf: 'permission', nokey: 'auth' }
 /** The official line itself just failed, and stays on. */
@@ -184,7 +193,7 @@ export type NoLine = LiveNoLineTimedOut & {
   /** The lines this request may use, and how many of them are only full. */
   readonly lines: number; readonly full: number
   /** What stops the others, each once. */
-  readonly out: readonly LineTrouble[]
+  readonly out: readonly Listed[]
   /** When the first of those is back, if known, as a clock. */
   readonly back?: string
   readonly waitedS?: number
@@ -197,6 +206,7 @@ interface Told {
   readonly noLine?: NoLine
   readonly from?: LlmFailure // A handover that found no line: the line's own failure, and the router's answer.
   readonly then?: LlmFailure
+  readonly paymentHold?: true  // Local ledger refused the send before any upstream request.
   readonly paid?: true       // The step already went to the official balance once.
   readonly official?: true   // The line that failed is the official one.
   readonly login?: true      // It was paid by the account signed in to DSH: no API Key to check.
@@ -232,7 +242,7 @@ function lineWords(no: NoLine, beside = false): Said {
     what: quota ? `${some(lines, '的额度')}用完了${back ? '' : '，不知几点恢复'}`
       : full ? `${some(full)}满了，${lines > full ? `另有 ${lines - full} 条${why}，` : ''}这条消息没发出去` : some(lines) + why,
     back: back ? `，${quota ? '约' : '最早'} ${back} 恢复` : '',
-    next: fix ?? (back ? '请到时再发' : '请稍后再发'),
+    next: fix ?? (back ? '请到时再发' : !full && out.includes('unread') ? READ_AGAIN : '请稍后再发'),
   }
 }
 
@@ -356,7 +366,7 @@ function joined(line: Said, no: NoLine, trouble: Kind | undefined, kind: Kind | 
   // The list never holds the official line: a step that went there asks for subscriptions only.
   const name = trouble && (LISTED_AS[trouble] ?? trouble)
   const listed = !full && !official && (quiet ? out.includes('fault')
-    : name !== undefined && (out.includes(name as LineTrouble) || (name === 'rate' && out.includes('quota'))))
+    : name !== undefined && (out.includes(name as LineTrouble) || (name === 'rate' && (out.includes('quota') || out.includes('plan')))))
   if (listed) {
     if (quiet && out.length === 1) return line
     // Another line answered with a refusal, so the network is up: the list says it all.

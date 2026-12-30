@@ -23,7 +23,7 @@ These commands return `command`, `lang` (`en` or `zh`), `ok` and `text`. Invalid
 | `help` | No command means `help`. Both `help status` and `status --help` report `command: "status"` without querying the gateway. |
 | `paths` | `configDir`, `dshHome`, `stateDir` and `logsDir` are strings. `DSH_HOME` changes the host, state and log paths independently of `configDir`. |
 | `serve` | `host` is `127.0.0.1`. `port` is an integer from 1 to 65535, default 18432. `tokenEnvVar` defaults to `SMART_FLASH_TOKEN`. `poolDb` appears only when supplied. `dryRun` and `running` are booleans. Only a successful start with a gateway owner sets `running` to true. |
-| `probe` | The bare command prints usage. `--format-sample` adds `sample: true` to an offline result. Formatted results include `title`, `readOnlyNote`, `statusLabel`, `billingGuard` (`subscription-only` or `warn-hybrid`), `billingGuardLabel`, `summaryLine`, `diagnosticLine`, `lines` and `windows`. Missing credentials return `error: "key"`. A failed reading can return `ok: false` with a `reasonCode` and no `error`. |
+| `probe` | The bare command prints usage. `--format-sample` adds `sample: true` to an offline result. Formatted results include `title`, `readOnlyNote`, `statusLabel`, `billingGuard` (`subscription-only` or `warn-hybrid`), `billingGuardLabel`, `summaryLine`, `diagnosticLine`, `lines` and `windows`, plus optional `endpoint` (redacted origin and path), `model`, `money`, `warning`, `reasonCode`, `reasonLabel`, `detailReason` and `retryAfterMs`. Missing credentials return `error: "key"`. A failed reading can return `ok: false` with a `reasonCode` and no `error`. |
 
 ## status
 
@@ -84,7 +84,7 @@ Files are read without following links, up to 256 KiB each, and only inside the 
 
 `maxConcurrent` is 1 to 32, `maxPerWindow` is 1 to 600, and either can be `null`. `defaultPolicy` is `uncapped`.
 
-Errors: `INVALID_ACTION`, `INVALID_CLIENT`, `INVALID_BOUNDS`, `INVALID_ARGS`, `CONFIG_UNSAFE`, `STORE_CORRUPT`, `STORE_FULL` and `WRITE_FAILED`.
+Errors: `INVALID_ACTION`, `INVALID_CLIENT`, `INVALID_BOUNDS`, `INVALID_ARGS`, `CONFIG_UNSAFE`, `STORE_CORRUPT`, `STORE_FULL`, `STORE_BUSY` and `WRITE_FAILED`.
 
 ## completion
 

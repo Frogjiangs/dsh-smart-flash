@@ -5,6 +5,7 @@ import { t, useLocale } from './client-i18n.ts'
 import type { LiveChannelInfo } from './contracts.ts'
 import { PROBE_I18N, type PlanNoticeKey } from './probe-format-i18n.mjs'
 import { isGoRoute } from './profiles/catalog-search.mjs'
+import { PlanGuideDetails } from './client-plan-guide.tsx'
 
 const CONSENT_LABELS = {
   'stepfun-global-unmetered': {
@@ -24,8 +25,8 @@ const CONSENT_LABELS = {
     en: 'I confirm this is Bailian Personal Token Plan and know purchased add-on packs auto-deduct',
   },
   'qianfan-personal-plan': {
-    zh: '我确认这是千帆个人版 Token Plan，并知晓已购加油包会自动扣减',
-    en: 'I confirm this is Qianfan Personal Token Plan and know purchased add-on packs auto-deduct',
+    zh: '我确认这是千帆个人版 Token Plan，并了解套餐与加油包的扣费规则',
+    en: 'I confirm this is Qianfan Personal Token Plan and understand how the plan and add-ons are billed',
   },
   'zenmux-extra-usage': {
     zh: '我已在 ZenMux 后台关掉 Extra Usage（超额自动切换）',
@@ -52,8 +53,8 @@ const CONSENT_WHY = {
     en: 'Alibaba Bailian has no sk-sp- quota API; check the console for remaining quota. Personal and team plans share URLs, and purchased add-on packs auto-deduct. Unconfirmed accounts are not used.',
   },
   'qianfan-personal-plan': {
-    zh: '百度千帆不提供密钥查余量接口，余量请到控制台「我的订阅」看；套餐用完后若买过加油包会自动扣减。没勾上确认的账号不会用。',
-    en: 'Baidu Qianfan has no API-key quota endpoint; check My Subscriptions in the console. Purchased add-on packs auto-deduct after plan quota runs out. Unconfirmed accounts are not used.',
+    zh: '请在千帆控制台「我的订阅」核对余量、加油包和超额计费规则。这里只用已确认的账号。使用 Flash 时请手动选 1017，1214 尚未核实。',
+    en: 'Check quota, add-ons and overage terms under My Subscriptions in Qianfan. Only confirmed accounts are used. For Flash, select 1017 manually. Support for 1214 is unverified.',
   },
   'zenmux-extra-usage': {
     zh: '管理密钥可查 5 小时和 7 天用量，查不到 Extra Usage 开关。请关闭后逐号确认，否则套餐用完可能转按量计费。',
@@ -61,13 +62,14 @@ const CONSENT_WHY = {
   },
 } as const
 
-export function RouteBillingNotices({ route, notice, consent }: {
-  route: string; notice?: PlanNoticeKey; consent?: LiveChannelInfo['overageConsent']
+export function RouteBillingNotices({ route, notice, consent, model }: {
+  route: string; notice?: PlanNoticeKey; consent?: LiveChannelInfo['overageConsent']; model?: string
 }): JSX.Element | null {
   const lang = useLocale(), text = consent ? CONSENT_WHY[consent.kind][lang] : notice && PROBE_I18N[lang][notice]
   return <>
     {text && <div className="sfl-warn-text" data-sfl={notice === 'paidPack' ? 'paid-pack-warning' : 'plan-warning'}>{text}</div>}
     {isGoRoute(route) && <div className="sfl-note" data-sfl="go-teams-warning">{PROBE_I18N[lang].goTeamsBalance}</div>}
+    <PlanGuideDetails route={route} model={model}/>
   </>
 }
 

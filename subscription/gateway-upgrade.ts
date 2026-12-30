@@ -16,6 +16,11 @@ import { previousLaunch, shPath } from './harness/templates/launchers.mjs'
 export type Receipt = Pick<GatewayModelSummary, 'contextWindow' | 'maxOutputTokens'> & Written & {
   images?: boolean
   byokSetting?: 'created' | 'updated'
+  /** Written only when the main Copilot file itself was absent at write time. */
+  byokListCreated?: true
+  byokBlank?: true
+  /** Subtrees inserted in an existing JSON file, with the digest of only our additions. */
+  jsonScope?: { added: string[]; digest: string }
   port: number
   target?: string
   owned: boolean
@@ -34,12 +39,17 @@ export function saveReceipt(file: string, receipt: Receipt) {
 
 // The remove planners already know our provider(s) and model(s). Only what these say enters the digest, neither unrelated
 // settings nor the way the file is written.
-export function entry(id: WritableClient, settings: Settings, bytes: Buffer) {
-  const parts: [string, string][] = []
-  const record = (path: string, text: string) => { parts.push([path, text]) }
-  const plan = isWrite30(id) ? inspectWrite25Entry(bytes, id, settings, record) : planRemoval({ id, port: settings.port }, bytes, record)
+export function entry(id: WritableClient, settings: Settings, bytes: Buffer, added?: string[]) {
+  const parts: [string, string][] = [], owned: [string, string][] = []
+  const record = (path: string, text: string, kept = false) => {
+    parts.push([path, text])
+    if (added && !kept) owned.push([path, text])
+  }
+  const plan = isWrite30(id) ? inspectWrite25Entry(bytes, id, settings, record, added) : planRemoval({ id, port: settings.port }, bytes, record)
   if (!plan.changed || !parts.length) throw Error('CONFIG_CHANGED')
-  return { digest: contentDigest(JSON.stringify(parts)), remaining: plan.nextBytes }
+  if (added && !owned.length) throw Error('CONFIG_CHANGED')
+  const jsonScope = added ? { added, digest: contentDigest(JSON.stringify([added, owned])) } : undefined
+  return { digest: contentDigest(JSON.stringify(parts)), remaining: plan.nextBytes, jsonScope }
 }
 
 type Edit = { target: ConfigTarget; original: Snapshot; bytes?: Buffer; executable?: boolean; optional?: boolean }
@@ -51,26 +61,45 @@ async function apply({ target, original, bytes, executable }: Edit, deps: Depend
   })
 }
 
+export async function removeByokSetting(target: ConfigTarget, r: Receipt, deps: Dependencies) {
+  if (!r.byokSetting) return
+  const vsTarget = vscodeSettingsTarget(target, deps.platform)
+  try {
+    const vsOriginal = snapshot(vsTarget)
+    const vsPlan = planVscodeByokDisable(vsOriginal.bytes, r.byokSetting === 'created', r.byokBlank)
+    if (vsPlan.changed) await apply({ target: vsTarget, original: vsOriginal, bytes: vsPlan.nextBytes }, deps)
+  } catch (err) {
+    const display = r.target ? r.target.replace(/[^/]+$/, 'settings.json') : vsTarget.display
+    throw Object.assign(err instanceof Error ? err : Error('WRITE_FAILED'), { target: display })
+  }
+}
+
+// 0.9.2 and 0.9.3 could mark a pre-existing Copilot models file as created by us.
+const ownFile = (id: WritableClient, r: Receipt, rest?: Buffer) => {
+  if (id !== 'copilot-byok') return true
+  // If only settings.json was newly created, even a pre-existing single entry yields an empty list on removal.
+  if (r.byokSetting === 'created' && !r.byokListCreated) return false
+  if (!rest) return false
+  try {
+    const parsed = JSON.parse(rest.toString('utf8'))
+    return Array.isArray(parsed) && parsed.length === 0
+  } catch { return false }
+}
+
 export async function removeEntry(id: WritableClient, settings: Settings, target: ConfigTarget, r: Receipt, deps: Dependencies) {
   const original = snapshot(target)
-  if (!original.bytes) return
-  const { digest, remaining } = entry(id, settings, original.bytes)
-  if (digest !== r.mainDigest) throw Error('CONFIG_CHANGED')
+  if (!original.bytes) {
+    if (id === 'copilot-byok' && r.byokSetting) await removeByokSetting(target, r, deps)
+    return
+  }
+  const { digest, remaining, jsonScope } = entry(id, settings, original.bytes, r.jsonScope?.added)
+  // A matching Nanobot provider or preset may already have existed. Its later edits are outside this removal.
+  if (r.jsonScope ? jsonScope?.digest !== r.jsonScope.digest : digest !== r.mainDigest) throw Error('CONFIG_CHANGED')
   if (!original.stat || !(original.stat.mode & 0o200n)) throw Error('CONFIG_UNSAFE')
-  const pristine = r.created && contentDigest(original.bytes) === r.createdDigest
+  const pristine = r.created && contentDigest(original.bytes) === r.createdDigest && ownFile(id, r, remaining)
   // Remove our primary config entry first so a malformed or locked settings.json never strands it after receipt deletion.
   await apply({ target, original, bytes: pristine ? undefined : remaining }, deps)
-  if (id === 'copilot-byok' && r.byokSetting) {
-    const vsTarget = vscodeSettingsTarget(target, deps.platform)
-    try {
-      const vsOriginal = snapshot(vsTarget)
-      const vsPlan = planVscodeByokDisable(vsOriginal.bytes, r.byokSetting === 'created')
-      if (vsPlan.changed) await apply({ target: vsTarget, original: vsOriginal, bytes: vsPlan.nextBytes }, deps)
-    } catch (err) {
-      const display = r.target ? r.target.replace(/[^/]+$/, 'settings.json') : vsTarget.display
-      throw Object.assign(err instanceof Error ? err : Error('WRITE_FAILED'), { target: display })
-    }
-  }
+  if (id === 'copilot-byok' && r.byokSetting) await removeByokSetting(target, r, deps)
 }
 
 // Codex writes these two by itself the first time it opens.
@@ -222,7 +251,8 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
     const { id, target, patch, settings } = main
     const original = snapshot(target)
     if (!original.bytes) return 'changed'
-    const { digest, remaining } = entry(id, settings, original.bytes)
+    const { digest, remaining, jsonScope } = entry(id, settings, original.bytes, r.jsonScope?.added)
+    if (r.jsonScope && (jsonScope?.digest !== r.jsonScope.digest || digest !== r.mainDigest)) return 'changed'
     // Upgrade the original text so comments survive. Octofriend's name lives
     // outside its owned model, so a repair can leave the model digest unchanged.
     let inPlaceUpdate: Buffer | undefined
@@ -244,13 +274,20 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
       Object.assign(r, known)
       backfill = true
     }
+    if (r.created && !ownFile(id, r, remaining)) {
+      // Correct ambiguous ownership on disk as well, so returning to an older version cannot delete the user's file.
+      r.created = false
+      delete r.createdDigest
+      delete r.byokListCreated
+      backfill = true
+    }
     const pristine = r.created && contentDigest(original.bytes) === r.createdDigest
     // The whole file of mini-SWE-agent is ours, so nothing remains without it. Comments of the user in there stay.
     const rest = remaining ?? (id === 'mini-swe-agent' ? original.bytes : undefined)
     const bytes = inPlaceUpdate ?? keepSecret(id, original.bytes, planPatch(pristine ? undefined : rest, id, patch, settings).bytes)
-    const next = entry(id, settings, bytes)
+    const next = entry(id, settings, bytes, r.jsonScope?.added)
     if (next.digest !== digest || inPlaceUpdate) {
-      edits.push({ target, original, bytes, update: { mainDigest: next.digest,
+      edits.push({ target, original, bytes, update: { mainDigest: next.digest, jsonScope: next.jsonScope,
         createdDigest: pristine ? contentDigest(bytes) : undefined } })
     }
     if (id === 'copilot-byok' && !r.byokSetting) {
@@ -259,7 +296,7 @@ export async function upgrade(file: string, r: Receipt, main: Main | undefined, 
         const vsOriginal = snapshot(vsTarget)
         const vsPlan = planVscodeByokEnable(vsOriginal.bytes)
         if (vsPlan.status !== 'unchanged') {
-          edits.push({ target: vsTarget, original: vsOriginal, bytes: vsPlan.bytes, optional: true, update: { byokSetting: vsPlan.status } })
+          edits.push({ target: vsTarget, original: vsOriginal, bytes: vsPlan.bytes, optional: true, update: { byokSetting: vsPlan.status, byokBlank: vsPlan.blank } })
         }
       } catch {
         // Explicit false or malformed settings.json must not mark an already-connected 0.9.1 Copilot entry as changed.

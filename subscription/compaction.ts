@@ -1,9 +1,9 @@
 /** 「上下文压缩档位」 (0.2.27): the context window declared to DSH, capped by the owner's preset, and where DSH then
  * compacts. A smaller window compacts earlier, so a cache miss re-reads less of the conversation. Routing never reads it. */
 import { COMPACTION_PRESET_CAPS, DEFAULT_COMPACTION_PRESET, LIVE_MODEL, LIVE_PROVIDER, type CompactionPreset, type LiveCompaction } from './contracts.ts'
+import { LIVE_CONTEXT_WINDOW } from './channels-helpers.ts'
 
-/** The least a line must offer to be used, and what is declared while no line can be read. */
-export const LIVE_CONTEXT_WINDOW = 128_000
+export { LIVE_CONTEXT_WINDOW }
 /** Flash 1214 rejects larger requests before generation. The progress reminder belongs to the host. */
 export const LIVE_MAX_OUTPUT = 393_216
 /** Baseline for smaller contexts and callers without a resolved model window. */

@@ -40,7 +40,8 @@ function patchJson(source, id, recipe, nl, fresh) {
       for (const k of parts.slice(0, -1)) cur = (cur[k] ??= {})
       cur[parts.at(-1)] = val
     }
-    return { text: JSON.stringify(out, null, 2).replaceAll('\n', nl) + nl, expected: out }
+    return { text: JSON.stringify(out, null, 2).replaceAll('\n', nl) + nl, expected: out,
+      jsonAdded: pairs.map(([path]) => path.split('.')[0]) }
   }
   const { root: initial, offsets } = parseJson(source, id)
   if (id === 'openclaw') {
@@ -72,18 +73,21 @@ function patchJson(source, id, recipe, nl, fresh) {
     } else pending.push([path, val])
   }
   if (!pending.length) return undefined
+  // Only prefixes actually inserted by this write belong to the panel connection.
+  const jsonAdded = []
   let text = source, expected = initial
   for (const [path, val] of pending) {
     const doc = parseJson(text, id), parts = path.split('.')
     let anchor = doc.root, depth = 0
     while (depth < parts.length - 1 && Object.hasOwn(anchor, parts[depth])) { anchor = anchor[parts[depth]]; depth++ }
+    jsonAdded.push(parts.slice(0, depth + 1).join('.'))
     let nested = val
     for (let i = parts.length - 1; i > depth; i--) nested = { [parts[i]]: nested }
     text = appendJsonFields(text, id, doc.offsets.get(anchor), anchor, { [parts[depth]]: nested }, depth, nl)
     anchor[parts[depth]] = nested
     expected = doc.root
   }
-  return { text, expected }
+  return { text, expected, jsonAdded }
 }
 
 function patchToml(source, recipe, nl) {
@@ -140,7 +144,7 @@ export function planWrite30Patch(original, id, opts = {}) {
     if (!patched) return { status: 'unchanged', bytes: data, intent }
     const bytes = Buffer.from(bom + patched.text, 'utf8')
     fail(bytes.length <= MAX_BYTES && same(parser(patched.text, id).root, patched.expected))
-    return { status: fresh ? 'created' : 'updated', bytes, intent, ...(patched.old && { old: true }) }
+    return { status: fresh ? 'created' : 'updated', bytes, intent, ...(patched.jsonAdded && { jsonAdded: patched.jsonAdded }), ...(patched.old && { old: true }) }
   } catch (err) {
     if (err instanceof Write30Error) throw err
     throw new Write30Error('CONFIG_INVALID', err?.message ?? 'CONFIG_INVALID')

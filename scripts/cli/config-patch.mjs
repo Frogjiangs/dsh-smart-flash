@@ -276,7 +276,7 @@ export function planPatch(original, id, patch, settings, receiptMatches = false)
     if (isWrite30(id)) {
       const plan = withWriteErrors(() => planWrite30Patch(original, id, settings))
       valid(same(patch, plan.intent))
-      return { status: plan.status, bytes: plan.bytes, ...(plan.old && { old: true }) }
+      return { status: plan.status, bytes: plan.bytes, ...(plan.jsonAdded && { jsonAdded: plan.jsonAdded }), ...(plan.old && { old: true }) }
     }
     const { format, value } = patch
     validateIntent(id, settings, patch)

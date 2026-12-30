@@ -142,6 +142,9 @@ export function judge(live: Live, attempt: LiveAttempt, rawFailure: LlmFailure, 
   const model = NO_MODEL_CODES.has(code)
   // Credentials and model availability can be checked before the adapter asks for headers.
   if (!attempt.approved && (attempt.gate !== undefined || !(auth || model))) {
+    if (attempt.gate && toldOf(attempt.gate).paymentHold) {
+      return { state: 'unsent', again: !outputCommitted && !billedUsage, exclude: true }
+    }
     const g = attempt.gate?.code
     return g === undefined || g === LIVE_CODES.CLOSED ? { state: 'unsent', again: false }
       : g === LIVE_CODES.NOT_ADMITTED ? { state: 'unsent', again: true } : { state: 'refused', again: true, exclude: true }

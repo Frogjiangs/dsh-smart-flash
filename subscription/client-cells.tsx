@@ -52,15 +52,35 @@ const SAVE_ERRORS=new Map([
   ['v2 配置文件读不了。请先执行默认重建。','Cannot read the v2 configuration. Restore defaults first.'],
   ['别处刚改过设置。请再试一次。','Settings changed elsewhere. Try again.'],
   ['没读到这个套餐的密钥。请检查密钥，再勾一次。','Could not read this plan’s key. Check the key, then check the box again.'],
+  ['这把不是订阅密钥（不能用按量或管理密钥）。请到 DSH「设置 → 模型」换成订阅专用密钥后再勾。','Wrong key type: requires a plan key starting with sk-ss-v1-, not a pay-as-you-go or management key. Replace it in DSH Settings → Models, then check again.'],
+  ['这把不是腾讯云套餐专用密钥（不能用按量密钥）。请到 DSH「设置 → 模型」更换后再勾。','Wrong key type: requires a plan key starting with sk-tp-, not a pay-as-you-go key. Replace it in DSH Settings → Models, then check again.'],
+  ['这把不是百炼套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。','Wrong key type: requires a plan key starting with sk-sp-. Replace it in DSH Settings → Models, then check again.'],
+  ['这把不是 MiniMax 套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。','Wrong key type: requires a plan key starting with sk-cp-. Replace it in DSH Settings → Models, then check again.'],
+  ['这把不是 Kimi Code 套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。','Wrong key type: requires a plan key starting with sk-kimi-. Replace it in DSH Settings → Models, then check again.'],
+  ['这把不是小米个人版套餐专用密钥（需要 tp- 开头）。请到 DSH「设置 → 模型」更换后再勾。','Wrong key type: requires a personal plan key starting with tp-. Replace it in DSH Settings → Models, then check again.'],
+  ['这把密钥类型不对（不能用管理密钥或按量专用密钥）。请到 DSH「设置 → 模型」核对并更换后再勾。','Wrong key type (management or incompatible key). Check and replace it in DSH Settings → Models, then check again.'],
+  ['这把密钥里有空格、换行或其他不能用的字符。请到 DSH「设置 → 模型」重新粘贴后再勾。','This API key contains spaces, line breaks, or invalid characters. Paste it again in DSH Settings → Models, then check again.'],
+  ['找不到模型：请到 DSH「设置 → 模型」核对模型名，改好后再打开。','Model not found: check the model name in DSH Settings → Models, then turn it back on.'],
+  ['DSH 里找不到这个提供商：请到「设置 → 模型」核对后再打开。','This provider was not found in DSH: check Settings → Models, then turn it back on.'],
+  ['这个账号的地址、接口或密钥配置不对：请到 DSH「设置 → 模型」核对后再打开。','This account’s URL, API, or key configuration does not match: check DSH Settings → Models, then turn it back on.'],
+  ['读不到 DSH 自带的型号目录，暂时不用这个账号。请更新 Smart Flash，或到「设置 → 模型」把地址和型号写全。','Could not read DSH’s built-in model catalog; this account is paused. Update Smart Flash, or fill in the URL and models under Settings → Models.'],
   ['磁盘写不进去。请稍后再试一次。','Could not write to disk. Try again later.'],
   ['磁盘写不进去。请稍后再点一次','Could not write to disk. Try again later.'],
   ['线路设置读不了。请先到「管理线路和账号」点「用默认重建」，原来的设置会另存一份。','Route settings are unreadable. Open Manage routes & accounts and click "Restore defaults" first; your original settings will be backed up.'],
   ['设置文件正被别的程序占用。请稍后再试，或先关掉那个程序。','The settings file is in use by another program. Try again later or close that program first.'],
   ['磁盘满了，或设置文件是只读的。请先清出磁盘空间，再试一次。','The disk is full or the settings file is read-only. Free up disk space and try again.'],
 ])
+const SAVE_ERRORS_ZH=new Map([
+  ['这把不是订阅密钥（不能用按量或管理密钥）。请到 DSH「设置 → 模型」换成订阅专用密钥后再勾。','这把不是订阅密钥：需要 sk-ss-v1- 开头的套餐密钥，不是按量或管理密钥。请到 DSH「设置 → 模型」更换后再勾。'],
+  ['这把不是腾讯云套餐专用密钥（不能用按量密钥）。请到 DSH「设置 → 模型」更换后再勾。','这把不是套餐专用密钥：需要 sk-tp- 开头的密钥，不是按量密钥。请到 DSH「设置 → 模型」更换后再勾。'],
+  ['这把不是百炼套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。','这把不是套餐专用密钥：需要 sk-sp- 开头的密钥。请到 DSH「设置 → 模型」更换后再勾。'],
+  ['这把不是 MiniMax 套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。','这把不是套餐专用密钥：需要 sk-cp- 开头的密钥。请到 DSH「设置 → 模型」更换后再勾。'],
+  ['这把不是 Kimi Code 套餐专用密钥。请到 DSH「设置 → 模型」更换后再勾。','这把不是套餐专用密钥：需要 sk-kimi- 开头的密钥。请到 DSH「设置 → 模型」更换后再勾。'],
+])
 function failureReason(why:string|undefined):string|undefined {
-  if(!why||!isEn())return why
+  if(!why)return why
   const stripped=why.replace(/^设置没存上：/,'')
+  if(!isEn())return SAVE_ERRORS_ZH.get(why)??SAVE_ERRORS_ZH.get(stripped)??why
   return SAVE_ERRORS.get(why)??SAVE_ERRORS.get(stripped)??tr(why)
 }
 /** 「已保存」停多久。 */

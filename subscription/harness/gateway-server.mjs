@@ -71,7 +71,7 @@ export async function createGateway(engine, {
   const activeResponses = new Set(), activeHandles = new Map(), refused = new Map()
   let closing, drained = false
   function words(entry, status, model, error) {
-    if (![403, 413, 429, 503].includes(status) && error?.reason !== 'search') return
+    if (![403, 413, 429, 503].includes(status) && !['search', 'format'].includes(error?.reason)) return
     try { return explain?.(entry.clientId, model, status, error) } catch { /* The code alone will do. */ }
   }
 

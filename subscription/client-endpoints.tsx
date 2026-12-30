@@ -14,7 +14,7 @@ import {AccountConsent,RouteBillingNotices} from './client-consent.tsx'
 import {SavedQuotaProbe} from './client-accounts.tsx'
 import {GroupLimitDetails,limitName} from './client-channels.tsx'
 import {displayGroupLabel,finite,isLiveRoute,isOfficialBalanceRoute,isUnnamed} from './client-live.tsx'
-import {badKeys,healthCounts,healthOf,paymentGuide,statusHealth,switching,withFlight,type Health} from './client-health.ts'
+import {badKeys,healthCounts,healthOf,needsUsageCheck,paymentGuide,statusHealth,switching,withFlight,type Health} from './client-health.ts'
 import {CORE,choicesOf,defaultRefOf,freeProviders,inDsh,labelProblem,needsFill,parentLabel,refOf,wholeOf,type Providers,type RouteMeta} from './client-providers.ts'
 import {ChevronIcon,CloseIcon,Switch,Tag,type Tone} from './client-ui.tsx'
 
@@ -214,8 +214,8 @@ function rowFacts(row:EndpointConfig,ctx:Ctx) {
 function rowHealth(row:EndpointConfig,ctx:Ctx):Health {
   if(ctx.saves.of(enabledCell(row.id))?.state==='saving')return healthOf('saving')
   if(isOfficialBalanceRoute(row.route)&&ctx.officialPending!==undefined)return switching(ctx.officialPending)
-  const live=liveOf(row.id,ctx)
-  return withFlight(statusHealth(live?.status),live?.inFlight,live?.limit)
+  const live=liveOf(row.id,ctx),h=statusHealth(live?.status),account=ctx.remain?.get(row.group)?.health
+  return withFlight(account&&needsUsageCheck(account.code)&&['unread','confirm','ok'].includes(h.code)?account:h,live?.inFlight,live?.limit)
 }
 /** 服务在这个账号的每把密钥上重复报同一份汇总，只取一次、不再相加。上限不是正数就不给，页面不写分母。 */
 function flightOf(group:string,ctx:Ctx):{inFlight:number;limit?:number}|undefined {
@@ -279,7 +279,7 @@ function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[]
         <button type="button" data-sfl="add-account" aria-label={t('＋ 加账号（'+label+'）',`Add account (${label})`)}
           className={free?'sfl-btn sfl-add':'sfl-btn sfl-add sfl-btn-primary'} onClick={()=>ctx.onAddAccount?.(route)}>{t('＋ 加账号','+ Add account')}</button>}
     </header>
-    <RouteBillingNotices route={route} notice={notice} consent={ctx.meta?.[route]?.overageConsent}/>
+    <RouteBillingNotices route={route} model={ctx.meta?.[route]?.model} notice={notice} consent={ctx.meta?.[route]?.overageConsent}/>
     <div className="sfl-acct-list" role="list" aria-label={t(label+' 的账号',`${label} accounts`)}>
       {cards.sort((a,b)=>at(a.group)-at(b.group)).filter(c=>match(c.group,c.own)).map(card=>
         <Account key={card.group.id} {...card} free={free} last={(CORE.includes(route)||official)&&keys.length<=1} ctx={ctx}/>)}

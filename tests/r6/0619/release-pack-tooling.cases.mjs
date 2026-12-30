@@ -53,6 +53,7 @@ function pax(key, value) {
   return size + rest
 }
 
+export { fixture as packageFixture }
 function fixture(changes = {}) {
   const files = {
     'package.json': JSON.stringify(manifest),

@@ -23,7 +23,9 @@ test('bilingual dictionary is complete, with no untranslated labels', () => {
   assert.ok(Object.keys(en).length >= 54)
   for (const key of Object.keys(en)) {
     assert.doesNotMatch(en[key], cjk)
-    assert.doesNotMatch(zh[key].replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance|Flash 1214/g, ''), /[a-z]/i)
+    const label = key === 'overagePostpaid' ? zh[key].replace('Agent Plan', '')
+      : key === 'arkCodingUnconfirmed' ? zh[key].replace('Coding Plan', '') : zh[key]
+    assert.doesNotMatch(label.replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance|Flash 1214/g, ''), /[a-z]/i)
   }
 })
 test('the shared formatter preserves names but strips unsafe endpoints and empty reset labels', () => {

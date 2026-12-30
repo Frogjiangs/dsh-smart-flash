@@ -10,6 +10,7 @@ export class Write30Error extends Error {
 export interface Write30PatchResult {
   status: 'created' | 'updated' | 'unchanged'
   old?: boolean
+  jsonAdded?: string[]
   bytes: Buffer
   intent: Write30Intent
 }

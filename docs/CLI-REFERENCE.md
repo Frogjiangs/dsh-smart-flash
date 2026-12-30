@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **Install a separate copy.** To type `smart-flash` anywhere, install it globally:
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.4/dsh-smart-flash-0.9.4.tgz
 ```
 
 npm only does the installing here. The file comes from GitHub Releases, and this project is not on npm.
@@ -139,6 +139,7 @@ Plans: `go`, `ollama`, `nanogpt`, `mimo`, `command-code`, `synthetic`, `stepfun`
 smart-flash caps list
 smart-flash caps set openclaw --max-concurrent 1 --max-per-window 20
 smart-flash caps clear openclaw
+smart-flash caps clear --all
 ```
 
 Limits how many requests a tool can run at once (1 to 32) and how many it can start in 10 seconds (1 to 600). Without a setting there is no limit. Restart the gateway after a change. Chats in DSH are not affected.
@@ -173,5 +174,6 @@ smart-flash completion pwsh | Out-String | Invoke-Expression           # PowerSh
 | `GATEWAY_OFF` | The local gateway is off | Turn it on in DSH |
 | `TOKEN_MISSING`, `TOKEN_INVALID` | No token found, or it has the wrong format | Open a new terminal or set the variable again |
 | `STORE_CORRUPT` | The limits file is damaged | Run `smart-flash caps clear --all` |
+| `STORE_BUSY` | The limits file is locked by another process | Retry shortly, or remove a stale `.lock` file if no Smart Flash process is running |
 
 For the fields of `--json`, see [JSON and storage formats](./SCHEMA-CONTRACTS-V1.md).

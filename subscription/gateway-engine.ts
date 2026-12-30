@@ -8,7 +8,7 @@ import { createGatewayHistory } from './gateway-history.ts'
 import { createPictures, type Pictures } from './gateway-images.ts'
 import type { GatewayLeases } from './gateway-leases.ts'
 import { toChatRequest } from './gateway-request.ts'
-import type { GatewayBinding, GatewayRoutes } from './gateway-routes.ts'
+import type { GatewayBinding, GatewayFit, GatewayRoutes } from './gateway-routes.ts'
 import { describeModel, FLASH_PUBLIC } from './profiles/gateway-policy.ts'
 import { stream, type GatewayTransport } from './gateway-transport.ts'
 import { createGatewayWarmer, noWarmth, type GatewayWarmerDeps } from './gateway-warmer.ts'
@@ -82,8 +82,8 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
     return createHmac('sha256', secret).update(JSON.stringify([session.scope, ...hint])).digest('base64url')
   }
   /** Tools give up when told to wait for days, so while another account can answer they hear one second. */
-  function askAgain(scope: string, key?: string) {
-    const { why, at = 0, guess } = routes.outlook(scope, leases.rest, key), wait = at - Date.now()
+  function askAgain(scope: string, fits: GatewayFit, key?: string) {
+    const { why, at = 0, guess } = routes.outlook(scope, leases.rest, key, fits), wait = at - Date.now()
     if (why) return { retryAfterSec: 1 }
     return wait > 0 ? { retryAfterSec: Math.ceil(wait / 1000), reason: 'limits', at, guess } : { retryAfterSec: 1, reason: 'next' }
   }
@@ -119,6 +119,14 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
     const key = turn.affinity?.branch
     const sessionId = nextSeat()
     const previous = turn.controls?.previousResponseId
+    /** What this request asks for and this account cannot do. */
+    const misfit = (r: Parameters<GatewayFit>[0]): unknown => {
+      if (!turn.wire || !r.product) return
+      try { checkModelControls(turn, describeModel(r.id ?? turn.model, [r], [turn.wire])) } catch (error) { return error }
+    }
+    const fits: GatewayFit = r => !misfit(r)
+    // The account of this chat is there, but cannot do what this one request asks for. The chat stays with it.
+    let visiting = false
     let seat: Seat | undefined, committed = false
     let row: ReturnType<GatewayRoutes['candidates']>[number] | undefined, lease: ReturnType<GatewayLeases['reserve']>
     const full = new Map<string, number>()
@@ -138,15 +146,12 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
       if (now >= until) throw busy({ code: 'LOCAL_SEATS_BUSY' })
       prior = previous ? history.previous(turn, previous) : undefined
       const allRows = routes.candidates(turn).filter(r => !previous || prior?.key === r.key)
-      const checkRow = (r: (typeof allRows)[number]) => {
-        if (!turn.wire || !r.product) return true
-        checkModelControls(turn, describeModel(r.id ?? turn.model, [r], [turn.wire]))
-        return true
-      }
-      rows = allRows.filter(r => { try { return checkRow(r) } catch { return false } })
-      if (!rows.length && allRows.length) checkRow(allRows[0]!)
+      rows = allRows.filter(fits)
       if (!rows.length) {
-        if (now < since + meterWaitMs && routes.renewing(turn)) { await change(since + meterWaitMs); continue }
+        const why = allRows.length ? misfit(allRows[0]!) : undefined
+        // Only the account that knows the earlier answer may go on with it, so no other one is worth waiting for.
+        if (!(previous && why) && now < since + meterWaitMs && routes.renewing(turn, undefined, fits)) { await change(since + meterWaitMs); continue }
+        if (why) throw why
         if (previous) throw Object.assign(Error('INVALID_HISTORY'), { status: 400, code: 'UNSUPPORTED_PREVIOUS_RESPONSE_ID' })
         throw unavailable()
       }
@@ -154,7 +159,9 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
       const home = saved && saved.expires > now ? saved.account : undefined
       // A warm chat should not move just because another account's quota came back first.
       const homeBy = Math.min(until, since + WAIT.gatewayHomeMs)
-      if (home && !previous && now < homeBy && !rows.some(r => r.ep.id === home.id) && routes.renewing(turn, home)) {
+      const own = home && (allRows.find(r => r.ep.id === home.id) ?? routes.renewing(turn, home))
+      visiting = !!own && !fits(own)
+      if (own && !visiting && !previous && now < homeBy && !rows.some(r => r.ep.id === own.ep.id)) {
         await change(homeBy)
         continue
       }
@@ -162,7 +169,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
       // Pictures go to an account whose model takes them, as in DSH's own chats. Without one, the others get a sentence instead.
       const seeing = images ? awake.filter(r => r.sees) : []
       const nonCooling = new Set((seeing.length ? seeing : awake).map(r => r.ep.id))
-      if (!nonCooling.size) throw busy({ code: 'RATE_LIMITED', ...askAgain(scope, previous && prior?.key) })
+      if (!nonCooling.size) throw busy({ code: 'RATE_LIMITED', ...askAgain(scope, fits, previous && prior?.key) })
       const open = new Set([...nonCooling].filter(id => (full.get(id) ?? 0) <= now))
       const ids = avoidance.preferHealthy(open, now)
       let wakeAt = Math.min(until, ...[...full.values()].filter(at => at > now))
@@ -254,7 +261,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         const sessionHeader = row.product.sessionHeader
           ? (turn.affinity.kind === 'session-hint' ? sessionToken(turn) : prior?.session ?? sessionToken(turn))
           : undefined
-        chat.stage(row, request, sessionHeader)
+        if (!visiting) chat.stage(row, request, sessionHeader)
         iterator = (deps.transport ?? stream)(request, { ...row, apiKey, sessionHeader }, admit, stop)[Symbol.asyncIterator]()
         // An answer may take minutes. A copy with all pictures must not stay that long.
         request = undefined
@@ -270,7 +277,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
             if (!lease.sent) throw unavailable()
             outcome = 'ok'
             avoidance.clear(row.ep.id)
-            if (key) settle(key, { id: seat.endpointId, provider: seat.provider, model: seat.model }, Date.now() + homeTtlMs)
+            if (key && !visiting) settle(key, { id: seat.endpointId, provider: seat.provider, model: seat.model }, Date.now() + homeTtlMs)
             chat.answered(usage, event.reason)
             if (turn.wire === 'responses') history.bind(turn, row.key, sessionHeader)
           }
@@ -288,7 +295,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
           // Transport has classified the provider's own status and error fields. Persist only its scoped result.
           lease.finish(outcome, usage, info.status === 429 || info.quota
             ? { ms: told || 60_000, guess: !told || info.guess === true, ...(info.ofModel === true && { ofModel: true as const }) } : undefined)
-          if (info.status === 429) Object.assign(info, askAgain(scope, previous && prior?.key))
+          if (info.status === 429) Object.assign(info, askAgain(scope, fits, previous && prior?.key))
         }
         // This request is never sent again (INV-04). The mark only steers the next one. A failed DNS lookup comes before `sent`.
         const unreachable = iterator && !committed && networkFaults.has(info?.code)

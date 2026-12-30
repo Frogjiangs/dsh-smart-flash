@@ -92,7 +92,8 @@ async function readCustomQuota({ binding, token, signal, onDiff }, isCommandCode
     signal.throwIfAborted()
     const status = serviceStatus(error)
     if (status === 401) throw error
-    if (status === 402) return { eligible: false, reason: 'INSUFFICIENT_CREDITS' }
+    // Command Code's account page asks for payment without saying what for. Synthetic's keeps its meaning: out of credits.
+    if (status === 402) return { eligible: false, reason: 'INSUFFICIENT_CREDITS', ...(isCommandCode ? { billingUnverified: true } : {}) }
     const reason = status === undefined ? 'QUOTA_UNAVAILABLE' : error.message
     if (error instanceof SyntaxError) onDiff?.('schema_changed', binding.route, 'JSON body', 'non-JSON 200')
     else onDiff?.('unknown_error', binding.route, 'HTTP 200', reason)

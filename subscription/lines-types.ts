@@ -127,8 +127,10 @@ export type Line = Own & {
   meter?: LiveMeter; readAt: number; reading?: Promise<void>
   /** The latest reading says the quota is used up: `back` when upstream says it returns (past: when it is read again;
    * unknown: none), `look` when it is read again, `late` how often in a row the reset came and the quota did not,
-   * `floor` when stopped by the route's low-balance floor rather than zero/threshold exhaustion, `fail` consecutive failed probes. */
-  spent?: { back?: number; look: number; late?: number; floor?: true; fail?: number }
+   * `floor` when stopped by the route's low-balance floor rather than zero/threshold exhaustion, `fail` consecutive failed probes,
+   * `billing` when the plan or its billing stopped it (LiveMeter.billingUnverified): kept here, a failed reading replaces the reason,
+   * `unread` when lines.json brought it back and no reading has answered since: the file does not say what stopped it. Memory and words only. */
+  spent?: { back?: number; look: number; late?: number; floor?: true; fail?: number; billing?: true; unread?: true }
   spentUntil?: number
   /** A rate refusal may be the quota running out (0.2.27 marked its reading stale): once the rest is over, the next
    * request reads it again first (`due`), and while that reading is out (`reading`) the line takes no new work. */
@@ -253,14 +255,18 @@ export type LinesDeps = {
   /** The line's send target for Flash 1214 or another model, or throws when it is not configured.
    * When `strict` is true (cross-account replay), also verify the host's live effective config fail-closed. */
   target(ep: EndpointConfig, model?: string, strict?: boolean): Target
+  /** The saved model list, including retired models that cannot appear in the live picker. */
+  configuredModels?(ep: EndpointConfig): readonly { id: string }[] | undefined
   check?(ep: EndpointConfig, signal: AbortSignal): Promise<LiveBinding>
   /** The account's provider, address and key as one text, to tell whether they are still the ones the user confirmed
    * (plan-consent.ts). Undefined while the key cannot be read, or when it is not a key of the plan. */
-  keyStamp?(ep: EndpointConfig): Promise<string | undefined>
+  keyStamp?(ep: EndpointConfig, checking?: boolean): Promise<string | undefined>
   /** Live check of the effective profile's credential validity and per-process reader identity. */
   credentialCheck?(ep: EndpointConfig): Promise<{ valid: boolean; account?: string; authorize?: SendAuthorization; stamp?: () => string } | undefined>
   /** Per-process reader identity lookup for a credential value resolved by the gateway. */
   identifyCredential?(value: string): string | undefined
+  /** True when DSH already holds a reusable subscription account that only needs to be linked into Smart Flash. */
+  hasLinkable?(workRoutes?: ReadonlySet<string>): boolean
   /** Optional list of other configured subscription model IDs so quota probing works for non-Flash-only accounts (P2-16). */
   models?(): readonly string[]
   contextWindow?(ep: EndpointConfig, model?: string): number | undefined

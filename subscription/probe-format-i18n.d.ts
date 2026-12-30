@@ -13,13 +13,13 @@ export type ProbeDetailReason = 'SUBSCRIPTION_UNPROVEN' | 'DEGRADED' | 'STALE_PE
 export type ProbeChoiceReason = 'PLAN_REGION_REQUIRED' | 'MODEL_NOT_ALLOWED'
 export type ProbeLang = 'en' | 'zh'
 /** One fixed notice per kind of plan risk. */
-export type PlanNoticeKey = 'paidPack' | 'overagePostpaid' | 'codingToolsOnly' | 'paidCreditPack' | 'kimiExtraUsage'
+export type PlanNoticeKey = 'paidPack' | 'overagePostpaid' | 'arkCodingUnconfirmed' | 'codingToolsOnly' | 'paidCreditPack' | 'kimiExtraUsage'
   | 'stepfunGlobalUnmetered' | 'tencentPersonalUnmetered' | 'qianfanNoFlash1214'
   | 'bailianPersonalUnmetered' | 'qianfanPersonalUnmetered' | 'zenmuxExtraUsageUnmetered'
 export type ProbeI18nKey =
   | 'noQuotaKey' | 'prepaid' | 'denied'
   | 'probeTitle' | 'readOnlyNote' | 'statusOk' | 'statusFailed' | 'goTeamsBalance'
-  | 'guardSubOnly' | 'guardWarnHybrid' | 'guardPostpaid' | 'guardCodingHardStop' | PlanNoticeKey
+  | 'guardSubOnly' | 'guardMimoOverseas' | 'guardWarnHybrid' | 'guardPostpaid' | 'guardCodingHardStop' | PlanNoticeKey
   | 'reason_METER_UNAVAILABLE' | 'reason_AUTH_INVALID' | 'reason_QUOTA_EXHAUSTED'
   | 'reason_MODEL_NOT_FOUND' | 'reason_UNSUPPORTED_QUOTA_KIND'
   | `detail_${ProbeDetailReason}` | `choices_${ProbeChoiceReason}` | 'retryAfter' | 'secondUnit'

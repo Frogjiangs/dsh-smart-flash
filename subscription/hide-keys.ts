@@ -1,6 +1,7 @@
 /** No key of the user's leaves in an error, whichever line or part of DSH wrote it. All that a step yields passes here: the
  * answer as it is, the end of a failed one only once the keys in its text are covered. */
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { materializeBuiltinProvider } from './accounts.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
 import { closedError } from './endings.ts'
 import { safeFailure, type UpstreamPublicCode } from './failures.ts'
@@ -64,7 +65,7 @@ export function hideKeys({ ctx, registry, hooks }: Live, serve: (outer: Generate
       const ours = new Set<string>(), refs = new Set<unknown>()
       for (const [id, profile] of rows) {
         keep.add(id)
-        const ch = isRow(profile) ? registry.matchProvider(id, profile) : undefined
+        const ch = isRow(profile) ? registry.matchProvider(id, materializeBuiltinProvider(id, profile)) : undefined
         if (ch && (!ch.custom || bound?.has(id))) ours.add(id)
       }
       for (const [id, profile] of rows) if (ours.has(id) && isRow(profile) && profile['apiKeyEnv'] !== undefined) refs.add(profile['apiKeyEnv'])

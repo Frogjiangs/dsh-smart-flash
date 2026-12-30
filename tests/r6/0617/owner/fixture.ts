@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalEndpointStore } from '../../../../src/endpoint-store.ts'
@@ -13,16 +13,22 @@ import { subscriptionProfile, type Profile } from '../../../../subscription/nati
 import { getCatalogProfile } from '../../../../subscription/profiles/catalog-0615.mjs'
 
 export const model = 'deepseek-v4.1-flash-1214'
-// A restart closes the socket briefly. Keep parallel Vitest workers off each
-// other's ports even while no process is listening, and avoid rapid reuse.
+// The cluster starts several Vitest processes with the same pool IDs. Keep the
+// port reserved across OFF/ON even when its listener is momentarily closed.
 const stride = 64
 const lane = (Number(process.env.VITEST_POOL_ID) || process.pid) % stride
 const slots = Math.floor((32_000 - 10_100) / stride)
 let nextSlot = Math.floor(Math.random() * slots)
-function nextFixturePort() {
-  const port = 10_100 + lane + stride * nextSlot
-  nextSlot = (nextSlot + 1) % slots
-  return port
+function reserveFixturePort() {
+  for (let i = 0; i < slots; i++) {
+    const port = 10_100 + lane + stride * nextSlot
+    nextSlot = (nextSlot + 1) % slots
+    const marker = join(tmpdir(), 'smart-flash-port-' + port)
+    try { mkdirSync(marker, { mode: 0o700 }) }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue; throw e }
+    return { port, marker }
+  }
+  throw Error('No unreserved test port in lane ' + lane)
 }
 export const peer = () => ({ principal: { kind: 'owner' }, signal: new AbortController().signal })
 export const frame = (delta: object, finish_reason: string | null = null) =>
@@ -127,12 +133,19 @@ export async function ownerFixture(options: Options = {}) {
   }
   const issue = (harnessId: string, wire: GatewayWire): Promise<GatewayIssuedToken> =>
     command({ kind: 'gatewayCreateClient', harnessId, wire, model })
+  let reservation: ReturnType<typeof reserveFixturePort> | undefined
+  const release = () => {
+    if (reservation) rmdirSync(reservation.marker)
+    reservation = undefined
+  }
   const close = async () => {
-    end.abort()
-    await owner.stop()
-    lines.dispose()
-    store.close()
-    rmSync(root, { recursive: true, force: true })
+    try {
+      end.abort()
+      await owner.stop()
+      lines.dispose()
+      store.close()
+      rmSync(root, { recursive: true, force: true })
+    } finally { release() }
   }
   // Bind each proven key through Lines before grant creation. The unproved nano control refreshes on startup.
   if (!options.off) {
@@ -143,8 +156,11 @@ export async function ownerFixture(options: Options = {}) {
   let initial = await command({ kind: 'gatewayStatus' })
   for (let n = 0; !options.off && n < 5 && (!n || (!options.port && initial.errorCode === 'PORT_IN_USE')); n++) {
     // fetch refuses to call 10080, and reusing a just-closed port in one worker can hit an idle keep-alive socket.
-    deps.port = options.port ?? nextFixturePort()
-    initial = await command({ kind: 'setGatewayEnabled', enabled: true })
+    release()
+    if (options.port === undefined) reservation = reserveFixturePort()
+    deps.port = options.port ?? reservation!.port
+    try { initial = await command({ kind: 'setGatewayEnabled', enabled: true }) }
+    catch (e) { release(); throw e }
   }
   const baseUrl = 'http://127.0.0.1:' + initial.port
   const post = (token: string, body: object = {}, path = '/v1/chat/completions') => fetch(baseUrl + path, {

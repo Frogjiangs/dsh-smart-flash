@@ -93,8 +93,8 @@ const searches = ({ tools }) => Array.isArray(tools) && tools.some(t => /^web_se
 
 export function badRequest(res, wire, error, message) {
   const code = error?.code
-  if (message) return fail(res, wire, 400, 'UNSUPPORTED_TOOL_TYPE', 'tools', message)
-  if (requestCodes.has(code)) return fail(res, wire, 400, code, error.param)
+  if (message && code !== 'UNSUPPORTED_RESPONSE_FORMAT') return fail(res, wire, 400, 'UNSUPPORTED_TOOL_TYPE', 'tools', message)
+  if (requestCodes.has(code)) return fail(res, wire, 400, code, error.param, message)
   return fail(res, wire, 400, 'invalid_request')
 }
 
@@ -103,7 +103,7 @@ export async function runInference(engine, { body, codec, wire, framing, row, re
     subscriptionOnly: true, ...whoAsks(incoming) })
   const ctx = { requestId, session, step: requestId, deadline: Date.now() + 30 * 60_000 }
   const { metadata, ...input } = body
-  let checked, priorLength = 0
+  let checked, priorLength = 0, askedForJSON = false
   try {
     if (body.stream && row.capabilities?.streaming === false) return fail(res, wire, 400, 'UNSUPPORTED_PARAMETER')
     const decode = { ...ctx, headers: decodeHeaders(wire, incoming) }
@@ -131,10 +131,12 @@ export async function runInference(engine, { body, codec, wire, framing, row, re
         }
       }
     }
+    askedForJSON = ['json_object', 'json_schema'].includes(decoded.controls?.responseFormat?.type)
     checked = checkModelControls({ ...decoded, ...ctx, model: body.model, wire }, row)
   } catch (error) {
     const search = /^UNSUPPORTED_TOOL(_TYPE)?$/.test(error?.code) && searches(body)
-    return badRequest(res, wire, error, search ? words?.(400, body.model, { reason: 'search' }) : undefined)
+    const format = askedForJSON && error?.code === 'UNSUPPORTED_RESPONSE_FORMAT'
+    return badRequest(res, wire, error, search || format ? words?.(400, body.model, { reason: search ? 'search' : 'format' }) : undefined)
   }
   signal.throwIfAborted()
   const headers = {}
@@ -218,7 +220,10 @@ async function infer(engine, turn, encoder, framing, res, signal, outbound, refu
         res.shouldKeepAlive = false
         return refuseLong(error.sizes)
       }
-      if (error?.status === 400 && requestCodes.has(error.code)) return badRequest(res, wire, error)
+      if (error?.status === 400 && requestCodes.has(error.code)) {
+        const message = error.code === 'UNSUPPORTED_RESPONSE_FORMAT' ? words?.(400, turn.model, { reason: 'format' }) : undefined
+        return badRequest(res, wire, error, message)
+      }
       const status = error?.status
       if (status === 429) {
         const seconds = error.retryAfterSec ?? Math.ceil(error.retryMs / 1000)

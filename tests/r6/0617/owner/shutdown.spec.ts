@@ -33,6 +33,28 @@ describe('cancel and drain', () => {
     } finally { await f.close() }
   })
 
+  it('keeps the original port across a restart even if another test suite starts in the same lane', async () => {
+    // Vitest processes have separate module caches but can have the same pool ID and starting slot.
+    const sameLane = async () => {
+      vi.resetModules()
+      const seed = vi.spyOn(Math, 'random').mockReturnValue(0.38)
+      try { return (await import('./fixture.ts')).ownerFixture }
+      finally { seed.mockRestore() }
+    }
+    const a = await (await sameLane())()
+    try {
+      const port = a.initial.port
+      expect(a.initial.phase).toBe('running')
+      expect((await a.command(off)).phase).toBe('off')
+      const b = await (await sameLane())()
+      try {
+        expect(b.initial.phase).toBe('running')
+        expect(await a.command(on)).toMatchObject({ phase: 'running', port })
+        expect(b.initial.port).not.toBe(port)
+      } finally { await b.close() }
+    } finally { await a.close(); vi.resetModules() }
+  })
+
   it('does not fall back to another port or take over another live owner', async () => {
     const taken = await listen()
     const f = await ownerFixture({ port: taken.port })

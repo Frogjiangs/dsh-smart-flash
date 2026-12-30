@@ -2,6 +2,7 @@ import { RELEASES, archive, type UpdateView } from './update-contract.ts'
 import { readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { RecoveryConflict, checkStaged, intact, localSpec, packageDirectory, readyToReplace, sourceConflict, stagePackages, type Packages } from './update-packages.ts'
 import { asObject, readState, writeState } from './files.ts'
 
 const name = 'dsh-smart-flash'
@@ -19,7 +20,7 @@ export interface UpdateManager {
   installBundle(spec: string, options: { expected: { name: string; version: string } }): Promise<{ application: string; stage?: string }>
 }
 interface Options {
-  root: string; version: string; manager(): UpdateManager | undefined; signal: AbortSignal
+  root: string; version: string; packageDir?: string; manager(): UpdateManager | undefined; signal: AbortSignal
   busy(): boolean; changed(): void; now?: () => number; fetch?: typeof fetch
   /** The update has ended and this copy was unloaded. */
   ended?(): void
@@ -39,12 +40,14 @@ const running = (pid: unknown) => {
 
 /** What a message hears instead of being sent, by language. */
 export const UPDATING = {
-  zh: 'Smart Flash 正在更新，这条没有发出去。请过几秒再发一次。',
-  en: 'Smart Flash is updating. Your message was not sent. Try again in a few seconds.',
+  zh: 'Smart Flash 正在更新，这条没有发出去。请等更新结束后再发送。',
+  en: 'Smart Flash is updating. Your message was not sent. Try again after the update finishes.',
 }
-const MISSING = {
-  zh: 'Smart Flash 更新后没有装回来，这条没有发出去。请重启 DSH。还是没有，就到「插件 → 添加插件」里重新装一次，安装网址在 ' + RELEASES + '/latest 。账号和设置都还在。',
-  en: 'Smart Flash did not come back after the update, so your message was not sent. Restart DSH. If it is still missing, install it again under Plugins → Add plugin with the address on ' + RELEASES + '/latest . Your accounts and settings are kept.',
+function missing(lang: 'zh' | 'en', previous?: string) {
+  const page = stable(previous) ? RELEASES + '/tag/v' + previous : RELEASES
+  return lang === 'zh'
+    ? 'Smart Flash 更新后未能启动，这条没有发出去。请重启 DSH。若仍无法启动，先在 DSH 数据目录 state/smart-flash-subscriptions/recovery 找到原版 .tgz，或从 ' + page + ' 下载原版。在「插件」中卸载异常版本并保留数据，再到「添加插件」粘贴原版包的完整路径。'
+    : 'Smart Flash did not start after the update. Your message was not sent. Restart DSH. If the plugin is still missing, find the earlier .tgz under state/smart-flash-subscriptions/recovery in your DSH data folder. Uninstall the failed copy, keep its data and paste the earlier file path under Plugins → Add plugin. If you need to download the earlier package first, use ' + page
 }
 type Place = (() => void) & { replace(providers: string[]): void }
 const slot = Symbol.for('dsh-smart-flash.stand-in')
@@ -52,11 +55,11 @@ const shared = globalThis as { [slot]?: () => void }
 
 /** DSH unloads the old copy before it downloads the new one. Until then this keeps the model listed and answers for it.
  * The next copy, whatever its version, must call `clear` before it registers the model itself. */
-export function standIn(lang: 'zh' | 'en', register: (stream: () => AsyncIterable<unknown>) => Place) {
+export function standIn(lang: 'zh' | 'en', register: (stream: () => AsyncIterable<unknown>) => Place, previous?: string) {
   const since = Date.now()
   let place: Place | undefined, timer: ReturnType<typeof setTimeout> | undefined, tries = 0, ended = false
   async function* stream() {
-    const message = (ended || Date.now() - since > 180_000 ? MISSING : UPDATING)[lang]
+    const message = ended || Date.now() - since > 180_000 ? missing(lang, previous) : UPDATING[lang]
     yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SMART_FLASH_UPDATING', message } } }
   }
   // The leaving copy may hold the model for a moment longer.
@@ -78,6 +81,9 @@ standIn.clear = () => shared[slot]?.()
 // The owner is the host. Closing a panel or opening a second one never asks GitHub again.
 export function createUpdates(d: Options) {
   const file = join(d.root, 'updates.json'), now = d.now ?? Date.now
+  const directory = d.packageDir ?? packageDirectory(here)
+  let packages: Packages | undefined
+  let recovery: UpdateView['recovery']
   const saved = readState(file).ours ?? {}
   const pending = asObject(saved.pending)
   const state: UpdateView = { mode: saved.mode === 'off' || saved.mode === 'auto' ? saved.mode : 'notify' }
@@ -184,7 +190,7 @@ export function createUpdates(d: Options) {
         state.mode = before
         throw Error('UPDATE_SAVE_FAILED')
       }
-    } else if (cmd.kind === 'installUpdate' && state.mode !== 'off' && state.available && cmd.version === state.available) {
+    } else if (cmd.kind === 'installUpdate' && state.mode !== 'off' && state.notice !== 'repair' && state.notice !== 'conflict' && state.available && cmd.version === state.available) {
       requested = state.available
     } else throw Error('INVALID_UPDATE_COMMAND')
     d.changed()
@@ -204,6 +210,7 @@ export function createUpdates(d: Options) {
     delete state.manual
     if (newer(next.version, d.version) <= 0) return true
     state.available = next.version
+    if (sum !== next.sha256) { packages = undefined; fetched = undefined }
     sum = next.sha256
     // Also for someone who skips the release that asks.
     state.manual = next.version.split('.')[0] !== d.version.split('.')[0] || (stable(next.manual) && newer(next.manual, d.version) > 0)
@@ -213,9 +220,15 @@ export function createUpdates(d: Options) {
 
   /** The archive arrives whole. DSH's own try takes minutes to give up on a bad line, and nothing is answered while it runs. */
   async function arrives(version: string) {
-    if (fetched === version) return true
-    const answer = await get(archive(version), 5 * minute)
-    if (!answer.ok || createHash('sha256').update(new Uint8Array(await answer.arrayBuffer())).digest('hex') !== sum) return false
+    const query = checking = new AbortController()
+    const download = (url: string, timeout: number) => get(url, timeout, query.signal)
+    const answer = await download(archive(version), 5 * minute).catch(() => undefined)
+    if (!answer?.ok) return false
+    const bytes = Buffer.from(await answer.arrayBuffer())
+    if (query.signal.aborted || d.signal.aborted || createHash('sha256').update(bytes).digest('hex') !== sum) return false
+    if (directory) {
+      packages = await stagePackages(d.root, directory, d.version, version, bytes, download)
+    }
     fetched = version
     return true
   }
@@ -226,6 +239,10 @@ export function createUpdates(d: Options) {
   }
   /** DSH keeps a new copy that cannot start. This puts the one from before back. This copy still runs, although DSH has unloaded it. */
   async function putBack(manager: UpdateManager) {
+    if (packages) {
+      if (!intact(packages.old)) return false
+      return (await install(manager, localSpec(packages.old), d.version).catch(() => undefined))?.done === true
+    }
     // An address without a version would fetch the new copy again, and a name could belong to anyone.
     const own = source && /^(?:file|link):|^https:.+\.tgz$/.test(source) ? [source] : []
     for (const spec of new Set([...own, archive(d.version)])) {
@@ -234,19 +251,33 @@ export function createUpdates(d: Options) {
     return false
   }
 
+  // listBundles reports the installed files and the profile's saved source independently. A terminated
+  // package manager can leave them on different releases, even when the old copy still answers.
+  async function current(manager: UpdateManager) {
+    let ours
+    try { ours = (await manager.listBundles({ names: [name] })).find(b => b.name === name) }
+    catch { /* An unavailable listing cannot confirm that the old package was restored. */ }
+    if (d.signal.aborted || (!ours && !known)) return false
+    known = true
+    source = ours?.source
+    if (ours?.version !== d.version || sourceConflict(source, d.version)) {
+      state.notice = stable(ours?.version) && ours.version !== d.version ? 'restart' : 'repair'
+      delete state.available
+      delete state.manual
+      requested = undefined
+      return false
+    }
+    if (state.notice === 'repair') { delete state.notice; checked = 0 }
+    return true
+  }
+
   async function run() {
     share(d.busy())
     const manager = d.manager()
     if (!manager?.installBundle || !stable(d.version)) return
-    if (!known || now() - checked >= day) {
-      const ours = (await manager.listBundles({ names: [name] })).find(b => b.name === name)
-      if (!ours || d.signal.aborted) return
-      known = true
-      source = ours.source
-      if (ours.version !== d.version) { state.notice = 'restart'; return }
-    }
+    if ((!known || state.notice === 'repair' || now() - checked >= day) && !await current(manager)) return
     syncMode()
-    if (state.mode === 'off' || state.notice === 'restart') return
+    if (state.mode === 'off' || state.notice === 'restart' || state.notice === 'repair') return
     if (!checked || now() - checked >= day) {
       checked = now()
       if (state.notice === 'waiting' || state.notice === 'changed') delete state.notice
@@ -276,32 +307,59 @@ export function createUpdates(d: Options) {
       target = wanted()
       if (!target) return
     }
+    const stopInstall = (reason: 'occupied' | 'backup' | RecoveryConflict) => {
+      if (reason instanceof RecoveryConflict) {
+        state.notice = 'conflict'
+        recovery = { folder: reason.folder, version: reason.version }
+      } else state.notice = reason
+      failed = target
+      requested = undefined
+      fetched = undefined
+      packages = undefined
+      save()
+    }
+    if (directory && !readyToReplace(directory)) return stopInstall('occupied')
     if (fetched !== target) {
       state.notice = 'downloading'
       d.changed()
-      const whole = await arrives(target).catch(() => false)
+      const whole = await arrives(target).catch(error => error instanceof RecoveryConflict ? error : undefined)
       if (d.signal.aborted) return
       delete state.notice
       syncMode()
       if (target !== wanted()) return
+      if (whole instanceof RecoveryConflict) return stopInstall(whole)
+      if (whole === undefined && directory) return stopInstall('backup')
       // Not `failed`: another day the line may be better.
       if (!whole) { requested = undefined; state.notice = 'failed'; return }
     }
+    // Another copy may have updated while we verified the two packages.
+    if (!await current(manager)) return
+    syncMode()
+    if (target !== wanted()) return
     if (!save(target)) { state.notice = 'failed'; failed = target; return }
     // Look once more now that the others can see the record. A change of mode cancels this request too.
     const wait = blocked()
     syncMode()
     if (target !== wanted()) { save(); return }
     if (wait) { state.notice = 'waiting'; save(); return }
+    const intent = state.mode
     requested = undefined
     state.notice = 'installing'
     d.changed()
-    await d.leaving?.()
     // With HMR this copy is unloaded inside the call, and its replacement consumes `pending` above.
     // Only a copy that still runs may write after it.
     let back = false
     try {
-      const { done, stage } = await install(manager, archive(target), target)
+      await d.leaving?.()
+      if (d.signal.aborted) return
+      syncMode()
+      if (state.mode !== intent) { delete state.notice; save(); return }
+      if (directory) {
+        const problem = packages ? checkStaged(packages.old) ?? checkStaged(packages.next) : 'backup'
+        if (problem) return stopInstall(problem)
+      }
+      if (directory && !readyToReplace(directory)) return stopInstall('occupied')
+      const { done, stage } = await install(manager, packages ? localSpec(packages.next) : archive(target), target)
       if (!done && stage === 'enable') {
         failed = target
         save(target) // The new copy may have cleared the record before it failed.
@@ -316,6 +374,12 @@ export function createUpdates(d: Options) {
       }
     } catch {
       if (d.signal.aborted) return d.ended?.()
+    }
+    if (!await current(manager)) {
+      if (d.signal.aborted) return d.ended?.()
+      failed = target
+      save()
+      return
     }
     state.notice = back ? 'restored' : 'failed'
     failed = target
@@ -342,8 +406,9 @@ export function createUpdates(d: Options) {
   function view(): UpdateView | undefined {
     if (!known) return
     const told = updated === d.version ? { updated } : {}
+    if (state.notice === 'repair') return { mode: state.mode, notice: 'repair' }
     if (state.mode === 'off') return { mode: state.mode, ...told }
-    return { ...state, ...told }
+    return state.notice === 'conflict' ? { ...state, ...told, recovery } : { ...state, ...told }
   }
   schedule(0)
   return { tick, view, command, installing }

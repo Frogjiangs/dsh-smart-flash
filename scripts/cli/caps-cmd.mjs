@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, fsyncSync, lstatSync, openSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { posix, win32 } from 'node:path'
-import { openClientCapsStore } from '../../subscription/gateway-client-caps-store.mjs'
+import { openClientCapsStore, withCapsLock } from '../../subscription/gateway-client-caps-store.mjs'
 import { getHarness } from '../../subscription/harness/templates/catalog.mjs'
 import { resolveSmartFlashPaths } from '../xplat-cli-paths.mjs'
 
@@ -13,7 +13,11 @@ const FORBIDDEN_IDS = new Set(['__proto__', 'prototype', 'constructor', 'tostrin
 const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const SET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/i, CLEAR_ID_RE = /^[a-z0-9][a-z0-9._:-]{0,63}$/i
 const BEARER_43_RE = /^[a-zA-Z0-9_-]{43}$/, ASCII_RE = /^[\x20-\x7e]+$/, STORE_DISPLAY = 'gateway/client-caps.v1.json'
-const SECRET_RE = /^(?:(?:sk|pk|rk|ak|gh[pousr]|github_pat|glpat|xox[abprs]|gsk|hf|xai|whsec|npm)[-_]|bearer|eyj[\w-]{8}|akia|aiza|[a-f0-9]{32})/i
+const SECRET_RE = /^(?:(?:sk|pk|rk|ak|gh[pousr]|github_pat|glpat|xox[abprs]|gsk|hf|xai|whsec|npm)[-_]|oc_sk_|cpk_|(?:syn|cmd)_(?=[a-z0-9._-]*\d)[a-z0-9._-]{8,}|t?tp-(?=[a-z0-9]*\d)[a-z0-9]{16,}|bearer|eyj[\w-]{8}|akia|aiza|[a-f0-9]{32})/i
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4))
+const CHANGED_RE = /Client caps changed/, BUSY_RE = /Client caps store is busy/
+const isBusyError = err => err instanceof Error && (BUSY_RE.test(err.message) || CHANGED_RE.test(err.message))
+const RETRY_BUDGET_MS = 4000
 const ERRORS = {
   INVALID_ACTION: ['Invalid caps action. Use list, set, or clear.', '无效的 caps 子命令。请使用 list、set 或 clear。'],
   INVALID_CLIENT: ['Invalid client ID. Use a known harness name, short alias, or grant UUID.', '无效的客户端标识。请使用已知客户端名、短别名或授权 UUID。'],
@@ -22,6 +26,7 @@ const ERRORS = {
   CONFIG_UNSAFE: ['Unsafe cap store path. Keep the store inside $HOME without symlinks or links.', '限流存储路径不安全。请将其保留在 $HOME 内，且不使用符号链接或硬链接。'],
   STORE_CORRUPT: [STORE_DISPLAY + ' is malformed. Repair it or run smart-flash caps clear --all to reset.', STORE_DISPLAY + ' 格式损坏。请手动修复，或运行 smart-flash caps clear --all 重置。'],
   STORE_FULL: ['Too many client caps (max 64). Clear an existing entry first.', '客户端限流数量已达上限（最多 64 项），请先清除已有条目。'],
+  STORE_BUSY: [STORE_DISPLAY + ' is locked by another process. Retry shortly, or remove a stale .lock file if no Smart Flash process is running.', STORE_DISPLAY + ' 正被其他进程锁定。请稍后重试；若没有运行中的 Smart Flash 进程，可删除残留的 .lock 文件。'],
   WRITE_FAILED: ['Could not update ' + STORE_DISPLAY + '. Check permissions and retry.', '无法更新 ' + STORE_DISPLAY + '，请检查目录权限后重试。'],
 }
 
@@ -79,11 +84,11 @@ function resolveSafeStore({ storePath, home, env, platform }) {
   return { storeRoot, storeFile: p.join(storeRoot, 'gateway', 'client-caps.v1.json') }
 }
 
-function normalizeClient(raw, resolver, forClear) {
+function normalizeClient(raw, resolver, forClear, existingCheck) {
   if (typeof raw !== 'string' || !raw || raw.length > 64 || /[\s\x00-\x1f/\\]/.test(raw) || raw.includes('..') || FORBIDDEN_IDS.has(raw.toLowerCase())) return null
   const hit = resolver ? resolver(raw) : undefined, id = (typeof hit === 'string' ? hit : hit?.id) ?? raw
   if (typeof id !== 'string' || !id || id.includes('..') || FORBIDDEN_IDS.has(id.toLowerCase()) || BEARER_43_RE.test(id)) return null
-  if (!UUID_RE.test(id) && (!(forClear ? CLEAR_ID_RE : SET_ID_RE).test(id) || SECRET_RE.test(id))) return null
+  if (!UUID_RE.test(id) && (!(forClear ? CLEAR_ID_RE : SET_ID_RE).test(id) || (SECRET_RE.test(id) && !(forClear && existingCheck?.(id))))) return null
   return { id, raw, aliasNormalized: id !== raw }
 }
 
@@ -94,11 +99,26 @@ function parseBound(raw, max) {
 }
 
 function resetStoreFile(file) {
-  const staging = file + '.' + randomUUID() + '.tmp', fd = openSync(staging, 'wx', 0o600)
-  try {
-    try { writeFileSync(fd, '{"schemaVersion":1,"clients":{}}\n'); fsyncSync(fd) } finally { closeSync(fd) }
-    renameSync(staging, file)
-  } catch (err) { rmSync(staging, { force: true }); throw err }
+  withCapsLock(file, () => {
+    const staging = file + '.' + randomUUID() + '.tmp', fd = openSync(staging, 'wx', 0o600)
+    try {
+      try { writeFileSync(fd, '{"schemaVersion":1,"clients":{}}\n'); fsyncSync(fd) } finally { closeSync(fd) }
+      renameSync(staging, file)
+    } catch (err) { rmSync(staging, { force: true }); throw err }
+  })
+}
+
+function withFreshStore(storeRoot, step) {
+  const deadline = Date.now() + RETRY_BUDGET_MS
+  for (let attempt = 0; ; attempt++) {
+    const left = Math.max(0, deadline - Date.now())
+    const store = openClientCapsStore(storeRoot, { waitMs: Math.min(3000, left) })
+    try { return step(store) }
+    catch (err) {
+      if (!(err instanceof Error) || !CHANGED_RE.test(err.message) || Date.now() >= deadline || attempt >= 30) throw err
+      Atomics.wait(sleepBuf, 0, 0, Math.min(Math.max(1, deadline - Date.now()), 5 + Math.floor(Math.random() * 20)))
+    }
+  }
 }
 
 export function formatCapsTable(result, lang = 'en') {
@@ -129,8 +149,8 @@ export function runCaps({
   if (!loc) return fail('CONFIG_UNSAFE')
   const resolver = resolveHarness ?? (id => getHarness(id, outLang))
   const aliasMeta = n => n.aliasNormalized ? { aliasNormalized: true, ...((zh || ASCII_RE.test(n.raw)) && { normalizedFrom: n.raw }) } : {}
-  let store; try { store = openClientCapsStore(loc.storeRoot) } catch { return fail('WRITE_FAILED') }
   if (action === 'list') {
+    let store; try { store = openClientCapsStore(loc.storeRoot) } catch { return fail('WRITE_FAILED') }
     const snap = store.snapshot(), caps = Object.keys(snap).sort().map(id => ({ client: id, maxConcurrent: snap[id].maxConcurrent ?? null, maxPerWindow: snap[id].maxPerWindow ?? null }))
     const res = { ok: true, action: 'list', lang: outLang, readOnly: true, defaultPolicy: 'uncapped', unreadable: store.unreadable, caps }
     return out(res, formatCapsTable(res, outLang))
@@ -139,32 +159,47 @@ export function runCaps({
     const norm = normalizeClient(client, resolver, false), mc = parseBound(maxConcurrent, CAPS_BOUNDS.maxConcurrent), mw = parseBound(maxPerWindow, CAPS_BOUNDS.maxPerWindow)
     if (!norm) return fail('INVALID_CLIENT')
     if (!mc.ok || !mw.ok || (mc.value === undefined && mw.value === undefined)) return fail('INVALID_BOUNDS')
-    if (store.unreadable) return fail('STORE_CORRUPT')
     try {
-      const merged = store.setClientCap(norm.id, { ...(mc.value !== undefined && { maxConcurrent: mc.value }), ...(mw.value !== undefined && { maxPerWindow: mw.value }) })
+      const done = withFreshStore(loc.storeRoot, store => {
+        if (store.unreadable) return { corrupt: true }
+        return { merged: store.setClientCap(norm.id, { ...(mc.value !== undefined && { maxConcurrent: mc.value }), ...(mw.value !== undefined && { maxPerWindow: mw.value }) }) }
+      })
+      if (done.corrupt) return fail('STORE_CORRUPT')
+      const { merged } = done
       const cap = { maxConcurrent: merged.maxConcurrent ?? null, maxPerWindow: merged.maxPerWindow ?? null }, meta = aliasMeta(norm)
       const from = meta.normalizedFrom ? (zh ? `（来自 ${meta.normalizedFrom}）` : ` (from ${meta.normalizedFrom})`) : ''
       const text = zh ? `已保存限流 · ${norm.id}${from} · 最大并发=${cap.maxConcurrent ?? inf} · 窗口上限=${cap.maxPerWindow ?? inf} · 重启网关后生效`
         : `Cap saved · ${norm.id}${from} · max-concurrent=${cap.maxConcurrent ?? inf} · max-per-window=${cap.maxPerWindow ?? inf} · Restart the gateway to apply this cap.`
       return out({ ok: true, action: 'set', lang: outLang, client: norm.id, ...meta, cap }, text)
-    } catch (err) { return fail(err instanceof RangeError && /Too many/.test(err.message) ? 'STORE_FULL' : 'WRITE_FAILED') }
+    } catch (err) {
+      return fail(err instanceof RangeError && /Too many/.test(err.message) ? 'STORE_FULL'
+        : isBusyError(err) ? 'STORE_BUSY' : 'WRITE_FAILED')
+    }
   }
   if (all) {
     let recovered = false, cleared = []
     try {
-      if (store.unreadable) { resetStoreFile(loc.storeFile); recovered = true }
-      else { cleared = Object.keys(store.snapshot()).sort(); for (const id of cleared) store.clearClient(id) }
-    } catch { return fail('WRITE_FAILED') }
+      const done = withFreshStore(loc.storeRoot, store => {
+        if (store.unreadable) { resetStoreFile(loc.storeFile); return { recovered: true, cleared: [] } }
+        return { recovered: false, cleared: store.clearAll() }
+      })
+      recovered = done.recovered; cleared = done.cleared
+    } catch (err) { return fail(isBusyError(err) ? 'STORE_BUSY' : 'WRITE_FAILED') }
     const changed = recovered || cleared.length > 0
     const text = recovered ? (zh ? `已重置存储 · ${STORE_DISPLAY} 已修复 · 所有客户端默认不限流。` : `Store reset · ${STORE_DISPLAY} recovered · all clients uncapped by default.`)
       : changed ? (zh ? `已清除 ${cleared.length} 项客户端限流 · 所有客户端默认不限流。` : `Cleared ${cleared.length} client cap(s) · all clients uncapped by default.`)
         : (zh ? '当前未配置客户端限流 · 未做任何更改。' : 'No client caps configured · nothing changed.')
     return out({ ok: true, action: 'clear', lang: outLang, all: true, cleared, changed, ...(recovered && { recovered: true }) }, text)
   }
-  const norm = normalizeClient(client, resolver, true)
+  let initialStore; try { initialStore = openClientCapsStore(loc.storeRoot) } catch { return fail('WRITE_FAILED') }
+  const norm = normalizeClient(client, resolver, true, id => !initialStore.unreadable && initialStore.capFor(id) !== undefined)
   if (!norm) return fail('INVALID_CLIENT')
-  if (store.unreadable) return fail('STORE_CORRUPT')
-  let changed = false; try { changed = store.clearClient(norm.id) } catch { return fail('WRITE_FAILED') }
+  let changed = false
+  try {
+    const done = withFreshStore(loc.storeRoot, store => store.unreadable ? { corrupt: true } : { changed: store.clearClient(norm.id) })
+    if (done.corrupt) return fail('STORE_CORRUPT')
+    changed = done.changed
+  } catch (err) { return fail(isBusyError(err) ? 'STORE_BUSY' : 'WRITE_FAILED') }
   const text = changed ? (zh ? `已清除限流 · ${norm.id} · 已恢复默认不限流。` : `Cap cleared · ${norm.id} · now uncapped by default.`)
     : (zh ? `未配置限流 · ${norm.id} · 未做任何更改。` : `Cap already absent · ${norm.id} · nothing changed.`)
   return out({ ok: true, action: 'clear', lang: outLang, all: false, client: norm.id, ...aliasMeta(norm), cleared: changed ? [norm.id] : [], changed }, text)

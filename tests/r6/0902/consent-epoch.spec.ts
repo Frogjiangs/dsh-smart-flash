@@ -17,7 +17,8 @@ afterEach(() => { for (const f of cleanup.splice(0).reverse()) f() })
 function windows(route: string, token: string) {
   const dir = mkdtempSync(join(tmpdir(), 'sf-switch-'))
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-  const p = getCatalogProfile(route)!, ref = p.defaultProvider, baseURL = p.exactBases[0]!, model = p.flash1214Ids[0]!
+  const p = getCatalogProfile(route)!, ref = p.defaultProvider, baseURL = p.exactBases[0]!, model = p.flash1214Ids[0] ?? p.supportedModelIds[0]!
+  const explicit = p.flash1214Ids.length ? undefined : model
   const target = { route, ref, baseURL, model, provider: ref }
   const profile = { apiKeyEnv: 'KEY', api: p.api, baseURL, models: [{ id: model }] }
   const group = { id: 'g1', label: 'Test', route, limit: 2 }
@@ -34,14 +35,14 @@ function windows(route: string, token: string) {
     })
     cleanup.push(() => { lines.dispose(); store.close() })
     const routes = createGatewayRoutes({
-      lines, store, registry, profileOf: () => ({ profile, target }), otherModels: () => [],
+      lines, store, registry, profileOf: () => ({ profile, target }), otherModels: () => explicit ? [{ id: explicit }] : [],
       current: () => true, getProviderSeq: () => 1, resolveCredential: async () => ({ value: token }),
     }, new Map(), () => {})
     function toggle(enabled: boolean) {
       const plan = lines.endpointPlan()
       lines.save({ ...plan, endpoints: plan.endpoints.map(e => ({ ...e, enabled: e.id === ep.id && enabled })) })
     }
-    const acquire = () => lines.acquire('desk', new AbortController().signal, undefined, undefined, { until: Date.now() + 300 })
+    const acquire = () => lines.acquire('desk', new AbortController().signal, undefined, undefined, { until: Date.now() + 300, model: explicit })
     return { lines, store, toggle, acquire, file: join(dir, 'plan-consent.json'), gateway: () => routes.rows().some(row => row.eligible) }
   }
 }

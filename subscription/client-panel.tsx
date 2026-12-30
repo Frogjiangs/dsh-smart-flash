@@ -225,7 +225,7 @@ export function PanelContent(props:PanelProps):JSX.Element {
             background={background} onBackground={e=>openManage('background',e)}/>
           :<Main {...props} view={view} diags={diags} cap={cap} issue={issue} now={now} wait={wait} receipts={receipts} homePosition={homePosition}
             background={background} openManage={openManage} issueJump={issueJump}/>}
-        {!sessionOnly&&<AccountDialogHost subscriptions onChanged={props.onRetry}/>}
+        {!sessionOnly&&<AccountDialogHost subscriptions view={view} onChanged={props.onRetry}/>}
       </Flow>
     </div>
     {!sessionOnly&&!editing&&<PanelFoot props={props} openManage={openManage} tools={!!view&&!!diags&&!noneAdded(diags,view)}/>}

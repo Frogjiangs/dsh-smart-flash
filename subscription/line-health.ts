@@ -193,7 +193,7 @@ export function recheckConsent(state: LinesState): void {
   for (const line of state.lines.values()) {
     if (!line.ep.enabled || !state.consent.has(line.ep.id)) continue
     // Begun at once, so that a message waiting for this account waits for the answer too.
-    if (line.reading) void checkKey(state, line)
+    if (line.reading || !state.canRead(line)) void checkKey(state, line)
     else void read(state, line)
   }
 }
@@ -386,6 +386,8 @@ export function invalidateProviders(state: LinesState): void {
 
 /** The user asked: every enabled line gets another chance now, and fresh quota numbers. */
 export async function refresh(state: LinesState): Promise<void> {
+  const { store } = state.d
+  state.consent.recheck(state.lines.keys(), () => !store.planStamp || store.planStamp()?.revision === state.storedPlan.revision)
   const prev = new Map([...state.lines.values()].flatMap(l => l.reading ? [[l, l.reading]] : []))
   for (const l of state.lines.values()) {
     lift(state, l)
@@ -393,7 +395,9 @@ export async function refresh(state: LinesState): Promise<void> {
     if (l.spent) l.spent = { ...l.spent, look: 0, fail: 0 }
   }
   state.wake()
-  await Promise.all([...state.lines.values()].filter(l => state.canRead(l)).map(async l => {
+  await Promise.all([...state.lines.values()].map(async l => {
+    if (l.ep.enabled && state.consent.has(l.ep.id) && !state.consent.holds(l.ep.id)) await checkKey(state, l)
+    if (!state.canRead(l)) return
     if (prev.has(l)) await prev.get(l)
     if (state.current(l) && state.canRead(l)) await read(state, l)
   }))

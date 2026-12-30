@@ -92,7 +92,7 @@ export interface Dependencies extends Partial<Registry> {
   /** The host can verify a saved entry even when its template has changed. */
   verifyEntry?(bytes: Buffer): boolean
   /** Host receipt. Capture the writer's validated bytes, never a later disk read. */
-  onPlannedWrite?(bytes: Buffer, extra?: { byokSetting?: 'created' | 'updated' }): void
+  onPlannedWrite?(bytes: Buffer, edit: { action: 'created' | 'updated' | 'unchanged'; paths: readonly string[]; byokSetting?: 'created' | 'updated'; byokBlank?: true; jsonAdded?: string[] }): void
   panelBackup?: boolean
   beforePublish?(): void | Promise<void>
 }
@@ -114,6 +114,7 @@ export interface Snapshot {
   bytes?: Buffer
 }
 export interface PatchPlan {
+  jsonAdded?: string[]
   status: 'created' | 'updated' | 'unchanged'
   bytes: Buffer
   /** The entry is one an older version wrote. */

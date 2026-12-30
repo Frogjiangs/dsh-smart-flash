@@ -16,10 +16,11 @@ import { cleanups, click, defaultPlan, makeView, mountDock } from '../../subscri
 import { savedRow, secret } from './preview-host.ts'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-const ARK = 'volcengine-ark-coding', RAW = 'upstream-code-must-never-escape'
+const ARK = 'volcengine-ark-coding', AGENT = 'volcengine-ark-agent', RAW = 'upstream-code-must-never-escape'
 const LANGS = ['en', 'zh'] as const
 // Written out by hand, so a wording change is reviewed here too.
 const words = {
+  arkCoding: { en: /Ark Coding Plan is reported to pause.*overage options are unverified.*neither automatic nor manual routing will use it/, zh: /现有资料称火山方舟 Coding Plan.*规则尚未核实.*自动和手动选路都不会使用它/ },
   ark: { en: /Ark may switch to postpaid billing.*cannot be confirmed online, so neither automatic nor manual routing will use it/, zh: /火山方舟.*后付费.*无法在线确认，因此自动和手动选路都不会使用它/ },
   pack: { en: /paid add-on packs.*neither automatic nor manual routing/, zh: /付费附加包.*自动和手动选路都不会使用/ },
   bailianPersonal: { en: /Bailian Token Plan Personal.*only after you confirm it/, zh: /阿里云百炼个人套餐.*勾上确认，才会用它/ },
@@ -27,9 +28,9 @@ const words = {
   tools: { en: /Bailian Coding Plan is for interactive coding tools only/, zh: /百炼编程套餐仅限在交互式编程工具中使用/ },
 }
 type Notice = keyof typeof words
-const marker = { ark: 'plan-warning', pack: 'paid-pack-warning', bailianPersonal: 'plan-warning', credit: 'plan-warning', tools: 'plan-warning' }
+const marker = { arkCoding: 'plan-warning', ark: 'plan-warning', pack: 'paid-pack-warning', bailianPersonal: 'plan-warning', credit: 'plan-warning', tools: 'plan-warning' }
 const CODES = ['paid-addon-packs-auto-deducted', 'verify-paid-addon-packs', 'verify-overage-postpaid', 'interactive-coding-tools-only',
-  'paid-credit-packs-auto-deducted', RAW]
+  'paid-credit-packs-auto-deducted', 'ark-coding-overage-unconfirmed', RAW]
 
 let el: HTMLDivElement, root: Root
 beforeEach(() => {
@@ -53,14 +54,14 @@ function expectNotice(box: Element, want: Notice | undefined, lang: typeof LANGS
 }
 
 it('maps every catalog code to one notice and ignores anything else', () => {
-  expect(CODES.map(planNoticeKey)).toEqual(['paidPack', 'paidPack', 'overagePostpaid', 'codingToolsOnly', 'paidCreditPack', undefined])
+  expect(CODES.map(planNoticeKey)).toEqual(['paidPack', 'paidPack', 'overagePostpaid', 'codingToolsOnly', 'paidCreditPack', 'arkCodingUnconfirmed', undefined])
   for (const code of ['toString', '__proto__', '', ' verify-overage-postpaid', null, 7, {}]) expect(planNoticeKey(code as string)).toBeUndefined()
   // A code added to the catalog without a notice would silently hide its risk.
   for (const p of CATALOG_PROFILES_0615) if (p.overageWarning) expect(planNoticeKey(p.overageWarning), p.id).toBeDefined()
 })
 
 it.each<[id: string, want: Notice]>([
-  [ARK, 'ark'], ['qwen-token-plan-cn', 'pack'], ['qwen-bailian-token-global', 'pack'], ['qwen-token-plan-individual', 'bailianPersonal'],
+  [ARK, 'arkCoding'], [AGENT, 'ark'], ['qwen-token-plan-cn', 'pack'], ['qwen-bailian-token-global', 'pack'], ['qwen-token-plan-individual', 'bailianPersonal'],
   // The catalog code must win over the paid pack fallback for Bailian names.
   ['bailian-coding-cn', 'tools'],
 ])('%s gets the same notice in the CLI and the card, without a request', async (id, want) => {
@@ -80,7 +81,7 @@ it.each<[id: string, want: Notice]>([
     act(() => root.render(<QuotaProbeCard result={result!} lang={lang}/>))
     expectNotice(el, want, lang)
     // The billing line above the notice must not say that Ark charges Alibaba packs either.
-    if (want === 'ark') expect(cli.text + el.textContent).not.toMatch(words.pack[lang])
+    if (want === 'ark' || want === 'arkCoding') expect(cli.text + el.textContent).not.toMatch(words.pack[lang])
     expect(fetchImpl).not.toHaveBeenCalled()
   }
 })
@@ -103,7 +104,7 @@ it('labels each discovered provider by its own plan', () => {
       setLocale(lang)
       root.render(<DiscoveredChannels items={items} unbound={undefined} locked={false} removals={new Map()} saves={{ of: () => undefined } as never}/>)
     })
-    for (const [id, want] of [[ARK, 'ark'], ['qwen-token-plan-cn', 'pack'], ['mimo-cn-personal', undefined], ['minimax-m-plan-global', 'credit'], ['odd', undefined]] as const)
+    for (const [id, want] of [[ARK, 'arkCoding'], ['qwen-token-plan-cn', 'pack'], ['mimo-cn-personal', undefined], ['minimax-m-plan-global', 'credit'], ['odd', undefined]] as const)
       expectNotice(el.querySelector(`[data-sfl-discovered="${id}"]`)!, want, lang)
     for (const id of [ARK, 'qwen-token-plan-cn'] as const) {
       const card = el.querySelector(`[data-sfl-discovered="${id}"]`)!
@@ -140,7 +141,7 @@ it('keeps quota checks separate from Flash routing on discovered cards', () => {
 
 it('labels each enrolled plan on the accounts page', async () => {
   const base = defaultPlan()
-  const plans = [[ARK, 'ark', 'verify-overage-postpaid'], ['qwen-token-plan-cn', 'pack', 'paid-addon-packs-auto-deducted'],
+  const plans = [[ARK, 'arkCoding', 'ark-coding-overage-unconfirmed'], [AGENT, 'ark', 'verify-overage-postpaid'], ['qwen-token-plan-cn', 'pack', 'paid-addon-packs-auto-deducted'],
     ['bailian-coding-cn', 'tools', 'interactive-coding-tools-only'], ['bailian-coding-plan', undefined, RAW]] as const
   const view = makeView({
     endpointPlan: {
@@ -168,9 +169,9 @@ it('labels each enrolled plan on the accounts page', async () => {
 })
 
 it.each<[providerRef: string, route: string | undefined, want: Notice | undefined]>([
-  [ARK, undefined, 'ark'], [ARK + '-2', undefined, 'ark'], ['qwen-token-plan-cn-2', undefined, 'pack'],
+  [ARK, undefined, 'arkCoding'], [ARK + '-2', undefined, 'arkCoding'], [AGENT, undefined, 'ark'], ['qwen-token-plan-cn-2', undefined, 'pack'],
   // The bound route decides. A name chosen by the user must not turn Ark into an Alibaba plan, or the reverse.
-  ['qwen-lab', ARK, 'ark'], [ARK, 'qwen-token-plan-cn', 'pack'], ['qwen-lab', 'nanogpt-subscription', undefined],
+  ['qwen-lab', ARK, 'arkCoding'], ['qwen-lab', AGENT, 'ark'], [ARK, 'qwen-token-plan-cn', 'pack'], ['qwen-lab', 'nanogpt-subscription', undefined],
   // Similar names are not catalog plans.
   ['qwen-lab', undefined, undefined], ['volcengine', undefined, undefined], ['minimax', undefined, undefined],
   ['qwen-token-plan-individual', undefined, 'bailianPersonal'], ['minimax-m-plan-cn-2', undefined, 'credit'],

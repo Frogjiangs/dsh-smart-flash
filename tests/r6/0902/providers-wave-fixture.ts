@@ -12,6 +12,7 @@ export function makeConsentHarness(routeId: string, token: string, opts: { check
   const p = getCatalogProfile(routeId)!
   const base = p.exactBases[0]!
   const mdl = p.flash1214Ids[0] ?? p.supportedModelIds[0]!
+  const explicit = p.flash1214Ids.length ? undefined : mdl
   const ref = p.defaultProvider
   let endpoints = [{ route: routeId, id: 'e1', group: 'g1', limit: 2, enabled: true, providerRef: ref }]
   let groups = [{ id: 'g1', route: routeId, label: p.shortName, limit: 2 }]
@@ -46,12 +47,12 @@ export function makeConsentHarness(routeId: string, token: string, opts: { check
     registry,
     store: store as never,
     profileOf: () => ({ profile, target }),
-    otherModels: () => [],
+    otherModels: () => explicit ? [{ id: explicit }] : [],
     current: () => true,
     getProviderSeq: () => 1,
     resolveCredential: async () => ({ value: token }),
-  }, new Map([['client', { clientId: 'client', wire: 'openai-chat', model: FLASH_PUBLIC, generation: 1 }]]) as never, () => {})
-  return { lines, gwRoutes, registry }
+  }, new Map([['client', { clientId: 'client', wire: 'openai-chat', model: explicit ?? FLASH_PUBLIC, generation: 1 }]]) as never, () => {})
+  return { lines, gwRoutes, registry, explicit }
 }
 
 /** Verifies default OFF -> 0 requests in DSH & Gateway until confirmed, then immediate revocation on uncheck. */
@@ -62,15 +63,15 @@ export async function assertConsentLifecycle(routeId: string, token: string, wan
     expect(h.lines.billingOf(routeId)).toBe('unknown')
     await allowMetered(h.gwRoutes)
     expect(h.gwRoutes.rows().some(r => r.eligible)).toBe(false)
-    await expect(h.lines.acquire(sessionId, new AbortController().signal, undefined, undefined, { until: Date.now() }))
+    await expect(h.lines.acquire(sessionId, new AbortController().signal, undefined, undefined, { until: Date.now(), model: h.explicit }))
       .rejects.toMatchObject({ code: 'SMART_FLASH_LIVE_NO_ROUTE' })
 
     await h.lines.setOverageConsent('e1', true)
     expect(h.lines.billingOf(routeId)).toBe('subscription')
-    const seat = await h.lines.acquire(sessionId, new AbortController().signal)
+    const seat = await h.lines.acquire(sessionId, new AbortController().signal, undefined, undefined, { model: h.explicit })
     expect([seat.route, seat.model, seat.billing]).toEqual([routeId, wantModel, 'subscription'])
     seat.finish({ state: 'ok' })
-    expect(h.gwRoutes.rows().some(r => r.eligible)).toBe(true)
+    expect(h.gwRoutes.rows().filter(r => r.eligible).map(r => r.id)).toEqual([h.explicit ?? FLASH_PUBLIC])
 
     await h.lines.setOverageConsent('e1', false)
     expect(h.lines.billingOf(routeId)).toBe('unknown')

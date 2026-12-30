@@ -7,11 +7,13 @@ import type {
   LiveAccountMeter, LiveChannelInfo, LiveEndpointStatus, LiveGroupCache, LiveGroupStatus, LiveMeter, LiveSharePolicy, LiveStatus, LiveStatusKind, LiveView, LiveWaitDetail,
 } from './contracts.ts'
 import { doubleNow } from './double-hours.ts'
-import { NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_SOURCE_UNAVAILABLE, RESTING, type NoLine, type Pause, type Rest } from './failures.ts'
+import { CATALOG_UNREADABLE_REASON, CHECK_PLAN, NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_SOURCE_UNAVAILABLE, READ_AGAIN, RESTING, type NoLine, type Pause, type Rest } from './failures.ts'
 import { READ_REFUSED, isOld, saidBack, type LineFacts } from './line-health.ts'
 import { CACHE_WINDOW, type Line, type LinesState, type LiveWait, type Waiter, type Want } from './lines-state.ts'
+import { MANUAL_WORDS, manualStep, withoutManual } from './manual-models.ts'
 import { sharePolicy } from './owner-settings.ts'
 import { minUsdWarnOf, peakHoursFor } from './profiles/builtin.ts'
+import { readHold } from './quota-adapters/read-hold.mjs'
 import { WORK_SESSION_PREFIX, followersOf, peekSess } from './sessions.ts'
 
 export type LinesView = LiveView & { groups: LiveGroupStatus[]; sharePolicy: LiveSharePolicy }
@@ -52,7 +54,7 @@ function explainIdle(accounts: LiveAccountMeter[], groups: LiveGroupStatus[], ch
   const regular = usable.some(a => !peak.has(a.route))
   const first = policy.order.find(id => usable.some(a => a.group === id)) ?? usable[0]?.group
   for (const a of subs) {
-    if (a.inFlight !== 0 || a.status?.confirm) continue
+    if (a.inFlight !== 0 || a.status?.confirm || a.status?.billing) continue
     const kind = a.status?.kind
     // Not used only until its quota is read again, which its own word says.
     if (!a.usable && (kind === 'stale' || kind === 'unread')) continue
@@ -92,7 +94,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     // A deleted custom account has no registered route. Keep it visible even when normalization switched it off.
     if (problem === 'PROVIDER_REMOVED' && !DEFAULT_REGISTRY.get(l.ep.route)) return [l, { kind: 'gone' } as LiveStatus] as const
     return [l, statusOf({
-      ...l, busy: l.slots.busy, limit: state.limit(l), on: state.on(l.ep), problem,
+      ...l, busy: l.slots.busy, limit: state.limit(l), on: state.on(l.ep), problem, manual: manualStep(state, l, model),
       insufficient: state.paid(l) && state.insufficient !== undefined, confirm: state.needsConsent(l),
       metered: !state.paid(l) && state.d.registry.get(l.ep.route)?.quota !== 'none', ...resetDayOf(l.ep.group),
     }, now)] as const
@@ -107,15 +109,15 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     const held = !usable && provable && state.on(l.ep) && !state.needsConsent(l) && state.needsProof(l) && state.safeTarget(l, model) !== undefined
     const inUse = usable || held
     // Not in DSH yet (「未接入」, the panel's 「去「设置 → 模型」加账号」) and paused lines are a fault to fix, not 「已停用」.
-    const notSetUp = !usable && state.notSetUp(l)
+    const notSetUp = !usable && state.notSetUp(l, model)
     const paused = inUse ? l.paused : undefined
     const resting = inUse && paused === undefined && (l.restUntil > now || l.spent !== undefined)
     const retryAt = backOf(l, now)
     const offInsuff = state.paid(l) && state.insufficient !== undefined
     const status = statuses.get(l)!
     const reason = status.paymentSourceUnavailable ? PAYMENT_SOURCE_UNAVAILABLE
-      : offInsuff ? OFFICIAL_EMPTY : notSetUp ? status.kind === 'model' ? undefined : NOT_IN_DSH
-      : paused ? PAUSED[paused] : resting ? RESTING[l.spent ? 'quota' : l.restKind ?? 'fault'] : undefined
+      : offInsuff ? OFFICIAL_EMPTY : notSetUp ? ['gone', 'unset', 'login'].includes(status.kind) ? NOT_IN_DSH : state.problem(l, model) === 'CATALOG_UNREADABLE' ? CATALOG_UNREADABLE_REASON : undefined
+      : paused ? PAUSED[paused] : resting && !status.billing && !status.usagePending ? RESTING[l.spent ? 'quota' : l.restKind ?? 'fault'] : undefined
     const gl = effGroup(l.ep.group), groupInFlight = state.groupBusy(l.ep.group)
     return {
       ...l.ep, limit: state.limit(l), limitMode: state.paid(l) || l.fixed !== undefined ? 'fixed' : 'auto', limitSource: source(l),
@@ -182,7 +184,9 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     }]
   })
   const t3View = !sessionId.trim() || state.isSubscriptionOnly(sessionId) || sessionId.startsWith(WORK_SESSION_PREFIX)
-  const next = preview(facts, state.rule, now, !t3View && model === undefined, model)
+  const manualPaymentFor = state.manualPaymentFor(model)
+  const pays = !t3View && model === undefined && !manualPaymentFor
+  const next = preview(facts, state.rule, now, pays, model)
   const accounts: LiveAccountMeter[] = state.plan.groups.flatMap(g => {
     if (!state.allowedRoute(g.route)) return []
     const own = lines.filter(l => l.ep.group === g.id && state.on(l.ep))
@@ -206,7 +210,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
   const kept = home && works(home, now) ? home : undefined
   // 停在明显慢的那家：下一条消息会换去哪，首选就写哪。T3 和子任务不自动换；正在答的那一笔还没成功，先不说。
   const bgView = t3View || s.follow !== undefined
-  const quicker = !bgView && kept && ![...state.seats].some(x => x.sessionId === sessionId && !x.warmEndpoint) ? leaves(s.account, facts, state.rule, now, !t3View && model === undefined, model) : undefined
+  const quicker = !bgView && kept && ![...state.seats].some(x => x.sessionId === sessionId && !x.warmEndpoint) ? leaves(s.account, facts, state.rule, now, pays, model) : undefined
   const preferred = quicker ?? kept
   const policy = sharePolicy(state)
   const waiter = state.queue.find(w => !w.want.aux && w.want.sessionId === sessionId && w.want.model === model)
@@ -220,7 +224,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     : modesBad ? '并发设置读不了，已用默认'
     : undefined
   return {
-    revision: state.version,
+    revision: state.version, ...manualPaymentFor ? { manualPaymentFor } : {},
     endpointPlan: structuredClone(state.plan), endpoints, groups, pick, ...picked ? { picked: { ...picked } } : {},
     ...s.last ? { active: s.last } : {}, meters,
     routeStatus: Object.fromEntries(routes.map(r => [r, statusFor(lines.filter(l => l.ep.route === r))])),
@@ -245,7 +249,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
 }
 
 const PAUSE_KIND = { auth: 'key', login: 'signin', permission: 'permission', region: 'permission', model: 'model' } as const satisfies Record<Pause, LiveStatusKind>
-const PROBLEM_KIND: Readonly<Record<string, LiveStatusKind>> = { PROVIDER_REMOVED: 'gone', MODEL_NOT_CONFIGURED: 'model', MODEL_ABSENT: 'absent', LOGIN_CANNOT_PAY: 'login' }
+const PROBLEM_KIND: Readonly<Record<string, LiveStatusKind>> = { PROVIDER_REMOVED: 'gone', MODEL_NOT_CONFIGURED: 'model', MODEL_ABSENT: 'absent', LOGIN_CANNOT_PAY: 'login', CATALOG_UNREADABLE: 'fault' }
 const REST_KIND = { rate: 'rate', fault: 'fault', quota: 'quota', billing: 'balance' } as const satisfies Record<Rest, LiveStatusKind>
 
 /** The one judgement of a line's state, from what the router already knows: what only a person can fix, then what comes
@@ -255,7 +259,7 @@ export function statusOf(l: LineFacts, now: number): LiveStatus {
   if (l.insufficient) return { kind: 'balance' }
   const missing = l.problem === undefined ? undefined : PROBLEM_KIND[l.problem] ?? 'unset'
   if (!l.on) return { kind: missing === 'login' || l.problem === 'PROVIDER_NOT_CONFIGURED' ? missing! : 'off' }
-  if (missing) return { kind: missing }
+  if (missing && l.manual !== 'fault' && l.manual !== 'consent') return { kind: missing, ...l.manual ? { manual: l.manual } : {} }
   if (l.paused !== undefined) return { kind: PAUSE_KIND[l.paused] }
   if (l.confirm) return { kind: 'off', confirm: true }
   const m = l.meter, reset = l.spent && saidBack(l)
@@ -269,10 +273,11 @@ export function statusOf(l: LineFacts, now: number): LiveStatus {
       && (m?.includedUsd ?? 0) > 0 && (m?.includedUsd ?? 0) < minUsd
     )
     const kind = !l.spent ? REST_KIND[l.restKind ?? 'fault'] : floor ? 'floor' : 'quota'
+    if (l.spent?.unread) return { kind, usagePending: true }
     const until = saidBack(l)
     return {
       kind, ...until !== undefined ? { until } : kind !== 'balance' && l.monthlyResetDay ? { day: l.monthlyResetDay } : {},
-      ...kind === 'rate' && l.retrySource ? { source: l.retrySource } : {},
+      ...kind === 'rate' && l.retrySource ? { source: l.retrySource } : {}, ...l.spent?.billing ? { billing: true } : {},
     }
   }
   const refused = m?.readFailed ? READ_REFUSED[m.reason ?? ''] : undefined
@@ -308,11 +313,11 @@ function waitOf(state: LinesState, w: Waiter, facts?: LineNow[]): LiveWait {
   }
   const onlyPaid = on === 'seat' && d.places.some(p => p.line.paid && !p.out) && !d.places.some(p => !p.line.paid && !p.out)
   const routes = new Set((onlyPaid ? d.places.filter(p => p.line.paid) : d.places).map(p => p.line.route))
-  // Waiting for quota: `until` is when it comes back (the panel's 「等额度 HH:MM」), not the request's deadline; none
-  // when no line says when.
-  const until = on === 'quota' ? firstBack(d.places, now) : seat
+  // Promise a reset time only for a quota known to be exhausted.
+  const checking = on === 'quota' && d.places.every(unread)
+  const until = on === 'quota' && !checking ? firstBack(d.places.filter(p => !held(p) && !unread(p)), now) : seat
   return {
-    reason: on === 'quota' ? 'quota_reset' : on === 'rest' ? 'rate_limited'
+    reason: checking ? 'quota_check' : on === 'quota' ? 'quota_reset' : on === 'rest' ? 'rate_limited'
       : d.places.some(p => p.seat === 'checking') && d.places.every(p => p.out || p.seat === 'checking') ? 'quota_check' : 'capacity',
     ...routes.size === 1 ? { route: [...routes][0]! } : {}, since, ...until === Infinity ? {} : { until },
   }
@@ -336,7 +341,9 @@ export function waitDetail(state: LinesState, id: string): LiveWaitDetail | unde
   const pays = first
     ? d.places.some(p => p.line.paid && p.seat !== 'kept' && works(p.line, first.until)) ? first.until : undefined
     : !first && d.places.some(p => p.line.paid && p.seat !== 'kept') ? 0 : undefined
-  return { position: at + 1, ahead: at, ...waitsFor ? { waitsFor } : {}, ...reserved ? { reserved: true as const } : {},
+  const holds = d.kind !== 'take' && d.on === 'quota' && d.places.some(p => held(p) || unread(p))
+    ? { billing: d.places.some(held), unread: d.places.some(unread), exhausted: d.places.some(p => !held(p) && !unread(p)) } : undefined
+  return { position: at + 1, ahead: at, ...holds ? { quotaHolds: holds } : {}, ...waitsFor ? { waitsFor } : {}, ...reserved ? { reserved: true as const } : {},
     ...pays !== undefined ? { paysFrom: pays } : {}, ...w.want.paidOnce ? { paidOnce: true as const } : {} }
 }
 
@@ -385,18 +392,56 @@ export const noneWords = (none: None, facts: readonly LineNow[], model: string |
 const NONE_WORDS = {
   absent: ['现在开着的账号都没有这个模型', '请在「设置 → 模型」给账号加上它，或者在模型菜单换一个'],
   unset: ['还没加订阅账号', '请点输入栏的闪电，加一个 OpenCode Go 或 Ollama Cloud 账号'],
+  linkable: ['DSH 里已有可接入的订阅账号', '请点输入栏的闪电 →「加账号」，在「已有账号」里核对密钥并接入'],
   signin: ['官方余额还没登录', OFFICIAL_UNSET + '，再发一次'],
   confirm: ['订阅账号还没确认', '请点输入栏的闪电，到「管理线路和账号」勾上它的确认'],
+  postpaid: ['订阅账号没通过预付费核实，暂时不用它', '请到服务商那里核对账号类型，换成预付费后再点输入栏的闪电，点右上角「刷新用量」，然后再发一次'],
+  billing: ['订阅账号的计费状态需要核对', CHECK_PLAN],
+  terms: ['订阅账号的套餐或余额不符合要求，暂时不用它', '请点输入栏的闪电，到「管理线路和账号」看它的提示'],
+  key: ['订阅账号的密钥无效，暂时不用它', '请到 DSH「设置 → 模型」核对密钥，改好后再发一次'],
+  'usage-key': ['查用量的管理密钥无效，暂时不用这个账号', '请点输入栏的闪电，到「管理线路和账号」更换它的管理密钥'],
+  refused: ['服务商拒绝了用量查询，暂时不用这个账号', '请到服务商控制台核对账号状态和密钥权限，然后刷新用量'],
+  unproven: ['订阅账号还没通过核实，暂时不用它', READ_AGAIN],
   off: ['没有开着的订阅账号', '请点输入栏的闪电，到「管理线路和账号」打开一个'],
-  unfit: ['没有线路能接这条消息', '请点输入栏的闪电，到「管理线路和账号」再打开一条订阅线路'],
+  unfit: ['没有线路能接这条消息', '请点输入栏的闪电，到「管理线路和账号」再打开一条订阅线路'], ...MANUAL_WORDS,
 } as const
 const NONE: ReadonlySet<string> = new Set()
+
+/** What keeps the subscriptions from taking anything, nearest to working first. */
+const HOLDS = ['confirm', 'postpaid', 'billing', 'terms', 'key', 'usage-key', 'refused', 'unproven', 'choose', 'tick', 'consent', 'add', 'absent', 'off'] as const
+/** DSH holds no account for the row. Go and Ollama have one from the start, switched on, whether or not the user has a plan. */
+const NO_ACCOUNT: ReadonlySet<string | undefined> = new Set(['PROVIDER_NOT_CONFIGURED', 'PROVIDER_REMOVED', 'SUBSCRIPTION_ONLY'])
+const NO_MODEL: ReadonlySet<string | undefined> = new Set(['MODEL_NOT_CONFIGURED', 'MODEL_ABSENT'])
+function holdOf(state: LinesState, l: Line, model: string | undefined): typeof HOLDS[number] | undefined {
+  const problem = state.problem(l, model), manual = manualStep(state, l, model)
+  if (state.paid(l) || NO_ACCOUNT.has(problem)) return undefined
+  if (!state.on(l.ep)) return 'off'
+  if (NO_MODEL.has(problem) && !manual) return 'absent'
+  // Confirming helps neither an account that is not prepaid nor one whose address or key entry in DSH does not fit the plan.
+  const why = l.meter?.readFailed ? l.meter.reason : undefined, held = readHold(why, state.d.registry.get(l.ep.route)?.quota)
+  if (held === 'billing') return DEFAULT_REGISTRY.get(l.ep.route)?.catalog?.requirePrepaid ? 'postpaid' : 'billing'
+  if (held === 'terms' || held === 'refused') return held
+  if (problem === undefined && state.needsConsent(l)) return 'confirm'
+  return held ?? (READ_REFUSED[why ?? ''] === 'key' && !l.answered ? 'key' : manual && manual !== 'fault' ? manual : 'unproven')
+}
+/** No subscription can take it, none is paused: what is left to do. It only words the refusal, the router has decided. */
+function holdWords(state: LinesState, { model, workRoutes }: Want): NoLine {
+  const holds = new Set([...state.lines.values()].filter(l => !workRoutes || workRoutes.has(l.ep.route)).map(l => holdOf(state, l, model)))
+  const locked = state.d.store.unreadable || state.d.store.needsRebuild
+  return { say: NONE_WORDS[HOLDS.find(h => holds.has(h)) ?? (locked ? 'off' : state.d.hasLinkable?.(workRoutes) ? 'linkable' : 'unset')] }
+}
 
 /** P2-24: when no able line remains after prior subscriptions timed out silently, surface timedOutOthers on NoLine. */
 export function noLineFacts(
   state: LinesState, who: ReturnType<LinesState['who']>, facts: readonly LineNow[], want: Want, now: number,
 ): NoLine {
-  const none = noneOf(who, facts)
+  const retired = state.manualPaymentFor(want.model)
+  if (retired && (who.pick === 'auto' || who.pick === retired) && !want.workRoutes && !want.timedOutOthers?.length
+    && !facts.some(f => f.on && !f.paid && f.at)) {
+    return { say: ['千帆个人版尚未核实 Flash 1214，这条消息没有使用官方余额',
+      '若套餐包含 Flash 1017，请在 DSH「设置 → 模型」添加 deepseek-v4.1-flash-1017 并手动选择'] }
+  }
+  const none = withoutManual(state, noneOf(who, facts), want.model)
   if (none.why === 'signin' && want.model === undefined) {
     for (const f of facts) {
       if (!f.on || !f.paid || who.avoid.has(f.id) || (who.pick !== 'auto' && who.pick !== f.route)) continue
@@ -411,10 +456,13 @@ export function noLineFacts(
       ...elsewhere(state, want, now) ? { swap: true as const } : {},
     }
   }
-  if (none.why === 'off' && [...state.lines.values()].some(l => state.on(l.ep) && state.needsConsent(l))) return { say: NONE_WORDS.confirm }
+  if (none.why === 'unset' || none.why === 'off') return holdWords(state, want)
   return noneWords(none, facts, want.model)
 }
 
+/** An account stopped over its billing does not come back when its quota does. */
+const held = (p: Place): boolean => p.out === 'quota' && p.line.spent?.billing === true
+const unread = (p: Place): boolean => p.out === 'quota' && p.line.spent?.unread === true
 /** Why a request leaves without a seat (failures.ts words it). */
 export function endFacts(state: LinesState, w: Waiter, { places }: Decision, now: number): NoLine {
   const who = state.who(w.want), facts = state.facts(w.want.model)
@@ -424,9 +472,10 @@ export function endFacts(state: LinesState, w: Waiter, { places }: Decision, now
     .filter(p => !p.line.paid && p.out === 'fault' && !who.exclude.has(p.line.route) && refused(who, p.line)) : []
   const lines = [...places, ...skipped]
   const out = lines.filter(p => p.out)
-  const back = out.length < lines.length ? Infinity : firstBack(out, now)
+  // One not read since the restart may be back at the next reading: like a full one, it leaves no earliest time to give.
+  const back = out.length < lines.length || out.some(unread) ? Infinity : firstBack(out.filter(p => !held(p)), now)
   return {
-    lines: lines.length, full: lines.length - out.length, out: [...new Set(out.map(p => p.out!))],
+    lines: lines.length, full: lines.length - out.length, out: [...new Set(out.map(p => held(p) ? 'plan' : unread(p) ? 'unread' : p.out!))],
     waitedS: Math.round((now - w.asked) / 1000), ...back < Infinity ? { back: quotaClock(back) } : {},
     ...elsewhere(state, w.want, now) ? { swap: true } : {},
     ...w.want.timedOutOthers?.length ? { timedOutOthers: [...w.want.timedOutOthers] } : {},

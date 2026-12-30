@@ -32,7 +32,7 @@ const NAMES = '(?:(?:api|access|secret|private)[ _-]?key|token|secret|pass(?:wor
 const AUTH_HDR = String.raw`(?<=\bauthorization[\\"']*\s*[:=]\s*[\\"']*(?:bearer|token|apikey|basic)\s+)[^\s,;'"` + '`' + String.raw`\}\\]+`
 const KEY_HDR = String.raw`(?<=\b(?:x-api-key|api-key|x-auth-token|x-goog-api-key|anthropic-api-key)[\\"']*\s*[:=]\s*[\\"']*)[^\s,;'"` + '`' + String.raw`\}\\]+`
 const PLACED = String.raw`(?<=:\/\/)[\w.~!$&()*+,;=:%\\-]+(?=@)|(?=[\w.~+/%=-])(?<=${NAMES}[\\"']*\s*[:=]\s*[\\"']*|basic\s+)(?=[A-Za-z._~+/%=-]*\d)(?=[\d._~+/%=-]*[A-Za-z])[A-Za-z0-9._~+/%=-]{12,}`
-export const SECRET_SHAPES = new RegExp(`${secretShape(10)}|${AUTH_HDR}|${KEY_HDR}|${PLACED}`, 'gi')
+export const SECRET_SHAPES = new RegExp(`${secretShape(10)}|${EDGE}tp-(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{16,}|${AUTH_HDR}|${KEY_HDR}|${PLACED}`, 'gi')
 /** Every secret shape in `text` as ***: for text that may hold an upstream error and goes to the panel. */
 export const hideSecrets = (text: string): string => text.replace(SECRET_SHAPES, '***')
 

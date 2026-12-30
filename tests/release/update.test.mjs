@@ -47,7 +47,8 @@ function fixture(t) {
   }
   t.after(() => { end.abort(); rmSync(root, { recursive: true, force: true }) })
   return { root, load, manager, github, installs, day: () => now += 86400000, later: ms => now += ms, now: () => now, checks: () => checks, busy(v) { busy = v },
-    swap(v) { version = v; end.abort() }, saved: () => JSON.parse(readFileSync(join(root, 'updates.json'), 'utf8')),
+    // A completed upgrade changes both the version on disk and the source listed by DSH.
+    swap(v) { if (manager.source === archive(version)) manager.source = archive(v); version = v; end.abort() }, saved: () => JSON.parse(readFileSync(join(root, 'updates.json'), 'utf8')),
     save(value) { writeFileSync(join(root, 'updates.json'), JSON.stringify(value)) } }
 }
 
@@ -454,7 +455,7 @@ test('while the new copy is on its way the model stays listed and says so in one
   const say = async () => { for await (const chunk of routes.get('live')()) return chunk.reason }
   for (const [lang, words] of [['zh', /^Smart Flash 正在更新，/], ['en', /^Smart Flash is updating\./]]) {
     routes.set('live', 'old copy')
-    const stand = standIn(lang, register)
+    const stand = standIn(lang, register, '0.9.4')
     await new Promise(resolve => setTimeout(resolve, 80))
     routes.delete('live')
     for (let i = 0; i < 2000 && !routes.has('live'); i++) await new Promise(resolve => setTimeout(resolve, 10))
@@ -462,7 +463,9 @@ test('while the new copy is on its way the model stays listed and says so in one
     assert.equal(kind, 'error')
     assert.match(failure.message, words)
     stand.ended()
-    assert.match((await say()).failure.message, /https:\/\/github\.com\/Frogjiangs\/dsh-smart-flash\/releases\/latest /)
+    const recovery = (await say()).failure.message
+    assert.match(recovery, /https:\/\/github\.com\/Frogjiangs\/dsh-smart-flash\/releases\/tag\/v0\.9\.4\b/)
+    assert.doesNotMatch(recovery, /\/latest\b/)
     // The replacement takes the place back before it registers the model.
     standIn.clear()
     assert.equal(routes.has('live'), false)

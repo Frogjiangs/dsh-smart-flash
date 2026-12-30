@@ -17,6 +17,8 @@ export type LiveMeter={
   quotaUnknown?:boolean
   /** Account-type check only. Never a subscription-only spending proof. */
   prepaid?:true
+  /** The provider refused plan billing without establishing that the allowance ran out. Display only. */
+  billingUnverified?:true
   /** Omit resetsAt when the provider gives no reset time for the window. */
   windows?:{key:string;percent:number;resetsAt?:string;status:string;unit?:string;durationMs?:number;used?:number;limit?:number;remaining?:number}[]
   proof?:{state:'active';spendPolicy:'subscription-only';validUntil:number}
@@ -50,6 +52,8 @@ export type LiveRouteReason=
   |'wait-expired'
   /** A new message, and the session's account clearly slower than a free one with allowance to spare: it moved there. */
   |'quicker'
+  /** The session's account is in a 2× peak window; a 1× subscription took over. */
+  |'peak'
   /** The previous send of this same step failed on another account. */
   |'retry'
   /** The session's account cannot take this request: off, removed, paused, resting, out of quota, or it does not fit. */
@@ -99,6 +103,8 @@ export type LiveWaitDetail={
   readonly paysFrom?:number
   /** This step went to the official balance once and may have cost money: it never goes there again. */
   readonly paidOnce?:true
+  /** Local display only. A previous hold or an unresolved billing question does not prove exhaustion. */
+  readonly quotaHolds?:{readonly billing:boolean;readonly unread:boolean;readonly exhausted:boolean}
 }
 /** Optional per-request routing/failover hints passed to `LiveRouting.acquire`. */
 export type LiveAcquireHandover={
@@ -173,8 +179,14 @@ export type LiveStatus={
   reading?:true
   /** For `off`: switched on, and not used until the user confirms that its plan bills nothing extra. */
   confirm?:true
+  /** For `quota` and `floor`: stopped over the plan or its billing, no quota ran out. It does not come back by itself. */
+  billing?:true
+  /** The previous run stored a pause but no reason. The first successful usage check resolves it. */
+  usagePending?:true
   /** For `unset`: the paid route has no usable approval for its funding source. */
   paymentSourceUnavailable?:true
+  /** For `model`: the plan has no Flash 1214, one of its own models has to be picked by hand. The step that is left. */
+  manual?:'add'|'tick'|'choose'
 }
 export type LiveEndpointStatus=EndpointStatus&{
   status?:LiveStatus
@@ -363,6 +375,8 @@ export type LiveView={
   editApplied?:{before:string;after:string;revision?:number;rows?:Readonly<Record<string,readonly [EditRow|null,EditRow|null]>>}
   capacity:LiveCapacityHint
   endpointPlan:EndpointPlan;endpoints:LiveEndpointStatus[];groups:LiveGroupStatus[];pick:LivePick;active?:string
+  /** A configured default model retired. Auto cannot substitute an official balance charge. */
+  manualPaymentFor?:LiveRoute
   /** This conversation's model when it is not Flash 1214: every status here is about it. */
   model?:{id:string;name:string}
   /** What the model menu can offer besides Flash 1214. */
@@ -377,7 +391,11 @@ export type LiveView={
   /** `input` counts every prompt token (cache reads and writes included); `cacheRead` is the part served from the cache. */
   receipts:{
     route:LiveRoute;endpointId:string;label:string;provider:string;state:string;at:number
-    input?:number;output?:number;cacheRead?:number;auxiliary?:boolean;effort?:string
+    input?:number;output?:number;cacheRead?:number;cacheWrite?:number;auxiliary?:boolean;effort?:string
+    /** In-memory receipt only. Keep the original reservation timestamp and the actual send interval separate. */
+    model?:string;sentAt?:number;endedAt?:number;usageUncertain?:true
+    /** Local to the conversation. Multiple requests may share a timestamp. */
+    localSequence?:number
     /** This request only. Never store upstream text. */
     refusal?:LiveRefusalReason
     /** Response-specific positive upstream retry delay in ms. Never inferred from an account's cooldown. */
@@ -462,4 +480,5 @@ export const SIGN_IN='请在 DSH 左下角「更多 → 登录」登录 DeepSeek
 /** Neither a login nor a key for the official balance is in DSH. */
 export const OFFICIAL_UNSET=SIGN_IN+'，或到「设置 → 模型」添加 DeepSeek API 密钥'
 export const PAYMENT_RECOVERY='请检查文件权限并重启 DSH。若仍有提示，先关闭「官方余额」，核对付款来源后再决定是否打开'
+export const CATALOG_UNREADABLE_REASON='读不到 DSH 自带的型号目录，暂时不用这个账号。请更新 Smart Flash，或到「设置 → 模型」把地址和型号写全'
 export const LIVE_MODEL='flash-1214'

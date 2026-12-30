@@ -210,14 +210,17 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
     const generation = grants.get(scope)!.generation
     return rows().filter(r => r.eligible && r.id === turn.model).map(row => ({ ...row, generation, scope, key: generation + ':' + row.key }))
   }
-  /** Will an account for this request be back as soon as its quota is read? */
-  const renewing = ({ session, model, wire }: GatewayTurn, home?: Account) => allows(session.scope, model, wire)
-    && rows().some(r => r.soon && r.id === model && (!home || (r.ep.id === home.id && r.target.ref === home.provider && r.target.model === home.model)))
+  /** The account for this request that will be back as soon as its quota is read. `fits` leaves out those that cannot do what it asks for. */
+  const renewing = ({ session, model, wire }: GatewayTurn, home?: Account, fits?: (row: Route) => boolean) => allows(session.scope, model, wire)
+    ? rows().find(r => r.soon && r.id === model && (!home || (r.ep.id === home.id && r.target.ref === home.provider && r.target.model === home.model))
+      && (!fits || fits(r))) : undefined
   /** Why this client gets no answer now: the earliest time an account can give one, or what the user has to do first.
-   * `restOf` holds the refusals that only the gateway saw. `key` is the one account that knows an earlier answer. */
-  function outlook(clientId: string, restOf: (id: string, account: string, model?: string) => Rest | undefined, key?: string): Outlook {
+   * `restOf` holds the refusals that only the gateway saw. `key` is the one account that knows an earlier answer.
+   * An account that does not `fit` the request is no answer to it. */
+  function outlook(clientId: string, restOf: (id: string, account: string, model?: string) => Rest | undefined, key?: string,
+    fits?: (row: Route) => boolean): Outlook {
     const grant = grants.get(clientId), now = Date.now()
-    const all = rows().filter(r => r.id === grant?.model && (!key || grant.generation + ':' + r.key === key))
+    const all = rows().filter(r => r.id === grant?.model && (!key || grant.generation + ':' + r.key === key) && (!fits || fits(r)))
     const known = (r: Route) => granted(r) || waiting.has(digest(r.ep.id))
     const times = all.flatMap((r): Rest[] => {
       if (!granted(r)) return []
@@ -262,4 +265,5 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
     restore, confirm, consent, granted, matchesCredential, revokeMetered, get metered() { return approved.size > 0 && readable } }
 }
 export type GatewayRoutes = ReturnType<typeof createGatewayRoutes>
+export type GatewayFit = NonNullable<Parameters<GatewayRoutes['outlook']>[3]>
 export type GatewayBinding = ReturnType<GatewayRoutes['candidates']>[number]

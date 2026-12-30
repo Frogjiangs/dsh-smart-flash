@@ -115,6 +115,10 @@ export interface GatewayPreview {
   ticket: string
   action: 'created' | 'updated' | 'unchanged' | 'launch'
   target?: string
+  /** Exact config keys/entries written inside `target` when `action` is `created` or `updated`. */
+  paths?: readonly string[]
+  /** Secondary settings file (such as VS Code settings.json) that will also change on connect. */
+  settingsTarget?: string
   extra?: string
   windows: boolean
   env: string

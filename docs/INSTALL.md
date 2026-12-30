@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.3/dsh-smart-flash-0.9.3.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.4/dsh-smart-flash-0.9.4.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -72,10 +72,10 @@ It finds your DSH folder, compares the package with the checksums and installs o
 > [!TIP]
 > On a new OpenCode Go account, select `Global` under `Settings › Privacy › Regions` in the OpenCode console before you add it. Flash 1214 does not work without it. If the account is already added, click **Refresh usage** at the top right of the panel afterwards.
 
-1. Click ⚡ → **Add account**, choose your plan, paste the API key and click **Add**. It checks the key and quota right away.
-   - Fourteen providers are listed: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo Personal, StepFun Step Plan (CN and Global), Chutes, Venice.ai, MiniMax M Plan, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder.
+1. Open ⚡ → **Add account**. To reuse an account in DSH, choose **Saved**, check the account and region, then click **Add to routing** or **Link account**. You do not need to paste the key again. For a new account, open **Presets**, choose your plan and region, paste the API key and click **Add**. Expand **Settings, pricing and terms** to see the URL, protocol, recommended model and plan terms.
+   - Fourteen providers are listed under **Presets**: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo Personal, StepFun Step Plan (CN and Global), Chutes, Venice.ai, MiniMax M Plan, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder.
    - Create keys on the provider's site: `opencode.ai/console` for OpenCode Go, `ollama.com/settings/keys` for Ollama Cloud.
-2. Click **Select**. The model menu switches to **Flash 1214 · Smart Subscription**, and new chats will use it too.
+2. Confirm the billing terms if prompted. For accounts that support Flash 1214, click **Select** to make **Flash 1214 · Smart Subscription** the default for new chats. If asked to pick a model, use the model menu. Choose MiMo V2.6 for Xiaomi Personal or Flash 1017 for Qianfan Personal if your plan includes it. Pick a supported model for Bailian accounts without 1214.
 3. Check the bottom left of the panel. **Official Balance** should say **Off, no charges**.
 4. Send a short message, click ⚡ again and scroll to **This chat** to see which account answered.
 
@@ -103,7 +103,7 @@ Before you use several accounts from one provider, read [its terms](./PROVIDERS.
 
 ### Plans that are not in the list
 
-At the bottom of **Add account**, choose **Add other subscriptions in Settings → Models**. Once the account is set up there, add it from ⚡ → **Manage routes and accounts → Other providers in DSH**.
+Switch to the **Custom** tab at the top of **Add account** to save a name, base URL, protocol, model and key directly to DSH; automatic routing stays off until you enable it under ⚡ → **Manage routes and accounts**. You can also set the account up in DSH under **Settings → Models** and link it from ⚡ → **Manage routes and accounts → Other providers in DSH**.
 
 Every saved card under **Settings → Models** has a **Test Quota Read** button. It tells you whether the key can read its quota, without sending a chat.
 
@@ -111,7 +111,7 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 
 | You see | What to do |
 | --- | --- |
-| The key did not pass the check | Paste it again in the same form and click **Retry key**. No duplicate account is created |
+| The key did not pass the check | Paste it again in the same form and click **Retry key**. No duplicate account is created. If you close and reopen **Add account**, it also offers to correct that key or add another account |
 | The account was saved but not connected | Click **Retry connect** |
 | You changed your mind | Click **Undo add** |
 
@@ -150,11 +150,13 @@ The provider's bill is always the final word. For each provider's rules, see [su
 
 ## Update
 
-When there is an update, the top of the ⚡ panel shows **New** and the version. **What's new** opens the notes, and **Update** starts it. Accounts, settings and chats stay.
+Open the ⚡ panel and choose **What's new** to read the release notes. **When upgrading from 0.9.0–0.9.3, save the `.tgz` for your current version from [Releases](https://github.com/Frogjiangs/dsh-smart-flash/releases) and close terminals and editors using the plugin folder before you click Update.** Those versions cannot check for locked files. Upgrades across 0.9.4 require a click even when auto-update is on.
 
-- **It waits until you are done.** Your chats and requests from external tools finish first, and a second DSH window has to be idle too. If you send a message during the few seconds it takes to install, DSH asks you to try again shortly.
-- **Keep DSH open while it updates.** ⚡ disappears for a moment and comes back by itself, usually within seconds. The panel then says which version you are on. With a single instance, restart only if the panel says **Restart DSH to finish**. If the new version cannot start, the old one is put back and the panel tells you. If the plugin ever goes missing, [put it back like this](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
+- **Let current work finish.** Smart Flash waits for chats, external tool requests and other DSH instances to go idle. The ⚡ icon temporarily disappears. If a message was held back, send it again when the update is complete.
+- **Keep DSH open.** Starting with 0.9.4, updates through the ⚡ panel verify both packages and save copies under `state/smart-flash-subscriptions/recovery` in your DSH data folder. DSH may contact the previous install source again. Keep the active local package, which DSH still references.
+- If the new version fails to start, Smart Flash tries to restore the local copy. After a power loss, a locked file or a version mismatch, [check and repair the installation](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update) before changing other plugins.
 - **If you run multiple instances of DSH, wait for the update to finish, then quit and reopen all of them.** Each updated instance checks account switches, payment sources and confirmations before sending. An instance still running an older version may keep using its previous settings.
+- **Bailian Personal accounts saved with only an API key (or without an explicit base URL) must be confirmed once more after upgrading to 0.9.4** (and again if rolling back to 0.9.3).
 - Withdrawing a billing confirmation stops use of the account immediately. If the card says Smart Flash is retrying the save, let it finish. If you roll back during that time and confirm again in the older version, you may need to repeat the confirmation when you upgrade again.
 - **Withdrawn versions are not installed.** If the version you were offered has been withdrawn or replaced, it says so and keeps the one you have.
 
@@ -179,7 +181,7 @@ Version 0.8.0 and earlier is listed under **Plugins** as `@personal/dsh-smart-fl
 
 ### Go back to an older version
 
-Turn off **Auto-update when idle** first and wait until your chats have stopped.
+Turn off **Auto-update when idle** and wait for chats to finish. Disconnect VS Code, Nanobot, Zed or OpenClaw before rolling back, then reconnect. Changes made by older versions may leave entries behind, especially if image support was enabled in Zed or OpenClaw while running the older version.
 
 - **0.9.0 and later:** no need to uninstall. Find the version on the [releases page](https://github.com/Frogjiangs/dsh-smart-flash/releases), copy the link of its `.tgz` file and paste it under **Add plugin**, as when you installed. Click **Install**, then **Enable now**.
 - **0.8.0 and earlier:** uninstall the current version under **Plugins**, keep its data, then install the old package file. DSH 0.4 needs version 0.6.11 or later.
