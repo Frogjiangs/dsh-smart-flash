@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import type { GatewayStatus } from '../../../../subscription/gateway-contract.ts'
 import { windowsUserEnv } from '../../../../subscription/gateway-user-env.ts'
 import { model, ownerFixture, peer } from './fixture.ts'
 
@@ -109,10 +110,12 @@ it('uses only stdin to set independent Windows user variables and rotates them w
     expect(win.values.size).toBe(2)
     const a = win.values.get(plans[0].env)!, b = win.values.get(plans[1].env)!
     expect(a !== b && a.length === 43 && b.length === 43).toBe(true)
-    const status = await f.command({ kind: 'gatewayStatus' })
-    expect(status.clients.find(c => c.harnessId === 'codex-cli').connection.launch).toBe('codex -p smart-flash -m ' + model +
+    const status: GatewayStatus = await f.command({ kind: 'gatewayStatus' })
+    expect(status.clients.find(c => c.harnessId === 'codex-cli')?.connection?.launch).toBe('codex -p smart-flash -m ' + model +
       ' -c model_provider=smart_flash -c shell_environment_policy.set.SMART_FLASH_CODEX_TOKEN=')
-    expect(status.clients[0].connection.launch).not.toMatch(/\n|pwsh/)
+    const firstLaunch = status.clients[0]?.connection?.launch
+    expect(firstLaunch).toBeTypeOf('string')
+    expect(firstLaunch).not.toMatch(/\n|pwsh/)
     const check = await f.command({ kind: 'gatewayCheck', clientId: one.clientId })
     expect(check).toEqual({ ok: true })
     const rotated = await f.command({ kind: 'gatewayRotateClient', clientId: one.clientId })

@@ -1,7 +1,7 @@
-/** Meter diagnosis, multi-endpoint capacity, session facts and receipt/refusal hints.
+/** Meter diagnosis, multi-endpoint capacity, and receipt/refusal hints.
  * Middle layer of the client-live DAG: depends only on client-live-helpers.ts and lower leaf modules. */
-import type {SubscriptionDispatch} from './bridge-port.ts'
-import type {LimitMode,LiveMeter,LivePick,LiveRefusalReason,LiveRoute,LiveStatus,LiveStatusKind} from './contracts.ts'
+import {findEndpoint,providerOf,isSettledState,type DispatchFact} from './client-session-facts.ts'
+import type {LimitMode,LiveMeter,LiveRefusalReason,LiveRoute,LiveStatus,LiveStatusKind} from './contracts.ts'
 import {CATALOG_UNREADABLE_REASON,SIGN_IN} from './contracts.ts'
 import {ACCOUNT_PROVIDER,DEFAULT_REGISTRY,DEFAULT_ROUTE_SAFETY,QUOTA_UNKNOWN,isOfficialBalanceRoute,type LimitSource} from './channels.ts'
 import {CUSTOM_HOST_RULES,minUsdWarnOf,quotaDisplayModeOf} from './profiles/builtin.ts'
@@ -12,7 +12,7 @@ import {readHold,type ReadHold} from './quota-adapters/read-hold.mjs'
 import {
   GO_BLOCK_PERCENT,PAYS_NEXT,displayGroupLabel,finite,formatOfficialBalance,isPaygRoute,isUnnamed,lengthOf,remainNow,remainText,remainTone,
   resetTime,routeName,routesOf,safeRawText,usd,windowsOf,
-  type Endpoint,type LiveReceiptExt,type LiveViewExt,type Receipt,type RouteReason,type WindowRow,
+  type Endpoint,type LiveViewExt,type Receipt,type RouteReason,type WindowRow,
 } from './client-live-helpers.ts'
 
 // ── Meter diagnosis & remaining view models ──────────────────────────────────────────────────────
@@ -347,88 +347,7 @@ export function capacityOf(view:LiveViewExt):CapacitySummary {
     totalUsableLimit,totalEffectiveLimit,atTotalCap,queuedByTotalCap,anyIssue}
 }
 
-// ── Session facts ────────────────────────────────────────────────────────────────────────────────
-
-export const isAuxiliaryReceipt=(receipt:Receipt):boolean=>receipt.auxiliary===true
-
-export interface DispatchFact {
-  route:LiveRoute;endpointId:string;label?:string;provider?:string;at?:number;state?:string
-  defaultAccount?:true;currentLabel?:string;bindingChanged?:boolean
-  tokenLimit?:Receipt['tokenLimit']
-  input?:number;output?:number;cacheRead?:number;refusal?:LiveRefusalReason;routeReason?:RouteReason;effort?:string
-}
-
-export interface SessionFacts {
-  inFlight?:DispatchFact;lastUsed?:DispatchFact;auxiliaryInFlight?:DispatchFact;auxiliaryLast?:DispatchFact;nextPick:LivePick
-}
-
-const findEndpoint=(view:LiveViewExt|undefined,route:LiveRoute,id:string)=>view?.endpoints.find(e=>e.id===id&&e.route===route)
-const providerOf=(view:LiveViewExt|undefined,ep:Endpoint|undefined,route:LiveRoute)=>
-  ep?.providerRef??view?.channels.find(c=>c.id===route)?.defaultProvider
-
-const receiptToFact=({route,endpointId,label,provider,at,state,input,output,cacheRead,refusal,routeReason,effort,bindingChanged}:LiveReceiptExt):DispatchFact=>
-  ({route,endpointId,label,provider,at,state,input,output,cacheRead,refusal,routeReason,effort,...bindingChanged===true?{bindingChanged}:{}})
-
-const isPendingState=(s:unknown):boolean=>s==='pending'||s==='running'
-export const isSettledState=(s:unknown):boolean=>typeof s==='string'&&s!=='unsent'&&!isPendingState(s)
-
-function findMatchingReceipt(rows:LiveReceiptExt[],d:DispatchFact,model:string):LiveReceiptExt|undefined {
-  if(!d.provider||!d.state)return undefined
-  // Several replies can share a provider and token totals. Never copy details from an unrelated send.
-  const matches=rows.filter(r=>r.endpointId===d.endpointId&&r.route===d.route&&r.provider===d.provider
-    &&(!model||!r.model||r.model===model)
-    &&(d.at===undefined||r.sentAt===undefined||(r.sentAt<=d.at&&(r.endedAt===undefined||r.endedAt<r.sentAt||d.at<=r.endedAt)))
-    &&(d.state==='pending'?isPendingState(r.state):r.state===d.state)
-    &&(d.input===undefined||r.input===undefined||r.input===d.input)
-    &&(d.output===undefined||r.output===undefined||r.output===d.output))
-  return matches.length===1?matches[0]:undefined
-}
-
-function dispatchToFact(d:SubscriptionDispatch,view:LiveViewExt,rows:LiveReceiptExt[],state?:string,input?:number,output?:number):DispatchFact {
-  const fact:DispatchFact={route:d.route,endpointId:d.endpointId,provider:d.provider,at:d.admittedAt,state,input,output}
-  const match=findMatchingReceipt(rows,fact,d.model)
-  if(match){
-    fact.label=match.label
-    if(match.defaultAccount)fact.defaultAccount=true
-    if(match.currentLabel)fact.currentLabel=match.currentLabel
-    if(match.bindingChanged===true)fact.bindingChanged=true
-  }else{
-    const ep=findEndpoint(view,d.route,d.endpointId)
-    if(ep&&providerOf(view,ep,d.route)===d.provider)fact.label=ep.label
-  }
-  if(!match||isAuxiliaryReceipt(match))return fact
-  fact.effort=match.effort
-  if(state==='pending'){
-    if(rows.filter(r=>isPendingState(r.state)).length===1)fact.routeReason=match.routeReason
-  }else{
-    fact.refusal=match.refusal
-    if(match.tokenLimit)fact.tokenLimit=match.tokenLimit
-    if(match.input===input)fact.cacheRead=match.cacheRead
-  }
-  return fact
-}
-
-export const recentReceipts=(view:LiveViewExt,limit=10):LiveReceiptExt[]=>
-  view.receipts.map((r,i)=>({r,i}))
-    .sort((a,b)=>(a.r.localSequence!==undefined&&b.r.localSequence!==undefined?b.r.localSequence-a.r.localSequence:b.r.at-a.r.at)||b.i-a.i)
-    .slice(0,limit).map(x=>x.r)
-
-/** Derive main in-flight, main last-used, next pick, and auxiliary facts without conflation. */
-export function sessionFacts(view:LiveViewExt):SessionFacts {
-  const receipts=recentReceipts(view,30)
-  const main=receipts.filter(r=>!isAuxiliaryReceipt(r)),auxRows=receipts.filter(isAuxiliaryReceipt)
-  const p=view.projection,aux=p.auxiliary
-  const from=(d:SubscriptionDispatch|undefined,rows:LiveReceiptExt[],r?:{state:string;input?:number;output?:number})=>
-    d&&dispatchToFact(d,view,rows,r?r.state:'pending',r?.input,r?.output)
-  const auxSettled=aux?.lastReceipt?undefined:auxRows.find(r=>isSettledState(r.state))
-  return {
-    inFlight:from(p.active,main),
-    lastUsed:from(p.lastReceipt,main,p.lastReceipt),
-    auxiliaryInFlight:from(aux?.active,auxRows),
-    auxiliaryLast:from(aux?.lastReceipt,auxRows,aux?.lastReceipt)??(auxSettled&&receiptToFact(auxSettled)),
-    nextPick:view.pick,
-  }
-}
+export {isAuxiliaryReceipt,isSettledState,recentReceipts,sessionFacts,type DispatchFact,type SessionFacts} from './client-session-facts.ts'
 
 // ── Refusal & receipt hints ──────────────────────────────────────────────────────────────────────
 

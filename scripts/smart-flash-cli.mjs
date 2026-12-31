@@ -162,9 +162,30 @@ function parse(args) {
   return { action, id, extra, values, help }
 }
 
+function commandOnArgumentError(args) {
+  // Match the command position without treating a string option's value as a command.
+  let helpPrefix = false
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (typeof arg !== 'string' || arg === '--') break
+    if (arg.startsWith('-') && arg !== '-') {
+      const next = args[index + 1]
+      if (arg.startsWith('--') && options[arg.slice(2)]?.type === 'string' &&
+          typeof next === 'string' && (next === '-' || !next.startsWith('-'))) index++
+      continue
+    }
+    if (arg === 'help' && !helpPrefix) {
+      helpPrefix = true
+      continue
+    }
+    return Object.hasOwn(flags, arg) ? arg : 'help'
+  }
+  return 'help'
+}
+
 export async function runCli(args, deps = {}) {
   let lang = args.includes('--lang=zh') || args.some((v, i) => v === '--lang' && args[i + 1] === 'zh') ? 'zh' : 'en'
-  let command = Object.hasOwn(flags, args[0]) ? args[0] : 'help'
+  let command
   let clients
   try {
     const { action, id, extra, values, help } = parse(args)
@@ -207,7 +228,7 @@ export async function runCli(args, deps = {}) {
   } catch (error) {
     const code = publicCode(error)
     const suffix = code === 'harness' ? clients.list(lang).map(row => row.id).join(PROBE_I18N[lang].sep) : ''
-    return { command, lang, ok: false, error: code, text: errorText(code, lang) + suffix }
+    return { command: command ?? commandOnArgumentError(args), lang, ok: false, error: code, text: errorText(code, lang) + suffix }
   }
 }
 

@@ -1,6 +1,7 @@
 /** 「管理线路和账号」改一格存一格：把一处改动放进现在用着的方案，别的原样。几个窗口同时改不会互相盖掉，改同一格后到的算数。
  * 这里只管方案变成什么样；能不能存、官方余额的开关、正在跑的请求，都走 index.ts 的 saveChecked，和整张表一起存时同一套规矩。 */
 import {canLinkDiscovered,type DiscoveredChannel} from './channels.ts'
+import {isUnverifiablePlan,UNVERIFIABLE_PLAN} from './profiles/builtin.ts'
 import {ROUTES} from '../src/contracts.ts'
 import type {EndpointPlan} from '../src/endpoints.ts'
 
@@ -30,6 +31,7 @@ export function changePlan(plan:EndpointPlan,change:PlanChange,discovered:readon
     // Use current DSH discovery for the new row. The selection only guards against a stale click.
     const d=discovered.find(x=>x.providerId===change.addProvider)
     if(d?.bound&&d.status!=='excluded')throw Error('这个提供商已经在用，请换一个。')
+    if(d?.route&&!d.reason&&isUnverifiablePlan(d.route))throw Error(UNVERIFIABLE_PLAN)
     if(!d?.route||!canLinkDiscovered(d))throw Error(d?.reason??'加入失败，请到「设置 → 模型」检查这个提供商。')
     const seen=change.expected
     if(seen&&(seen.route!==d.route||seen.model!==d.model||seen.billing!==d.billing||!!seen.elsewhere!==!!d.elsewhere||!!seen.sharedCredential!==!!d.sharedCredential

@@ -36,8 +36,10 @@ function sleepSync(ms: number): void {
 
 /** Serialize writers even when the file is replaced or the account database is busy.
  * The OS drops the SQLite lock on exit. Never unlink the shared inode. */
-export function withJournalLock(file: string, update: () => boolean, noWait = false): boolean {
+export function withJournalLock(file: string, update: (db: import('node:sqlite').DatabaseSync) => boolean,
+                                noWait = false, mode: 'immediate' | 'exclusive' | 'claim' = 'immediate'): boolean {
   const path = file + '.lock'
+  let claiming = false
   try {
     const sqlite = process.getBuiltinModule('node:sqlite')
     if (!sqlite) return false
@@ -46,10 +48,17 @@ export function withJournalLock(file: string, update: () => boolean, noWait = fa
     if (!stat.isFile() || stat.nlink !== 1) return false
     const db = new sqlite.DatabaseSync(path)
     try {
-      db.exec(noWait ? 'PRAGMA busy_timeout=0; BEGIN IMMEDIATE' : 'PRAGMA busy_timeout=250; BEGIN IMMEDIATE')
-      return update()
+      const begin = mode === 'immediate' ? 'BEGIN IMMEDIATE' : 'BEGIN EXCLUSIVE'
+      claiming = mode === 'claim'
+      db.exec((noWait ? 'PRAGMA busy_timeout=0; ' : 'PRAGMA busy_timeout=250; ') + begin)
+      claiming = false
+      return update(db)
     } finally { db.close() }
-  } catch { return false }
+  } catch (error) {
+    // Only failure to enter a claim proves the update never ran. Keep all later failures opaque.
+    if (claiming) throw error
+    return false
+  }
 }
 
 /** Retry only operations safe to repeat (never an append). */

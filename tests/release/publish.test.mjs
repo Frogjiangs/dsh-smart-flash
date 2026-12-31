@@ -129,6 +129,9 @@ test('public test support is checked before export, including setup and dynamic 
   assert.throws(() => checkTestFiles(dir, ['tests/sample.ts']), /needs tests\/clock\.ts/)
   assert(allowed.test('tests/r6/service/legacy-ark.ts'))
   assert(!allowed.test('tests/r6/service/unlisted.ts'))
+  assert(allowed.test('tests/r6/endpoint-ui/editor-rig.tsx'))
+  assert(!allowed.test('tests/r6/endpoint-ui/editor-rig.tsx.bak'))
+  assert(!allowed.test('tests/r6/endpoint-ui/endpoint-editor.spec.tsx'))
 })
 // npm with --legacy-peer-deps leaves out packages that DSH expects next to its own, and the type check fails.
 test('the workflows install with the pnpm version that the package names', () => {

@@ -6,7 +6,7 @@ import type { Pause, Rest } from './failures.ts'
 export { isOld }
 import type { LiveMeter, LiveRoute, LiveStatus, LiveStatusKind } from './contracts.ts'
 import { CACHE_WINDOW, WAIT, finite, type Line, type LinesState, type Own, type Result } from './lines-state.ts'
-import { GO_PROVIDER, minUsdWarnOf } from './profiles/builtin.ts'
+import { GO_PROVIDER, isUnverifiablePlan, minUsdWarnOf } from './profiles/builtin.ts'
 import { save } from './state-files.ts'
 
 export const SPEED_STEP = 4, FEW_WORDS = 30, MIN_GEN_MS = 200, DEGRADED_STREAK = 3
@@ -242,6 +242,7 @@ export function statusOf(l: LineFacts, now: number): LiveStatus {
   if (l.problem === 'WINDOW_TOO_SMALL') return { kind: 'model', windowTooSmall: true }
   if (isAddressIssue(l.problem)) return { kind: 'fault', bindingMismatch: true, addressIssue: l.problem }
   if (mismatchedBinding(l.problem)) return { kind: 'fault', bindingMismatch: true }
+  if (isUnverifiablePlan(l.ep?.route ?? l.route)) return { kind: 'off', unsupportedPlan: true }
   if (missing && l.manual !== 'fault' && l.manual !== 'consent') return { kind: missing, ...l.manual ? { manual: l.manual } : {} }
   if (l.paused !== undefined) return { kind: PAUSE_KIND[l.paused] }
   if (l.confirm) return { kind: 'off', confirm: true }
@@ -274,7 +275,8 @@ export function statusOf(l: LineFacts, now: number): LiveStatus {
   const warning = l.chatDenied ? { chatDenied: true as const } : {}
   if (!l.metered || m?.quotaUnknown) return { kind: 'ok', ...warning }
   if (!m) return { kind: 'stale', ...l.reading && { reading: true as const }, ...warning }
-  return { kind: m.readFailed ? 'unread' : isOld(m, now) ? 'stale' : 'ok', ...warning }
+  const kind = m.readFailed ? 'unread' : isOld(m, now) ? 'stale' : 'ok'
+  return { kind, ...kind !== 'ok' && l.reading && { rereading: true as const }, ...warning }
 }
 
 /** Nearest to taking work first. Several keys of an account, or accounts of a line: as long as one can work, it works. */

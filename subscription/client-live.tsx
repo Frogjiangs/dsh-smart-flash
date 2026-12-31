@@ -4,6 +4,8 @@ import {isEn,t,useLocale} from './client-i18n.ts'
 import type {ModelDirectory} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {LIVE_MODEL,LIVE_PROVIDER,type LiveCommand,type LivePick} from './contracts.ts'
 import {isOfficialBalanceRoute} from './channels.ts'
+import {peakKeyFor} from './double-hours.ts'
+import {watchLocalClock} from './client-clock.ts'
 import {
   OtherVersion,errorText,isRecord,pickShort,rawErrorText,sameAnswer,showError,type Channel,type LiveViewExt,
 } from './client-live-helpers.ts'
@@ -119,9 +121,31 @@ export function mutationError(kind:Mutation['kind'],raw:string):string {
 }
 const OPEN_EVERY=5000,SELECTED_EVERY=15000,WAIT_EVERY=2000,READING_EVERY=1000,READ_STALE_MS=15000,DEFAULT_SAVED_MS=3500
 
+const HOUR=3_600_000
+
+function peakStatusChanged(view:LiveViewExt|undefined,from:number,to:number):boolean {
+  if(!view||view.pick!=='auto'||Math.floor(from/HOUR)===Math.floor(to/HOUR))return false
+  const model=view.model?.id
+  return view.channels.some(({id,quota,enabled,billing})=>{
+    if(!enabled||billing!=='subscription')return false
+    const peak=(at:number)=>peakKeyFor(id,quota,at,model)!==undefined
+    return peak(from)!==peak(to)
+  })
+}
+
+function hidePeakPreview(view:LiveViewExt):LiveViewExt {
+  const {preferredEndpoint,nextAuto,accounts,...facts}=view
+  return {...facts,accounts:accounts.map(account=>{
+    const {autoNext,idleReason,...rest}=account
+    const oldReason=idleReason==='peak-2x'||idleReason==='sticky'
+    if(!autoNext&&!oldReason)return account
+    return {...rest,...idleReason&&!oldReason?{idleReason}:{}}
+  })}
+}
+
 export interface LiveState {
   view:LiveViewExt|undefined;viewAt:number;error:string;busy:Busy;refreshing:boolean
-  pendingPick:LivePick|undefined;failure:Failure;settling:boolean
+  pendingPick:LivePick|undefined;failure:Failure;settling:boolean;peakPreviewStale:boolean
   read:()=>Promise<void>;reread:()=>void;run:(command:Mutation)=>Promise<RunResult>
 }
 
@@ -134,6 +158,7 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
   const latest=useRef(shown)
   const was=useRef(chosen),choice=useRef<{at:number;confirming:boolean}|null>(null)
   const [settling,setSettling]=useState(false)
+  const [peakReadAfter,setPeakReadAfter]=useState<number>()
   const [readError,setReadError]=useState<{cause:unknown}>()
   const error=readError?errorText(readError.cause,t('暂时查不到线路状态','Route status is temporarily unavailable')):''
   const [pending,setPending]=useState<{kind:'save'}|Extract<Mutation,{kind:'pick'}>>()
@@ -171,13 +196,22 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
     const now=Date.now(),{view,at}=latest.current
     if(view&&sameAnswer(view,next,at,now))latest.current={view,at:now}
     else setShown(latest.current={view:next,at:now})
+    setPeakReadAfter(stale=>stale!==undefined&&ticket>stale?undefined:stale)
     setReadError(undefined)
+    return true
+  },[])
+
+  const expirePeakPreview=useCallback((now:number):boolean=>{
+    if(!peakStatusChanged(latest.current.view,lastRead.current,now))return false
+    // A reply requested before this change can still carry the old route.
+    setPeakReadAfter(issued.current)
     return true
   },[])
 
   const read=useCallback(async function read():Promise<void>{
     if(!alive.current||(endReadPending.current&&(!watching.current||document.hidden)))return
     const now=running.current,ts=Date.now(),cur=inFlightRead.current
+    expirePeakPreview(ts)
     const readBusy=cur!==null&&ts-cur.at>=0&&ts-cur.at<READ_STALE_MS
     if(readBusy||now.has('setOfficial')||SETTING_KINDS.some(k=>now.has(k)))return
     const mine=++issued.current,pending=choice.current
@@ -216,13 +250,13 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
     }finally{
       if(inFlightRead.current?.ticket===mine){inFlightRead.current=null;if(endReadPending.current)void read()}
     }
-  },[accept])
+  },[accept,expirePeakPreview])
 
   const reread=useCallback(()=>{endReadPending.current=true;void read()},[read])
   const waitingNow=shown.view?.projection.waiting!==undefined
   const inFlightNow=shown.view?sessionFacts(shown.view).inFlight!==undefined:false
   const turnLive=turnRunning||turnSubmitting
-  const readingNow=shown.view?.endpoints.some(e=>e.status?.reading)===true
+  const readingNow=shown.view?.endpoints.some(e=>e.status?.reading||e.status?.rereading)===true
   const every=!(open||selected)?0:readingNow||(settling&&!error)?READING_EVERY:waitingNow||turnLive?WAIT_EVERY:open?OPEN_EVERY:SELECTED_EVERY
 
   const prevRunning=useRef(false),prevSubmitting=useRef(false),prevAttempted=useRef(false)
@@ -246,12 +280,31 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
     if(!every)return
     const since=Date.now()-lastRead.current
     if(endReadPending.current||since<0||since>1500)void read()
-    const timer=setInterval(()=>{if(!document.hidden)void read()},every)
-    const wake=()=>{if(document.hidden)return;const elapsed=Date.now()-lastRead.current;if(endReadPending.current||elapsed<0||elapsed>every/2)void read()}
+    let timer=setInterval(poll,every)
+
+    function poll(){
+      if(!refreshAtBoundary()&&!document.hidden)void read()
+    }
+    function refreshAtBoundary():boolean{
+      const now=Date.now()
+      if(!open||document.hidden||!expirePeakPreview(now))return false
+      // Replace the upcoming poll. If an older read is in flight, request one fresh snapshot afterward.
+      reread()
+      clearInterval(timer)
+      timer=setInterval(poll,every)
+      return true
+    }
+
+    const stopClock=open?watchLocalClock(refreshAtBoundary):undefined
+    const wake=()=>{if(document.hidden||refreshAtBoundary())return;const elapsed=Date.now()-lastRead.current;if(endReadPending.current||elapsed<0||elapsed>every/2)void read()}
     const onOnline=()=>{if(!document.hidden)void read()}
     document.addEventListener('visibilitychange',wake);window.addEventListener('focus',wake);window.addEventListener('online',onOnline)
-    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',onOnline)}
-  },[every,read])
+    return ()=>{
+      stopClock?.()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',onOnline)
+    }
+  },[every,expirePeakPreview,open,read,reread])
 
   const dispatch=useCallback(async(command:Mutation):Promise<RunResult>=>{
     const kind=command.kind,cell=isCell(kind),now=running.current
@@ -293,6 +346,9 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
     try{return await job}finally{saving.current=null}
   },[dispatch])
 
-  const view=settling&&shown.view?.defaultModel?{...shown.view,defaultModel:undefined}:shown.view
-  return {view,viewAt:shown.at,error,busy:pending?.kind??null,refreshing,pendingPick:pending?.kind==='pick'?pending.value:undefined,failure,settling,read,reread,run}
+  const peakPreviewStale=peakReadAfter!==undefined&&shown.view?.pick==='auto'
+  let view=shown.view
+  if(view&&peakPreviewStale)view=hidePeakPreview(view)
+  if(settling&&view?.defaultModel)view={...view,defaultModel:undefined}
+  return {view,viewAt:shown.at,error,busy:pending?.kind??null,refreshing,pendingPick:pending?.kind==='pick'?pending.value:undefined,failure,settling,peakPreviewStale,read,reread,run}
 }

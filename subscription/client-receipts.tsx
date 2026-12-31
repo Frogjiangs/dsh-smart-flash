@@ -9,6 +9,7 @@ import {
   type DispatchFact,type LiveReceiptExt,type LiveViewExt,type SessionFacts,
 } from './client-live.tsx'
 import {endpointLabel} from './client-cells.tsx'
+import {recordedAccount} from './client-route-label.ts'
 import {hasSharedAccountCache,knownModelId} from './profiles/builtin.ts'
 import {allowanceReport,allowanceEstimate} from './receipt-allowance.ts'
 import {balanceCapacity,type BalanceCapacity} from './receipt-balance.ts'
@@ -23,14 +24,24 @@ function receiptDisplay(fact:DispatchFact,view:LiveViewExt) {
   const name=official?'DeepSeek':routeName(route,view)
   const original=fact.defaultAccount?t('默认账号','Default account'):label&&endpointLabel(label,{route,id:endpointId})
   const current=!official&&state!=='unsent'&&fact.currentLabel&&fact.currentLabel!==label?fact.currentLabel:undefined
-  const binding=fact.bindingChanged===true&&state!=='unsent'?t('（换绑前）',' (Previous binding)')
+  const binding=fact.endpointRemoved&&state!=='unsent'?t('（已移除）',' (Removed)')
+    :fact.bindingChanged===true&&state!=='unsent'?t('（换绑前）',' (Previous binding)')
     :current?t(`（现名 ${current}）`,` (now ${current})`):''
-  const account=official&&(label==='DeepSeek 官方余额'||label==='官方余额')?name:accountName(name,endpointId,original)
+  const account=!official&&fact.guideId!==undefined?recordedAccount(fact.guideId,original)
+    :official&&(label==='DeepSeek 官方余额'||label==='官方余额')?name:accountName(name,endpointId,original)
   return {
     name:account+binding,
     tip:[endpointId,provider].filter(Boolean).join(' · ')||undefined,
     showBadge:official&&state!=='unsent',
   }
+}
+
+/** Read out the account observed on the request, separately from the current route selector. */
+export function activitySpeech(view:LiveViewExt,run:DispatchFact|undefined,last:DispatchFact|undefined,idle:string):string[]{
+  const name=(fact:DispatchFact)=>isOfficialBalanceRoute(fact.route)?routeName(fact.route,view):receiptDisplay(fact,view).name
+  const current=run?isEn()?`Using ${name(run)}${isOfficialBalanceRoute(run.route)?', billed':''}`
+    :'正在用 '+name(run)+(isOfficialBalanceRoute(run.route)?'，会扣费':''):idle
+  return last?[current,isEn()?`Last used ${name(last)}`:'上次用的是 '+name(last)]:[current]
 }
 
 export function FactName({fact,view}:{fact:DispatchFact;view:LiveViewExt}):JSX.Element {
@@ -109,6 +120,14 @@ function ResultTag({fact}:{fact:DispatchFact}):JSX.Element {
   return <Tag tone={tone}>{tr(stateText(fact.state))}</Tag>
 }
 
+/** The original message is deliberately absent. Both reasons belong to this same logical call. */
+export function earlierRejectionHint(fact:DispatchFact|undefined,advice?:string):string|undefined {
+  if(!fact?.earlierRejection||fact.state!=='refused'||!fact.refusal||fact.refusal==='request')return
+  const reason=refusalName(fact.refusal,fact.provider)
+  return t('先前有服务商拒绝了这条请求。','An earlier provider rejected this request. ')
+    +(advice??t(`换线后仍未成功（${reason}）。`,`The latest attempt also failed (${reason}).`))
+}
+
 const GOES_ON:ReadonlySet<string|undefined>=new Set(['rate','quota','upstream','connect','request'])
 /** 等待原因在选路区显示，这里只读本会话实际请求。 */
 export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiting:boolean;told:LiveRoute|undefined;inactive?:boolean}):JSX.Element {
@@ -119,15 +138,16 @@ export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiti
     :(inactive?t('上次智能订阅请求','Last Smart Subscription request'):t('上次对话请求','Last chat request'))
   const observed=view.projection?.lastReceipt
   const lastModel=last&&observed?.model&&last.endpointId===observed.endpointId&&last.provider===observed.provider
-    &&last.at===observed.admittedAt?(knownModelId(observed.model)??t('未收录模型','Unlisted model')):undefined
+    &&last.at===observed.admittedAt?(knownModelId(observed.model)??(last.builtinModel?observed.model:t('未收录模型','Unlisted model'))):undefined
   // Do not tell the user to submit again while the router is already trying the next subscription.
   const refusal=last?.state==='refused'?trOpt(refusalName(last.refusal,last.provider,last.tokenLimit)):undefined
   const unanswered=last?.state==='refused'||last?.state==='unknown'
   const goesOn=last?.state==='unknown'||last?.state==='refused'&&GOES_ON.has(last.refusal)
   const doing=unanswered&&run?.routeReason==='retry'?t('正在换一条线路重试','Retrying on another route')
     :!goesOn?undefined:run?t('正在答','Answering'):waiting?t('正在排队','Queued'):undefined
-  const hint=doing?(refusal?t(`上次被拒绝（${refusal}）。`,`Last request rejected (${refusal}). `):'')+doing+t('，不用重发。','. No need to resend.')
+  const advice=doing?(refusal?t(`上次被拒绝（${refusal}）。`,`Last request rejected (${refusal}). `):'')+doing+t('，不用重发。','. No need to resend.')
     :last&&last.route===told&&refusalStands(last,view)?undefined:trOpt(receiptHint(last,view))
+  const hint=run||waiting?advice:earlierRejectionHint(last,advice)??advice
   const started=run?clock(run.at,true):undefined
   const hintTone:Tone=doing?'busy':last?.state==='refused'?refusalTone(last.refusal):'warn'
   const lastMissing=last!==undefined&&!nonnegative(last.input)&&!nonnegative(last.output)
@@ -157,10 +177,17 @@ const ISSUE_STATES:ReadonlySet<string>=new Set(['refused','unknown','unsent','er
 const isIssueReceipt=(r:LiveReceiptExt):boolean=>typeof r.state==='string'&&ISSUE_STATES.has(r.state)
 const filterName=(key:ReceiptFilter)=>key==='all'?t('全部','All'):key==='main'?t('主请求','Main requests'):t('没成功','Unsuccessful')
 
-
-export type ReceiptSets={all:LiveReceiptExt[];mainRows:LiveReceiptExt[];issueRows:LiveReceiptExt[]}
+type ReceiptRow=LiveReceiptExt&{rowKey:string}
+export type ReceiptSets={all:ReceiptRow[];mainRows:ReceiptRow[];issueRows:ReceiptRow[]}
 export function receiptSets(view:LiveViewExt):ReceiptSets {
-  const all=recentReceipts(view,RECEIPT_KEEP)
+  // Number ties oldest first, before filtering. An inserted row must not inherit an open estimate.
+  const occurrences=new Map<string,number>()
+  const all=recentReceipts(view,RECEIPT_KEEP).reverse().map(r=>{
+    const id=JSON.stringify([r.at,r.endpointId,r.route,r.localSequence])
+    const n=occurrences.get(id)??0
+    occurrences.set(id,n+1)
+    return {...r,rowKey:id+':'+n}
+  }).reverse()
   return {all,mainRows:all.filter(r=>!isAuxiliaryReceipt(r)),issueRows:all.filter(isIssueReceipt)}
 }
 
@@ -181,7 +208,7 @@ function ReceiptDetail({receipt:r}:{receipt:LiveReceiptExt}):JSX.Element|null {
   const refusal=trOpt(refusalName(r.refusal,r.provider,r.tokenLimit)),reason=refusal?t('原因：','Reason: ')+refusal:r.state==='refused'?t('没记下原因','No reason recorded'):undefined
   const causeTone=r.state==='refused'?refusalTone(r.refusal):'warn',wait=trOpt(retryAfterText(r)),choice=balanceChoice(r)
   const why=choice??trOpt(routeReasonName(r.routeReason))
-  const model=r.state==='unsent'?undefined:knownModelId(r.model)
+  const model=r.state==='unsent'?undefined:knownModelId(r.model)??(r.builtinModel===true?r.model:undefined)
   const estimate=allowanceEstimate(r,isEn()?'en':'zh')
   if(!showUsage&&!reason&&!wait&&!why&&!model)return null
   return <div className="sfl-receipt-tokens">
@@ -427,7 +454,7 @@ export function ReceiptList({view,facts,sets,jump,position}:SessionProps&{sets:R
       {t(`这一类没有记录。点「全部」看全部 ${all.length} 条。`,`No matching requests. Select All to see all ${all.length}.`)}</p>}
     {rows.length>0&&<ol id={listId}>{rows.map(r=>{
       const isAux=isAuxiliaryReceipt(r),{name,tip,showBadge}=receiptDisplay(r,view)
-      return <li key={`${r.at}:${r.endpointId}:${r.route}:${r.localSequence??view.receipts.indexOf(r)}`} data-sfl="receipt-row" data-sfl-aux={isAux?'true':undefined}>
+      return <li key={r.rowKey} data-sfl="receipt-row" data-sfl-aux={isAux?'true':undefined}>
         <RequestTime at={r.sentAt??r.at}/>
         <span className="sfl-receipt-summary">
           <span className="sfl-receipt-head" title={tip}>{isAux&&<span className="sfl-mute">{t('标题、摘要等 · ','Titles, summaries and more · ')}</span>}{name}</span>

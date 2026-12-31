@@ -391,7 +391,8 @@ it.each(['ours', 'no digest', 'edited'].flatMap(kind => [['continue', kind], ['n
     const current = read(own), { extraDigest, extraBytes, ...legacy } = JSON.parse(read(receipt))
     if (harnessId === 'continue') expect(current).toMatch(/^name: Smart Flash\n[^]*\nmodels:\n  - name: Smart Flash\n/)
     else expect(JSON.parse(current)).toMatchObject({ agents: { defaults: { modelPreset: 'smart_flash' } }, modelPresets: { smart_flash: { model } }, providers: { smart_flash: {} } })
-    const { was } = launcher(join(f.root, 'gateway'), { homedir: f.root, env: {} }, false, getHarness(harnessId!)!, { port: legacy.port, model, wire: 'chat', tokenEnvVar: tokenVariable(harnessId!) }).extra!
+    const { was } = launcher(join(f.root, 'gateway'), { homedir: f.root, env: {} }, false, getHarness(harnessId!)!,
+      { port: legacy.port, model, wire: 'chat', tokenEnvVar: tokenVariable(harnessId!), lang: 'en' }).extra!
     const body = kind === 'no digest' ? oldStart(harnessId!, was!.body) : was!.body
     expect(body).toContain(harnessId === 'continue' ? 'exec cn --config ~/.continue/config.yaml' : 'exec nanobot agent')
     unlinkSync(own)

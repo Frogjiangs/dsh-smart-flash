@@ -200,10 +200,21 @@ describe('The gateway card', () => {
     return $('gateway-telemetry-hint')?.textContent
   }
 
+  it.each(['zh', 'en'] as const)('keeps newer client limits separate from a damaged file in %s', async lang => {
+    setLocale(lang)
+    await card(status(null, { capStore: { unreadable: true, unsupported: true, rejected: 0 } }))
+    expect(box.textContent).toContain('client-caps.v1.json')
+    expect(box.textContent).toMatch(lang === 'zh' ? /原文件已保留.*升级/ : /original file is unchanged.*upgrade/i)
+    expect(box.textContent).not.toMatch(/clear --all|损坏|corrupt/i)
+    await card(status(null, { capStore: { unreadable: true, rejected: 0 } }))
+    expect(box.textContent).toMatch(lang === 'zh' ? /重启网关/ : /restart the gateway/i)
+    expect(box.textContent).not.toMatch(/原文件已保留|original file is unchanged/i)
+  })
+
   it('repeats the sentence and the time the tool printed', async () => {
     expect(await card(status({ reason: 'limits', at }))).toBe(gatewayRefusal('limits', { lang: 'zh', at, now: T0 }))
     expect(await card(status({ reason: 'limits', at }))).toContain(clock(at)!)
-    setLocale('en')
+    act(() => { setLocale('en') })
     expect(await card(status({ reason: 'limits', at }))).toBe(gatewayRefusal('limits', { lang: 'en', at, now: T0 }))
   })
 

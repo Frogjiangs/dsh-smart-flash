@@ -41,6 +41,7 @@ export function checkPatch(patch: HarnessPatch) {
     case 'kimi-cli': case 'grok-build': case 'codewhale': case 'qwen-code': case 'droid': case 'codebuddy':
     case 'nanocoder': case 'cline': case 'copilot-byok': case 'open-interpreter': case 'deepagents': case 'jcode':
     case 'gajae-code': case 'docker-agent': case 'octofriend': case 'mini-swe-agent': case 'nullclaw': return patch.ownedPath
+    case 'zed': case 'openclaw': case 'nanobot': case 'zeroclaw': case 'aider': return patch.ownedPaths
     default: return patch satisfies never
   }
 }

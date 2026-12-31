@@ -10,16 +10,13 @@
  *         output already reached DSH, then broke             → BROKEN: DSH redoes the step (≤ 2), runs no tool twice
  *         anything else before output                        → the seat goes back (the router rests that line), loop
  *
- * Nothing before output reached the user, so a resend elsewhere repeats no tool and shows nothing twice. A step can cost
- * money on the official (paid) line at most once: the send that passes the gate marks the step (paid-steps.ts; a step is
- * named by stepKey(), which a refreshed runtime context does not change), and only a send that line certainly did not
- * take unmarks it (notTaken).
- * Once sent, the user's fresh message hears from some line within OFFLINE_MS, or is told the network looks down, unless
- * the silent line's own service still answers (then it only is slow, and gets the usual first-token time).
+ * Before output, changing lines repeats no delivered text or tool. stepKey() survives a DSH context refresh.
+ * The official line marks that key at approval (send-gate.ts, paid-steps.ts). Only a send known to have
+ * been refused can unmark it. A busy writer is retried locally before approval within a single short window.
+ * A fresh message needs a response by OFFLINE_MS unless the silent service still responds to its own checks.
  *
- * Here is the loop alone. The two doors of payment are in send-gate.ts: the last check before a send leaves this computer.
- * One send, its answer and the watchdogs: send.ts. How a step ends: endings.ts. What a request says about itself: request.ts.
- * What they share: live-state.ts. No key in an error: hide-keys.ts. The model DSH's menu shows: flash-model.ts.
+ * send.ts handles the stream and watchdogs, endings.ts the outcome, request.ts the request details.
+ * live-state.ts holds shared state, hide-keys.ts filters errors, flash-model.ts defines the menu entry.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -34,6 +31,7 @@ import { hideKeys } from './hide-keys.ts'
 import { analyzeHistory, lastSubscription, unseenImage, type FinishChunk } from './history.ts'
 import { SLEPT_MS, WAIT } from './lines.ts'
 import { CallScope, createLive, type Live, type LiveAdapterHooks, type LiveAttempt } from './live-state.ts'
+import { cancelPaidStep, probePaidStep } from './paid-steps.ts'
 import { approve, isUnattended, measureRequest, readingMs, stepKey } from './request.ts'
 import { gateKey, installSendGate, type SendGate } from './send-gate.ts'
 import type { Deferred } from './send-types.ts'
@@ -98,7 +96,22 @@ async function acquire(
   return { lease: outcome.lease }
 }
 
-/** Serve one logical request: the step loop (see the file header). `cancel` is the consumer stopping early. */
+// Repeated lost races at BEGIN share a deadline and a backoff sequence, even after a successful probe.
+const writerWindow = () => ({ deadline: Date.now() + 500, delays: [10, 20, 40, 80, 100, 120, 130] })
+
+async function afterWriter(read: () => ReturnType<typeof probePaidStep>, signal: AbortSignal, until: number, budget = writerWindow()) {
+  const deadline = Math.min(until, budget.deadline)
+  while (budget.delays.length) {
+    const ms = Math.min(budget.delays.shift()!, deadline - Date.now())
+    if (ms <= 0 || signal.aborted) break
+    await waitFor(undefined, { ms, signal })
+    if (signal.aborted) break
+    const state = read()
+    if (state !== 'busy') return state
+  }
+  return 'busy' as const
+}
+
 async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: GenerateOptions, cancel: AbortSignal): AsyncGenerator<StreamChunk> {
   const { ctx, hooks, scopes, isPaid, ledger, brokenSteps } = live
   if (live.disposed) {
@@ -144,15 +157,10 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   const key = stepKey(outer.messages)
   const last = ephemeral ? undefined : brokenSteps.get(sessionId)
   const redo = last?.key === key ? last : undefined
-  const paidStep = (): boolean => !ephemeral && ledger.has(sessionId, key)
+  const paymentState = () => ephemeral ? 'clear' : probePaidStep(ledger, sessionId, key)
   // The user's own fresh message, someone looking at it: not what the Bridge sends for T3, nor a word to a subagent.
   const attended = !unattended && outer.purpose === undefined && hooks?.watched?.(sessionId) === true
-  // Rule 3: the step's own deadline, shared by every try (a droppable auxiliary call never waits). The redo of a step
-  // that already went to the official line keeps the short one and never waits for quota: the user then decides
-  // whether to pay again.
-  const paidRedo = paidStep()
-  const until = Date.now() + (routing.untilOffsetMs ?? (
-    unattended || (attended && !paidRedo) ? WAIT.unattendedMs : WAIT.attendedMs))
+  const started = Date.now()
   const exclude = new Set<string>()
   /** Lines left only because they said nothing for the whole first-token time: asked again after 1, 2, 4… minutes. They
    * may be fine by then, while the others can be hours away. */
@@ -179,9 +187,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   const retryAt = new Map<string, number>()
   let restMs = WAIT.restMs / 4
   let restUntil = 0
-  /** A provider would not have the request as it is. Often that is its own trouble (Command Code answers a bare 400 to long
-   * conversations full of tool calls, Go has refused pictures), so the others are asked, never the official balance. A step
-   * nobody looks at waits for them as long as it always does; anyone else is told by then, whatever quota is still to come. */
+  /** A provider refused this request as-is. Try other subscriptions, never the official balance. */
   let elsewhereBy: number | undefined
   // The line that wrote the unfinished turn is preferred, never required: the history is rewritten for any line.
   let prefer = analyzed.pin?.provider
@@ -190,7 +196,16 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   const scope = new CallScope(ephemeral ? AbortSignal.any([caller, AbortSignal.timeout(STREAM_STALL_TIMEOUT_MS)]) : caller)
   scopes.add(scope)
   try {
+    const canWaitForPayment = !aux && !routing.subscriptionOnly && outer.model === LIVE_MODEL
+    let initialPayment = paymentState()
+    if (initialPayment === 'busy' && canWaitForPayment)
+      initialPayment = await afterWriter(paymentState, scope.signal, started + (routing.untilOffsetMs ?? 500))
+    const paidRedo = initialPayment === 'marked', paymentRestricted = initialPayment !== 'clear'
+    let until = started + (routing.untilOffsetMs ?? (
+      unattended || (attended && !paymentRestricted) ? WAIT.unattendedMs : WAIT.attendedMs))
     let prior: Deferred | undefined, paymentHeld = false
+    let claims: ReturnType<typeof writerWindow> | undefined
+    let noteEarlierRejection: LiveLease['noteEarlierRejection']
     while (true) {
       if (scope.signal.aborted) {
         yield aborted(scope.signal)
@@ -201,13 +216,22 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         return
       }
       const timedOutOthers = [...new Set(silentLines.values())].filter(route => route !== prior?.route)
+      let payment = initialPayment === 'unknown' || initialPayment === 'busy' ? initialPayment : paymentState()
+      if (payment === 'busy' && !paymentRestricted && !paymentHeld && canWaitForPayment && elsewhereBy === undefined) {
+        payment = await afterWriter(paymentState, scope.signal, Math.min(until, offlineAt(), silentUntil))
+        if (scope.signal.aborted) continue
+      }
+      const unknown = payment === 'unknown' || payment === 'busy'
+      if (canWaitForPayment && !paymentRestricted && (unknown || paymentHeld)) until = Math.min(until, Date.now() + WAIT.attendedMs)
       const options: LiveAcquireHandover = {
         until: Math.min(until, elsewhereBy ?? until), ...outer.model === LIVE_MODEL ? {} : { model: outer.model },
         ...account ? { answered: account } : {},
         ...unattended ? { unattended } : {}, ...requireImage ? { requireImage } : {},
         ...(routing.subscriptionOnly || aux || paymentHeld) ? { subscriptionOnly: true, allowOfficialFallback: false } : {},
-        ...paidStep() ? { subscriptionOnly: true, paidOnce: true } : {},
-        ...(paidRedo || paymentHeld) ? { noQuotaWait: true } : {}, ...elsewhereBy === undefined ? {} : { subscriptionOnly: true, ...unattended ? {} : { noQuotaWait: true } },
+        ...unknown ? { subscriptionOnly: true, paymentRecordUnavailable: !routing.subscriptionOnly && !aux,
+          ...payment === 'busy' ? { paymentRecordBusy: true } : {} }
+          : payment === 'marked' ? { subscriptionOnly: true, paidOnce: true } : {},
+        ...(paymentRestricted || paymentHeld || unknown) ? { noQuotaWait: true } : {}, ...elsewhereBy === undefined ? {} : { subscriptionOnly: true, ...unattended ? {} : { noQuotaWait: true } },
         ...minContextTokens !== undefined ? { minContextTokens } : {},
         ...roomyContext.text + roomyContext.pictures > LIVE_CONTEXT_WINDOW ? { roomyContext } : {},
         estimatedInputTokens: inputTokens,
@@ -247,6 +271,9 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         if (prior !== undefined && !scope.signal.aborted && !live.disposed) {
           if (prior.usage !== undefined) yield prior.usage
           const end = handoverFailure(prior, acquired.finish)
+          if (!paidRedo && end.reason.kind === 'error') {
+            try { noteEarlierRejection?.() } catch { /* A panel hint cannot change a failure. */ }
+          }
           yield paidRedo ? continuable(end) : end
           return
         }
@@ -265,11 +292,20 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
       if (deferred === undefined) return
       const failure = deferred.finish.reason.kind === 'error' ? deferred.finish.reason.failure : undefined
       if (failure !== undefined && isPaid(acquired.lease)) {
-        if (toldOf(failure).paymentHold) paymentHeld = true
+        const refusal = toldOf(failure)
+        if (refusal.paymentBusy && !paymentHeld) {
+          quietSince = undefined // The local gate sent nothing. A seat wait cannot time out as network silence.
+          claims ??= writerWindow()
+          initialPayment = await afterWriter(() => probePaidStep(ledger, sessionId, key, 'reserve'), scope.signal, until, claims)
+          paymentHeld = initialPayment !== 'clear'
+          if (initialPayment === 'busy') prior = deferred
+          continue
+        }
+        if (refusal.paymentHold) paymentHeld = true
         // Tried only when no subscription could be: its failure never keeps the step from one that is free now.
         failedAgain.clear()
         if (notTaken(failure)) {
-          ledger.delete?.(sessionId, key)
+          cancelPaidStep(ledger, sessionId, key)
           // It may rest past the step's end: the step goes on without it, as beside a line that only rests it would get
           // the time for a seat, never the hours for a quota.
           const rest = Math.max(WAIT.restMaxMs * (1 + WAIT.jitter), failure.providerRetryAfterMs ?? 0)
@@ -302,6 +338,8 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
       }
       lifts = given
       prior = deferred
+      // Only the terminal refusal gets the hint. A successful retry or a cancellation must leave no warning.
+      noteEarlierRejection = !aux && elsewhereBy !== undefined && !deferred.elsewhere ? acquired.lease.noteEarlierRejection : undefined
       prefer = undefined
       if (deferred.elsewhere) {
         exclude.add(deferred.route)

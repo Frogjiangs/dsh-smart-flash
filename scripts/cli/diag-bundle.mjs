@@ -20,7 +20,8 @@ const ERRORS = [
 const rows = value => Array.isArray(value) ? value : []
 const pick = (list, value, fallback = 'unknown') => list.includes(value) ? value : fallback
 const count = (value, fallback = 0) => Number.isSafeInteger(value) && value >= 0 ? value : fallback
-const release = value => typeof value === 'string' && /^v?\d{1,4}(?:\.\d{1,4}){0,2}$/.test(value) ? value : 'unknown'
+const release = (value, privacy) => typeof value === 'string' && /^v?\d{1,4}(?:\.\d{1,4}){0,2}$/.test(value)
+  ? redactDiagText(value, privacy) : 'unknown'
 
 function scanSummary(scan) {
   if (!scan) return null
@@ -115,17 +116,18 @@ export function buildDiagBundle({
   version, platform, arch, nodeVersion, scanResult, statusResult, telemetrySnapshot,
   lang = 'en', format = 'markdown', home, username,
 } = {}) {
+  const json = format === 'json', privacy = { home, username }
+  // Versions are the only input strings that can appear without an exact vocabulary match.
+  const versionPrivacy = json ? privacy : undefined
   const report = {
-    version: release(version), lang: lang === 'zh' ? 'zh' : 'en',
+    version: release(version, versionPrivacy), lang: lang === 'zh' ? 'zh' : 'en',
     platform: pick(['win32', 'linux', 'darwin', 'freebsd', 'openbsd', 'aix', 'sunos', 'android'], platform ?? scanResult?.platform),
     arch: pick(['x64', 'arm64', 'ia32', 'arm', 'ppc64', 's390x', 'riscv64', 'loong64'], arch),
-    nodeVersion: release(nodeVersion),
+    nodeVersion: release(nodeVersion, versionPrivacy),
     scan: scanSummary(scanResult), status: statusSummary(statusResult), telemetry: telemetrySummary(telemetrySnapshot),
   }
-  // A numeric login or a username like "status" must not corrupt JSON numbers or field names.
-  const maskString = (_, value) => typeof value === 'string' ? redactDiagText(value, { home, username }) : value
-  const result = format === 'json' ? redactDiagText(JSON.stringify(report, maskString))
-    : redactDiagText(markdown(report), { home, username })
+  if (!json) return redactDiagText(markdown(report), privacy)
+  const result = JSON.stringify(report)
   assertDiagClean(result)
   return result
 }

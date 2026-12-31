@@ -104,8 +104,9 @@ export interface Live {
   readonly isPaid: (lease: LiveLease) => boolean
   /** Every step sent to the official (paid) line: such a step is never sent there again (paid-steps.ts). */
   readonly ledger: PaidSteps
-  /** The step whose stream broke, for the host's replay of it. A new message has a different key. */
-  readonly brokenSteps: Map<string, { key: string; count: number; endpointId: string; route: LiveRoute }>
+  /** The step whose stream broke, for the host's replay of it. A new message has a different key.
+   * `officialApproved` carries a send gate approval across breaks of this step for the charge warning. */
+  readonly brokenSteps: Map<string, { key: string; count: number; endpointId: string; route: LiveRoute; officialApproved: boolean }>
 }
 
 export function createLive(ctx: Context, registry: ChannelRegistry, hooks: LiveAdapterHooks | undefined): Live {

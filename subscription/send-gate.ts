@@ -11,9 +11,11 @@ import {
 } from './account-line.ts'
 import { chatBaseURL, customBaseURL, isAllowedChannel, isOfficialBalanceRoute, needsPlanKey, type ChannelDescriptor } from './channels.ts'
 import type { LiveLease, SendAuthorization } from './contracts.ts'
-import { LIVE_CODES, tell } from './failures.ts'
+import { LIVE_CODES, PAYMENT_RECORD_BUSY, PAYMENT_RECORD_UNAVAILABLE, tell } from './failures.ts'
 import type { FinishChunk } from './history.ts'
 import type { Live, LiveAttempt } from './live-state.ts'
+import { checkpointBusy } from './paid-checkpoint.ts'
+import { probePaidStep, reservePaidStep, type PaidStepState } from './paid-steps.ts'
 import { DEFAULT_SESSION_HEADER } from './profiles/builtin.ts'
 
 export const SESSION_HEADER = DEFAULT_SESSION_HEADER
@@ -68,9 +70,13 @@ export function installSendGate(live: Live): SendGate {
   }
 
   // Keep the public gate code, but distinguish a local payment hold from a provider rejecting a request.
-  function paymentHold(a: LiveAttempt, recorded: boolean) {
-    const message = recorded ? 'This step may already have a payment record.' : 'Could not save the payment record.'
-    return a.gate ??= tell({ code: LIVE_CODES.UNVERIFIED, message }, { paymentHold: true, own: recorded
+  function paymentHold(a: LiveAttempt, state: PaidStepState | 'busy') {
+    if (state === 'busy') return a.gate ??= tell({ code: LIVE_CODES.UNVERIFIED, message: 'The payment record is busy.' },
+      { paymentHold: true, paymentBusy: true, own: PAYMENT_RECORD_BUSY })
+    const message = state === 'unknown' ? 'Could not read the payment record.'
+      : state === 'marked' ? 'This step may already have a payment record.' : 'Could not save the payment record.'
+    return a.gate ??= tell({ code: LIVE_CODES.UNVERIFIED, message }, { paymentHold: true, own: state === 'unknown'
+      ? PAYMENT_RECORD_UNAVAILABLE : state === 'marked'
       ? ['这一步可能已在其他窗口使用官方余额，本窗口没有发送', '请先查看其他窗口的回复，避免重复扣费']
       : ['暂时无法保存付款记录，本窗口没有发送', '请稍后再试，如仍失败请检查本机可用空间和写入权限'] })
   }
@@ -80,16 +86,23 @@ export function installSendGate(live: Live): SendGate {
   function send(a: LiveAttempt): LiveAttempt['gate'] {
     const p = a.lease.provider
     const paidLine = isPaid(a.lease)
-    if (paidLine && ledger.has(a.sessionId, a.step)) return paymentHold(a, true)
+    if (paidLine) {
+      const state = probePaidStep(ledger, a.sessionId, a.step, 'reserve')
+      if (state !== 'clear') return paymentHold(a, state)
+    }
     let admitted = false
     try { admitted = a.lease.admit() === true } catch { admitted = false }
     if (!admitted) return { code: LIVE_CODES.NOT_ADMITTED, message: `${p}: the router withdrew this lease before sending` }
     if (paidLine) {
-      try { ledger.add(a.sessionId, a.step) } catch {
-        // A peer may have claimed the same step between has() and add(). This read can only refine the message.
-        let recorded = false
-        try { recorded = ledger.has(a.sessionId, a.step) } catch { /* still unsent */ }
-        return paymentHold(a, recorded)
+      try {
+        if (!reservePaidStep(ledger, a.sessionId, a.step, true)) return paymentHold(a, 'unknown')
+      } catch (error) {
+        // A peer can claim the lock between our probe and BEGIN. Check for its payment
+        // before yielding the seat. A clear read alone never excuses a failed write.
+        const busy = checkpointBusy(error)
+        const state = probePaidStep(ledger, a.sessionId, a.step, busy ? 'reserve' : 'probe')
+        if (busy && (state === 'busy' || state === 'clear')) return paymentHold(a, 'busy')
+        return paymentHold(a, state === 'busy' ? 'unknown' : state)
       }
     }
     a.approved = true

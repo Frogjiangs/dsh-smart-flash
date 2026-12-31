@@ -11,13 +11,13 @@ import type {
   LiveAccountMeter, LiveChannelInfo, LiveEndpointStatus, LiveGroupCache, LiveGroupStatus, LiveMeter, LiveSharePolicy, LiveStatus, LiveView, LiveWaitDetail,
 } from './contracts.ts'
 import { peakKeyFor } from './double-hours.ts'
-import { CATALOG_UNREADABLE_REASON, CHECK_PLAN, NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_SOURCE_UNAVAILABLE, READ_AGAIN, RESTING, type NoLine } from './failures.ts'
+import { CATALOG_UNREADABLE_REASON, CHECK_PLAN, NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_RECORD_BUSY, PAYMENT_RECORD_UNAVAILABLE, PAYMENT_SOURCE_UNAVAILABLE, READ_AGAIN, RESTING, type NoLine } from './failures.ts'
 import { READ_REFUSED, isOld, saidBack, nearestStatus, statusOf, mismatchedBinding } from './line-health-helpers.ts'
 export { nearestStatus, statusOf }
 import { CACHE_WINDOW, type Line, type LinesState, type LiveWait, type Sess, type Waiter, type Want } from './lines-state.ts'
 import { MANUAL_WORDS, manualStep, withoutManual } from './manual-models.ts'
 import { sharePolicy } from './owner-settings.ts'
-import { peakHoursFor } from './profiles/builtin.ts'
+import { isUnverifiablePlan, peakHoursFor, UNVERIFIABLE_PLAN } from './profiles/builtin.ts'
 import { readHold } from './quota-adapters/read-hold.mjs'
 import { receiptProjection } from './receipt-binding.ts'
 import { WORK_SESSION_PREFIX, followersOf, peekSess } from './sessions.ts'
@@ -265,6 +265,7 @@ export function view(state: LinesState, sessionId: string, model?: string, earli
       ...userTotal === undefined ? {} : { userTotalLimit: userTotal },
     },
     ...(state.d.store.unreadable || state.d.store.needsRebuild) ? { endpointsLocked: true } : {},
+    ...state.d.store.newerFormat ? { endpointsNewerFormat: true } : {},
     ...settingsNotice ? { settingsNotice } : {},
     ...message ? { message } : {},
     sharePolicy: policy,
@@ -300,6 +301,14 @@ export function waiting(state: LinesState, id: string): LiveWait | undefined {
   const w = state.queue.find(x => x.want.sessionId === id && !x.want.aux)
   return w && waitOf(state, w)
 }
+// The same local journal can be unreadable during subscription-only work. Mention it only for a relevant paid route.
+function heldForPaymentRecord(state: LinesState, want: Want): boolean {
+  if (!want.paymentRecordUnavailable || want.workRoutes || state.isSubscriptionOnly(want.sessionId)) return false
+  const pick = state.pickOf(want.sessionId)
+  return (pick === 'auto' || isOfficialBalanceRoute(pick)) && [...state.lines.values()].some(line =>
+    isOfficialBalanceRoute(line.ep.route) && state.usable(line))
+}
+
 export function waitDetail(state: LinesState, id: string): LiveWaitDetail | undefined {
   const at = state.queue.findIndex(x => x.want.sessionId === id && !x.want.aux)
   if (at < 0) return
@@ -319,7 +328,9 @@ export function waitDetail(state: LinesState, id: string): LiveWaitDetail | unde
   const holds = d.kind !== 'take' && d.on === 'quota' && d.places.some(p => held(p) || unread(p))
     ? { billing: d.places.some(held), unread: d.places.some(unread), exhausted: d.places.some(p => !held(p) && !unread(p)) } : undefined
   return { position: at + 1, ahead: at, ...holds ? { quotaHolds: holds } : {}, ...waitsFor ? { waitsFor } : {}, ...reserved ? { reserved: true as const } : {},
-    ...pays !== undefined ? { paysFrom: pays } : {}, ...w.want.paidOnce ? { paidOnce: true as const } : {} }
+    ...heldForPaymentRecord(state, w.want)
+      ? { paymentRecordUnavailable: true as const, ...w.want.paymentRecordBusy ? { paymentRecordBusy: true as const } : {} }
+      : { ...pays !== undefined ? { paysFrom: pays } : {}, ...w.want.paidOnce ? { paidOnce: true as const } : {} } }
 }
 
 const notifyWait = (state: LinesState, id: string, wait: LiveWait | undefined): void => {
@@ -379,22 +390,25 @@ const NONE_WORDS = {
   refused: ['服务商拒绝了用量查询，暂时不用这个账号', '请到服务商控制台核对账号状态和密钥权限，然后刷新用量'],
   binding: [BINDING_MISMATCH, BINDING_HELP], window: SMALL_WINDOW,
   unproven: ['订阅账号还没通过核实，暂时不用它', READ_AGAIN],
+  unsupportedBinding: [BINDING_MISMATCH, UNVERIFIABLE_PLAN],
+  unsupported: [UNVERIFIABLE_PLAN, '请点输入栏的闪电，添加其他可用的订阅账号'],
   off: ['没有开着的订阅账号', '请点输入栏的闪电，到「管理线路和账号」打开一个'],
   unfit: ['没有线路能接这条消息', '请点输入栏的闪电，到「管理线路和账号」再打开一条订阅线路'], ...MANUAL_WORDS,
 } as const
 const NONE: ReadonlySet<string> = new Set()
 
 /** What keeps the subscriptions from taking anything, nearest to working first. */
-const HOLDS = ['confirm', 'postpaid', 'billing', 'terms', 'key', 'usage-key', 'refused', ...ADDRESS_CODES, 'binding', 'window', 'unproven', 'choose', 'tick', 'consent', 'add', 'absent', 'off'] as const
+const HOLDS = ['confirm', 'postpaid', 'billing', 'terms', 'key', 'usage-key', 'refused', ...ADDRESS_CODES, 'binding', 'window', 'unproven', 'choose', 'tick', 'consent', 'add', 'absent', 'off', 'unsupportedBinding', 'unsupported'] as const
 /** DSH holds no account for the row. Go and Ollama have one from the start, switched on, whether or not the user has a plan. */
 const NO_ACCOUNT: ReadonlySet<string | undefined> = new Set(['PROVIDER_NOT_CONFIGURED', 'PROVIDER_REMOVED', 'SUBSCRIPTION_ONLY'])
 const NO_MODEL: ReadonlySet<string | undefined> = new Set(['MODEL_NOT_CONFIGURED', 'MODEL_ABSENT'])
 function holdOf(state: LinesState, l: Line, model: string | undefined): typeof HOLDS[number] | undefined {
   const problem = state.problem(l, model), manual = manualStep(state, l, model)
   if (state.paid(l) || NO_ACCOUNT.has(problem)) return undefined
-  if (!state.on(l.ep)) return 'off'
+  if (!state.on(l.ep)) return isUnverifiablePlan(l.ep.route) ? 'unsupported' : 'off'
   if (isAddressIssue(problem)) return problem
-  if (mismatchedBinding(problem)) return 'binding'
+  if (mismatchedBinding(problem)) return isUnverifiablePlan(l.ep.route) ? 'unsupportedBinding' : 'binding'
+  if (isUnverifiablePlan(l.ep.route)) return 'unsupported'
   if (problem === 'WINDOW_TOO_SMALL') return 'window'
   if (NO_MODEL.has(problem) && !manual) return 'absent'
   // Confirming helps neither an account that is not prepaid nor one whose address or key entry in DSH does not fit the plan.
@@ -405,8 +419,11 @@ function holdOf(state: LinesState, l: Line, model: string | undefined): typeof H
   return held ?? (READ_REFUSED[why ?? ''] === 'key' && !l.answered ? 'key' : manual && manual !== 'fault' ? manual : 'unproven')
 }
 /** No subscription can take it, none is paused: what is left to do. It only words the refusal, the router has decided. */
-function holdWords(state: LinesState, { model, workRoutes }: Want): NoLine {
-  const holds = new Set([...state.lines.values()].filter(l => !workRoutes || workRoutes.has(l.ep.route)).map(l => holdOf(state, l, model)))
+function holdWords(state: LinesState, { model, workRoutes }: Want, pick: string): NoLine {
+  const lines = [...state.lines.values()].filter(l => !workRoutes || workRoutes.has(l.ep.route))
+  // A legacy plan cannot be repaired by editing a different account on another route.
+  const selected = isUnverifiablePlan(pick) ? lines.filter(l => l.ep.route === pick) : []
+  const holds = new Set((selected.length ? selected : lines).map(l => holdOf(state, l, model)))
   const locked = state.d.store.unreadable || state.d.store.needsRebuild
   return { say: NONE_WORDS[HOLDS.find(h => holds.has(h)) ?? (locked ? 'off' : state.d.hasLinkable?.(workRoutes) ? 'linkable' : 'unset')] }
 }
@@ -422,6 +439,7 @@ export function noLineFacts(
     return { say: ['千帆个人版尚未核实 Flash 1214，这条消息没有使用官方余额',
       '若套餐包含 Flash 1017，请在 DSH「设置 → 模型」添加 deepseek-v4.1-flash-1017 并手动选择'] }
   }
+  if (heldForPaymentRecord(state, want)) return { say: want.paymentRecordBusy ? PAYMENT_RECORD_BUSY : PAYMENT_RECORD_UNAVAILABLE }
   const none = withoutManual(state, noneOf(who, facts), want.model)
   if (none.why === 'signin' && want.model === undefined) {
     for (const f of facts) {
@@ -437,7 +455,7 @@ export function noLineFacts(
       ...elsewhere(state, want, now) ? { swap: true as const } : {},
     }
   }
-  if (none.why === 'unset' || none.why === 'off') return holdWords(state, want)
+  if (none.why === 'unset' || none.why === 'off') return holdWords(state, want, who.pick)
   return noneWords(none, facts, want.model)
 }
 
@@ -447,7 +465,7 @@ const unread = (p: Place): boolean => p.out === 'quota' && p.line.spent?.unread 
 /** Why a request leaves without a seat (failures.ts words it). */
 export function endFacts(state: LinesState, w: Waiter, { places }: Decision, now: number): NoLine {
   const facts = state.facts(w.want.model), who = state.who(w.want, facts)
-  if (!places.length) return noLineFacts(state, who, facts, w.want, now)
+  if (!places.length || heldForPaymentRecord(state, w.want)) return noLineFacts(state, who, facts, w.want, now)
   // A timed-out subscription can no longer take this step, but still counts when explaining a failed handover.
   const skipped = who.exclude.size ? placesOf({ ...who, exclude: NONE }, facts, state.rule, now)
     .filter(p => !p.line.paid && p.out === 'fault' && !who.exclude.has(p.line.route) && refused(who, p.line)) : []

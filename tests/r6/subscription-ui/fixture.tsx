@@ -11,7 +11,7 @@ import {changePlan} from '../../../subscription/plan-change.ts'
 import {asLiveView,type LiveViewExt} from '../../../subscription/client-live.tsx'
 import {Dock} from '../../../subscription/client.tsx'
 import type {GatewayCall} from '../../../subscription/gateway-contract.ts'
-import {served} from './served.ts'
+import {fixtureView,served} from './served.ts'
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
 
@@ -49,7 +49,7 @@ export function statusesOf(plan:EndpointPlan,over:Record<string,Partial<Endpoint
 /** Fresh readings: Go used 15 / 30 / 20 % (85 / 70 / 80 % left), Ollama $18.50 of $20.00 left. */
 export function makeView(over:Partial<LiveViewExt>={}):LiveViewExt {
   const endpointPlan=over.endpointPlan??defaultPlan()
-  return {
+  return fixtureView({
     endpointPlan,
     endpoints:over.endpoints??statusesOf(endpointPlan),
     pick:'auto',
@@ -66,7 +66,7 @@ export function makeView(over:Partial<LiveViewExt>={}):LiveViewExt {
     },
     receipts:[],
     ...over,
-  }
+  })
 }
 
 // ── 0.3.2 小条 A / 面板 B：3 个 Go 号＋2 个 Ollama 号 ──
@@ -124,10 +124,10 @@ export function setOfficialIn(plan:EndpointPlan,on:boolean,id?:string):EndpointP
 
 /** 假宿主收到「改一格」后的方案：用服务自己的 changePlan，照样验过；版本 +1。 */
 export function changedIn(plan:EndpointPlan,cmd:CellCommand):EndpointPlan {
-  const next=cmd.kind==='changePlan'?changePlan(plan,cmd.change):{...plan,groups:plan.groups.map(({monthlyResetDay,...g})=>{
+  const next=cmd.kind==='changePlan'?changePlan(plan,cmd.change):cmd.kind==='setMonthlyResetDay'?{...plan,groups:plan.groups.map(({monthlyResetDay,...g})=>{
     const day=g.id===cmd.groupId?cmd.monthlyResetDay:monthlyResetDay
     return {...g,...day?{monthlyResetDay:day}:{}}
-  })}
+  })}:plan
   return {...validateEndpoints(next),revision:plan.revision+1}
 }
 

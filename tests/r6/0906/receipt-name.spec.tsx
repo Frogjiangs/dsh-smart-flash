@@ -12,7 +12,8 @@ function names(over:Partial<LiveReceiptExt>) {
   const row:LiveReceiptExt={route:'go',endpointId:'go-1',provider:'opencode-go',label:'OpenCode Go',at:T0-1000,sentAt:T0-990,
     state:'ok',input:10,output:2,...over}
   const view=served(makeView({receipts:[row]}),T0)
-  if(view.projection.lastReceipt)view.projection.lastReceipt.admittedAt=row.sentAt!
+  const last=view.projection.lastReceipt
+  if(last)view.projection={...view.projection,lastReceipt:{...last,admittedAt:row.sentAt!}}
   const el=document.createElement('div'),facts=sessionFacts(view)
   el.innerHTML=renderToStaticMarkup(<><SentFacts view={view} facts={facts} waiting={false} told={undefined}/>
     <ReceiptList view={view} facts={facts} sets={receiptSets(view)}

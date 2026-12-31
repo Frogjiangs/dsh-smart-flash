@@ -26,6 +26,7 @@ export interface OpenHostSettingsOptions {
   readonly signedIn?: boolean
   readonly preferFallback?: boolean
   readonly signal?: AbortSignal
+  readonly confirmNative?: () => boolean | Promise<boolean>
   readonly fallback?: FallbackSettingsOpener
 }
 

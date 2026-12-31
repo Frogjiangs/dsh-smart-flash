@@ -129,7 +129,7 @@ it.each(['torn', 'future'])('a %s monthly-reset file has a separate read and wri
 it.each(['empty', 'legacy', 'current'])('prevents initialization and rebuild of a future %s endpoint database', kind => {
   if (kind === 'legacy') legacy()
   if (kind === 'current') new LocalEndpointStore(file).close()
-  sql(db => db.exec('PRAGMA journal_mode=DELETE; PRAGMA user_version=99; CREATE TABLE future(body); INSERT INTO future VALUES(42)'))
+  sql(db => db.exec('PRAGMA journal_mode=DELETE; PRAGMA user_version=31; CREATE TABLE future(body); INSERT INTO future VALUES(42)'))
   const before = readFileSync(file)
   const store = new LocalEndpointStore(file)
   try {
@@ -138,6 +138,9 @@ it.each(['empty', 'legacy', 'current'])('prevents initialization and rebuild of 
     expect.soft(() => store.save(store.read())).toThrow()
     expect.soft(() => store.rebuild()).toThrow()
     expect.soft(() => store.withConsentLock(() => true)).toThrow()
+    const lines = new Lines({ store, registry: DEFAULT_REGISTRY, target: () => { throw Error('offline') } })
+    try { expect.soft(lines.view('test')).toMatchObject({ endpointsLocked: true, endpointsNewerFormat: true }) }
+    finally { lines.dispose() }
   } finally { store.close() }
   expect(readFileSync(file).equals(before)).toBe(true)
   expect(sql(db => db.prepare('SELECT body FROM future').get()?.body)).toBe(42)
@@ -168,7 +171,11 @@ it('only an explicit rebuild can replace an incompatible extension at the curren
     expect(() => store.save(plan)).toThrow()
     expect(store.needsRebuild).toBe(true)
     const lines = new Lines({ store, registry: DEFAULT_REGISTRY, target: () => { throw Error('offline') } })
-    try { expect(lines.view('test').endpointsLocked).toBe(true) } finally { lines.dispose() }
+    try {
+      const view = lines.view('test')
+      expect(view.endpointsLocked).toBe(true)
+      expect(view).not.toHaveProperty('endpointsNewerFormat')
+    } finally { lines.dispose() }
     expect(store.rebuild()).toEqual({ ...defaultEndpoints(), revision: 5 })
     expect(store.incomplete).toBe(false)
     expect(sql(db => db.prepare('SELECT body FROM endpoint_config_kept').all())).toEqual([{ body: raw }])

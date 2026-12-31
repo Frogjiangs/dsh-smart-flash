@@ -125,6 +125,8 @@ export type Rest = keyof typeof RESTING
 export const OFFICIAL_EMPTY = '官方余额不足', NOT_IN_DSH = 'DSH 中没有这个供应商'
 /** Every reason a line's row can give (the run log takes no other text). */
 export const PAYMENT_SOURCE_UNAVAILABLE = '付款来源待确认'
+export const PAYMENT_RECORD_BUSY = ['本机付款记录正忙，本窗口未使用官方余额', '请先确认其他窗口是否已收到回复，再决定是否重试'] as const
+export const PAYMENT_RECORD_UNAVAILABLE = ['无法读取本机付款记录，已暂停使用官方余额', '请保留原文件和同名锁文件，检查读写权限，不要重发测试。若记录来自新版，请用能读取记录的版本打开'] as const
 export const LINE_REASONS: readonly string[] = [...Object.values(PAUSED), ...Object.values(RESTING), OFFICIAL_EMPTY, NOT_IN_DSH, PAYMENT_SOURCE_UNAVAILABLE, BINDING_MISMATCH, CATALOG_UNREADABLE_REASON,
   ...Object.values(ADDRESS_ISSUES).map(([reason]) => reason)]
 
@@ -209,6 +211,7 @@ interface Told {
   readonly from?: LlmFailure // A handover that found no line: the line's own failure, and the router's answer.
   readonly then?: LlmFailure
   readonly paymentHold?: true  // Local ledger refused the send before any upstream request.
+  readonly paymentBusy?: true  // A local read or BEGIN was busy. Neither the journal update nor the send started.
   readonly paid?: true       // The step already went to the official balance once.
   readonly official?: true   // The line that failed is the official one.
   readonly login?: true      // It was paid by the account signed in to DSH: no API Key to check.
@@ -360,7 +363,11 @@ function sentence(failure: LlmFailure): string {
 function joined(line: Said, no: NoLine, trouble: Kind | undefined, kind: Kind | undefined, official = false): Said {
   let pays = official && !(kind !== undefined && TO_FIX.has(kind)) ? `${PAYS_AGAIN}点输入栏的闪电换成订阅线路` : undefined
   // No subscription at all: the official line's own advice stands (「请稍后再发」), there is nothing to change to.
-  if ('say' in no) return line
+  if ('say' in no) {
+    if (!official && (no.say === PAYMENT_RECORD_BUSY || no.say === PAYMENT_RECORD_UNAVAILABLE))
+      return { ...line, what: `${line.what}；${no.say[0]}`, next: no.say[1] }
+    return line
+  }
   const { out, full, lines } = no
   // A connection that failed or an answer that never came rests its line as 「线路故障」, for a moment of our own choosing.
   const quiet = kind === 'connect' || kind === 'silent' || kind === 'empty'

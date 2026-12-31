@@ -69,9 +69,8 @@ function projectLegacy(plan:EndpointPlan):EndpointPlan {
 
 /** The same account limits apply across all projects served by this Host.
  * Save a single versioned topology, never model keys, URLs, or spending grants.
- * A stored plan this version cannot read (corrupt, or written by a newer version) is never rewritten on its
- * own: a verbatim copy goes to endpoint_config_kept, reads give the initial plan with every endpoint off so
- * nothing is dispatched, saves are refused, and only rebuild() replaces it.
+ * An unreadable plan gives the initial plan with every endpoint off and refuses saves.
+ * Rebuild preserves the damaged file or unrecognized row before replacing it. An unsupported database version blocks rebuild.
  *
  * Compatibility: `endpoint_config` ALWAYS keeps the 0.2.15/0.2.16 layout (legacy routes and fields only),
  * while 0.2.17 extensions (extra routes, limitSource, paidApproved) live in companion table `endpoint_config_v2`
@@ -200,8 +199,9 @@ export class LocalEndpointStore implements EndpointStore {
       catch(e){if(!isAbsentErr(e))throw e}
     }
   }
-  /** The stored plan could not be read; it is kept as is until rebuild(). */
+  /** The stored plan could not be read and its settings are kept as is. */
   get unreadable():boolean{return this.locked!==null}
+  get newerFormat():boolean{return this.locked?.kind==='future'}
   /** Desktop recovery can use the legacy rows. They omit billing fields needed by the gateway. */
   get incomplete():boolean{return this.legacyFallback}
   get needsRebuild():boolean{return this.unsupportedExtension!==undefined}

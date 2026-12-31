@@ -2,10 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { LocalEndpointStore } from '../../../src/endpoint-store.ts'
+import { createChannelRegistry } from '../../../subscription/channels.ts'
 import { createSmartFlashOwner } from '../../../subscription/gateway-owner.ts'
+import { Lines } from '../../../subscription/lines.ts'
 import { LOG_DIR, localDay, localStamp, logFileOf } from '../../../subscription/run-log.ts'
 import { createSavings } from '../../../subscription/savings.ts'
-import { ownerFixture } from '../0617/owner/fixture.ts'
+import { ownerFixture, peer as ownerPeer } from '../0617/owner/fixture.ts'
 
 const usage = { inputTokens: 100, cacheReadTokens: 800, outputTokens: 100 }
 type Stats = ReturnType<typeof createSavings>
@@ -72,13 +75,20 @@ it('a second DSH without the gateway picks up newly connected tools from clients
   vi.useRealTimers()
   const f = await ownerFixture()
   const ac = new AbortController()
+  const store = new LocalEndpointStore(join(f.root, 'endpoints.sqlite'))
+  const registry = createChannelRegistry()
+  const lines = new Lines({ store, registry, target() { throw Error('unused') } })
   const peer = createSmartFlashOwner({
     root: f.root, endSignal: ac.signal, current: () => true,
-    lines: { onPlanChanged: () => () => {} } as never, store: {} as never, registry: {} as never, providers: () => undefined,
+    lines, store, registry, connection: { homedir: f.root, env: {} },
     profileOf: () => { throw Error('unused') }, otherModels: () => [], getProviderSeq: () => 0,
+    resolveCredential: async () => { throw Error('unused') },
     transport: async function* () { throw Error('unused') },
   })
   try {
+    await vi.waitFor(async () => {
+      expect(await peer.command({ kind: 'gatewayStatus' }, ownerPeer())).toMatchObject({ enabled: false, errorCode: 'OWNER_LOCKED' })
+    })
     await f.issue('hermes', 'openai-chat')
     expect(peer.tools()).toEqual(['hermes'])
     await f.issue('pi', 'openai-chat')
@@ -86,6 +96,8 @@ it('a second DSH without the gateway picks up newly connected tools from clients
   } finally {
     ac.abort()
     await peer.stop()
+    lines.dispose()
+    store.close()
     await f.close()
   }
 })

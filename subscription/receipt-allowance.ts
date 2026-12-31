@@ -160,10 +160,11 @@ export function allowanceEstimate(r: AllowanceReceipt, lang: 'zh' | 'en'): { sum
 
   const when = periods.length > 1 ? zh ? '跨平时和高峰' : 'spans standard and peak'
     : periods[0] ? zh ? '高峰' : 'peak' : zh ? '平时' : 'standard'
+  const heading = zh ? `套餐额度估算 · ${when}` : `Estimated plan usage · ${when}`
   const bill = zh ? '实扣以供应商账单为准。' : 'Check your provider’s bill for actual usage.'
   if (!rate) {
     const times = periods.map(busy => '×' + (busy ? hours.busy : hours.calm)).join(zh ? ' 或 ' : ' or ')
-    const summary = zh ? `套餐额度估算 · ${times}` : `Estimated plan usage · ${times}`
+    const summary = `${heading} · ${times}`
     const detail = zh ? `估算套餐额度按 ${times} 计（${when}，${asOf} 资料）。${bill}`
       : `Estimated usage counts ${times} against plan allowance (${when}, data from ${asOf}). ${bill}`
     const reason = plan.id === 'tencent-tokenhub-personal'
@@ -193,7 +194,7 @@ export function allowanceEstimate(r: AllowanceReceipt, lang: 'zh' | 'en'): { sum
   const facts = [...cacheRead === undefined ? [zh ? '没有缓存读数' : 'no cache reading'] : [], when,
     zh ? asOf + ' 标价' : 'prices from ' + asOf].join(zh ? '，' : ', ')
   const qualifier = high < 1e-4 ? '不到' : cacheRead === undefined ? '最多' : '约'
-  const summary = zh ? `套餐额度估算 · ${qualifier} ${sign}${amount}` : `Estimated plan usage · ${used} ${sign}${amount}`
+  const summary = `${heading} · ${zh ? qualifier : used} ${sign}${amount}`
   const detail = zh ? `${used} ${sign}${amount} 套餐额度（${facts}）。${bill}`
     : `Estimated usage is ${used} ${sign}${amount} of plan allowance (${facts}). ${bill}`
   const rates = charges.join(zh ? '' : ' ')

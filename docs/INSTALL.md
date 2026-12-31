@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.9/dsh-smart-flash-0.9.9.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.15/dsh-smart-flash-0.9.15.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -74,10 +74,12 @@ It finds your DSH folder, compares the package with the checksums and installs o
 > [!TIP]
 > On a new OpenCode Go account, select `Global` under `Settings › Privacy › Regions` in the OpenCode console before you add it. Flash 1214 does not work without it. If the account is already added, click **Refresh usage** at the top right of the panel afterwards.
 
-1. Open ⚡ → **Add account**. For a compatible DSH account, choose **Saved**, check the account and region, then click **Add to routing** or **Link account**. The key stays in DSH. For a new account, search for the provider under **Presets**. If several plans or regions appear, choose the one you bought. Paste your chat API key and click **Add**. Expand **Settings, pricing and terms** to see the URL, protocol, recommended model, prices and terms.
+1. Open ⚡ → **Add account**. For a compatible DSH account, choose **Saved**, check the account and region, then click **Add to routing** or **Link account**. The key stays in DSH.
+   - For a new account, open **Presets**. Search locally by name, pinyin, domain, provider page or full API URL. Try `opencode.ai`, `ollama.com/settings/keys` or `https://ollama.com/v1`. When you paste a link, select your plan and region even if there is only one result. Check the chat URL and protocol before entering your key. Expand **Settings, pricing and terms** for the recommended model, pricing and terms.
+   - Check your edition, paste your chat API key in the key field and click **Add**. Bailian Personal and Team can share an address, as can Tencent Cloud Personal and Enterprise.
    - Fourteen providers are listed under **Presets**: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo Personal, StepFun Step Plan (CN and Global), Chutes, Venice.ai, MiniMax M Plan, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder.
    - Create keys on the provider's site: `opencode.ai/console` for OpenCode Go, `ollama.com/settings/keys` for Ollama Cloud.
-2. Confirm the billing terms if prompted. For accounts that support Flash 1214, click **Select** to make **Flash 1214 · Smart Subscription** the default for new chats. If asked to pick a model, use the model menu. Choose MiMo V2.6 for Xiaomi Personal or Flash 1017 for Qianfan Personal if your plan includes it. Pick a supported model for Bailian accounts without 1214.
+2. If prompted, click **Confirm** to find the account, then review the billing terms and tick the box yourself. If a newly saved account is missing, wait for the panel to refresh and click **Check again**. For accounts that support Flash 1214, click **Select** to make **Flash 1214 · Smart Subscription** the default for new chats. If asked to pick a model, use the model menu. Choose MiMo V2.6 for Xiaomi Personal or Flash 1017 for Qianfan Personal if your plan includes it. Pick a supported model for Bailian accounts without 1214.
 3. Check the bottom left of the panel. **Official Balance** should say **Off, no charges**.
 4. Send a short message, then open ⚡ → **This chat**. Check the actual account and model under **Last reply** and **Recent requests**. A successful usage check alone does not confirm that the key can send chat requests.
 
@@ -98,7 +100,11 @@ You confirm once. It covers DSH chats and other coding tools and is kept after a
 
 ### Add another account
 
-Under **Manage routes and accounts**, find the provider and add an account. Give it a name you will recognise and paste the key.
+Under **Manage routes and accounts**, find the provider, add an account and give it a name you will recognise.
+
+If you copy settings from a saved account, check the base URL, protocol and first model under **New account settings**. Choose **Review custom details** to expand custom entries. For hidden fields and other model overrides, check **Settings → Models**. Then paste the new key. Switching to another account clears the unsaved key.
+
+One URL can bring up two options. For example, an older account might use `https://nano-gpt.com` with Anthropic Messages. The NanoGPT subscription preset uses `https://api.nano-gpt.com/api/v1` with OpenAI Chat Completions. To keep the earlier settings, select the account marked DSH and confirm the provider supports that endpoint.
 
 - A key from a **different account**: choose the option for a separate account with its own quota.
 - A second key from the **same account**: choose the option for another key that shares the quota. Otherwise the quota is counted twice.
@@ -107,9 +113,13 @@ Before you use several accounts from one provider, read [its terms](./PROVIDERS.
 
 ### Plans that are not in the list
 
+A listed provider page helps you find a plan. New accounts need a chat API URL. Paste the full HTTPS URL for your own service and choose **Add with custom settings** if no preset matches. Smart Flash keeps edits to an existing draft. Enter the key in the separate key field. The official DeepSeek API bills by usage. Enter its key in DSH **Settings → Models**.
+
 Start from a similar preset to bring its URL and model into **Custom**. Check the destination, protocol and model before pasting a key. Changing the provider or address clears the unsaved key.
 
 You can also open **Add account → Custom** and save a name, base URL, protocol, model and key directly to DSH. Automatic routing stays off by default for unlisted endpoints. To link an existing configuration, open ⚡ → **Manage routes and accounts → Other providers in DSH**.
+
+If removing an account left a key in DSH, a new custom account takes another available number. The old key and fixed preset IDs stay unchanged. After an interrupted save, check **Settings → Models** for the account. If the panel offers **Retry key**, you can finish that account without adding it again.
 
 Every saved card under **Settings → Models** has a **Test Quota Read** button. It tells you whether the key can read its quota, without sending a chat.
 
@@ -119,7 +129,9 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 | --- | --- |
 | The key did not pass the check | Paste it again in the same form and click **Retry key**. No duplicate account is created. If you close and reopen **Add account**, it also offers to correct that key or add another account |
 | The account was saved but not connected | Reopen **Add account** and check the original account. If DSH has the correct key, click **Retry connect** |
-| You changed your mind | For a new account, click **Undo add**. For a saved account, **Undo link** keeps the DSH settings and key |
+| Step Plan Global failed the prepaid check | The account stays off. On first setup, **Undo add**, when available, removes the new DSH account and its key. **Done** keeps both |
+| Smart Flash could not verify prepaid billing for Step Plan Global | Click **Done**. Later, open ⚡ and choose **Refresh usage**. The account stays off until the check passes |
+| You no longer want to use a saved account | **Undo link** keeps the DSH account and its key. Removing the last account on a custom subscription route switches chats pinned to it back to **Auto** |
 | Removal was interrupted | Check the account and follow the prompt for **Retry removal** or **Retry delete key**. If another window changed the account, check the current DSH settings first |
 
 ## Reading the panel
@@ -131,6 +143,7 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 | Per stream 190 tok/s | Each reply writes about 190 tokens per second |
 | Cache 98% | 98% of the context came from cache. Higher means less quota used |
 | 120M cached tokens this month | Once other tools are connected, open this line. **Used this month, by tool** shows the tokens each one used today and this month. Dollar amounts are estimates, not charges |
+| Estimated plan usage | See whether a request used standard or peak hours or spanned both. Check the provider’s records for the amount deducted |
 | **Official Balance** under **Recent requests** | This request went to DeepSeek. The detail shows whether you selected the balance, all subscription slots were taken, or no subscription was available. Check the bill for actual charges |
 | Output limit | Generation reached its limit. The reply may be incomplete. Reported usage still counts |
 | Exceeded the context window | Shorten your message or start a new chat and send the material in parts |
@@ -167,6 +180,7 @@ All of these are under ⚡ → **Manage routes and accounts → Background optio
 ## Will it cost money?
 
 - **DeepSeek Official Balance** is off by default. Once on, it has no spending limit, and it turns itself off when the balance runs out. With **Auto**, subscriptions go first. If none can answer, Auto may use an enabled balance, subject to the URL checks below. Selecting **Official** can charge the balance directly.
+  - If Smart Flash cannot read the local payment record, it pauses Official Balance. Keep the file and follow the [recovery steps](./TROUBLESHOOTING.md#accounts). An available subscription can still handle requests.
 - **Subscriptions** use your plan quota. Whether going over costs extra is up to the provider, and the plugin cannot see it. If you want plan quota only, turn off overage and auto top-up on the provider's site.
 - **DSH's own helper models** for titles, timelines and translation can be set separately on DSH 0.4. If you chose something else under **Settings → Models → Auxiliary model**, check how that model is billed.
 
@@ -181,7 +195,7 @@ Click **What's new** in the ⚡ panel for release notes. **When moving from 0.9.
 - **Let current work finish.** Smart Flash waits for chats, external tool requests and other DSH instances to go idle. The ⚡ icon temporarily disappears. If a message was held back, send it again when the update is complete.
 - **Keep DSH open.** Starting with 0.9.4, updates through the ⚡ panel verify both packages and save copies under `state/smart-flash-subscriptions/recovery` in your DSH data folder. DSH may contact the previous install source again. Keep the active local package, which DSH still references.
 - If the new version fails to start, Smart Flash tries to restore the local copy. After a power loss, a locked file or a version mismatch, [check and repair the installation](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update) before changing other plugins.
-- **If you run multiple instances of DSH, wait for the update to finish, then quit and reopen all of them.** Each updated instance checks account switches, payment sources and confirmations before sending. An instance still running an older version may keep using its previous settings.
+- **Wait for the update to finish, then quit and reopen all DSH instances.** An older window running alongside a newer one can miss payment records and repeat a paid step. Reopen DSH before using Official Balance.
 - **Bailian Personal accounts saved with only an API key (or without an explicit base URL) must be confirmed once more after upgrading to 0.9.4** (and again if rolling back to 0.9.3).
 - Withdrawing a billing confirmation stops use of the account immediately. If the card says Smart Flash is retrying the save, let it finish. If you roll back during that time and confirm again in the older version, you may need to repeat the confirmation when you upgrade again.
 - **Withdrawn versions are not installed.** If the version you were offered has been withdrawn or replaced, it says so and keeps the one you have.
@@ -208,6 +222,10 @@ Version 0.8.0 and earlier is listed under **Plugins** as `@personal/dsh-smart-fl
 ### Go back to an older version
 
 Turn off **Auto-update when idle** and wait for chats to finish. Disconnect VS Code, Nanobot, Zed or OpenClaw before rolling back, then reconnect. Changes made by older versions may leave entries behind, especially if image support was enabled in Zed or OpenClaw while running the older version.
+
+Close the older windows. If a reply was interrupted, check the bill and the payment records before continuing. Keep `paid-steps.jsonl`, `paid-steps.jsonl.lock` and any SQLite sidecar files together in the state directory. An older version may miss a lost payment record.
+
+If you set limits for external tools, back up `gateway/client-caps.v1.json` in the state directory first. Older command-line tools can rewrite newer fields or reset limits without a backup. A global `smart-flash` installation updates separately from the DSH plugin. Use a compatible version to [manage limits](./CLI-REFERENCE.md#caps).
 
 - **0.9.0 and later:** no need to uninstall. Find the version on the [releases page](https://github.com/Frogjiangs/dsh-smart-flash/releases), copy the link of its `.tgz` file and paste it under **Add plugin**, as when you installed. Click **Install**, then **Enable now**.
 - **0.8.0 and earlier:** uninstall the current version under **Plugins**, keep its data, then install the old package file. DSH 0.4 needs version 0.6.11 or later.

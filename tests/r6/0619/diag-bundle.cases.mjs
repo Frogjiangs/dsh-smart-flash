@@ -152,12 +152,39 @@ export function registerDiagBundle(test) {
     }
   })
 
-  test('JSON logins cannot rewrite keys or counts', () => {
-    for (const username of ['status', '1', 'codex']) {
-      const output = JSON.parse(buildDiagBundle({ ...sample(), username, format: 'json' }))
-      assert.equal(output.status.modelCount, 1)
-      if (username === 'codex') assert.equal(output.scan.harnesses[0].id, '[redacted]')
+  test('JSON preserves public language and scan vocabulary when the login matches', () => {
+    const input = { ...sample(), format: 'json' }
+    input.scanResult.harnesses[0].id = 'codex-cli'
+    for (const lang of ['en', 'zh']) {
+      const expected = JSON.parse(buildDiagBundle({ ...input, lang }))
+      assert.equal(expected.lang, lang)
+      assert.equal(expected.scan.harnesses[0].id, 'codex-cli')
+      for (const username of ['en', 'zh', 'codex-cli', 'configured', 'other']) {
+        input.scanResult.text = `private profile: ${username} ${prompt}`
+        const output = buildDiagBundle({ ...input, lang, username })
+        clean(output)
+        assert.deepEqual(JSON.parse(output), expected, username + ' / ' + lang)
+      }
     }
+  })
+
+  test('JSON preserves keys, counts and platform, gateway and telemetry vocabulary', () => {
+    const input = { ...sample(), format: 'json' }
+    const expected = JSON.parse(buildDiagBundle(input))
+    for (const username of ['status', '1', 'win32', 'x64', 'listener', 'pass', 'OK', 'TOKEN_INVALID',
+      'responses', 'openai-chat', 'chat', 'RATE_LIMITED']) {
+      assert.deepEqual(JSON.parse(buildDiagBundle({ ...input, username })), expected, username)
+    }
+  })
+
+  test('JSON fallback values are public and release-shaped inputs still redact a matching login', () => {
+    const input = { format: 'json', version: '24.12.0', nodeVersion: 'v24.12.0', username: '12' }
+    const report = JSON.parse(buildDiagBundle(input))
+    assert.equal(report.version, '24.[redacted].0')
+    assert.equal(report.nodeVersion, 'v24.[redacted].0')
+    const fallback = JSON.parse(buildDiagBundle({ format: 'json', username: 'unknown' }))
+    for (const field of ['version', 'nodeVersion', 'platform', 'arch']) assert.equal(fallback[field], 'unknown')
+    assert.equal(redactDiagText('Codex-CLI config', { username: 'codex-cli' }), '[redacted] config')
   })
 
   test('bounded output with many harnesses, checks, clients and errors', () => {

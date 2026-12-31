@@ -4,17 +4,17 @@ import {planAccount,type AccountPlan,type AccountSource,type CatalogModel} from 
 import type {AdditionReceipt} from './account-edit.ts'
 import {addKeyIfOwned,checkAddedProfile,readKeyStates,sameAddition,type AccountsApi,type Loaded} from './account-storage.ts'
 import type {LiveView} from './contracts.ts'
-import {PlanDetails,planReference} from './client-account-entry.tsx'
+import {CopyPreview,EditionNotice,PlanLimitNote,PlanDetails,PresetTarget,officialAddressNote,planReference,sourceLabels} from './client-account-entry.tsx'
 import {keyPageFor,keyPageLabel} from './client-plan-guide.tsx'
 import {catalogSubscriptionPlanOf,postAddNoteOf} from './profiles/builtin.ts'
 import {getCatalogProfile} from './profiles/catalog-0615.mjs'
-import {optInProduct} from './profiles/resolve.ts'
-import {matchesProviderQuery,providerSearchMeta} from './profiles/catalog-search.mjs'
+import {providerSearchMeta} from './profiles/catalog-search.mjs'
+import {filterAccountSources,sharedEdition,teamCopy,websitePreset} from './setup-address.ts'
 import {isEn,t,tr} from './client-i18n.ts'
 import {LABEL_MAX,labelProblem,providerLabel} from './client-providers.ts'
 
 export {loadAccounts,writeAccountConfig,unwrap,type AccountRemotes,type AccountsApi,type Loaded,type NsView,type Res} from './account-storage.ts'
-export type Step={kind:'idle'}|{kind:'busy';text:()=>string}|{kind:'done';text:(directConsent?:boolean)=>string;tone:'ok'|'warn'|'bad';pendingConsent?:true}
+export type Step={kind:'idle'}|{kind:'busy';text:()=>string}|{kind:'done';text:(directAction?:boolean)=>string;tone:'ok'|'warn'|'bad';pendingConsent?:true;undoAddition?:true;dshOnly?:true}
   /** `added`: the account was saved and linked, but the key was refused. */
   |{kind:'fail';text:()=>string;retry?:'all'|'key'|'flash'|'unset'|'remove';added?:true}
 export type Retry='all'|'key'|'flash'
@@ -109,11 +109,7 @@ export function presetAccount(source:AccountSource,name:string,route:string,load
   }
 }
 
-export function savedStep(p:AccountPlan,custom:boolean,subscriptions:boolean):Step{
-  return {kind:'done',tone:'ok',text:()=>custom?
-    t('已保存到 DSH。未发送对话，未加入 Smart Flash 选路。','Saved in DSH. No chat sent. Smart Flash routing stays off.'):t(`已加上「${p.displayName}」。`,`Added "${p.displayName}".`)
-    +(subscriptions&&!p.subscription?t('Smart Flash 不会用它发消息。',' Smart Flash does not send messages with it.'):'')}
-}
+
 
 export function unfinishedStep(plan:AccountPlan,key:boolean):Step{
   return {kind:'fail',retry:key?'flash':'key',text:()=>isEn()
@@ -192,7 +188,7 @@ export async function correctKey(api:AccountsApi,entry:RejectedAccount,draft:str
 }
 
 export type AccountCheck={endpointId?:string;verified?:boolean;reason?:string;addition?:AdditionReceipt;created?:boolean}
-export function checkResult(p:AccountPlan,bound?:AccountCheck):Step {
+export function checkResult(p:AccountPlan,bound?:AccountCheck,canUndo=false):Step {
   const product=getCatalogProfile(p.subscription??'')
   // Xiaomi MiMo and Qianfan have no Flash 1214, which a new chat starts with.
   const byHand=product?.flash1214Ids.length===0&&catalogSubscriptionPlanOf(p.subscription)?.joinable
@@ -206,9 +202,16 @@ export function checkResult(p:AccountPlan,bound?:AccountCheck):Step {
       `「${p.displayName}」已加上，但还没选 Global：用 1214 前先在 Privacy › Regions 选 Global，再点「刷新用量」。`,
       `"${p.displayName}" was added, but Global region is not selected yet. Before using Flash 1214, select Global under Privacy › Regions, then click "Refresh usage".`)}
   }else if(product?.requirePrepaid&&bound?.verified===false){
-    return {kind:'done',tone:'bad',text:()=>t(
-      '账号已添加，但未核实为预付费，暂不使用。请检查账号类型后刷新用量。',
-      'Account added. It stays off until prepaid billing is verified. Check the account type and refresh usage.')}
+    if(bound.reason==='BILLING_DENIED'&&canUndo)return {kind:'done',tone:'bad',undoAddition:true,text:available=>available?t(
+      '此账号未通过预付费核验，暂不使用。若选错账号，点「撤销这次添加」会移除本次新增的 DSH 账号和密钥。再用预付费 Step Plan 的密钥添加。',
+      'This account did not pass the prepaid check and stays off. If you chose the wrong account, “Undo add” removes the new DSH account and its key. Then add your prepaid Step Plan account.')
+      :t('此账号未通过预付费核验，暂不使用。线路设置暂时不可用，请稍后再试。',
+        'This account did not pass the prepaid check and stays off. Route settings are unavailable. Try again shortly.')}
+    return {kind:'done',tone:'bad',text:()=>bound.reason==='BILLING_DENIED'
+      ?t('此账号未通过预付费核验，暂不使用。要换账号，请到「管理线路和账号」展开原账号，点「删除这个账号」。再从「加账号 → 推荐配置」选国际区 Step Plan，用预付费密钥添加并点「接入账号」。',
+        'This account did not pass the prepaid check and stays off. To switch, open “Manage routes and accounts”. Expand the old account and choose “Delete account”. In “Add account” → “Presets”, choose Step Plan Global, add the prepaid key and click “Link account”.')
+      :t('账号已添加。暂时无法核实是否为预付费，核验通过前不会使用。点「完成」，稍后打开输入栏的闪电，点「刷新用量」重试。',
+        'Account added. We could not verify prepaid billing. The account stays off until verified. Click “Done”, then open the lightning panel later and click “Refresh usage” to try again.')}
   }else if(bound?.verified===false&&(bound.reason==='SUBSCRIPTION_UNPROVEN'||bound.reason==='BILLING_DENIED')){
     return {kind:'done',tone:'warn',text:()=>t(
       '账号已保存，暂不使用。请到服务商控制台核对套餐是否生效和超额计费设置，再刷新用量。',
@@ -267,6 +270,7 @@ export function handleDialogKeyDown(
     return
   }
   if(e.key==='Tab'&&root){
+    e.stopPropagation()
     const items=[...root.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE)]
       .filter(el=>el.tabIndex>=0&&!el.matches(':disabled')&&!el.closest('[hidden],[inert]')&&!el.closest('details:not([open])>:not(summary)'))
     if(items.length===0){e.preventDefault();root.focus({preventScroll:true});return}
@@ -341,21 +345,7 @@ export function armFocusHandoff(
   return stop
 }
 
-const recognizedPlan=(s:AccountSource):boolean=>{
-  if(s.subscription)return true
-  const native=!s.profile.baseURL&&!s.profile.api?getCatalogProfile(s.route):undefined
-  const product=native?.defaultProvider===s.route?native:optInProduct(s.route,s.profile)
-  return !!product&&catalogSubscriptionPlanOf(product.id)?.joinable===true
-}
-
-export function filterAccountSources(sources:readonly AccountSource[],subscriptions:boolean|undefined,route:string,search:string):AccountSource[] {
-  const q=search.trim()
-  if(q){
-    const matches=sources.filter(s=>matchesProviderQuery(s.route,s.displayName,q))
-    return subscriptions?matches.sort((a,b)=>Number(recognizedPlan(b))-Number(recognizedPlan(a))):matches
-  }
-  return sources.filter(s=>!subscriptions||s.route===route||recognizedPlan(s))
-}
+export {filterAccountSources}
 
 type FieldsProps={
   id:string;loaded:Loaded;route:string;search:string;requestedRoute?:string;subscriptions?:boolean;missingRequested?:string
@@ -363,39 +353,63 @@ type FieldsProps={
   hasPlan:boolean;hasKey:boolean;removing?:boolean;addedFailed:boolean;ready:boolean;plan?:AccountPlan;planError?:string
   subscription?:string;alsoDo?:string;flash:boolean;share:boolean;keyRef:RefObject<HTMLInputElement|null>
   addSeparate?:()=>void
-  onCustom:()=>void;onSearchChange:(q:string)=>void;onRouteChange:(route:string)=>void;onNameChange:(name:string)=>void;onKeyChange:()=>void
+  onCustom:()=>void;onSearchChange:(q:string)=>void;onRouteChange:(route:string,base?:string)=>void;onNameChange:(name:string)=>void;onKeyChange:()=>void
   onInputEnter:(e:InputEnterEvent)=>void;onFlashChange:(v:boolean)=>void;onShareChange:(v:boolean)=>void
-  onOpenModels?:(doc:Document)=>void;modelsFallback?:boolean
+  onOpenModels?:(doc:Document)=>void;modelsFallback?:boolean;dshOnly?:boolean
+  onPreset?:(route:string)=>void
 }
+export function ModelsLink(p:{busy:boolean;onOpenModels:(doc:Document)=>void;modelsFallback?:boolean;afterSave?:boolean}):JSX.Element{
+  const link=<button type="button" className="sfl-acc-link" data-sfl="acc-open-models" disabled={p.busy}
+    onClick={e=>p.onOpenModels(e.currentTarget.ownerDocument)}>{t('设置 → 模型','Settings → Models')}</button>
+  return <p className="sfl-acc-sub" data-sfl="acc-other-models">
+    {p.afterSave?link:isEn()?<>Manage DSH accounts in {link}.</>:<>到{link}管理 DSH 账号。</>}
+    {p.modelsFallback&&<><br/><span role="status" data-sfl="acc-models-fallback">{t('未能自动打开，请从左下角「更多 → 设置 → 模型」进入。','Could not open automatically. Go to bottom-left “More → Settings → Models”.')}</span></>}
+  </p>
+}
+
 export function AddAccountFields(p:FieldsProps):JSX.Element {
   const en=isEn()
-  const visible=filterAccountSources(p.loaded.sources,p.subscriptions,p.route,p.search)
-  const compare=!!p.search.trim()&&visible.length>1
+  const team=!p.finished&&!p.source?.first&&p.source&&p.plan&&teamCopy(p.source.route,p.plan.baseURL)
+  const warn=!team&&p.dshOnly&&!p.hasPlan&&!p.addSeparate&&!p.finished
+  const target=warn&&p.onPreset&&p.plan?websitePreset(p.plan.baseURL,p.loaded.sources):undefined
+  const {matches:visible,byHost,savedMismatch,base,payg,official,hasSavedRoot,limit}=filterAccountSources(p.loaded.sources,p.subscriptions,p.route,p.search)
+  const compare=!!p.search.trim()&&(visible.length>1||(byHost||limit)&&visible.length===1)
   const info=p.source&&p.plan&&!p.addSeparate?planReference(p.source,p.plan):undefined
   const meta=info&&providerSearchMeta(info.preset.route)
   const keyWhere=info&&keyPageFor(info.preset.route,info.preset.keyPage)
-  const optionLabel=(s:AccountSource)=>{
+  const labels=sourceLabels(visible,s=>{
     const m=s.first?providerSearchMeta(s.route):undefined
-    return m?(en?m.enName:m.zhName):providerLabel(s.route,s.displayName)
-  }
+    const label=m?(en?m.enName:m.zhName):providerLabel(s.route,s.displayName)
+    return hasSavedRoot?(s.first?t('推荐配置','Preset'):'DSH')+' · '+label:label
+  })
+  const customAction=<button type="button" className="sfl-acc-link" data-sfl="acc-search-custom" disabled={p.locked} onClick={p.onCustom}>
+    {t('用自定义配置添加','Add with custom settings')}
+  </button>
   return <>
     {p.subscriptions&&!p.requestedRoute&&<label className="sfl-acc-field"><span>{t('搜索','Search')}</span>
       <input type="search" data-sfl="acc-search" value={p.search} disabled={p.locked} spellCheck={false} autoComplete="off"
-        placeholder={t('中文名、英文名或拼音','Provider name or pinyin')}
+        placeholder={t('名称、拼音、域名或链接','Name, domain or link')}
         onChange={e=>p.onSearchChange(e.target.value)}/>
     </label>}
     <label className="sfa-field sfl-acc-field">
-      {compare?<span data-sfl="acc-choose" role="status">{t('请选择套餐或地区','Choose a plan or region')}</span>:<span>{t('提供商','Provider')}</span>}
-      <select data-sfl="acc-provider" size={compare?Math.min(visible.length,5):undefined} value={p.route} disabled={p.locked} autoFocus={!p.requestedRoute||!!p.missingRequested} onChange={e=>p.onRouteChange(e.target.value)}>
+      {compare?<span data-sfl="acc-choose" role="status">{hasSavedRoot?t('请选择已有账号或推荐配置','Choose a saved account or preset'):t('请选择套餐或地区','Choose a plan or region')}</span>:<span>{t('提供商','Provider')}</span>}
+      <select data-sfl="acc-provider" size={compare?Math.min(Math.max(2,visible.length),5):undefined} value={p.route} disabled={p.locked} autoFocus={!p.requestedRoute||!!p.missingRequested} onChange={e=>p.onRouteChange(e.target.value,base)}>
         {!p.route&&<option value="" disabled hidden={compare}>{t('选择提供商…','Select a provider…')}</option>}
-        {visible.map(s=><option key={s.route} value={s.route}>{optionLabel(s)}</option>)}
+        {visible.map((s,i)=><option key={s.route} value={s.route}>{labels[i]}</option>)}
       </select>
     </label>
-    {p.search.trim()&&visible.length===0&&<p className="sfl-acc-sub" data-sfl="acc-search-empty">
-      {t('没有匹配的提供商。','No matching provider. ')}
-      <button type="button" className="sfl-acc-link" data-sfl="acc-search-custom" disabled={p.locked} onClick={p.onCustom}>
-        {t('用自定义配置添加','Add with custom settings')}
-      </button>
+    {base&&visible.length>0&&!p.route&&/^https:\/\//i.test(p.search.trim())&&<p className="sfl-acc-sub">{customAction}</p>}
+    {limit&&!p.route&&<PlanLimitNote limit={limit}/>}
+    {!limit&&p.search.trim()&&visible.length===0&&<p className="sfl-acc-sub" data-sfl="acc-search-empty" role="status">
+      {official?officialAddressNote()
+        :payg?t('这个地址按量计费。使用订阅请搜索套餐名称或填写套餐接口地址。',
+        'This URL is billed by usage. To use a subscription, search by plan name or paste the plan API URL. ')
+        :savedMismatch?t('DSH 已有这家服务商的账号，但配置与套餐不符。请到「设置 → 模型」核对地址、协议和模型。',
+        'The saved account does not match this plan. Check its URL, protocol and model in Settings → Models. ')
+        :base?t('这个 API 地址暂无推荐配置。','No preset is available for this API URL. ')
+        :byHost?t('已识别这个网站，当前没有可用的推荐配置。','This site is listed, but no preset is available. ')
+        :t('没有匹配的提供商。','No matching provider. ')}
+      {!official&&customAction}
     </p>}
     {p.missingRequested&&<p className="sfl-acc-err" data-sfl="acc-error" role="alert">{en
       ?<>No account for “{providerLabel(p.requestedRoute??'',p.missingRequested)}” exists yet. Add it in DSH Settings → Models first, or choose an existing provider above.</>
@@ -407,18 +421,32 @@ export function AddAccountFields(p:FieldsProps):JSX.Element {
     {!p.addSeparate&&p.source&&!p.source.first&&<label className="sfa-field sfl-acc-field"><span>{t('名称','Name')}</span>
       <input data-sfl="acc-name" value={p.name} disabled={p.locked||!p.source} aria-invalid={p.nameInvalid||undefined} maxLength={64} onKeyDown={p.onInputEnter} onChange={e=>p.onNameChange(e.target.value)}/>
     </label>}
+    {!p.addSeparate&&p.source&&!p.source.first&&!p.hasPlan&&(
+      !p.ready?<p className="sfl-acc-sub">{t('正在读取这家的模型…','Loading models for this provider…')}</p>
+        :p.planError?<p className="sfl-acc-err" data-sfl="acc-error">{tr(p.planError)}</p>
+        :p.plan&&<CopyPreview key={p.source.route} source={p.source} plan={p.plan}/>)}
+    {p.source?.first&&info&&p.plan&&<PresetTarget plan={p.plan}/>}
+    {info&&<EditionNotice edition={sharedEdition(getCatalogProfile(info.preset.route))}/>}
+    {warn&&<p className="sfl-acc-note" id={p.id+'dsh'} data-sfl="acc-dsh-only">
+      {t('新账号只会保存到 DSH，Smart Flash 不会用它发消息。','This account will be saved only in DSH. Smart Flash will not use it for chats.')}
+      {target&&<><br/><button type="button" className="sfl-acc-link" data-sfl="acc-website-preset" disabled={p.locked}
+        onClick={()=>p.onPreset?.(target.defaultProvider)}>
+        {t('改用推荐配置','Use preset')} · {target.intro?(en?target.intro.enName:target.intro.zhName):target.name}
+      </button></>}
+    </p>}
+    {team&&<p className="sfl-acc-note" role="status" id={p.id+'team'} data-sfl="acc-team-copy">
+      {t('原账号使用百炼团队版编号。团队版密钥只能保存到 DSH，Smart Flash 仅支持个人版。',
+        'The original uses a Bailian Team ID. Team keys can only be saved in DSH. Smart Flash supports Personal keys only.')}
+    </p>}
     <label className="sfa-field sfl-acc-field"><span>{t('API 密钥','API key')}</span>
-      <input ref={p.keyRef} data-sfl="acc-key" type="password" autoComplete="off" spellCheck={false} autoFocus={!!p.requestedRoute&&!p.missingRequested} disabled={p.busy||p.finished||p.hasKey||p.removing||!p.source}
+      <input ref={p.keyRef} data-sfl="acc-key" type="password" autoComplete="off" spellCheck={false} autoFocus={!!p.requestedRoute&&!p.missingRequested} disabled={p.busy||p.finished||p.hasKey||p.removing||!p.source||!p.plan}
+        aria-describedby={team?p.id+'team':warn?p.id+'dsh':undefined}
         aria-invalid={p.keyInvalid||undefined} placeholder={!p.source?t('请先选择提供商','Select a provider first'):p.hasKey?t('已保存','Saved'):p.addedFailed?t('重新粘贴正确的密钥','Paste the valid API key again'):t('粘贴这个账号的密钥',"Paste this account's API key")}
         onKeyDown={p.onInputEnter} onChange={p.onKeyChange}/>
     </label>
     {info&&keyWhere&&<p className="sfl-acc-sub" data-sfl="acc-key-page">
       {info.preset.core?t('密钥在 ','Create an API key at '):keyPageLabel(info.preset.route,keyWhere)+' · '}
       <a className="sfl-acc-where sfl-acc-link" href={'https://'+keyWhere} target="_blank" rel="noreferrer noopener">{keyWhere.replaceAll('%20',' ')}</a>{info?.preset.core&&t(' 创建。','.')}
-    </p>}
-    {p.addSeparate||p.source?.first||p.hasPlan||!p.source?null:!p.ready?<p className="sfl-acc-sub">{t('正在读取这家的模型…','Loading models for this provider…')}</p>:p.planError?<p className="sfl-acc-err" data-sfl="acc-error">{tr(p.planError)}</p>:p.plan&&<p className="sfl-acc-sub">{en
-      ?<>Endpoint URL, protocol, and {p.plan.profile.models.length} {p.plan.profile.models.length===1?'model':'models'} copied from “{providerLabel(p.source.route,p.source.displayName)}”.{p.plan.dropped.length&&!p.subscription?<><br/>Skipped models with a different protocol: {p.plan.dropped.join(', ')}</>:null}</>
-      :<>地址、协议和 {p.plan.profile.models.length} 个模型从「{p.source.displayName}」复制。{p.plan.dropped.length&&!p.subscription?<><br/>这些模型的协议不同，没复制过来：{p.plan.dropped.join('、')}</>:null}</>}
     </p>}
     {p.alsoDo&&<p className="sfl-acc-sub" data-sfl="acc-also-do">{en?<>For new accounts, also {trPlan(p.alsoDo)} to use Flash 1214.</>:<>新账号还要{p.alsoDo}，才能用 Flash 1214。</>}</p>}
     {info&&p.plan&&<PlanDetails {...info} keyPage={keyWhere} plan={p.plan}/>}
@@ -434,23 +462,25 @@ export function AddAccountFields(p:FieldsProps):JSX.Element {
     {!p.subscriptions&&p.loaded.unavailable.length?<p className="sfl-acc-note">{en
       ?`Cannot add another: ${p.loaded.unavailable.map(u=>`${providerLabel(u.route,u.displayName)} (${trPlan(u.reason)})`).join(', ')}`
       :`不能再加：${p.loaded.unavailable.map(u=>`${u.displayName}（${u.reason}）`).join('、')}`}</p>:null}
-    {p.subscriptions&&p.onOpenModels&&!p.finished&&<p className="sfl-acc-sub" data-sfl="acc-other-models">
-      {en?<>Manage DSH accounts in <button type="button" className="sfl-acc-link" data-sfl="acc-open-models" disabled={p.busy} onClick={e=>p.onOpenModels!(e.currentTarget.ownerDocument)}>Settings → Models</button>.</>
-        :<>到<button type="button" className="sfl-acc-link" data-sfl="acc-open-models" disabled={p.busy} onClick={e=>p.onOpenModels!(e.currentTarget.ownerDocument)}>设置 → 模型</button>管理 DSH 账号。</>}
-      {p.modelsFallback&&<><br/><span role="status" data-sfl="acc-models-fallback">{t('未能自动打开，请从左下角「更多 → 设置 → 模型」进入。','Could not open automatically. Go to bottom-left “More → Settings → Models”.')}</span></>}
-    </p>}
+    {p.subscriptions&&p.onOpenModels&&!p.finished&&<ModelsLink busy={p.busy} onOpenModels={p.onOpenModels} modelsFallback={p.modelsFallback}/>}
   </>
 }
 
 type FooterProps={
-  correcting?:boolean;finished:boolean;busy:boolean;hasPlan:boolean;canSubmit:boolean;doneBtnRef:RefObject<HTMLButtonElement|null>
+  correcting?:boolean;finished:boolean;undoAddition?:boolean;busy:boolean;hasPlan:boolean;canSubmit:boolean;doneBtnRef:RefObject<HTMLButtonElement|null>
   failure?:Extract<Step,{kind:'fail'}>;retry?:Extract<Step,{kind:'fail'}>['retry'];partial?:'key'|'flash'|'unset'|'remove'
   onClose:()=>void;onDiscard:()=>void;onSubmit:()=>void
 }
 export function AddAccountFooter(p:FooterProps):JSX.Element {
+  // Done replaces Add under the pointer and gets focus as soon as the save finishes.
   return (
-    <footer className="sfl-acc-foot">
-      {p.finished?<button ref={p.doneBtnRef} type="button" className="sfl-acc-btn sfl-acc-primary" data-sfl="acc-done" onClick={p.onClose}>{t('完成','Done')}</button>:<>
+    <footer className="sfl-acc-foot"
+      onKeyDownCapture={e=>{if(p.finished&&e.key==='Enter'&&e.repeat)e.preventDefault()}}
+      onClickCapture={e=>{if(p.finished&&e.detail>1){e.preventDefault();e.stopPropagation()}}}>
+      {p.finished?<>
+        {p.undoAddition&&<button type="button" className="sfl-acc-btn" data-sfl="acc-discard" onClick={p.onDiscard}>{t('撤销这次添加','Undo add')}</button>}
+        <button ref={p.doneBtnRef} type="button" className="sfl-acc-btn sfl-acc-primary" data-sfl="acc-done" onClick={p.onClose}>{t('完成','Done')}</button>
+      </>:<>
         <button type="button" className="sfl-acc-btn" data-sfl="acc-cancel" disabled={p.busy} onClick={p.onClose}>{p.failure?.added||p.retry==='unset'?t('关闭','Close'):t('取消','Cancel')}</button>
         {p.failure&&p.hasPlan&&p.retry!=='all'&&p.retry!=='unset'&&p.retry!=='remove'&&<button type="button" className="sfl-acc-btn" data-sfl="acc-discard"
           onClick={p.onDiscard}>{p.failure.added?t('撤销这次添加','Undo add'):t('删除这个账号','Delete this account')}</button>}

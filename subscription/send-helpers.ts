@@ -10,6 +10,7 @@ import {
 import { LIVE_STEP_RETRIES } from './flash-model.ts'
 import { isSimulationProvider, type FinishChunk } from './history.ts'
 import { billingOf, type Live, type LiveAttempt } from './live-state.ts'
+import { paidStepState } from './paid-steps.ts'
 import { ACCOUNT_PROVIDER, DEEPSEEK_PROVIDER } from './profiles/builtin.ts'
 import { planQuotaRest, quotaRetryMs } from './retry-hint.ts'
 import { normalizeBaseURL } from './send-gate.ts'
@@ -217,9 +218,11 @@ export function broken(live: Live, attempt: LiveAttempt, finish: FinishChunk, st
   if (finish.reason.kind !== 'error' || state !== 'unknown' || attempt.auxiliary || attempt.scope.signal.aborted || live.disposed) return finish
   const { brokenSteps, isPaid, ledger } = live, f = finish.reason.failure
   if (f.status !== undefined || f.code.startsWith('SMART_FLASH_LIVE_') || FINAL_CODES.has(f.code)) return finish
-  const last = brokenSteps.get(attempt.sessionId), count = last?.key === attempt.step ? last.count + 1 : 1
+  const last = brokenSteps.get(attempt.sessionId), sameStep = last?.key === attempt.step ? last : undefined
+  const count = (sameStep?.count ?? 0) + 1, official = isPaid(attempt.lease)
+  const officialApproved = (official && attempt.approved) || sameStep?.officialApproved === true
   brokenSteps.delete(attempt.sessionId)
-  brokenSteps.set(attempt.sessionId, { key: attempt.step, count, endpointId: attempt.lease.endpointId, route: attempt.lease.route })
+  brokenSteps.set(attempt.sessionId, { key: attempt.step, count, endpointId: attempt.lease.endpointId, route: attempt.lease.route, officialApproved })
   if (brokenSteps.size > MAX_BROKEN_STEPS) {
     const oldest = brokenSteps.keys().next().value
     if (oldest !== undefined) brokenSteps.delete(oldest)
@@ -227,8 +230,9 @@ export function broken(live: Live, attempt: LiveAttempt, finish: FinishChunk, st
   const again = count <= LIVE_STEP_RETRIES, what = toldOf(f).own?.[0] ?? '回答到一半断开了'
   const own = again ? [what, '会自动重来这一步，不用重发'] as const
     : [`${what}，自动重来 ${LIVE_STEP_RETRIES} 次还是断开`, `输入框上方有「待继续的目标」时，点目标条右侧的 ▶（恢复目标），否则请稍后${GO_ON_OR}`] as const
-  const paid = !again && ledger.has(attempt.sessionId, attempt.step)
-    ? { paid: true, ...isPaid(attempt.lease) ? { official: true } as const : {} } as const : {}
+  // A gate-approved official attempt on this step can have incurred charges even if the journal is unreadable.
+  const paid = !again && (officialApproved || paidStepState(ledger, attempt.sessionId, attempt.step) === 'marked')
+    ? { paid: true, ...official ? { official: true } as const : {} } as const : {}
   const { providerRetryAfterMs: _wait, ...rest } = f
   return { type: 'finish', reason: { kind: 'error', failure: tell({ ...rest, code: again ? LIVE_CODES.BROKEN : 'STREAM_CLOSED' }, { own, from: f, ...paid }) } }
 }

@@ -11,7 +11,7 @@ import {Fragment,useCallback,useEffect,useId,useRef,useState,type CSSProperties,
 import {createPortal} from 'react-dom'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {ISessions} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {Context} from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -35,6 +35,7 @@ import {PanelContent,type Note,type Page} from './client-panel.tsx'
 import {BoltIcon,type Tone} from './client-ui.tsx'
 import {accountInjections,connectHostUi,queueResumeAvailable} from './client/host-bridges.ts'
 import {accountsPlugin} from './client-accounts.tsx'
+import {activitySpeech} from './client-receipts.tsx'
 import {PendingDock,QuotaWaitLine,leftOutText,limitedReplyText} from './client-pending.tsx'
 import {autoBalanceWarning,chipWord,ownAccount,quotaLines,quotaSpeech,stripLines} from './client-quota.ts'
 import {SettingsInfo,composerRow,usePopoverBehavior,type ActiveDock,type SettingsHub} from './client-settings.tsx'
@@ -279,8 +280,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
         ...(live.error?[cutOffText(live.viewAt)]:[]),
         ...(strip.length?[quotaSpeech(strip)]:[]),
         isEn()?`Next: ${pName}${chipText?` (${chipText})`:''}`:'下次用 '+pName+(chipText?'（'+chipText+'）':''),
-        inFlight?(isEn()?`Using ${pickName(inFlight.route,view)}${inFlightOfficial?', billed':''}`:'正在用 '+pickName(inFlight.route,view)+(inFlightOfficial?'，会扣费':'')):waiting?formatWaitingText(waiting,waitDetail,view,now,sessionOnly):t('当前空闲','Idle'),
-        ...(lastUsed?[isEn()?`Last used ${pickName(lastUsed.route,view)}`:'上次用的是 '+pickName(lastUsed.route,view)]:[]),
+        ...activitySpeech(view,inFlight,lastUsed,waiting?formatWaitingText(waiting,waitDetail,view,now,sessionOnly):t('当前空闲','Idle')),
       ].join(t('；','; '))
     }
   }else{
@@ -316,7 +316,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
   const node=open?<div ref={setPanel} id={panelId} className="sfl sfl-panel" role="dialog" tabIndex={-1}
     aria-label={lineName} data-sfl="panel" data-sfl-page={page} onKeyDown={onPanelKey}>
     {updated?<p className="sfl-body" role="status" data-sfl="updated">{t(UPDATED,'Smart Flash was just updated. Please restart DSH.')}</p>:<PanelContent update={update} gateway={gateway} view={view} viewAt={live.viewAt} error={live.error} busy={live.busy} refreshing={live.refreshing}
-      sessionOnly={sessionOnly} pendingPick={live.pendingPick} failure={live.failure} model={model} page={page} setPage={setPage}
+      sessionOnly={sessionOnly} peakPreviewStale={live.peakPreviewStale} pendingPick={live.pendingPick} failure={live.failure} model={model} page={page} setPage={setPage}
       saves={saves} note={page==='main'&&diffs.error&&hasDiff?{tone:'error',text:mutationError('markDifferencesSeen',diffs.error)}:note} setNote={changeNote} limitNote={limitNote}
       onPick={pick=>void onPick(pick)} onRefresh={onRefresh} onUseModel={onUseModel} onRetry={live.reread} settling={live.settling}
       onRebuild={()=>void send({kind:'rebuildEndpoints'},rebuilt=>rebuilt.endpointsLocked
@@ -409,10 +409,19 @@ function directoryOf(ctx:Context,sessionId:Parameters<Context['modelDirectories'
   try{return ctx.modelDirectories.directoryFor(sessionId)}catch{return undefined}
 }
 
-function sessionAccess(ctx:Context,sessionId:Parameters<Context['modelDirectories']['directoryFor']>[0]) {
-  const address=ctx.sessions?.subagentAddress?.(sessionId)
-  const sessionOnly=address?.mode==='continuable'
-  return {id:String(sessionId),readOnly:address!==undefined&&!sessionOnly,sessionOnly}
+function sessionAccess(ctx: Context, sessionId: Parameters<ISessions['subagentAddress']>[0]) {
+  const id = String(sessionId)
+  try {
+    const sessions: object | undefined = ctx.sessions
+    if (sessions == null || !('subagentAddress' in sessions)) return { id, readOnly: false, sessionOnly: false }
+    const lookup = sessions.subagentAddress
+    const address: ReturnType<ISessions['subagentAddress']> | null =
+      typeof lookup === 'function' ? lookup.call(sessions, sessionId) : null
+    const sessionOnly = address?.mode === 'continuable'
+    return { id, readOnly: address !== undefined && !sessionOnly, sessionOnly }
+  } catch {
+    return { id, readOnly: true, sessionOnly: false }
+  }
 }
 
 export function createDraftHost(ctx:Context,sessionId:string):DraftHost {

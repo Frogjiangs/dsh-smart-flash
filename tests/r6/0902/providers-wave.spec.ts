@@ -63,7 +63,8 @@ describe('Batch 1 · modelSpecs vision/limits, MiniMax Flash restrictions, Comma
 
     // StepFun step-5 modelLimits clamps to 65_536 even if stored profile omits maxTokens
     const sf = getCatalogProfile('stepfun-step-plan-cn')!
-    expect(modelLimits(sf, { models: [{ id: 'step-5' }] }, { route: sf.id, ref: sf.defaultProvider, model: 'step-5', baseURL: sf.exactBases[0]! }))
+    const legacy = { apiKeyEnv: 'STEPFUN_KEY', models: [{ id: 'step-5' }] }
+    expect(modelLimits(sf, legacy, { route: sf.id, ref: sf.defaultProvider, model: 'step-5', baseURL: sf.exactBases[0]! }))
       .toEqual({ contextWindow: 1_000_000, maxOutputTokens: 65_536 })
 
     // planAccount carries input/contextWindow/maxTokens into settingsOps for opt-in catalog plans
@@ -92,7 +93,9 @@ describe('Batch 1 · modelSpecs vision/limits, MiniMax Flash restrictions, Comma
       const caps = rowCapabilities(FLASH_PUBLIC, { product: mm, target: { model: 'DeepSeek-Flash' } })
       expect(caps).toMatchObject({ responseFormats: ['text'], jsonObject: false, jsonSchema: false, toolChoices: ['auto'], parallelToolCalls: false })
 
-      const desc = describeModel(FLASH_PUBLIC, [{ product: mm, target: { model: 'DeepSeek-Flash' }, sees: true }], ['chat', 'responses', 'messages'])
+      const desc = describeModel(FLASH_PUBLIC, [{
+        product: mm, target: { model: 'DeepSeek-Flash' }, sees: true, contextWindow: undefined, maxOutputTokens: undefined,
+      }], ['chat', 'responses', 'messages'])
       expect(desc.capabilities).toMatchObject({ json_object: false, json_schema: false, parallel_tool_calls: false })
       expect(desc.policy?.chat).toMatchObject({ responseFormats: ['text'], toolChoices: ['auto'], parallelToolCalls: false, strictSchema: false })
       expect(desc.images).toBe(true)
@@ -270,8 +273,9 @@ describe('Batch 2 · Venice.ai (Pro Plus / Max / DIEM) Tier A requires-proof & s
     } finally { h.lines.dispose() }
 
     // Venice minimax-m4 disables json_schema while deepseek-v4-1-flash-1214 keeps it
-    expect(describeModel('minimax-m4', [{ product: p, target: { model: 'minimax-m4' } }], ['chat']).capabilities?.json_schema).toBe(false)
-    expect(describeModel(FLASH_PUBLIC, [{ product: p, target: { model: 'deepseek-v4-1-flash-1214' } }], ['chat']).capabilities?.json_schema).toBe(true)
+    const limits = { contextWindow: undefined, maxOutputTokens: undefined }
+    expect(describeModel('minimax-m4', [{ product: p, target: { model: 'minimax-m4' }, ...limits }], ['chat']).capabilities?.json_schema).toBe(false)
+    expect(describeModel(FLASH_PUBLIC, [{ product: p, target: { model: 'deepseek-v4-1-flash-1214' }, ...limits }], ['chat']).capabilities?.json_schema).toBe(true)
   })
 
   it('blocks every Venice billing red-line (USD>0, USD<0, USD missing/non-number, included<1, expired key, accessPermitted=false, bad URL)', async () => {

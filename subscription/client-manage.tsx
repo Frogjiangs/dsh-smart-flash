@@ -49,7 +49,7 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
   const settingsNotice=safeText(view.settingsNotice,240)
   const toolsNote=useToolsNote(props.gateway,view.endpointPlan,props.onSettingsOpened??props.onClose)
   return <>
-    {view.endpointsLocked===true&&<EndpointsLockedCallout busy={locked} onRebuild={props.onRebuild}/>}
+    {view.endpointsLocked===true&&<EndpointsLockedCallout busy={locked} newerFormat={view.endpointsNewerFormat} onRebuild={props.onRebuild}/>}
     <div style={{display:'flex',flexWrap:'wrap',alignItems:'flex-start',gap:8}} data-sfl="manage-top">
       <RuntimeInfo version={view.runtimeVersion}/>
       {/* Says what is switched on, not what runs now; scrolls to the group without touching any switch. */}
@@ -73,7 +73,8 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
     <SharePolicySection view={view} busy={locked} error={trOpt(props.shareError)} onChange={props.onSetSharePolicy}/>
     <EndpointEditor plan={view.endpointPlan} statuses={view.endpoints} liveGroups={groups} saves={props.saves} providers={view.providers}
       routeMeta={routeMeta} toolsNote={toolsNote}
-      remain={remainByGroup(view,props.diags,props.now)} locked={view.endpointsLocked===true} hideLockedCallout busy={locked} onRebuild={props.onRebuild}
+      remain={remainByGroup(view,props.diags,props.now)} locked={view.endpointsLocked===true} newerFormat={view.endpointsNewerFormat}
+      hideLockedCallout busy={locked} onRebuild={props.onRebuild}
       onFill={props.onFill} onSetOfficial={props.onSetOfficial} officialPending={props.officialPending}
       onAddAccount={route=>{
         // The panel's AccountDialogHost receives it; false only where the accounts plugin could not mount one.
@@ -160,20 +161,22 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.9',notes:[
-  '在首页查看 Go 和 Ollama 现在按几倍扣套餐额度，以及本地几点切换。',
-  '搜索框里的 HTTPS 地址可以直接带到自定义配置。请把密钥单独填在密钥栏。',
-  '保存后可直接前往付款确认项。如果账号还没显示，可以重新核对。仍由你勾选。',
-  '勾选计入辅助请求后，可核实的标题和摘要也会参与 Ollama 剩余额度试算。',
-  '腾讯 TokenHub 的节假日规则待核实，相关时段的回执不估算扣额。',
+export const RELEASE={version:'0.9.15',notes:[
+  '在「加账号」粘贴服务商网页或 API 地址查套餐。复制配置时，填密钥前就能看到新账号是否只能存到 DSH。',
+  '百炼仅支持个人版 Token Plan。旧团队版配置的副本需自行核对套餐。保存后若仍显示旧账号，等列表刷新再点「重新核对」。',
+  '新对话预计用掉双倍套餐额度时，「自动」会提前提示。休眠后会重新核对本地时间。',
+  '回执显示实际应答的账号。同一毫秒里的请求分开列出，刷新后明细仍对应原请求。',
+  '订阅用完后，若已允许使用官方余额，会短暂等待其他窗口写完付款记录。等待时可以停止生成。记录无法核实时只用可用订阅。',
+  '限流命令保护新版文件，重置损坏文件前先备份。单独安装的命令行也请同步升级。',
   '从 0.9.5 或更早版本升级时，请核对订阅地址和官方余额设置。更新完成后退出所有 DSH 再重开。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'See the Go and Ollama quota multiplier and the next change in local time on the home panel.',
-  'Carry the HTTPS address from search into custom setup. Enter your key in the separate key field.',
-  'Go to billing consent after saving. If the account has not appeared yet, select Check again. You still choose whether to accept.',
-  'Opt in to include verified titles and summaries in your Ollama allowance estimate.',
-  'Tencent TokenHub receipts skip estimates during unconfirmed holiday peaks.',
+  'Paste a provider page or API URL in Add account. When copying settings, check before entering the key if the account can only be used in DSH.',
+  'Only Bailian Personal Token Plan keys are supported. Check the plan before using a Team copy. If an older account still appears, click Check again after the list refreshes.',
+  'Auto warns when a new chat is likely to use double quota. Schedules catch up on local time after sleep.',
+  'Receipts identify the account that answered. Requests in the same millisecond stay separate, and open details stay with the request after a refresh.',
+  'When your subscription runs out and you have allowed Official Balance, Smart Flash briefly waits for other windows to finish writing payment records. You can stop while it waits. Only subscriptions remain available if the record cannot be verified.',
+  'Limit commands protect newer files and back up damaged files before a reset. Update any separately installed CLI too.',
   'Coming from 0.9.5 or earlier? Check your subscription URLs and Official Balance settings. Quit and reopen all DSH instances after updating.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {

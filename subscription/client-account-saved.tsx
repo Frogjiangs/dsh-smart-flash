@@ -5,16 +5,17 @@ import {inspectAddition,readKeyStates,sameAddition,stillConfigured,type Accounts
 import {discoverChannels,isOfficialBalanceRoute,isReusableDiscovered,linkSelection} from './channels.ts'
 import type {DiscoveredChannel} from './quota-dto.ts'
 import type {AccountPlan,AccountSource} from './account-plan.ts'
-import {chatSetupNote,type FormProps} from './client-accounts-parts.tsx'
+import {chatSetupNote,type FormProps,type Step} from './client-accounts-parts.tsx'
 import {getCatalogProfile} from './profiles/catalog-0615.mjs'
+import {catalogSubscriptionPlanOf} from './profiles/builtin.ts'
 import {isEn,t,tr} from './client-i18n.ts'
 import {REFERENCE_IN_USE,SHARED_MODELS} from './account-references.ts'
 import {labelProblem,providerLabel,refOk} from './client-providers.ts'
 import {hideSecrets} from './secret-shape.ts'
 import {PlanGuideDetails} from './client-plan-guide.tsx'
-import {EditionNotice} from './client-account-entry.tsx'
+import {EditionNotice,TeamCopyNotice} from './client-account-entry.tsx'
 import {WindowChanged,WindowImpact,changedWindow,undersized} from './client-account-context.tsx'
-import {sharedEdition} from './setup-address.ts'
+import {hasTeamId,inspectAddress,sharedEdition,teamCopy,websitePreset} from './setup-address.ts'
 
 export type SavedRow={source:AccountSource;item:DiscoveredChannel;copy?:AccountPlan}
 
@@ -48,7 +49,7 @@ export function AccountConsentLink({api,target,checkProfile,open}:{
     {t('暂时无法核对这次接入的待确认账号。请到「管理线路和账号」查看。','Could not verify the account waiting for confirmation. Check Manage routes and accounts.')}
   </p>:<>
     {state==='waiting'&&<p role="status" className="sfl-acc-note" data-sfl="acc-confirm-waiting">
-      {t('面板还没显示刚接入的账号。请稍后重新核对。','The new account has not appeared in the panel yet. Check again in a moment.')}
+      {t('面板还没显示最新的账号状态。请稍后重新核对。','The panel hasn’t updated yet. Check again in a moment.')}
     </p>}
     <button type="button" className="sfl-acc-btn" data-sfl="acc-confirm-account" aria-disabled={state==='checking'||undefined}
       aria-busy={state==='checking'||undefined} onKeyDown={e=>{if(e.key==='Enter'&&e.repeat)e.preventDefault()}}
@@ -73,12 +74,44 @@ export function savedAccounts(data:Loaded,view:FormProps['view']):SavedRow[]{
 
 export const canReuse=isReusableDiscovered
 
+export function suggestedSaved(rows:SavedRow[]):SavedRow|undefined{
+  return rows.find(({item})=>canReuse(item)&&!(hasTeamId(item.providerId)&&
+    sharedEdition(getCatalogProfile(item.guideId??item.route??''))==='team'))
+}
+
 /** A successful copy in DSH does not mean the copied models qualify for linking. */
 export function reusableCopy(plan:AccountPlan):SavedRow|undefined{
-  if(!plan.keyPlan||plan.first||plan.subscription||!refOk(plan.route))return
+  if(!plan.keyPlan||plan.first||plan.subscription||!refOk(plan.route)||teamCopy(plan.route,plan.baseURL))return
   const [item]=discoverChannels({[plan.route]:plan.profile})
   if(item?.route!==plan.keyPlan||!canReuse(item))return
   return {item,copy:plan,source:{route:plan.route,displayName:plan.displayName,profile:structuredClone(plan.profile)}}
+}
+
+/** Discovery decides whether Saved accounts can offer a link. A preset suggestion never grants one. */
+function afterDshSave(p:AccountPlan,custom:boolean,sources:readonly AccountSource[]):string{
+  if(custom){
+    const [item]=discoverChannels({[p.route]:p.profile})
+    if(item&&canReuse(item))return t('要接入，请重新打开「加账号」，在「已有账号」中选择它。',
+      ' To link it, reopen Add account and choose it under Saved accounts.')
+  }
+  if(websitePreset(p.baseURL,sources))
+    return t('这是网站地址。要用订阅，请重新打开「加账号」，选择「推荐配置」并填写套餐密钥。',
+      ' This is a website URL. To use a subscription, reopen Add account, choose Presets and enter your plan key.')
+  const at=inspectAddress(p.baseURL)
+  if(!at.shared&&at.matches.some(plan=>plan.core||catalogSubscriptionPlanOf(plan.id)?.joinable))
+    return t('请在「设置 → 模型」核对协议和模型，再到「已有账号」查看。',' Check the protocol and model in Settings → Models, then look under Saved accounts.')
+  return t('可在「设置 → 模型」管理此账号。',' Manage this account in Settings → Models.')
+}
+
+export function savedStep(p:AccountPlan,custom:boolean,subscriptions:boolean,sources:readonly AccountSource[]):Step{
+  const added=()=>t(`已加上「${p.displayName}」。`,`Added "${p.displayName}".`)
+  if(!custom&&!p.first&&!p.subscription&&teamCopy(p.route,p.baseURL))return {kind:'done',tone:'ok',dshOnly:true,
+    text:()=>t(`「${p.displayName}」已保存到 DSH，Smart Flash 不会用它发消息。请核对套餐，团队版密钥不能按个人版接入。`,
+      `Saved "${p.displayName}" in DSH. Smart Flash will not use it for chats. Check your plan. Never link a Team key as Personal.`)}
+  if(!custom&&(!subscriptions||p.subscription))return {kind:'done',tone:'ok',text:added}
+  return {kind:'done',tone:'ok',dshOnly:true,text:()=>(custom?
+    t('已保存到 DSH。未发送对话，未加入 Smart Flash 选路。','Saved in DSH. No chat sent. Smart Flash routing stays off.')
+    :added()+t('Smart Flash 不会用它发消息。',' Smart Flash does not send messages with it.'))+afterDshSave(p,custom,sources)}
 }
 
 type Props={
@@ -89,7 +122,8 @@ type Result={kind:'linked';id:string;ref:string;observed:string;label:string;con
 
 export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBusy,onChanged,onClose,savedNow,onConfirm}:Props):JSX.Element{
   const locked=busy||readOnly
-  const selected=picked??rows[0]?.source.route??''
+  const fallback=rows[0]&&!canReuse(rows[0].item)?rows[0]:undefined
+  const selected=picked??(suggestedSaved(rows)??fallback)?.source.route??''
   useEffect(()=>{if(picked===undefined&&selected)onSelect(selected)},[picked,selected,onSelect])
   const [keys,setKeys]=useState<Map<string,boolean>>()
   const [result,setResult]=useState<Result>()
@@ -185,6 +219,7 @@ export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBus
       {item&&<div className="sfl-acc-summary">
         <b>{edition?t('适用套餐 · ','Eligible plan · '):''}{product?.intro?(isEn()?product.intro.enName:product.intro.zhName):label(active!)}</b>
         <EditionNotice edition={edition}/>
+        <TeamCopyNotice provider={item.providerId} edition={edition}/>
         {product?.credentialKind==='bearer-sk-ss-v1'&&<p className="sfl-warn-text" data-sfl="acc-key-kind-note">
           {t('订阅与按量共用 zenmux.ai/api/v1，只收 sk-ss-v1- 开头的订阅密钥，不收 sk-ai-v1- 按量密钥。',
             'Subscription and pay-as-you-go share zenmux.ai/api/v1. Only sk-ss-v1- subscription keys are accepted; sk-ai-v1- pay-as-you-go keys are rejected.')}

@@ -106,7 +106,7 @@ it('DSH pi-ai dispatch uses the verified Venice key even if the adapter resolves
       sent.push(r.headers.get('authorization') ?? '')
       return textReply(f.model)
     })
-    await Array.fromAsync(ctx.llm.stream({ provider: LIVE_PROVIDER, model: LIVE_MODEL, messages: f.messages, sessionId: 'desk' } as never))
+    for await (const _ of ctx.llm.stream({ provider: LIVE_PROVIDER, model: LIVE_MODEL, messages: f.messages, sessionId: 'desk' } as never)) { /* consume the complete reply */ }
     expect(sent).toEqual(['Bearer ' + f.first])
   } finally { await ctx.fiber.dispose(); vi.unstubAllEnvs() }
 })

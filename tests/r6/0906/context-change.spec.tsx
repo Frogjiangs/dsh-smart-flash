@@ -4,7 +4,7 @@ import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {AddAccountDialog,type AccountsApi} from '../../../subscription/client-accounts.tsx'
 import {setLocale,resetLocaleForTests} from '../../../subscription/client-i18n.ts'
-import {discoverChannels,GO_CHAT_URL,GO_FLASH_MODEL} from '../../../subscription/channels.ts'
+import {discoverChannels,GO_CHAT_URL,GO_FLASH_MODEL,type StoredProviderProfile} from '../../../subscription/channels.ts'
 import type {LiveCompaction} from '../../../subscription/contracts.ts'
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -29,7 +29,7 @@ async function open({size=200_000,existing=true,model,old=room(1_000_000),report
   const id='work-go',ref='WORK_FIXTURE',name='Work'
   const profile={displayName:name,apiKeyEnv:ref,baseURL:GO_CHAT_URL,api:'openai-completions',
     models:[{id:GO_FLASH_MODEL,...size!==null?{contextWindow:size}:{}},{id:'glm-5.3',contextWindow:300_000}]}
-  const providers=existing?{[id]:profile}:{},discovered=discoverChannels(providers)
+  const providers:Record<string,StoredProviderProfile>=existing?{[id]:profile}:{},discovered=discoverChannels(providers)
   const view={discovered,compaction:old,...model?{model:{id:model,name:model}}:{}}
   const request=vi.fn(async(command:unknown)=>{
     const c=command as {kind:string;change?:{addProvider?:string}}

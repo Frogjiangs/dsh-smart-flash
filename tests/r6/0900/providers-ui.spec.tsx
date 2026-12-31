@@ -58,7 +58,7 @@ describe('0900 UI: Add Account search, key pages, ToS one-liners & Go Teams warn
 
     const search = el.querySelector<HTMLInputElement>('[data-sfl="acc-search"]')!
     // Short enough to be read whole at every width.
-    expect(search.placeholder).toBe('中文名、英文名或拼音')
+    expect(search.placeholder).toBe('名称、拼音、域名或链接')
     expect(search).toBeTruthy()
 
     for (const [q, wantRoute, wantKeyPage, wantTos] of [

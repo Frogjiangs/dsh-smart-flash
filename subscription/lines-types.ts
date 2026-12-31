@@ -193,7 +193,7 @@ export type Sess = {
 export type Choice = Pick<Sess, 'pick' | 'picked'>
 export type Want = Wanted & LiveNoLineTimedOut & {
   title?: boolean; stepKey?: string
-  sessionId: string; cacheWarm: boolean; paidOnce?: boolean; workRoutes?: ReadonlySet<string>; reprobe?: string
+  sessionId: string; cacheWarm: boolean; paidOnce?: boolean; paymentRecordUnavailable?: boolean; paymentRecordBusy?: boolean; workRoutes?: ReadonlySet<string>; reprobe?: string
 }
 
 /** A balance with no windows (Ollama's) may say when its plan's month ends (`resetsAt`, from `included.period.until`).

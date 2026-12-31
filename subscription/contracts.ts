@@ -89,6 +89,8 @@ export type LiveLease={
   admit:()=>boolean
   /** A per-call identity shared by retries, only for counting steps recovered on another account. */
   bindStep?:(step:object)=>void
+  /** Mark this attempt only when handover ends after a different provider rejected this same call. */
+  noteEarlierRejection?:()=>void
   /** Shows, on this request's row of the panel, how thinking was set for it; `level`: the one it is sent with, if any. */
   effort?:(note:string,level?:string)=>void
   /** The send is still flowing (called per chunk): a seat that keeps moving is never taken back by the router's backstop. */
@@ -108,6 +110,9 @@ export type LiveWaitDetail={
   readonly keyWait?:true // A shared subscription gets its chance before paid fallback.
   /** This step went to the official balance once and may have cost money: it never goes there again. */
   readonly paidOnce?:true
+  /** The local journal could not confirm the step. No official payment can be attempted. */
+  readonly paymentRecordUnavailable?:true
+  readonly paymentRecordBusy?:true
   /** Local display only. A previous hold or an unresolved billing question does not prove exhaustion. */
   readonly quotaHolds?:{readonly billing:boolean;readonly unread:boolean;readonly exhausted:boolean}
 }
@@ -129,6 +134,8 @@ export type LiveAcquireHandover={
   readonly allowOfficialFallback?:boolean
   /** …because this step already went to the official balance once: the wait says so. */
   readonly paidOnce?:boolean
+  readonly paymentRecordUnavailable?:boolean
+  readonly paymentRecordBusy?:boolean
   readonly minContextTokens?:number;readonly roomyContext?:{readonly text:number;readonly pictures:number}
   /** Estimated input tokens (without reserved output) used for 150k cache preservation & 8k hot-aux affinity. */
   readonly estimatedInputTokens?:number
@@ -181,6 +188,8 @@ export type LiveStatus={
   bindingMismatch?:true
   addressIssue?:import('./address-issues.ts').AddressIssue
   windowTooSmall?:true
+  /** Saved plan with no way to establish subscription-only billing. */
+  unsupportedPlan?:true
   /** When it comes back (epoch ms). A used-up quota has it only when somebody said so; past: that reset came, and a
    * newer reading still says used up. */
   until?:number
@@ -188,8 +197,8 @@ export type LiveStatus={
   day?:number
   /** Who set `until` for a rate limit: the provider's own wait, or ours because it named none. */
   source?:'provider'|'router'
-  /** For `stale`: never read yet, and the first reading is on its way right now. */
-  reading?:true
+  /** `reading`: never read yet (`stale`); `rereading`: stale/unread endpoint with a fresh read in flight. */
+  reading?:true;rereading?:true
   /** For `off`: switched on, and not used until the user confirms that its plan bills nothing extra. */
   confirm?:true
   /** For `quota` and `floor`: stopped over the plan or its billing, no quota ran out. It does not come back by itself. */
@@ -387,14 +396,18 @@ export type LiveView={
     input?:number;output?:number;cacheRead?:number;cacheWrite?:number;auxiliary?:boolean;effort?:string
     /** In-memory receipt only. Keep the original reservation timestamp and the actual send interval separate. */
     model?:string;sentAt?:number;endedAt?:number;usageUncertain?:true
+    /** Exact ID confirmed by the installed provider catalog when this request was sent. */
+    builtinModel?:true
     /** Original guide and account at send time. A verified later rename never overwrites label. */
-    guideId?:string;defaultAccount?:true;currentLabel?:string
+    guideId?:string;defaultAccount?:true;currentLabel?:string;endpointRemoved?:true
     /** True records a changed binding. False confirms the displayed meter belongs to the same Ollama binding. */
     bindingChanged?:boolean
     /** Local to the conversation. Multiple requests may share a timestamp. */
     localSequence?:number
     /** This request only. Never store upstream text. */
     refusal?:LiveRefusalReason
+    /** A different subscription rejected this same request before the attempt shown here. */
+    earlierRejection?:true
     /** Only on this main receipt. Keep usage and the original settlement state. */
     tokenLimit?:'output'|'context'
     /** Response-specific positive upstream retry delay in ms. Never inferred from an account's cooldown. */
@@ -410,8 +423,10 @@ export type LiveView={
   channels:LiveChannelInfo[]
   /** Discovery scan of llm-pi-ai providers (auto-enrolled subscriptions and excluded reasons). */
   discovered?:DiscoveredChannel[]
-  /** The stored endpoint plan could not be read and is kept as is; only rebuildEndpoints replaces it. */
+  /** The stored endpoint plan could not be fully read and its settings are kept as is. */
   endpointsLocked?:boolean
+  /** The database version is unsupported by this host and rebuild is unavailable. */
+  readonly endpointsNewerFormat?:boolean
   /** Small settings files (share-policy / limit-modes) that were unreadable at startup and fell back to defaults. */
   settingsNotice?:string
   /** 0.2.18: who changed the session's pick last and when. */

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { openPaidStepsFile, paidSteps } from '../../../subscription/paid-steps.ts'
+import { openPaidStepsFile, paidStepState, paidSteps, type PaidSteps } from '../../../subscription/paid-steps.ts'
 
 const date = new Date(2026, 11, 20, 12), now = date.getTime()
 let root: string
@@ -16,6 +16,28 @@ afterEach(() => { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: t
 const path = (name: string) => join(root, name)
 const text = (name: string) => readFileSync(path(name), 'utf8')
 const paid = 'paid-steps.jsonl'
+
+it('distinguishes an unknown payment journal from a mark without changing the conservative has() result', () => {
+  const paidFile = path(paid)
+  const record = '{"op":"add","s":"owner","k":"first"}\n'
+  const future = record + '{"op":"hold","s":"other","k":"future","v":2}\r\n'
+  const ledger = openPaidStepsFile(root)
+  expect(paidStepState(ledger, 'owner', 'first')).toBe('clear')
+  writeFileSync(paidFile, record)
+  expect(paidStepState(ledger, 'owner', 'first')).toBe('marked')
+  expect(paidStepState(ledger, 'owner', '')).toBe('marked')
+  expect(paidStepState(ledger, 'other', 'fresh')).toBe('clear')
+  writeFileSync(paidFile, future)
+  expect(paidStepState(ledger, 'other', 'fresh')).toBe('unknown')
+  expect(ledger.has('other', 'fresh')).toBe(true)
+  expect(() => ledger.add('other', 'fresh')).toThrow()
+  ledger.delete?.('owner', 'first')
+  expect(text(paid)).toBe(future)
+  writeFileSync(paidFile, record)
+  expect(paidStepState(ledger, 'owner', 'first')).toBe('marked')
+  expect(paidStepState(ledger, 'other', 'fresh')).toBe('clear')
+})
+
 
 it('paid journal replays del, delete and undated adds, and compacts only live marks after a torn tail', () => {
   const op = (op: string, k: string) => JSON.stringify({ op, k, s: 'session' })
@@ -40,6 +62,31 @@ it.each(['unreadable', 'versioned', 'unknown op'])('paid journal fails closed wi
   expect.soft(marks.has('s', 'k')).toBe(true)
   expect.soft(() => marks.add('s', 'k')).toThrow()
   if (mode !== 'unreadable') expect(text(paid)).toBe(newer)
+})
+
+it('distinguishes an earlier adapter blocking on an unreadable journal from a recorded payment after hot reload', () => {
+  // Simulate an older adapter that exposed only has/add/delete. Keep the existing shared object and its guard.
+  const live = paidSteps(root)
+  const shared: Map<string, PaidSteps> = Reflect.get(globalThis, Symbol.for('smart-flash/paid-steps/1'))
+  const entry = [...shared].find(([, store]) => store === live)
+  if (!entry) throw Error('Expected the process-wide journal')
+  const [key] = entry
+  const unknown = '{"op":"reserve","version":2}\n'
+  const old: PaidSteps = { has: live.has, add: live.add, delete: live.delete! }
+  shared.set(key, old)
+  try {
+    writeFileSync(path(paid), unknown)
+    const next = paidSteps(root)
+    expect(next).toBe(old)
+    expect(next.has('chat', '1')).toBe(true)
+    expect(paidStepState(next, 'chat', '1')).toBe('unknown')
+    expect(text(paid)).toBe(unknown)
+    writeFileSync(path(paid), '{"op":"add","s":"chat","k":"1"}\n')
+    expect(paidStepState(next, 'chat', '1')).toBe('marked')
+    expect(paidStepState(next, 'chat', '2')).toBe('clear')
+    old.has = () => true
+    expect(paidStepState(next, 'chat', '2')).toBe('unknown')
+  } finally { shared.set(key, live) }
 })
 
 // Use the installed adapter's process-wide entry, with a second Node process sharing the same directory.

@@ -7,12 +7,13 @@ This page is for people who write scripts against `smart-flash --json` or work o
 ## What every `--json` reply has in common
 
 - One JSON object on standard output: `{ command, lang, ...result }`. The exit code is `0` when `ok` is `true` and `1` otherwise.
+- Argument errors report the recognized command name even when options precede it. If no command is recognized, `command` is `"help"`.
 - `diag --json` is the exception. It writes its report directly, without `command`.
 - Normal `status`, `scan` and `caps` reports omit `text`. Help replies include it.
 - Replies omit tokens, provider keys, authorization headers, email addresses and prompts.
 - Two commands show full paths to help you locate files on this machine. `paths` lists local directories in its fields and in `text`. `serve --pool-db` echoes the supplied path in `poolDb` and in the dry-run text. Shared diagnostics, including `diag`, must never include these paths.
 
-In the tables below, `wire` is one of `chat`, `responses`, `messages` or `gemini`.
+In the tables below, HTTP wire names are `chat`, `responses`, `messages` and `gemini`.
 
 ## help, paths, serve and probe
 
@@ -64,7 +65,9 @@ Files are read without following links, up to 256 KiB each, and only inside the 
 | `init <tool>` | `{ ok, clientId, wire, transport, mode?, snippet, launch?, steps[], text }` |
 | `init <tool> --write` | `{ ok, error?, clientId, wire, transport, write, launch?, text }` |
 
-`transport` is `http`, `acp` or `bridge-mcp`. `write` is `{ status, action?, target, paths[], published?, backup? }`, where `status` is `created`, `updated`, `unchanged`, `dry-run` or `failed`.
+`transport` is `http`, `acp` or `bridge-mcp`. HTTP guides return a protocol name in `wire`, and their list entries return one in `defaultWire`. ACP and Bridge MCP guides return `wire: null`. Their list entries return `wires: []` and `defaultWire: null`.
+
+`write` is `{ status, action?, target, paths[], published?, backup? }`, where `status` is `created`, `updated`, `unchanged`, `dry-run` or `failed`.
 
 ## remove
 
@@ -84,7 +87,11 @@ Files are read without following links, up to 256 KiB each, and only inside the 
 
 `maxConcurrent` is 1 to 32, `maxPerWindow` is 1 to 600, and either can be `null`. `defaultPolicy` is `uncapped`.
 
-Errors: `INVALID_ACTION`, `INVALID_CLIENT`, `INVALID_BOUNDS`, `INVALID_ARGS`, `CONFIG_UNSAFE`, `STORE_CORRUPT`, `STORE_FULL`, `STORE_BUSY` and `WRITE_FAILED`.
+Errors: `INVALID_ACTION`, `INVALID_CLIENT`, `INVALID_BOUNDS`, `INVALID_ARGS`, `CONFIG_UNSAFE`, `STORE_CORRUPT`, `STORE_UNSUPPORTED`, `STORE_FULL`, `STORE_BUSY` and `WRITE_FAILED`.
+
+When a newer schema has a compatible `clients` table, changes to known limits preserve unknown fields, including large numeric IDs and precise decimals. An older writer must reread the file if its bytes changed, or if someone created or removed it.
+
+An unsupported document or a table with more than 64 clients returns `STORE_UNSUPPORTED` and exit code 1 for every `caps` command. The file remains unchanged. For a damaged file, `caps list` sets `unreadable` to true. Only an explicit `caps clear --all` can reset it, after saving a byte-for-byte copy as `client-caps.v1.json.<id>.bak` in the same directory.
 
 ## completion
 
@@ -109,7 +116,7 @@ Going back to an older version must never lose settings. That is why new data go
 
 | What | Where | Rule |
 | --- | --- | --- |
-| Limits per tool | `gateway/client-caps.v1.json` in the state folder | `{ "schemaVersion": 1, "clients": { "<id>": { "maxConcurrent"?, "maxPerWindow"? } } }`, at most 64 tools. Unknown keys are kept. A damaged file counts as "no limits" and is not overwritten |
+| Limits per tool | `gateway/client-caps.v1.json` in the state folder | `{ "schemaVersion": 1, "clients": { "<id>": { "maxConcurrent"?, "maxPerWindow"? } } }`, at most 64 tools. Unknown keys are kept. An unsupported file is never overwritten. See the [caps recovery rules](#caps) for damaged files |
 | Access for tools | `gateway/clients.json` in the state folder | Fingerprints and short prefixes only, never whole tokens |
 | Cache totals | `savings.v1.json` in the state folder | Daily totals per provider. No chats, models or account names |
 | Cache writer coordination | `savings.v1.json.lock` beside the totals | Empty SQLite lock file shared by windows. Never contains totals or account details |
@@ -120,6 +127,12 @@ JSON settings are private to your user account and are replaced in one step. The
 
 The panel keeps `tokenLimit` (`output` or `context`) in memory for the current request history. It does not change the usage ledger, the Bridge receipt or CLI output.
 
-The file `paid-steps.jsonl` records a session, a step identifier, an operation (add or delete), and a timestamp in milliseconds. An add is flushed before an official request is sent. A confirmed rejection can cancel it. The reader accepts earlier records without timestamps and the older del spelling. Unrecognized complete records block further paid attempts. Writers take the SQLite write lock on paid-steps.jsonl.lock before reading, appending or compacting the journal. Restart all DSH instances after upgrading so they use the same locking protocol.
+The file `paid-steps.jsonl` records a session, a step identifier, an operation (add or delete), and a timestamp in milliseconds. An add is flushed before an official request is sent. A confirmed rejection can cancel it. The reader accepts earlier records without timestamps and the older del spelling. Unrecognized complete records block further paid attempts.
+
+In 0.9.15, the existing SQLite lock file `paid-steps.jsonl.lock` also holds a single `paid_checkpoint` row. It records the operation count, active mark count and a digest of their identifiers. It stores no session or step names. The JSONL format stays unchanged. The current writer takes an exclusive SQLite lock, flushes its mark and commits the checkpoint before sending. An inherited writer must also show a new mark that no other window has already claimed. A confirmed cancellation is committed before optional compaction.
+
+If the journal no longer accounts for those marks, Smart Flash pauses Official Balance. Keep both files together when moving or restoring state. A new installation with no history is still allowed to make its first approved request. The checkpoint cannot detect the loss of both files across a restart. Quit all instances of DSH after upgrading so that all writers use these checks.
+
+After an interrupted transaction, SQLite may need to roll back before it can read the checkpoint. Preserve the database and any rollback journal. On a read-only rollback error, Smart Flash checks the existing file and journal and lets SQLite reopen the database for recovery without creating a missing file. Recovery never grants permission to repeat a recorded step.
 
 The local files `subscription-bindings.json` and `official-locks.json` record approved custom subscription addresses and Official Balance payment sources. A backup can show that a binding existed. It cannot grant permission to reuse a previous address or payment source. When opening a valid file from an earlier build, Smart Flash creates an empty backup marker if necessary. It leaves the primary and existing backups untouched. If access fails, restore permissions and restart DSH before removing any links. If both copies were already missing before the upgrade, Smart Flash cannot distinguish that state from a first installation.

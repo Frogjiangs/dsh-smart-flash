@@ -113,18 +113,28 @@ describe('receipt details in the panel',()=>{
     return el.querySelector<HTMLElement>('[data-sfl="receipt-row"]')!
   }
   const show=(row:LiveReceiptExt,lang:'en'|'zh'='zh')=>rows([row],lang)
-  it('keeps the estimate open on the original receipt when a simultaneous request appears',()=>{
+  it.each([
+    {scenario:'distinct sequence numbers',first:1,second:2,third:3},
+    {scenario:'the same timestamp and sequence',first:1,second:1,third:1},
+    {scenario:'mixed legacy and current receipts',first:undefined,second:0,third:1},
+  ])('keeps the estimate open on the original receipt with $scenario',({first,second,third})=>{
     const error=vi.spyOn(console,'error')
     try{
-      const items=[{...base,localSequence:1},{...base,localSequence:2,input:1_100_000}]
+      const items=[{...base,localSequence:first},{...base,localSequence:second,input:1_100_000}]
       const current=rows(items)
       const details=current.querySelector<HTMLDetailsElement>('details')!
       act(()=>details.querySelector('summary')!.click())
       expect(details.open).toBe(true)
-      rows([...items.map(r=>({...r})),{...base,localSequence:3,input:1_200_000}])
+      rows([...items.map(r=>({...r})),{...base,localSequence:third,input:1_200_000}])
       const kept=el.querySelectorAll<HTMLDetailsElement>('[data-sfl="receipt-estimate"]')
       expect([...kept].map(d=>d.open)).toEqual([false,true,false])
       expect(kept[1]).toBe(details)
+      rows([...items,{...base,localSequence:third,auxiliary:true}])
+      act(()=>el.querySelector<HTMLButtonElement>('[data-sfl="receipt-filter-main"]')!.click())
+      expect(el.querySelectorAll('[data-sfl="receipt-row"]')).toHaveLength(2)
+      expect(el.querySelector('[data-sfl="receipt-estimate"]')).toBe(details)
+      expect(details.open).toBe(true)
+      act(()=>el.querySelector<HTMLButtonElement>('[data-sfl="receipt-filter-all"]')!.click())
       rows([{...base,state:'refused',refusal:'rate'},{...base,state:'refused',refusal:'rate',retryAfterMs:10_000}])
       expect(el.querySelectorAll('[data-sfl="receipt-row"]')).toHaveLength(2)
       expect(el.querySelectorAll('[data-sfl="retry-after"]')).toHaveLength(1)
@@ -145,6 +155,24 @@ describe('receipt details in the panel',()=>{
     expect(details.textContent).toContain('0.003')
     expect(details.textContent?.match(/0\.062/g)).toHaveLength(1)
     expect(details.textContent).not.toContain(lang==='zh'?'已扣费':'charged')
+  })
+  it.each(['zh','en'] as const)('shows the rate period even when the upper estimates are identical in %s',lang=>{
+    const summary=(sentAt:number,endedAt:number)=>{
+      const row=show({...base,sentAt,endedAt,input:1000,cacheRead:undefined,output:5},lang)
+      const details=row.querySelector<HTMLDetailsElement>('[data-sfl="receipt-estimate"]')!
+      expect(details.open).toBe(false)
+      return details.querySelector('summary')!.textContent!
+    }
+    const crossed=summary(start,start+6000)
+    const peak=summary(start+7000,start+8000)
+    const regular=summary(start,start+1000)
+    for(const value of [crossed,peak])expect(value).toContain(lang==='zh'?'最多 US$0.00031':'up to US$0.00031')
+    const span=lang==='zh'?'跨平时和高峰':'spans standard and peak'
+    expect(crossed).toContain(span)
+    expect(peak).not.toContain(span)
+    expect(peak).toContain(lang==='zh'?'高峰':'peak')
+    expect(regular).toContain(lang==='zh'?'平时':'standard')
+    expect(regular).not.toContain(lang==='zh'?'高峰':'peak')
   })
   it('shows only the plan multiplier where prices are unverified',()=>{
     const row=show({...base,route:'stepfun-step-plan-cn',provider:'stepfun-step-plan-cn',endedAt:start+10_000})
@@ -174,7 +202,7 @@ describe('receipt details in the panel',()=>{
   })
   it('does not turn a failed, auxiliary, unpriced or old-format request into an estimate',()=>{
     for(const change of [{state:'unknown'},{state:'refused'},{state:'cancelled'},{auxiliary:true},{cacheWrite:1500},{endedAt:undefined},
-      {model:'glm-5.3'},{route:'deepseek-api'},{usageUncertain:true},{sentAt:start-1}]){
+      {model:'glm-5.3'},{route:'deepseek-api'},{usageUncertain:true},{sentAt:start-1}] as const){
       expect(show({...base,...change}).querySelector('[data-sfl="receipt-estimate"]')).toBeNull()
     }
   })

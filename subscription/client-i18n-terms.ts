@@ -1,6 +1,14 @@
 /** Fallback Chinese-to-English domain terms for server-emitted text (zero imports). */
 
 export const TERMS: ReadonlyArray<readonly [string, string]> = [
+  ['这个套餐无法确认只扣订阅额度，Smart Flash 暂不支持接入', 'Smart Flash cannot verify subscription-only billing for this plan and cannot use it'],
+  ['请点输入栏的闪电，添加其他可用的订阅账号', 'Use the lightning icon in the input bar to add a supported subscription account'],
+  ['本机付款记录正忙，本窗口未使用官方余额', 'The local payment record is busy. This window did not use the official balance'],
+  ['请先确认其他窗口是否已收到回复，再决定是否重试', 'Check for a reply in your other windows before retrying'],
+  ['无法读取本机付款记录，已暂停使用官方余额', 'Cannot read the local payment record. Official balance use is paused'],
+  ['请保留原文件和同名锁文件，检查读写权限，不要重发测试', 'Keep the original file and its lock file. Check read and write access. Do not resend to test'],
+  ['若记录来自新版，请用能读取记录的版本打开', 'For newer records, use a version that can read them'],
+  ['请保留原文件，检查读取权限，或关闭所有 DSH 窗口并换用能读取记录的版本', 'Keep the original file. Check read permissions or close all DSH windows and use a version that can read the record'],
   ['管理线路和账号', 'Manage routes & accounts'],
   ['设置 → 模型', 'Settings → Models'],
   ['更多 → 登录', 'More → Sign in'],

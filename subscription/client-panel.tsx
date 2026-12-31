@@ -20,10 +20,18 @@ import {isEn,t,toggleLocale,tr,useLocale} from './client-i18n.ts'
 
 type PanelTarget=ManageTarget|{group:string;consent:AccountConsentTarget}
 
-function pendingConsentRow(view:PanelProps['view'],{ref,receipt}:AccountConsentTarget){
-  if(!view||view.endpointsLocked)return
-  const row=view.endpointPlan.endpoints.find(e=>e.id===receipt.id&&e.providerRef===ref&&e.enabled)
-  if(!row)return
+function consentDestination(view:PanelProps['view'],{ref,receipt}:AccountConsentTarget){
+  if(!view)return 'waiting' as const
+  if(view.endpointsLocked)return
+  const {endpoints}=view.endpointPlan
+  if(endpoints.some(e=>e.id!==receipt.id&&e.providerRef===ref))return
+  const row=endpoints.find(e=>e.id===receipt.id)
+  const epoch=view.editEpochs?.[receipt.id]
+  // An unreadable plan stamp is -1. Only a matching generation can identify the displayed account.
+  if(!row||epoch===undefined||epoch===-1)return 'waiting' as const
+  if(!Number.isSafeInteger(epoch)||epoch<0)return
+  if(epoch<receipt.generation)return 'waiting' as const
+  if(epoch!==receipt.generation||row.providerRef!==ref||!row.enabled)return
   const rule=view.channels?.find(c=>c.id===row.route)?.overageConsent
   if(!rule||rule.confirmed.includes(row.id)||rule.pending?.includes(row.id))return
   const status=view.endpoints.find(e=>e.id===row.id)?.status?.kind
@@ -38,7 +46,8 @@ function revealTarget(body:HTMLElement|null,target:PanelTarget,view:PanelProps['
   let head:HTMLElement|null
   let endpoint:HTMLElement|undefined
   if(typeof target==='object'){
-    const row='consent' in target?pendingConsentRow(view,target.consent):undefined
+    const destination='consent' in target?consentDestination(view,target.consent):undefined
+    const row=destination==='waiting'?undefined:destination
     if('consent' in target&&row?.group!==target.group)return false
     const group=[...body.querySelectorAll<HTMLElement>('[data-sfl-group-edit]')].find(el=>el.dataset.sflGroupEdit===target.group)
     head=group?.querySelector<HTMLElement>('[data-sfl="account-open"]')??null
@@ -100,7 +109,7 @@ class Flow extends Component<FlowProps,{},Reading[]|null> {
 
 const headerButton={minHeight:32,minWidth:32}
 type JumpClick={x:number;y:number;at:number}
-export function PanelContent(props:PanelProps):JSX.Element {
+export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean}):JSX.Element {
   const locale=useLocale()
   const {view,error,refreshing,model,page,setPage,onClose,sessionOnly}=props
   const headingId=useId(),bodyRef=useRef<HTMLDivElement>(null)
@@ -186,7 +195,10 @@ export function PanelContent(props:PanelProps):JSX.Element {
   const cap=view?capacityOf(view):undefined
   const issue=view&&diags&&cap?activePickIssue(view,diags,cap,now,props.waitingSuppressed||!model.selected):undefined
   const told=toldRoute(issue)
-  const status=statusLine({view,diags,error,viewAt:props.viewAt,refreshing,failure:props.failure,switching:model.switching,now,told})
+  const status=props.peakPreviewStale
+    ?error?{text:t('暂时查不到下一条线路','Cannot read the next route'),tone:'warn'}
+      :{text:t('正在更新下一条线路…','Updating the next route…'),tone:'busy'}
+    :statusLine({view,diags,error,viewAt:props.viewAt,refreshing,failure:props.failure,switching:model.switching,now,told})
   const statusText=status.text
   const fullStatus=(editing?t('所有会话共用 · ','Shared across chats · '):'')+statusText
   const statusRef=useOverflowTitle<HTMLElement>(fullStatus)
@@ -225,7 +237,7 @@ export function PanelContent(props:PanelProps):JSX.Element {
         {editing&&<footer ref={setEditorFooter} data-sfl="editor-footer" className="sfl-editor-footer"
           style={{minWidth:0,flex:savingNote?1:undefined}}/>}
         <span className="sfl-sr" role="status" data-sfl="status-live">
-          {status.tone==='warn'||status.tone==='bad'?statusText:''}</span>
+          {props.peakPreviewStale||status.tone==='warn'||status.tone==='bad'?statusText:''}</span>
         {showJump&&<button type="button" className="sfl-btn sfl-issue-jump" data-sfl="jump-issues"
           aria-label={t(`没成功 ${issueCount} 条，查看本会话最近没成功的请求`,`${issueCount} failed, view recent failed requests in this chat`)}
           onFocus={()=>{jumpFocused.current=true}}
@@ -254,10 +266,9 @@ export function PanelContent(props:PanelProps):JSX.Element {
             background={background} onBackground={e=>openManage('background',e)}/>
           :<Main {...props} view={view} diags={diags} cap={cap} issue={issue} now={now} wait={wait} receipts={receipts} homePosition={homePosition}
             background={background} openManage={openManage} issueJump={issueJump}/>}
-        {!sessionOnly&&<AccountDialogHost subscriptions view={view} onChanged={props.onRetry} onConfirm={(target,event)=>{
-          const row=pendingConsentRow(view,target)
-          if(row)return openManage({group:row.group,consent:target},event)
-          if(view?.endpointsLocked||view?.endpointPlan.endpoints.some(e=>e.id===target.receipt.id||e.providerRef===target.ref))return false
+        {!sessionOnly&&<AccountDialogHost subscriptions view={view} onChanged={props.onRetry} onSettingsOpened={props.onSettingsOpened??props.onClose} onConfirm={(target,event)=>{
+          const destination=consentDestination(view,target)
+          if(destination!=='waiting')return destination?openManage({group:destination.group,consent:target},event):false
           props.onRetry()
           return 'waiting'
         }}/>}

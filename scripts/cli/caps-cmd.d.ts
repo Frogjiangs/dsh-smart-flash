@@ -3,7 +3,7 @@ import type { Lang } from './contracts.js'
 export type CapsAction = 'list' | 'set' | 'clear'
 export type CapsErrorCode =
   | 'INVALID_ACTION' | 'INVALID_CLIENT' | 'INVALID_BOUNDS' | 'INVALID_ARGS'
-  | 'CONFIG_UNSAFE' | 'STORE_CORRUPT' | 'STORE_FULL' | 'WRITE_FAILED'
+  | 'CONFIG_UNSAFE' | 'STORE_CORRUPT' | 'STORE_UNSUPPORTED' | 'STORE_FULL' | 'STORE_BUSY' | 'WRITE_FAILED'
 export type HarnessResolver = (id: string) => string | { readonly id: string } | undefined
 
 export interface CapsCapValue {

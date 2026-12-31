@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **单独装一份。** 想在任何地方敲 `smart-flash`，装到全局：
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.9/dsh-smart-flash-0.9.9.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.15/dsh-smart-flash-0.9.15.tgz
 ```
 
 这里只是用 npm 来安装，文件来自 GitHub Releases（发布页）。本项目不在 npm 上。
@@ -40,7 +40,7 @@ npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs
 | `doctor` | 检查一个工具的配置和连接 | 不会 |
 | `status` | 检查网关和令牌 | 不会 |
 | `probe` | 看一份订阅还剩多少 | 不会 |
-| `caps` | 给某个工具设上限 | 会，只改上限文件 |
+| `caps` | 给某个工具设上限 | 查看时不写入。编辑时写限流文件，重置损坏文件前会备份原件 |
 | `diag` | 生成可以贴到 issue 的报告 | 不会 |
 | `completion` | 输出命令补全脚本 | 不会 |
 | `paths` | 显示配置、状态和日志目录 | 不会 |
@@ -139,10 +139,15 @@ smart-flash probe --format-sample
 smart-flash caps list
 smart-flash caps set openclaw --max-concurrent 1 --max-per-window 20
 smart-flash caps clear openclaw
-smart-flash caps clear --all
 ```
 
 限制某个工具同时最多几条（1 到 32），以及 10 秒内最多几次（1 到 600）。不设就不限。改完要重启网关。DSH 里的对话不受影响。
+
+用 `smart-flash paths --json` 查到状态目录 `stateDir`，限流文件在其下的 `gateway/client-caps.v1.json`。如果单独安装了全局命令行，请先同步升级。旧版清空限流时可能不留备份。
+
+- **格式不支持或超过 64 条**。出现 `STORE_UNSUPPORTED` 时请保留原件，换回保存它的版本或升级 Smart Flash。部分限流可能未生效。当前版会拒绝改写原件。
+- **文件损坏**。`smart-flash caps list --json` 可能返回成功且带有 `"unreadable": true`，脚本请同时检查这个字段。可以手动修复。确认要重置全部限流时才运行 `smart-flash caps clear --all`。当前版会先在同目录保存 `client-caps.v1.json.<id>.bak`，备份失败时保留原件。
+- **正常清空**。对可读的文件，`smart-flash caps clear --all` 只移除当前版认识的限流字段。需要回退时请先自行备份。
 
 ## diag
 
@@ -173,7 +178,8 @@ smart-flash completion pwsh | Out-String | Invoke-Expression           # PowerSh
 | `INVALID_TOKEN_ENV` | 变量名要全大写 | 换一个全大写的名字 |
 | `GATEWAY_OFF` | 本机网关没开 | 到 DSH 里打开 |
 | `TOKEN_MISSING`、`TOKEN_INVALID` | 没读到令牌，或者格式不对 | 新开终端，或重新设置变量 |
-| `STORE_CORRUPT` | 上限文件坏了 | 运行 `smart-flash caps clear --all` |
-| `STORE_BUSY` | 上限文件正被另一个进程锁定 | 稍后重试；确认没有运行中的 Smart Flash 进程后可删除残留的 `.lock` 文件 |
+| `STORE_CORRUPT` | 限流文件损坏 | 见[手动修复和备份重置](#caps) |
+| `STORE_UNSUPPORTED` | 当前版本不支持该格式或条目数 | 保留原件，使用能读取它的版本，再重启网关 |
+| `STORE_BUSY` | 限流文件正被另一个进程占用 | 稍后重试。确认所有 Smart Flash 进程已退出后，只可清理遗留的 `gateway/client-caps.v1.json.lock` |
 
 `--json` 的字段见 [JSON 与存储格式](./SCHEMA-CONTRACTS-V1.md)（英文）。

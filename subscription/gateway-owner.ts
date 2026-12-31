@@ -95,7 +95,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
       allowMeteredPools: running() && !!routes?.metered,
       ...view, ...(gateway && { port: gateway.port }), clients: grants ? connections.list(grants) : [], activeClients: engine?.clients() ?? 0,
       leases: { held, active, uncertain },
-      ...(capStore && (capStore.unreadable || rejectedCaps) && { capStore: { unreadable: capStore.unreadable, rejected: rejectedCaps } }),
+      ...(capStore && (capStore.unreadable || rejectedCaps) && { capStore: { unreadable: capStore.unreadable, rejected: rejectedCaps, ...capStore.unsupported && { unsupported: true } } }),
       ...(phase === 'error' && state.reopens && { reopens: true }), ...(state.unsaved && { unsaved: state.unsaved }),
       ...(telemetry && { telemetry: telemetry.snapshot() }), ...(usage && { usage }), ...(error && { errorCode: error }) }
   }

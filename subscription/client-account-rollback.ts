@@ -29,6 +29,13 @@ export function rememberAddition(state:AdditionState,p:AccountPlan,bound:Account
   if(bound.endpointId&&!verifyOnly&&(!p.first||p.optIn))state.bound=bound.endpointId
 }
 
+/** Offer a direct undo only for the new provider, line and key acknowledged by this setup. */
+export function canUndoNewAccount(api:AccountsApi,state:AdditionState,prepared?:string):boolean{
+  const {plan,stored,addition,bound}=state
+  return !!(plan?.first&&plan.optIn&&stored&&prepared&&addition?.keyStamp===prepared&&addition.id===bound
+    &&api.remotes.credentials.describe&&api.remotes.credentials.unset)
+}
+
 export const additionChanged=():Step=>({kind:'done',tone:'warn',text:()=>t(
   '账号或密钥已更改，或无法确认仍是这次添加的账号。已停止操作，请到「设置 → 模型」核对。',
   'This account or key changed, or this addition could not be confirmed. Stopped. Check Settings → Models.')})

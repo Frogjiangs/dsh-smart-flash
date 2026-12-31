@@ -46,6 +46,8 @@ export type EndpointStore={
   /** `from`: the plan the edit was made on. Reset days have no revision of their own; only what differs from it is written. */
   read():EndpointPlan;save(plan:EndpointPlan,from?:EndpointPlan):EndpointPlan
   readonly unreadable?:boolean;readonly incomplete?:boolean;readonly needsRebuild?:boolean
+  /** The database version is unsupported and its settings cannot be rebuilt by this version. */
+  readonly newerFormat?:boolean
   rebuild?():EndpointPlan;consentEpoch?(id:string):number
   withConsentLock?(write:()=>boolean,withdrawn?:()=>readonly string[],noWait?:boolean):boolean
   /** Serialize read-modify-write operations on settings shared by all DSH processes. */

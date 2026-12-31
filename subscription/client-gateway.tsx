@@ -46,7 +46,7 @@ export function asGatewayStatus(v:unknown):GatewayStatus|undefined {
       &&opt(c.connection,a=>rec(a)&&str(a.env,80)&&flag(a.windows)&&str(a.launch,4096)&&opt(a.changed,flag)&&opt(a.updateFailed,flag)
         &&opt(a.elsewhere,l=>Array.isArray(l)&&l.length>0&&l.every(n=>str(n,60)))))
     &&opt(v.reopens,flag)&&opt(v.unsaved,oneOf(['off','consent']))&&opt(v.errorCode,oneOf(GATEWAY_ERROR_CODES))&&opt(v.telemetry,isGatewayTelemetrySnapshot)&&opt(v.usage,isToolUsage)
-    &&opt(v.capStore,c=>rec(c)&&flag(c.unreadable)&&nat(c.rejected))
+    &&opt(v.capStore,c=>rec(c)&&flag(c.unreadable)&&nat(c.rejected)&&opt(c.unsupported,flag))
   return ok?v as unknown as GatewayStatus:undefined
 }
 
@@ -347,9 +347,12 @@ export function GatewayCard({call,accountOf=a=>a.label,arrive=false,switches=[]}
         {result?.id===c.clientId&&<p role="status" data-sfl="gateway-result" data-result={result.key}
           className={['checked','copied'].includes(result.key)?'sfl-note':'sfl-field-error'}>{gt(result.key)}</p>}
       </div>)}
-      {status.capStore&&<p className="sfl-warn-text" role="status">{lang==='zh'
-        ?'部分限流规则无法加载。请检查 client-caps.v1.json 并重启网关。'
-        :'Some limits could not be loaded. Check client-caps.v1.json and restart the gateway.'}</p>}
+      {status.capStore&&<p className="sfl-warn-text" role="status">{status.capStore.unsupported
+        ?lang==='zh'
+          ?'当前版本无法完整读取 client-caps.v1.json，部分限流可能未生效。原文件已保留。请使用保存它的版本或升级 Smart Flash，然后重启网关。'
+          :'Some limits in client-caps.v1.json may not apply. The original file is unchanged. Use the version that saved it or upgrade Smart Flash, then restart the gateway.'
+        :lang==='zh'?'部分限流规则无法加载。请检查 client-caps.v1.json 并重启网关。'
+          :'Some limits could not be loaded. Check client-caps.v1.json and restart the gateway.'}</p>}
       <GatewayTelemetryPanel cli={tools?.cli} used={usedByTools(status.usage)} snapshot={status.telemetry} lang={lang} port={status.port} clientMeta={clientMeta}
         formatErrorHint={formatGatewayErrorHint} formatRefusal={refusalText} disabled={!running} busyClientId={minting||revoking[0]}
         onRotate={id=>{const c=status.clients.find(x=>x.clientId===id);if(c&&!isRetiredGemini(c))void mint({kind:'gatewayRotateClient',clientId:id},c.harnessId)}}

@@ -72,6 +72,29 @@ it.each(['go', 'ollama'] as const)('keeps the original label and shows a pure %s
   expect(JSON.stringify(row)).not.toMatch(/SECRET_REFERENCE|ollama\.com|opencode\.ai|rekeyed|currentAccountGroup/)
 })
 
+function diskFixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'sf-receipt-peer-'))
+  scratch.push(dir)
+  return (initial: EndpointPlan) => {
+    const db = new LocalEndpointStore(join(dir, 'endpoints.sqlite'), initial)
+    disks.push(db)
+    return db
+  }
+}
+
+it.each(['go', 'ollama'] as const)('tracks repeated local %s renames without granting new billing evidence', async route => {
+  const f = await setup(route, diskFixture())
+  await f.send()
+  f.edit(plan => { plan.endpoints[0]!.label = 'First rename' })
+  f.edit(plan => { plan.endpoints[1]!.enabled = false })
+  f.edit(plan => { plan.endpoints[0]!.label = 'Latest name' })
+  const row = f.receipt()
+  expect(row).toMatchObject({ label: 'Original account', currentLabel: 'Latest name' })
+  expect(row).not.toHaveProperty('bindingChanged')
+  f.edit(plan => { plan.endpoints[0]!.label = 'Original account' })
+  expect(f.receipt()).not.toHaveProperty('currentLabel')
+})
+
 it.each(['provider replaced', 'credential saved', 'move group', 'delete and recreate'] as const)('keeps a completed result separate after %s', async change => {
   const f = await setup()
   await f.send()
@@ -138,13 +161,7 @@ it('checks the selected Ollama meter against the sent credential across shared g
 })
 
 it('omits same-binding evidence after a peer deletes and recreates a row between observations', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sf-receipt-peer-'))
-  scratch.push(dir)
-  const open = (initial: EndpointPlan) => {
-    const db = new LocalEndpointStore(join(dir, 'endpoints.sqlite'), initial)
-    disks.push(db)
-    return db
-  }
+  const open = diskFixture()
   const f = await setup('ollama', open)
   await f.send()
   const peer = open(f.router.endpointPlan())
@@ -170,4 +187,10 @@ it('omits same-binding evidence after a peer deletes and recreates a row between
   await f.send()
   expect(f.view().receipts[0]).not.toHaveProperty('bindingChanged')
   expect(f.receipt()).toHaveProperty('bindingChanged', false)
+  f.edit(plan => { plan.endpoints[0]!.label = 'New account after the gap' })
+  f.edit(plan => { plan.endpoints[0]!.label = 'Renamed again' })
+  const [beforeGap, afterGap] = f.view().receipts
+  expect(beforeGap).not.toHaveProperty('currentLabel')
+  expect(afterGap).toMatchObject({ label: 'Rename by peer', currentLabel: 'Renamed again' })
+  expect(afterGap).not.toHaveProperty('bindingChanged')
 })

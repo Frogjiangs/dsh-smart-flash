@@ -4,6 +4,8 @@ import { planPatch } from './config-patch.mjs'
 import { skipCode, variants, verdict } from './doctor-skip-policy.mjs'
 import { DEFAULT_MODEL, DEFAULT_PORT, DEFAULT_TOKEN_ENV, errorText, formats, publicCode } from './usage.mjs'
 
+const STATE_ZH = { pass: '通过', fail: '失败', skip: '跳过' }
+
 const advice = {
   TOKEN_MISSING: ['Set the selected token variable for this session.', '请为本次会话设置指定的令牌变量。'],
   TOKEN_INVALID: ['Request a fresh temporary gateway token.', '请重新获取临时网关令牌。'],
@@ -187,7 +189,8 @@ export async function doctor(row, settings, offline, deps, clients) {
     for (const item of targets) await local(clients.get(item.id), settings, false, deps, clients, check)
   }
   const error = checks.find(item => item.state === 'fail')?.code
-  const lines = checks.map(item => [item.id, item.state, item.code, item.action].filter(Boolean).join(' · '))
+  const lines = checks.map(({ id, state, code, action }) =>
+    [id, zh ? STATE_ZH[state] : state, code, action].filter(Boolean).join(' · '))
   const text = [zh ? '本机接入检查' : 'Local setup checks', ...lines].join('\n')
   return { ok: !error, ...(error ? { error } : {}), checks, text }
 }

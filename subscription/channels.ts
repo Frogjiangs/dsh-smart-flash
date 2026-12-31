@@ -10,7 +10,7 @@ import {
   ACCOUNT_PROVIDER, BUILTIN_PROFILE_DEFS, DEEPSEEK_CHAT_URL, DEEPSEEK_PROVIDER, DEFAULT_ROUTE_SAFETY,
   GO_CHAT_URL, GO_FLASH_MODEL, GO_ORIGIN, GO_PROVIDER, GO_SNAPSHOT,
   OFFICIAL_BALANCE_ROUTE, OLLAMA_CHAT_URL, OLLAMA_FLASH_MODEL, OLLAMA_PROVIDER,
-  catalogSubscriptionPlanOf, matchCustomHost,
+  catalogSubscriptionPlanOf, isUnverifiablePlan, matchCustomHost, UNVERIFIABLE_PLAN,
   type ProfileBillingKind, type ProfileLimitSource, type ProfileQuotaKind,
 } from './profiles/builtin.ts'
 import { getCatalogProfile, getCatalogProfileByBase } from './profiles/catalog-0615.mjs'
@@ -63,7 +63,7 @@ export const isAllowedChannel = (channel: Pick<ChannelDescriptor, 'id' | 'billin
 /** A quota preview is not a routing option. The host repeats this check on current discovery. */
 export function canLinkDiscovered(d: DiscoveredChannel): boolean {
   return !!d.route && d.status !== 'excluded' && !d.bound && d.billing !== 'payg'
-    && !isOfficialBalanceRoute(d.route) && catalogSubscriptionPlanOf(d.route)?.joinable !== false
+    && !isOfficialBalanceRoute(d.route) && !isUnverifiablePlan(d.route) && catalogSubscriptionPlanOf(d.route)?.joinable !== false
 }
 
 /** Preserve what the user actually chose, including when another window edits the same DSH provider id. */
@@ -436,7 +436,8 @@ export function discoverChannels(
       : has.ownHeaders ? '供应商配置包含自定义请求头，不参与自动选路' : undefined
     const reason = shape ?? has.addressIssue ?? (product?.unsupportedModelHint && !plan && has.protocol && has.baseURL ? product.unsupportedModelHint
       : product && !plan && (has.model.kind === 'none' || has.model.kind === 'confirmed') ? '请核对此套餐的接口、地址和模型。'
-      : !manual && has.model.kind !== 'confirmed' && !(product && plan && has.model.kind === 'none') && product?.flash1214Ids.length !== 0 ? has.model.reason
+      : !manual && has.model.kind !== 'confirmed' && !(product && plan && has.model.kind === 'none') && product?.flash1214Ids.length !== 0
+        ? isUnverifiablePlan(channel.id) ? UNVERIFIABLE_PLAN : has.model.reason
       : has.unsupported ? UNSUPPORTED_API_REASON
       : !has.protocol ? '协议不受支持，不参与自动选路'
       : has.baseURL === undefined ? '供应商地址不是获准入口，不参与自动选路' : undefined)

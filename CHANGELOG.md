@@ -3,9 +3,51 @@
 <!-- 格式固定，GitHub Release 正文和文档站时间线从这里自动生成：新版在上；每版「## [版本] - 日期」，下面先「### 中文」后「### English」；各以一行加粗的一句话开头，再列条目，先写用户最能感到的。
      Fixed format, used to generate GitHub Releases and the site timeline: newest first; "## [version] - date", then "### 中文" and "### English"; each starts with one bold line, then items, most noticeable first. -->
 
-这里只写用得到的变化。0.6.13 是第一个公开版本，0.6.14 到 0.8.0、0.9.6 和 0.9.8 是开发版本，改动随下一版公开。
+0.6.13 是第一个公开版本。0.6.14 到 0.8.0、0.9.6、0.9.8、0.9.10 到 0.9.14 仅供开发，改动随下一次公开发行交付。
 
-Only changes you can notice are listed. 0.6.13 was the first public release. Changes from development builds 0.6.14 through 0.8.0, 0.9.6 and 0.9.8 are included in the public release that followed each.
+0.6.13 was the first public release. Changes from internal builds 0.6.14 through 0.8.0, 0.9.6, 0.9.8 and 0.9.10 through 0.9.14 ship in the public release that follows each.
+
+## [0.9.15] - 2027-01-01
+
+### 中文
+
+**粘贴服务商网址查套餐，保存前核对账号能在哪用。新对话赶上高峰时，先看预计扣多少套餐额度。**
+
+- 试试 `opencode.ai`、`ollama.com/settings/keys` 或 `https://ollama.com/v1`。搜索在本机完成。网站链接用来找套餐，已收录的 API 地址可以直接匹配到具体接口。也可以用「自定义」填写自己的 HTTPS 接口。
+- 复制 DSH 账号时，先看「新账号配置」里的地址、协议和首个模型。若新账号只能存到 DSH，填密钥前就会说明。原来填的是网站首页且只有一个匹配的推荐配置时，可点「改用推荐配置」。切换时会清空未保存的密钥。
+- 删除自定义账号后，如果密钥还留在 DSH，新账号会跳过占用的编号，保留原密钥。没有收到保存确认时，面板会提示核对或只补上缺失的一步。
+- 百炼 Coding Plan、Token Plan 个人版和团队版分开提示。复制旧团队版配置后，先到百炼控制台核对密钥所属的套餐。Smart Flash 仅支持个人版 Token Plan，不会替你选中沿用团队版编号的副本。
+- 保存后如果「去确认」仍指向旧账号，等列表刷新再点「重新核对」。付款条件由你逐个账号确认。旧版里无法核实计费的团队版和方舟线路可以关闭或移除。
+- 阶跃国际区账号通过预付费核验后才能使用。如果首次添加没通过，且能核实本次新增的账号和密钥，可以点「撤销这次添加」移除两者。
+- 移出自定义订阅的最后一个账号前，会提醒你指定这条线路的会话将切回「自动」。原来的 DSH 账号和密钥仍保留。
+- 同一接口绑定多个账号时，「上次回答」和「最近的请求」会显示实际应答的账号。改名或移除后保留原名。如果多条旧回执都可能对应这次回答，只有名称一致时才显示该名称。模型名按发送时的随装目录核对。
+- 新对话预计会用双倍套餐额度时，「自动」会在发送前提示。休眠后重新核对本地时间，更新下一次忙闲切换的时刻。节假日规则没核实时会标明。
+- 「最近的请求」显示平时、高峰或跨时段扣额估算。同一毫秒里的多笔请求分别列出，刷新或筛选时展开的明细跟着原请求。换线后仍失败时，回执会注明先前的拒绝。
+- 官方余额发送前会核对其他窗口的付款记录。若上次写入意外中断，重启后会尝试恢复。记录缺失或无法核实时，官方余额暂停，可用订阅仍能接手。先发往官方、换线后又断流时，会提示继续生成可能再次扣费。
+- 订阅用完时，若你已经允许使用官方余额，Smart Flash 会短暂等待其他窗口写完付款记录，再核对是否能切换。等待时可以停止生成。如果仍提示正忙，请先查看其他窗口是否已收到回复。
+- 更新完成后请完全退出所有 DSH 实例再重开，避免旧窗口沿用过时的付款记录。新版线路库请用保存它的版本打开。
+- `smart-flash doctor` 支持中文检查结果。限流命令保留无法识别的新版文件和扩展字段的数值精度，重置损坏文件前先备份原件。请同步升级单独安装的[全局命令行](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.15/docs/CLI-REFERENCE.zh-CN.md#caps)。
+- **从 0.9.0–0.9.5 直接升级？** 请先核对[订阅地址和官方余额的变化](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.15/docs/INSTALL.zh-CN.md#更新)，保留当前版本的 `.tgz`。即使开着自动更新，也需要点一次「更新」。如果更新中断或提示版本不一致，请先[装回原包](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.15/docs/TROUBLESHOOTING.zh-CN.md#更新后插件不见了)。
+
+### English
+
+**Paste a provider URL to find a plan, check where the account will work, and see when a new chat is likely to use double quota.**
+
+- Try `opencode.ai`, `ollama.com/settings/keys` or `https://ollama.com/v1`. Search runs locally. A web page helps you find a plan. A listed API URL narrows the results to that endpoint. You can still enter your own HTTPS endpoint under **Custom**.
+- Before copying a DSH account, check the endpoint, protocol and first model under **New account settings**. The form tells you before you enter a key if it can only save the account in DSH. If a saved website matches one preset, choose **Use preset**. Switching clears the draft key.
+- If a deleted custom account left a key in DSH, a new account skips that number and leaves the key intact. If a save goes unconfirmed, the panel prompts you to check the account or finish the missing step.
+- The form distinguishes Bailian Coding Plan from Personal and Team Token Plans. If you copy an older Team setup, check your key in the Bailian console. Smart Flash supports only Personal Token Plan keys and leaves copies with Team IDs unselected.
+- If **Confirm** points to an older account after a save, wait for the list to refresh and click **Check again**. You choose whether to accept billing terms for each account. You can disable or remove old Team and Ark routes whose billing cannot be verified.
+- Step Plan Global stays off until it passes the prepaid check. If the first check fails and Smart Flash can verify the new account and key, **Undo add** removes both.
+- Before you remove the last account on a custom subscription route, a reminder explains that chats pinned to it will switch back to **Auto**. The account and key stay in DSH.
+- When several accounts share an endpoint, **Last reply** and **Recent requests** show which account answered. Renamed and removed accounts keep their original names. If several older receipts could match, Smart Flash shows a name only when they agree. Model IDs are checked against the catalogs installed at send time.
+- **Auto** warns before you send if a new chat is expected to use double quota. Local schedules catch up after sleep and show the next rate change. Unconfirmed holiday rates are marked.
+- **Recent requests** estimates quota use during standard hours, peak hours or both. Requests in the same millisecond stay separate, and open details stay with the request as you refresh or filter. If a switch also fails, the receipt mentions the earlier rejection.
+- Before using Official Balance, Smart Flash checks for payments recorded by other windows. After an interrupted write it tries to recover on restart. If it detects a missing or unreadable record, it pauses Official Balance. Available subscriptions can still take over. If a reply breaks after switching away from Official Balance, you’ll see a warning that continuing may cost extra.
+- When your subscription runs out and you have allowed Official Balance, Smart Flash briefly waits for other windows to finish writing payment records before checking whether it can switch. You can stop generation while it waits. If the record stays busy, check your other windows for a reply before retrying.
+- Once the update finishes, quit and reopen all DSH instances so older windows stop using stale payment records. Open newer route databases with the version that saved them.
+- `smart-flash doctor` can now report checks in Chinese. Limit commands leave unsupported files intact, preserve precise numbers in extensions and back up damaged files before a reset. Update any separately installed [global CLI](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.15/docs/CLI-REFERENCE.md#caps) too.
+- **Upgrading directly from 0.9.0–0.9.5?** Review the [subscription URL and Official Balance changes](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.15/docs/INSTALL.md#update) and keep the current `.tgz`. Click **Update** once even with auto-update on. If the update is interrupted or the versions differ, [restore the previous package](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.15/docs/TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
 
 ## [0.9.9] - 2026-12-31
 

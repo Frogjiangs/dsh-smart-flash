@@ -37,7 +37,9 @@ it('uses DSH settings for both first providers and hand-entered endpoints, and r
       expect(config,p.route).toMatchObject(settingsOps(p)[0]!.value)
       await addKeyIfOwned(api,p,'fixture-only')
       expect(stored.has(p.ref)).toBe(true)
-      await removeAddedProfile(api,p)
+      const lost=vi.fn()
+      await removeAddedProfile(api,p,lost)
+      expect(lost).not.toHaveBeenCalled()
       await clearUnusedKey(api,p)
       expect(stored.size).toBe(0)
     }

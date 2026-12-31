@@ -1,6 +1,6 @@
 /** What each conversation remembers: what it was told to use and by whom, the account that answered it last, whom it
  * follows, the Bridge's mark. And which sessions are T3's work, or another one's. */
-import { isOfficialBalanceRoute, isLivePickValue } from './channels.ts'
+import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute, isLivePickValue } from './channels.ts'
 import { homeOf, works } from './choose.ts'
 import type { LiveFollowers, LivePick } from './contracts.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
@@ -36,6 +36,33 @@ export function parsePicks(raw: Record<string, unknown> | undefined): [string, C
     if (by === 'fallback') return [[tag, { pick, picked: { by, ...typeof note === 'string' ? { note } : {} } }]]
     return finite(at) ? [[tag, { pick, picked: { ...by === 'user' ? { by } : {}, at } }]] : []
   })
+}
+
+const UNLINKED_NOTE = '原来指定的订阅线路已移除，这个会话已改回「自动」'
+
+/** Reconcile active and saved choices together. A new explicit pick clears the notice for just that conversation. */
+export function reconcilePicks(state: LinesState, officialOffNote?: string): void {
+  const official = state.isOfficialEnabled()
+  const note = officialOffNote ?? '官方余额已关闭，这个会话已改回「自动」'
+  function fallback(route: LivePick): Choice['picked'] {
+    if (!official && route === OFFICIAL_BALANCE_ROUTE) return { by: 'fallback', note }
+    if (route === 'auto' || DEFAULT_REGISTRY.get(route)) return
+    const ch = state.d.registry.get(route)
+    if (ch && ch.billing !== 'subscription') return { by: 'fallback' }
+    if (state.d.store.unreadable) return
+    const eps = state.plan.endpoints.filter(e => e.route === route)
+    if (ch) return eps.length ? undefined : { by: 'fallback', note: UNLINKED_NOTE }
+    if (!eps.length || state.d.registry.dropUnknown?.(eps.map(e => e.providerRef)) === true) return { by: 'fallback' }
+  }
+  let moved = false
+  for (const s of [...state.sessions.values(), ...state.picks.values(), ...state.memPicks.values()]) {
+    const picked = fallback(s.pick)
+    if (picked) Object.assign(s, { pick: 'auto', picked })
+    else if (official && s.picked?.by === 'fallback' && s.picked.note !== undefined && s.picked.note !== UNLINKED_NOTE) delete s.picked.note
+    else continue
+    moved = true
+  }
+  if (moved) save(state, 'picks')
 }
 
 export function peekSess(state: LinesState, id: string): Sess {

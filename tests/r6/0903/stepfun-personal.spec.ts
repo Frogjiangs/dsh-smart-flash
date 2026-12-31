@@ -1,4 +1,5 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { openGrants } from '../../../subscription/gateway-grants.ts'
 import { createGatewayRoutes } from '../../../subscription/gateway-routes.ts'
 import { fixture } from '../0902/provider-send-fixture.ts'
 
@@ -53,11 +54,13 @@ it('a cached personal account stops qualifying after two minutes, even with a se
 it('the gateway will not use a personal quota reading with a different key', async () => {
   const f = fixture(route)
   await f.lines.refresh()
+  const grants = openGrants(f.root)
+  onTestFinished(() => grants.issuer.close())
   const gateway = createGatewayRoutes({
     store: f.store, lines: f.lines, registry: f.registry, profileOf: ep => f.hp.profileOf(ep),
     otherModels: () => [], getProviderSeq: () => 0, current: () => true,
     resolveCredential: async () => ({ value: f.state.key }),
-  }, new Map(), () => {})
+  }, grants, () => {})
   const row = gateway.rows().find(r => r.eligible)!
   expect(row).toBeDefined()
   expect(gateway.matchesCredential(row, f.first)).toBe(true)

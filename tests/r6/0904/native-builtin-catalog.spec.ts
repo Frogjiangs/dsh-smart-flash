@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { builtinCatalogOf, isCatalogUnreadable, materializeBuiltinProvider, materializeBuiltinProviders, type CatalogModel } from '../../../subscription/accounts.ts'
-import { createChannelRegistry, discoverChannels, otherModels, type StoredProviderProfile } from '../../../subscription/channels.ts'
+import { createChannelRegistry, discoverChannels, otherModels } from '../../../subscription/channels.ts'
 import { setLocale } from '../../../subscription/client-i18n.ts'
 import { routeIssue } from '../../../subscription/client-live-issues.ts'
 import { fixText } from '../../../subscription/client-live-sections.tsx'
 import { LIVE_CONTEXT_WINDOW } from '../../../subscription/compaction.ts'
 import { CATALOG_UNREADABLE_REASON } from '../../../subscription/failures.ts'
 import { hideKeys } from '../../../subscription/hide-keys.ts'
+import type { Profile } from '../../../subscription/native.mjs'
 import { routeProfile } from '../../../subscription/host-providers-helpers.ts'
 import { statusOf } from '../../../subscription/panel-view.ts'
 import { PlanConsent, wrongPlanKeyMessage } from '../../../subscription/plan-consent.ts'
@@ -47,7 +48,7 @@ describe('materializeBuiltinProvider (built-in pi-ai catalog)', () => {
     // Does not mutate input or copy catalog maxTokens/baseURL onto model rows
     expect(raw).toEqual({ apiKeyEnv: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY' })
     const reg = createChannelRegistry()
-    const [found] = discoverChannels({ 'qwen-token-plan-individual-cn': out as StoredProviderProfile }, reg)
+    const [found] = discoverChannels({ 'qwen-token-plan-individual-cn': out }, reg)
     expect(found).toMatchObject({
       providerId: 'qwen-token-plan-individual-cn',
       route: 'qwen-token-plan-individual-cn',
@@ -98,7 +99,7 @@ describe('materializeBuiltinProvider (built-in pi-ai catalog)', () => {
     expect(bare.models).toHaveLength(2)
 
     const reg = createChannelRegistry()
-    const [foundBare] = discoverChannels({ 'xiaomi-token-plan-cn': bare as StoredProviderProfile }, reg)
+    const [foundBare] = discoverChannels({ 'xiaomi-token-plan-cn': bare }, reg)
     expect(foundBare).toMatchObject({ providerId: 'xiaomi-token-plan-cn', route: 'mimo-cn-personal', status: 'opt-in-required', model: 'mimo-v2.6-flash' })
 
     const shortTyped = materializeBuiltinProvider('xiaomi-token-plan-cn', {
@@ -106,21 +107,21 @@ describe('materializeBuiltinProvider (built-in pi-ai catalog)', () => {
       models: [{ id: 'mimo-v2.6-flash' }],
     }, readFake)
     expect(shortTyped.models).toHaveLength(1)
-    const [foundShort] = discoverChannels({ 'xiaomi-token-plan-cn': shortTyped as StoredProviderProfile }, reg)
+    const [foundShort] = discoverChannels({ 'xiaomi-token-plan-cn': shortTyped }, reg)
     expect(foundShort).toMatchObject({ providerId: 'xiaomi-token-plan-cn', route: 'mimo-cn-personal', status: 'opt-in-required', model: 'mimo-v2.6-flash' })
   })
 
   it('fails closed on missing/malformed catalog, PAYG user baseURL, unsupported api, modelOverrides.id forging, or __proto__', async () => {
-    const bare = { apiKeyEnv: 'KEY' }
+    const bare: Profile = { apiKeyEnv: 'KEY' }
     // Missing or invalid catalog on allowBuiltinBare Tier B plans must fail closed (never fall back to exactBases[0]/1214).
     const missing = materializeBuiltinProvider('qwen-token-plan-individual-cn', bare, () => undefined)
     expect(missing).toEqual({ apiKeyEnv: 'KEY', baseURL: '' })
     expect(isCatalogUnreadable(missing)).toBe(true)
     expect(resolveProfileBinding({ providerId: 'qwen-token-plan-individual-cn', ...missing }).ok).toBe(false)
-    expect(discoverChannels({ 'qwen-token-plan-individual-cn': missing as StoredProviderProfile }, createChannelRegistry())).toEqual([])
+    expect(discoverChannels({ 'qwen-token-plan-individual-cn': missing }, createChannelRegistry())).toEqual([])
     const reg = createChannelRegistry()
     const ep = { id: 'qwen-1', label: 'Bailian CN', route: 'qwen-token-plan-individual-cn', group: 'g1', limit: 2, enabled: true, providerRef: 'qwen-token-plan-individual-cn' }
-    expect(() => routeProfile(() => ({ 'qwen-token-plan-individual-cn': missing as StoredProviderProfile }), ep, reg)).toThrow('CATALOG_UNREADABLE')
+    expect(() => routeProfile(() => ({ 'qwen-token-plan-individual-cn': missing }), ep, reg)).toThrow('CATALOG_UNREADABLE')
     expect(statusOf({ on: true, problem: 'CATALOG_UNREADABLE', busy: 0, limit: 2, metered: false } as never, Date.now())).toEqual({ kind: 'fault' })
     expect(wrongPlanKeyMessage('bearer-sk-sp', 'catalog')).toContain(CATALOG_UNREADABLE_REASON)
     expect(await new PlanConsent(undefined, async () => { throw Error('CATALOG_UNREADABLE') }).give('qwen-1', () => true)).toBe('catalog')

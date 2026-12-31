@@ -35,7 +35,8 @@ export async function openHostSettings(ctx, options = {}) {
       try {
         const res = await nav.open({ section })
         if (opts.signal?.aborted) return { ok: false, via: 'none', section }
-        if (res !== false) return { ok: true, via: 'native', section }
+        const accepted = res !== false && (res !== undefined || !opts.confirmNative || await opts.confirmNative())
+        if (accepted && !opts.signal?.aborted) return { ok: true, via: 'native', section }
       } catch (error) {
         nativeError = error
       }

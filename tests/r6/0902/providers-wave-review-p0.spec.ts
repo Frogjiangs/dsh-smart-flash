@@ -2,6 +2,7 @@
  * Red->Green regression suite for P0-1..P0-5 from the 0.9.2 cross-provider billing review.
  * 100% offline fakes; zero outbound network calls; every test exercises real production paths.
  */
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createChannelRegistry } from '../../../subscription/channels.ts'
 import { createDefaultModel } from '../../../subscription/default-model.ts'
 import { createGatewayEngine } from '../../../subscription/gateway-engine.ts'
+import { openGrants } from '../../../subscription/gateway-grants.ts'
 import { createGatewayRoutes } from '../../../subscription/gateway-routes.ts'
 import type { GatewayTurn } from '../../../subscription/harness/gateway-server.mjs'
 import { decodeChatRequest } from '../../../subscription/harness/openai-chat.mjs'
@@ -100,13 +102,15 @@ describe('P0-1 · Venice key rotation cannot borrow prior proof without credenti
     expect(lines.billingOf(p.id)).toBe('subscription')
     expect(await lines.verifyPlanKey(ep.id)).toBe(true)
 
-    const grants = new Map([['c1', { clientId: 'c1', model: FLASH_PUBLIC, wire: 'openai-chat' as const, generation: 1 }]])
+    const grants = openGrants(root)
+    disposers.push(() => grants.issuer.close())
+    const { clientId } = grants.create({ harnessId: 'opencode', model: FLASH_PUBLIC, wire: 'openai-chat' }, id => grants.issuer.issue(id))
     const gwRoutes = createGatewayRoutes({
       lines, registry, store: store as never,
       profileOf: () => ({ profile: rows[p.defaultProvider]!, target }),
       otherModels: () => [], current: () => true, getProviderSeq: () => 1,
       resolveCredential: async ref => ({ value: keys[ref] }),
-    }, grants as never, () => {})
+    }, grants, () => {})
 
     let sent = 0
     const { engine } = createGatewayEngine({
@@ -129,10 +133,12 @@ describe('P0-1 · Venice key rotation cannot borrow prior proof without credenti
     const turn = {
       ...decodeChatRequest({ model: FLASH_PUBLIC, messages: [{ role: 'user', content: 'hi' }] }),
       requestId: 'req-v1', deadline: Date.now() + 60_000,
-      session: { id: 's1', scope: 'c1', generation: 1, source: 'gateway', subscriptionOnly: true, background: false, unattended: false },
+      session: { id: 's1', scope: clientId, generation: 1, source: 'gateway', subscriptionOnly: true, background: false, unattended: false },
       affinity: { kind: 'none' },
     } as unknown as GatewayTurn
-    await expect(Array.fromAsync(engine.run(turn, new AbortController().signal))).rejects.toMatchObject({ status: 503 })
+    await expect(async () => {
+      for await (const _ of engine.run(turn, new AbortController().signal)) { /* Drain the stream. */ }
+    }).rejects.toMatchObject({ status: 503 })
     expect(sent).toBe(0)
 
     // Re-seed Key A proof, then rotate silently to Key B and check Desktop / Cache-Warm verifyPlanKey
@@ -168,6 +174,8 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
     const registry = createChannelRegistry(() => ({ [ref]: profile }), () => plan.endpoints.map(e => ({ ...e, baseURL: base })))
     const target = { route: routeId, baseURL: base, model: mdl, provider: ref, ref }
     const makeWin = () => {
+      const grants = openGrants(root)
+      disposers.push(() => grants.issuer.close())
       const store = {
         unreadable: false, incomplete: false,
         read: () => structuredClone(plan),
@@ -184,7 +192,7 @@ describe('P0-2 · Disabling a 4-tier overageConsent account revokes consent (re-
         lines, registry, store: store as never,
         profileOf: () => ({ profile, target }), otherModels: () => explicit ? [{ id: explicit }] : [], current: () => true,
         getProviderSeq: () => 1, resolveCredential: async () => ({ value: token }),
-      }, new Map(), () => {})
+      }, grants, () => {})
       return { lines, gwRoutes }
     }
     const consentCount = () => {
@@ -251,9 +259,12 @@ describe('P0-3 · MiMo SGP/AMS desktop & warm strictly enforce tp- key on unread
     disposers.push(() => { end.abort(); hp.dispose() })
     const lines = new Lines({
       store: store as never, registry, check: hp.check, keyStamp: hp.keyStamp,
-      credentialCheck: (hp as { credentialCheck?: unknown }).credentialCheck,
-      target: (e, m, s) => { const { target: { ref: r, ...t } } = hp.profileOf(e, m, s); return { ...t, provider: r } },
-    } as never)
+      credentialCheck: hp.credentialCheck,
+      target: (endpoint, model, strict) => {
+        const { target: { ref, ...target } } = hp.profileOf(endpoint, model, strict)
+        return { ...target, provider: ref }
+      },
+    })
     disposers.push(() => lines.dispose())
 
     expect((lines as { needsKeyCheck?(r: string): boolean }).needsKeyCheck?.(routeId)).toBe(true)
@@ -351,10 +362,12 @@ describe('P0-4 · Plugin disable never restores default model when effective sta
 describe('P0-5 · Command Code uses strict billing parser and requires fresh verified reading', () => {
   it('rejects purchasedCredits>0, freeCredits-only, and HTTP 403/404/non-JSON failures, and blocks desktop before fresh valid read', async () => {
     const activeSub = [{ status: 'active', currentPeriodStart: new Date(T0 - HOUR).toISOString(), currentPeriodEnd: FUTURE_ISO }]
+    const read = getQuotaReader('command-code')
+    assert.ok(read, 'Command Code quota reader is registered')
     const readCc = async (creditsRes: Response, subsRes: Response = Response.json(activeSub)) => {
       vi.stubGlobal('fetch', async (url: string) => url.endsWith('/credits') ? creditsRes : url.endsWith('/subscriptions') ? subsRes : Response.json({}))
-      return getQuotaReader('command-code')!({
-        binding: { route: 'command-code', baseURL: 'https://api.commandcode.ai/provider/v1' },
+      return read({
+        binding: { route: 'command-code', ref: 'command-code', model: 'deepseek/deepseek-v4.1-flash', baseURL: 'https://api.commandcode.ai/provider/v1' },
         token: 'cc-test', signal: new AbortController().signal,
       })
     }

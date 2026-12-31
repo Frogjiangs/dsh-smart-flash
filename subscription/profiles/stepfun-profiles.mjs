@@ -96,7 +96,7 @@ export const STEPFUN_STEP_PLAN_GLOBAL = Object.freeze({
   keyPage: 'platform.stepfun.ai/step-plan',
   intro: {
     zhName: '阶跃星辰 Step Plan（国际区）', enName: 'StepFun Step Plan Global',
-    keywords: ['阶跃星辰', '阶跃', '国际区', 'jieyuexingchen', 'jieyue', 'step plan', 'stepfun.ai'],
+    keywords: ['阶跃星辰', '阶跃', '国际区', 'jieyuexingchen', 'jieyue', 'jyx', 'step plan', 'stepfun.ai'],
     planNote: {
       zh: '仅限预付费 Step Plan。查不到余量，先到期的加油包可能先扣。请逐号确认。Flash 月上限为套餐的 10%。',
       en: 'Prepaid Step Plan only. Quota is unavailable and earlier-expiring packs may be used first. Confirm each account. Flash has a 10% monthly cap.',

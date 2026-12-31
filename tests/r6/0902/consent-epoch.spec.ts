@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { defaultEndpoints } from '../../../src/endpoints.ts'
 import { LocalEndpointStore } from '../../../src/endpoint-store.ts'
 import { createChannelRegistry } from '../../../subscription/channels.ts'
+import { openGrants } from '../../../subscription/gateway-grants.ts'
 import { createGatewayRoutes } from '../../../subscription/gateway-routes.ts'
 import { Lines } from '../../../subscription/lines.ts'
 import { planKey, PlanConsent } from '../../../subscription/plan-consent.ts'
@@ -34,10 +35,12 @@ function windows(route: string, token: string) {
       check: async () => ({ ...target, account: 'one-wallet', eligible: true, quotaUnknown: true, reason: p.quotaCredential ? 'QUOTA_KEY_NOT_CONFIGURED' : 'UNSUPPORTED_QUOTA_KIND', checkedAt: Date.now() }),
     })
     cleanup.push(() => { lines.dispose(); store.close() })
+    const grants = openGrants(dir)
+    cleanup.push(() => grants.issuer.close())
     const routes = createGatewayRoutes({
       lines, store, registry, profileOf: () => ({ profile, target }), otherModels: () => explicit ? [{ id: explicit }] : [],
       current: () => true, getProviderSeq: () => 1, resolveCredential: async () => ({ value: token }),
-    }, new Map(), () => {})
+    }, grants, () => {})
     function toggle(enabled: boolean) {
       const plan = lines.endpointPlan()
       lines.save({ ...plan, endpoints: plan.endpoints.map(e => ({ ...e, enabled: e.id === ep.id && enabled })) })

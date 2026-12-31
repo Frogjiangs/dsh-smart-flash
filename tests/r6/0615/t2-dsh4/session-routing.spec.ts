@@ -73,8 +73,8 @@ function adapter(mode: 'subscription' | 'payg' | 'mismatch' | 'busy' | 'hang' = 
   })
   async function run(options: { purpose?: string; sessionId?: string; signal?: AbortSignal; allowOfficialFallback?: boolean; subscriptionOnly?: boolean; droppable?: boolean }) {
     const outer = Object.freeze({ provider: LIVE_PROVIDER, model: LIVE_MODEL, messages: [prompt()], ...options })
-    const chunks = await Array.fromAsync(stream(outer as GenerateOptions<string>))
-    const last = chunks.at(-1)
+    let last: StreamChunk | undefined
+    for await (const chunk of stream(outer as GenerateOptions<string>)) last = chunk
     assert.ok(last?.type === 'finish')
     return last.reason.kind === 'error' ? last.reason.failure.code : last.reason.kind
   }

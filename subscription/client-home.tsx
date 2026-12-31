@@ -9,6 +9,7 @@ import {
 } from './client-live.tsx'
 import type {Diags,HomePosition,OpenManage,PanelProps} from './client-panel-types.ts'
 import {usesShortNameInPickedNote} from './profiles/builtin.ts'
+import {selectedRouteName} from './client-route-label.ts'
 import {openAddAccount} from './client-accounts.tsx'
 import {DifferenceCard,LOGIN_NOTICE_SUMMARY,isLoginNotice} from './client-differences.tsx'
 import {NotSaved} from './client-cells.tsx'
@@ -17,7 +18,7 @@ import {AddAccountRow,GlobalBar,QuotaBlock,ShareMode} from './client-home-parts.
 import {TopologyView,revealDetails} from './client-line-details.tsx'
 import {BackgroundCount,backgroundSpend,type BackgroundSwitch} from './client-manage.tsx'
 import {openDshModelSettings,type SettingsPage} from './client-open-settings.ts'
-import {autoBalanceWarning,officialRow,ownAccount,quotaLines} from './client-quota.ts'
+import {autoBalanceWarning,nextQuotaNote,officialRow,ownAccount,quotaLines} from './client-quota.ts'
 import {SessionAccount,ReceiptList,SentFacts,type IssueJump,type ReceiptSets} from './client-receipts.tsx'
 import {shareModeLabel} from './client-share.tsx'
 import {ChevronIcon,SrOnly} from './client-ui.tsx'
@@ -35,12 +36,12 @@ function pickedAway(view:LiveViewExt,diag:RouteMeterDiagnosis|undefined):{why?:s
   return {why:why+(isOfficialBalanceRoute(view.pick)?t('，先用订阅账号',', so subscriptions are used for now'):t('，先用别的订阅账号',', so other subscriptions are used for now'))}
 }
 
-export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number};channels?:readonly {id:string;name:string}[]},away?:{why?:string}):string{
+export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number};channels?:readonly {id:string;name:string;guideId?:string}[]},away?:{why?:string}):string{
   const p=view.picked
   if(!p||typeof p.at!=='number'||!Number.isFinite(p.at)||p.at<=0)return ''
   const valid=plainRoute(view.pick)
   const routeLabel=usesShortNameInPickedNote(view.pick)?pickShort(view.pick):isOfficialBalanceRoute(view.pick)?routeName(view.pick)
-    :view.channels?.find(c=>c.id===view.pick)?.name??routeName(view.pick)
+    :selectedRouteName(view.channels?.find(c=>c.id===view.pick))??routeName(view.pick)
   const to=view.pick==='auto'?t('「自动」','Auto'):!valid?undefined:away?t('优先用 '+routeLabel,'prefer '+routeLabel):t('只用 '+routeLabel,`${routeLabel} only`)
   if(to===undefined)return ''
   const d=new Date(p.at)
@@ -147,8 +148,11 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const callout=view.endpointsLocked?calloutIssue(issue)
     :(needsModel&&issue?.kind==='payg-fallback')||(noneSetUp&&!(issue?.route&&isPaygRoute(view,issue.route)))||(wait?.resting&&issue?.route&&diags[issue.route]!.tone==='warn')?undefined:calloutIssue(issue)
   const calloutRoute=callout&&callout.kind!=='all-disabled'?(callout.route??(view.pick!=='auto'?view.pick:undefined)):undefined
-  const costHint=view.nextAuto&&!isPaygRoute(view,view.nextAuto.route)?autoBalanceWarning(view):undefined
-  const nextLine=!needsModel&&!sessionOnly&&view.nextAuto&&diags[view.nextAuto.route]?.state==='ready'&&callout?.kind!=='payg-fallback'?nextAutoText(view.nextAuto,view):undefined
+  const lines=noneSetUp?[]:quotaLines(view,now,cap,!needsModel)
+  const next=view.nextAuto
+  const costHint=next&&!isPaygRoute(view,next.route)?autoBalanceWarning(view):undefined
+  const nextLine=!needsModel&&!sessionOnly&&next&&diags[next.route]?.state==='ready'&&callout?.kind!=='payg-fallback'
+    ?[nextAutoText(next,view),nextQuotaNote(lines.find(l=>l.route===next.route),now)].filter(Boolean).join(' · '):undefined
   const hostNote=view.message===view.keepWarm?.offUnsaved?undefined:safeText(view.message,240)
   const settingsNotice=safeText(view.settingsNotice,240)
   const defaultModel=sessionOnly?undefined:view.defaultModel
@@ -311,7 +315,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
       </div>}
       {awakeFailed&&<p className="sfl-warn-text sfl-awake-banner" role="status" data-sfl="keep-awake-failed">{t(AWAKE_FAILED,'Could not prevent sleep. Adjust the sleep timeout in system power settings.')}</p>}
     </details>}
-    {!noneSetUp&&quotaLines(view,now,cap,!needsModel).filter(line=>!notSetUp(diags[line.route]!)).map(line=>{
+    {lines.filter(line=>!notSetUp(diags[line.route]!)).map(line=>{
       const covered=callout?.action?.kind==='settings'&&calloutRoute===line.route
       const repair=covered||isPaygRoute(view,line.route)?undefined:{open:triggerOpenSettings,blocked:busy!==null||openingSettings}
       return <QuotaBlock key={line.route} line={line} repair={repair} openManage={openManage}/>

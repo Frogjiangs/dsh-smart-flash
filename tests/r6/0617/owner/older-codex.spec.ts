@@ -12,7 +12,7 @@ const rows = 'request_max_retries = 0\nstream_max_retries = 0\n'
 function setup(eol = '\n') {
   const home = mkdtempSync(join(tmpdir(), 'older-codex-')), dir = join(home, '.codex'), file = join(dir, 'config.toml')
   mkdirSync(dir)
-  const cli = (...args: string[]): Promise<any> => runCli([...args, '--json'], { homedir: home, env: { SMART_FLASH_TOKEN: 'a'.repeat(43) } })
+  const cli = (...args: string[]) => runCli([...args, '--json'], { homedir: home, env: { SMART_FLASH_TOKEN: 'a'.repeat(43) } })
   const read = () => readFileSync(file, 'utf8')
   /** The current entry between the user's own settings, then the same as an older version left it. */
   async function older(edit = (text: string) => text) {
@@ -27,7 +27,7 @@ function setup(eol = '\n') {
   }
   return { file, cli, read, older, end: () => rmSync(home, { recursive: true, force: true }) }
 }
-const doctor = async (cli: ReturnType<typeof setup>['cli']) => (await cli('doctor', 'codex-cli', '--offline')).checks.find((c: any) => c.id === 'codex-cli')
+const doctor = async (cli: ReturnType<typeof setup>['cli']) => (await cli('doctor', 'codex-cli', '--offline')).checks?.find(c => c.id === 'codex-cli')
 
 it.each(['\n', '\r\n'])('knows the entry of an older version and removes only its two extra lines (%j)', async eol => {
   const s = setup(eol)
@@ -114,6 +114,9 @@ it.each([true, false])('keeps the token out of the commands Codex runs, and brin
 })
 
 it.each(['sh', 'pwsh'] as const)('does the same in the start command for %s', async shell => {
-  const { launch } = await setup().cli('init', 'codex-cli', '--shell', shell)
-  expect(launch).toContain(' -c shell_environment_policy.set.SMART_FLASH_TOKEN=')
+  const s = setup()
+  try {
+    const { launch } = await s.cli('init', 'codex-cli', '--shell', shell)
+    expect(launch).toContain(' -c shell_environment_policy.set.SMART_FLASH_TOKEN=')
+  } finally { s.end() }
 })

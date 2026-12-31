@@ -193,7 +193,9 @@ function writeOff(state: LinesState, bounded: boolean): void {
   const write = () => {
     const disk = store.read()
     if (store.unreadable === true) return
+    const unseen = disk.revision !== state.storedPlan.revision
     state.storedPlan = state.normalized(officialOnIn(disk) ? store.save(offIn(disk)) : disk)
+    if (unseen) state.receiptGaps++
     state.offPending = false
     state.unsaved.add('lines')
   }

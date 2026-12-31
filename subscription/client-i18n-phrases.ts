@@ -388,6 +388,7 @@ export const EXACT: Readonly<Record<string, string>> = {
   '官方余额未开启：付款来源没存上，请稍后再试。': "Official Balance is still off. Couldn't save the payment source. Try again shortly.",
   '官方余额不足，已自动关闭。这个会话已改回「自动」': 'Official balance insufficient; turned off automatically. This chat was switched back to Auto',
   '官方余额已关闭，这个会话已改回「自动」': 'Official Balance is off; this chat was switched back to Auto',
+  '原来指定的订阅线路已移除，这个会话已改回「自动」': 'The selected subscription route was removed. This chat switched back to Auto.',
   '合计上限请填正整数，或选自动。': 'Enter a positive integer for the combined limit, or choose Auto.',
   '并发上限模式只能是自动或固定。': 'Concurrency limit mode must be Auto or Fixed.',
   '找不到这个账号，可能在别处删了。': 'Account not found; it may have been deleted elsewhere.',

@@ -79,11 +79,12 @@ test('keep ordinary multi-segment paths, escaped text, model namespaces, case an
 test('token paths do not put opaque credentials in a provider address', () => {
   const token = '0123456789abcdef'.repeat(2)
   for (const suffix of [`token/${token}/v1`, `ToKeN/${'a'.repeat(32)}`, `to%6ben%2F${token}/api`,
-    ...['key/', 'secret/', 'auth/', 'api-token/', 'token//', 'token/./', 'token/%2E/'].map(p => p + token + '/v1')]) {
+    ...['key/', 'keys/', 'secret/', 'auth/', 'api-token/', 'auth-token/', 'Auth_Token/', 'bearer/',
+      'token//', 'token/./', 'token/%2E/'].map(p => p + token + '/v1')]) {
     reject({ baseURL: draft.baseURL + '/' + suffix }, 'address')
   }
   for (const suffix of ['token/v1', 'token/usage/v1', 'key/v1', 'auth/standard/v1',
-    'token-plan/Engineering-West/v1', 'tenant/' + token + '/v1']) {
+    'token-plan/Engineering-West/v1', 'keys/public/v1', 'bearer/v1', 'auth-token/info/v1', 'tenant/' + token + '/v1']) {
     const baseURL = draft.baseURL + '/' + suffix
     assert.equal(make({ baseURL }).plan?.baseURL, baseURL)
   }

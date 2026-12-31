@@ -2,7 +2,7 @@
 import {LIMIT_GUARD,beginsLikeKey,type EndpointConfig,type EndpointPlan} from '../src/endpoints.ts'
 import type {LiveChannelInfo,LiveView} from './contracts.ts'
 import type {PlanNoticeKey} from './probe-format-i18n.mjs'
-import {CORE_ROUTE_IDS,ROUTE_DEFAULT_PROVIDERS,ROUTE_LABELS} from './profiles/builtin.ts'
+import {BUILTIN_PROFILE_DEFS,CORE_ROUTE_IDS,ROUTE_DEFAULT_PROVIDERS,ROUTE_LABELS} from './profiles/builtin.ts'
 import {addressLike} from './channels-helpers.ts'
 import {typedKey} from './secret-shape.ts'
 import {t,trBuiltinName} from './client-i18n.ts'
@@ -20,6 +20,13 @@ export type RouteMeta=Readonly<Record<string,{name?:string;defaultProvider?:stri
 /** 服务列出的 DSH 提供商：编号、显示名、归哪条线。 */
 export type Providers=LiveView['providers']
 type Rows=Pick<EndpointPlan,'endpoints'>
+
+/** Only sessions on a custom route lose their choice when its last binding is removed. */
+export function removalNotice(row:EndpointConfig,plan:Rows):string {
+  const keep=t('仅从 Smart Flash 移出，保留你在 DSH「设置 → 模型」里的账号与密钥。',' This only removes it from Smart Flash. Your account and keys will stay in DSH under Settings → Models.')
+  if(BUILTIN_PROFILE_DEFS.some(p=>p.id===row.route)||plan.endpoints.some(e=>e.route===row.route&&e.id!==row.id))return keep
+  return keep+t('指定此线路的会话将切回「自动」。',' Sessions set to this route will switch back to Auto.')
+}
 
 export const parentLabel=(route:string,meta?:RouteMeta):string=>{
   const name=meta?.[route]?.name??PARENT[route]??route

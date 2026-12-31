@@ -2,6 +2,7 @@
  * statusOf 判定，不另写一套规则；题目自己写了 status 的照用。文字和事实逐字对应，没列出的原因直接报错，不猜。 */
 import {createElement,type ComponentProps} from 'react'
 import type {EndpointPlan} from '../../../src/endpoints.ts'
+import type {SubscriptionActivity,SubscriptionReceipt} from '../../../subscription/bridge-port.ts'
 import {EndpointEditor as Editor} from '../../../subscription/client-endpoints.tsx'
 import {DEFAULT_REF} from '../../../subscription/client-providers.ts'
 import type {LiveEndpointStatus,LiveMeter,LiveStatus,LiveView} from '../../../subscription/contracts.ts'
@@ -11,6 +12,14 @@ import {DEFAULT_REGISTRY,isAllowedChannel} from '../../../subscription/channels.
 import * as quota from '../../../subscription/client-quota.ts'
 import {PAUSED} from '../../../subscription/failures.ts'
 import {nearestStatus,statusOf,type LineFacts} from '../../../subscription/lines.ts'
+
+type ServedFields='accounts'|'capacity'|'channels'|'groups'|'projection'|'routeStatus'|'sharePolicy'
+export type ViewFixture=Omit<LiveViewExt,ServedFields>&Partial<Pick<LiveViewExt,ServedFields>>
+
+/** 旧题把这些字段留给 served，避免改方案、读数或时钟后沿用旧状态。 */
+export function fixtureView(view:ViewFixture):LiveViewExt {
+  return live.asLiveView(view)
+}
 
 const says=(facts:Partial<LineFacts>,...reasons:string[])=>reasons.map(r=>[r,facts] as const)
 /** 停用中（没说几点回来）：时刻写无穷远，下面再去掉。 */
@@ -78,64 +87,68 @@ function lineStatus(e:Row,plan:EndpointPlan|undefined,meter:LiveMeter|undefined,
 type Providers=ComponentProps<typeof Editor>['providers']
 export function servedStatuses(plan:EndpointPlan,statuses:readonly LiveEndpointStatus[],now=Date.now(),
   meterOf:(e:LiveEndpointStatus)=>LiveMeter|undefined=()=>({eligible:true,checkedAt:now}),providers?:Providers):LiveEndpointStatus[] {
-  return statuses.map(e=>({...e,status:lineStatus(e as Row,plan,meterOf(e),now,providers)}))
+  return statuses.map(e=>({...e,status:lineStatus(e,plan,meterOf(e),now,providers)}))
 }
 /** 只挂管理页的题：状态按方案和 DSH 现有的供应商名单补。 */
 export function EndpointEditor(props:ComponentProps<typeof Editor>) {
-  const statuses=servedStatuses(props.plan,props.statuses as readonly LiveEndpointStatus[],undefined,undefined,props.providers)
+  const statuses=servedStatuses(props.plan,props.statuses,undefined,undefined,props.providers)
   return createElement(Editor,{...props,statuses})
 }
 /** 真服务每次都带 projection（index.ts 的面板回应，bridge-port.ts 的 project）。题目只写了回执的，照回执补出来。 */
-function recorded<V extends LiveView>(view:V):V {
-  if((view as LiveViewExt).projection)return view
-  const rows=view.receipts.filter(live.isRecord).sort((a,b)=>(b.at??0)-(a.at??0)) as unknown as LiveView['receipts']
-  const lane=(auxiliary:boolean)=>{
+function recorded(view:ViewFixture):LiveViewExt['projection'] {
+  if(view.projection)return view.projection
+  const rows=view.receipts.filter(live.isRecord).sort((a,b)=>(b.at??0)-(a.at??0))
+  const isSettled=(r:LiveView['receipts'][number]):r is LiveView['receipts'][number]&Pick<SubscriptionReceipt,'state'>=>
+    r.state==='ok'||r.state==='refused'||r.state==='unknown'||r.state==='cancelled'
+  const lane=(auxiliary:boolean):SubscriptionActivity=>{
     const own=rows.filter(r=>(r.auxiliary===true)===auxiliary),running=own.find(r=>r.state==='pending'||r.state==='running')
-    const done=own.find(r=>['ok','refused','unknown','cancelled'].includes(r.state))
+    const done=own.find(isSettled)
     const sent=(r:LiveView['receipts'][number])=>({route:r.route,endpointId:r.endpointId,provider:r.provider,model:'',admittedAt:r.at})
     return {...running?{active:sent(running)}:{},...own[0]?{lastDispatch:sent(own[0])}:{},
       ...done?{lastReceipt:{...sent(done),state:done.state,input:done.input,output:done.output}}:{}}
   }
-  return {...view,projection:{...lane(false),auxiliary:lane(true)}}
+  return {...lane(false),auxiliary:lane(true)}
 }
 /** 真服务每次都带这几份（lines.ts view()）。题目没写的按方案和各行状态补，以后加一份只改这里。 */
-function whole<V extends LiveView>(view:V):V {
+function whole(view:ViewFixture) {
   const {groups,endpoints}=view.endpointPlan,rowOf=(id:string)=>view.endpoints.find(e=>e.id===id)
   const on=endpoints.filter(e=>e.enabled&&rowOf(e.id)?.state!=='disabled'),sum=(ids:readonly {id:string}[],of:(e:LiveEndpointStatus)=>number)=>
     ids.reduce((n,{id})=>n+(rowOf(id)?of(rowOf(id)!):0),0)
   const totalLimit=sum(on,e=>e.limit)
   return {
-    channels:[...new Set(endpoints.map(e=>e.route))].flatMap(id=>{
+    ...view,
+    channels:view.channels??[...new Set(endpoints.map(e=>e.route))].flatMap(id=>{
       const c=DEFAULT_REGISTRY.get(id),own=endpoints.filter(e=>e.route===id)
       return c&&isAllowedChannel(c)?[{id,name:c.name,shortName:c.shortName,billing:c.billing,quota:c.quota,enabled:own.some(e=>e.enabled),
         limit:sum(own,e=>e.limit)||c.defaultLimit,limitSource:c.limitSource,defaultProvider:c.defaultProvider}]:[]
     }),
-    capacity:{totalLimit,totalEffectiveLimit:totalLimit,totalInFlight:sum(endpoints,e=>e.inFlight)},
-    accounts:[],
-    ...view,
+    capacity:view.capacity??{totalLimit,totalEffectiveLimit:totalLimit,totalInFlight:sum(endpoints,e=>e.inFlight)},
+    accounts:view.accounts??[],
     groups:groups.map(g=>view.groups?.find(x=>x.id===g.id)??({id:g.id,route:g.route,label:g.label,limit:g.limit,limitSource:'default',limitMode:'auto',
       inFlight:rowOf(endpoints.find(e=>e.group===g.id)?.id??'')?.groupInFlight??0})),
-  }
+  } satisfies ViewFixture
 }
-export function served<V extends LiveView>(given:V,now=Date.now()):V {
-  const view=recorded(whole(given))
+export function served(given:ViewFixture,now=Date.now()):LiveViewExt {
+  const view=whole(given)
   const meterOf=(e:{route:string;group:string})=>
     view.accounts?.find(a=>a.group===e.group)?.meter??(view.accounts?.length?undefined:view.meters[e.route])
-  const endpoints=servedStatuses(view.endpointPlan,view.endpoints,now,meterOf,(view as {providers?:Providers}).providers)
+  const endpoints=servedStatuses(view.endpointPlan,view.endpoints,now,meterOf,view.providers)
   const of=(own:readonly LiveEndpointStatus[],busy=0):LiveStatus|undefined=>
     own.length?nearestStatus(own.map(e=>e.status!),busy>0||own.some(e=>e.inFlight>0)):undefined
   const routes=[...new Set(endpoints.map(e=>e.route))]
   return {...view,endpoints,
+    projection:recorded(view),
+    sharePolicy:view.sharePolicy??{mode:'balance',weights:{},order:[],counts:{}},
     meters:Object.fromEntries(Object.entries(view.meters).map(([r,m])=>[r,m&&shown(m,now)])),
     routeStatus:view.routeStatus??Object.fromEntries(routes.map(r=>[r,of(endpoints.filter(e=>e.route===r))])),
-    ...view.accounts?{accounts:view.accounts.map(a=>({...a,...a.meter?{meter:shown(a.meter,now)}:{},
+    accounts:view.accounts.map(a=>({...a,...a.meter?{meter:shown(a.meter,now)}:{},
       status:a.status??of(endpoints.filter(e=>e.group===a.group),a.inFlight)
-        ??judge({on:true,busy:a.inFlight,limit:a.limit,metered:true,...meterFacts(a.meter,a)},now)}))}:{},
+        ??judge({on:true,busy:a.inFlight,limit:a.limit,metered:true,...meterFacts(a.meter,a)},now)})),
   }
 }
 
 /** 直接调面板函数的题：先把视图补上状态再传进去，时刻用题目传的那个。 */
-const isView=(x:unknown):x is LiveViewExt=>live.isRecord(x)&&live.isRecord(x.endpointPlan)&&Array.isArray(x.endpoints)
+const isView=(x:unknown):x is ViewFixture=>live.isRecord(x)&&live.isRecord(x.endpointPlan)&&Array.isArray(x.endpoints)
 const auto=<A extends unknown[],R>(f:(...a:A)=>R)=>(...a:A):R=>{
   const now=a.findLast((x):x is number=>typeof x==='number'&&x>1e12)
   return f(...a.map(x=>isView(x)?served(x,now):live.isRecord(x)&&isView(x.view)?{...x,view:served(x.view,x.now as number|undefined??now)}:x) as A)

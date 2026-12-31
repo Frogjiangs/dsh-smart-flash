@@ -29,7 +29,7 @@ function pair(route: 'go' | typeof paid, meter = false) {
   const window = () => {
     const store = new LocalEndpointStore(join(root, 'endpoints.sqlite'), seed)
     const check = vi.fn(async () => ({ route, provider: 'example', model: 'example', baseURL: 'https://example.org',
-      eligible: true, checkedAt: Date.now() }))
+      account: route, eligible: true, checkedAt: Date.now() }))
     const lines = new Lines({ store, file, registry: DEFAULT_REGISTRY, ...meter && { check }, target: ep => ({
       route: ep.route, provider: ep.providerRef ?? DEFAULT_REGISTRY.get(ep.route)!.defaultProvider!,
       baseURL: DEFAULT_REGISTRY.get(ep.route)!.approvedBaseURLs[0]!, model: 'deepseek-v4.1-flash',

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { model, ownerFixture } from '../0617/owner/fixture.ts'
 
-const preview = (harnessId: string) => ({ kind: 'gatewayPreview', model, harnessId, wire: 'openai-chat' })
+const preview = (harnessId: string) => ({ kind: 'gatewayPreview', model, harnessId, wire: 'openai-chat' } as const)
 const restart = async (f: Awaited<ReturnType<typeof ownerFixture>>) => {
   f.deps.port = f.initial.port
   await f.command({ kind: 'setGatewayEnabled', enabled: false })

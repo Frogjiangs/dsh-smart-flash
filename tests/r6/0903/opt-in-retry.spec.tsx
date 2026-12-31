@@ -2,6 +2,7 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {expect,it,vi} from 'vitest'
+import type {EndpointPlan} from '../../../src/endpoints.ts'
 import {AddAccountDialog,type AccountsApi} from '../../../subscription/client-accounts.tsx'
 import {runAccountCommand,type BindAccount} from '../../../subscription/accounts.ts'
 
@@ -16,7 +17,7 @@ const cmd:BindAccount={kind:'bindAccount',route,ref:route,label:'Work',source:ro
 it.each(['off','removed','replaced'])('verification after a rejected key respects a link that was %s',async state=>{
   const endpoints=state==='removed'?[]:[{...endpoint,enabled:state!=='off',id:state==='replaced'?'other':id}]
   const save=vi.fn(),verify=vi.fn()
-  await expect(runAccountCommand(cmd,{read:()=>({endpoints,groups:[group]}),save,verify,check:vi.fn()})).rejects.toThrow('ACCOUNT_LINK_CHANGED')
+  await expect(runAccountCommand(cmd,{read:()=>({revision:1,endpoints,groups:[group]}),save,verify,check:vi.fn()})).rejects.toThrow('ACCOUNT_LINK_CHANGED')
   expect(save).not.toHaveBeenCalled()
   expect(verify).not.toHaveBeenCalled()
 })
@@ -74,7 +75,7 @@ it.each(['off','removed'])('will not restore a second account after a lost reply
   const {expectedEndpoint,...prior}=cmd
   const retry={...prior,preserveDisabled:true as const}
   const endpoints=state==='removed'?[]:[{...endpoint,enabled:false}]
-  await expect(runAccountCommand(retry,{read:()=>({endpoints,groups:[group]}),save,check:vi.fn(),verify})).rejects.toThrow('ACCOUNT_LINK_CHANGED')
+  await expect(runAccountCommand(retry,{read:()=>({revision:1,endpoints,groups:[group]}),save,check:vi.fn(),verify})).rejects.toThrow('ACCOUNT_LINK_CHANGED')
   expect(save).not.toHaveBeenCalled()
   expect(verify).not.toHaveBeenCalled()
 })
@@ -83,7 +84,7 @@ it('a previously refused second binding cannot turn on a link now disabled elsew
   const save=vi.fn(),check=vi.fn(),verify=vi.fn()
   const {expectedEndpoint,...prior}=cmd
   const endpoints=[{...endpoint,enabled:false,providerRef:'work-2'}]
-  await expect(runAccountCommand({...prior,ref:'work-2'},{read:()=>({endpoints,groups:[group]}),save,check,verify})).rejects.toThrow('ACCOUNT_LINK_CHANGED')
+  await expect(runAccountCommand({...prior,ref:'work-2'},{read:()=>({revision:1,endpoints,groups:[group]}),save,check,verify})).rejects.toThrow('ACCOUNT_LINK_CHANGED')
   for(const call of [save,check,verify])expect(call).not.toHaveBeenCalled()
 })
 
@@ -113,7 +114,7 @@ it.each(['kept','removed','not sent'])('an interrupted opt-in respects a first a
         return {endpointPlan:{groups:[group],endpoints}}
       }
       return runAccountCommand(command as BindAccount,{
-        read:()=>({endpoints,groups:[group]}),save:()=>{throw Error('unexpected save')},check:()=>{},
+        read:()=>({revision:1,endpoints,groups:[group]}),save:()=>{throw Error('unexpected save')},check:()=>{},
         verify:async()=>{checks++;return {eligible:true}},
       })
     },
@@ -361,7 +362,7 @@ it('leaves a second account off after an interrupted save, closing the dialog an
   document.body.append(el)
   const input=(key:string)=>el.querySelector<HTMLInputElement>('[data-sfl="acc-'+key+'"]')!
   const providers:Record<string,unknown>={'opencode-go':{apiKeyEnv:'EXISTING'}}
-  let plan={groups:[{id:'go-g1',route:'go',label:'Work',limit:1}],endpoints:[
+  let plan:EndpointPlan={revision:1,groups:[{id:'go-g1',route:'go',label:'Work',limit:1}],endpoints:[
     {id:'go-1',route:'go',group:'go-g1',label:'Work',providerRef:'opencode-go',enabled:true,limit:1},
   ]}
   let written=0,verified=0,drop=true
@@ -377,7 +378,7 @@ it('leaves a second account off after an interrupted save, closing the dialog an
     host:async c=>{
       if((c as {kind:string}).kind==='accountCatalog')return {models:null}
       const result=await runAccountCommand(c as BindAccount,{
-        read:()=>plan,check:()=>{},save:p=>{plan=p as typeof plan},verify:async()=>{verified++;return {eligible:true}},
+        read:()=>plan,check:()=>{},save:p=>{plan=p},verify:async()=>{verified++;return {eligible:true}},
       })
       if(drop){drop=false;throw Error('TIMEOUT')}
       return result

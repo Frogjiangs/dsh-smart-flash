@@ -162,14 +162,17 @@ test('never auto-install a major version or one after a consent change, offer no
 test('confirm the update that tightens subscription URLs even when skipping that release', async t => {
   const text = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8')
   const current = selectRelease(text('CHANGELOG.md'), JSON.parse(text('package.json')).version)
-  const migration = '0.9.7', next = '0.9.9'
+  const migration = '0.9.7', next = '0.9.9', target = '0.9.15'
+  const internal = ['0.9.6', '0.9.8', '0.9.10', '0.9.11', '0.9.12', '0.9.13', '0.9.14']
   const boundary = current.history.findIndex(r => r.version === migration)
   assert(boundary >= 0, 'Missing public 0.9.7 subscription URL migration notes')
   const history = current.history.slice(boundary)
   assert.equal(history[1]?.version, '0.9.5', 'The preceding public release is 0.9.5')
   const migrationManifest = releaseFacts({ version: migration, history }, bytes)
   const nextIndex = current.history.findIndex(r => r.version === next)
-  assert(!current.history.some(r => r.version === '0.9.8'), 'Internal build must not be an update target')
+  for (const version of internal) {
+    assert(!current.history.some(r => r.version === version), 'Internal build must not be an update target: ' + version)
+  }
   assert.equal(nextIndex, boundary - 1, 'Expected 0.9.9 directly after the public migration')
   assert(nextIndex >= 0, 'Missing public 0.9.9 update notes')
   const nextRelease = current.history[nextIndex]
@@ -178,9 +181,24 @@ test('confirm the update that tightens subscription URLs even when skipping that
     assert(nextRelease.notes.includes('/blob/v' + next + '/docs/TROUBLESHOOTING.' + suffix + '#'), 'Link to local recovery')
   }
   const nextManifest = releaseFacts({ version: next, history: current.history.slice(nextIndex) }, bytes)
+  const targetIndex = current.history.findIndex(r => r.version === target)
+  assert(targetIndex >= 0, 'Missing public 0.9.15 update notes')
+  assert.equal(targetIndex, nextIndex - 1, 'Expected 0.9.15 directly after 0.9.9')
+  const targetRelease = current.history[targetIndex]
+  const [zh, en] = targetRelease.notes.split('\n### English\n')
+  const docs = 'https://github.com/Frogjiangs/dsh-smart-flash/blob/v' + target + '/docs/'
+  for (const [notes, upgrade, recovery] of [
+    [zh, 'INSTALL.zh-CN.md#更新', 'TROUBLESHOOTING.zh-CN.md#更新后插件不见了'],
+    [en, 'INSTALL.md#update', 'TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update'],
+  ]) {
+    assert(notes.includes('](' + docs + upgrade + ')'), 'Link to the upgrade instructions for older versions: ' + upgrade)
+    assert(notes.includes('](' + docs + recovery + ')'), 'Link to the local recovery instructions: ' + recovery)
+  }
+  const targetManifest = releaseFacts({ version: target, history: current.history.slice(targetIndex) }, bytes)
   assert.deepEqual(migrationManifest, { version: migration, manual: migration, sha256 })
   assert.deepEqual(nextManifest, { version: next, manual: migration, sha256 })
-  for (const manifest of [migrationManifest, nextManifest]) {
+  assert.deepEqual(targetManifest, { version: target, manual: migration, sha256 })
+  for (const manifest of [migrationManifest, nextManifest, targetManifest]) {
     const { version } = manifest
     for (const installed of ['0.9.4', '0.9.5']) {
       const transition = installed + ' → ' + version
@@ -199,6 +217,9 @@ test('confirm the update that tightens subscription URLs even when skipping that
       await restarted.tick()
       const state = restarted.view()
       assert.deepEqual([state.mode, state.available, state.manual], ['auto', version, true], transition)
+      if (version === target) for (const skipped of internal) {
+        assert.throws(() => restarted.command({ kind: 'installUpdate', version: skipped }), { message: 'INVALID_UPDATE_COMMAND' })
+      }
       assert.equal(f.github.downloads, 0, transition)
       assert.deepEqual(f.installs, [], transition)
       restarted.command({ kind: 'installUpdate', version })
@@ -209,19 +230,23 @@ test('confirm the update that tightens subscription URLs even when skipping that
     }
   }
   // Users who already accepted this migration keep automatic updates for ordinary releases.
-  const f = fixture(t)
-  f.load()
-  f.swap(migration)
-  f.manager.answer = { application: 'applied', stage: 'enable' }
-  f.github.next = nextManifest
-  const u = f.load()
-  await u.tick()
-  assert.deepEqual([u.view().available, u.view().manual], [next, false])
-  u.command({ kind: 'updateMode', mode: 'auto' })
-  await u.tick()
-  assert.equal(f.github.downloads, 1)
-  assert.deepEqual(f.installs, [archive(next)])
-  assert.equal(u.view().notice, 'restart')
+  for (const [installed, manifest] of [[migration, nextManifest], [migration, targetManifest], [next, targetManifest]]) {
+    const { version } = manifest
+    const transition = installed + ' → ' + version
+    const f = fixture(t)
+    f.load()
+    f.swap(installed)
+    f.manager.answer = { application: 'applied', stage: 'enable' }
+    f.github.next = manifest
+    const u = f.load()
+    await u.tick()
+    assert.deepEqual([u.view().available, u.view().manual], [version, false], transition)
+    u.command({ kind: 'updateMode', mode: 'auto' })
+    await u.tick()
+    assert.equal(f.github.downloads, 1, transition)
+    assert.deepEqual(f.installs, [archive(version)], transition)
+    assert.equal(u.view().notice, 'restart', transition)
+  }
 })
 
 test('no answer from GitHub stays quiet until the next day', async t => {

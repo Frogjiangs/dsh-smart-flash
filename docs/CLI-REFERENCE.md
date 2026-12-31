@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **Install a separate copy.** To type `smart-flash` anywhere, install it globally:
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.9/dsh-smart-flash-0.9.9.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.15/dsh-smart-flash-0.9.15.tgz
 ```
 
 npm only does the installing here. The file comes from GitHub Releases, and this project is not on npm.
@@ -40,7 +40,7 @@ The rest of this page writes `smart-flash`. Every command accepts `--lang zh` fo
 | `doctor` | Checks one tool's config and connection | No |
 | `status` | Checks the gateway and token | No |
 | `probe` | Shows what is left on a subscription | No |
-| `caps` | Limits a single tool | Yes, only the limits file |
+| `caps` | Limits a single tool | Listing is read-only. Edits write the limits file. Resetting a damaged file also creates a backup |
 | `diag` | Creates a report you can paste into an issue | No |
 | `completion` | Prints a shell completion script | No |
 | `paths` | Shows the config, state and log folders | No |
@@ -139,10 +139,15 @@ Plans: `go`, `ollama`, `nanogpt`, `mimo`, `command-code`, `synthetic`, `stepfun`
 smart-flash caps list
 smart-flash caps set openclaw --max-concurrent 1 --max-per-window 20
 smart-flash caps clear openclaw
-smart-flash caps clear --all
 ```
 
 Limits how many requests a tool can run at once (1 to 32) and how many it can start in 10 seconds (1 to 600). Without a setting there is no limit. Restart the gateway after a change. Chats in DSH are not affected.
+
+Run `smart-flash paths --json` to locate `stateDir`. Limits are stored in `gateway/client-caps.v1.json` under that directory. Update any separately installed global CLI first. Older versions can reset limits without saving a backup.
+
+- **Unsupported format or over 64 entries.** For `STORE_UNSUPPORTED`, keep the original file. Use the version that saved it or upgrade Smart Flash. Some limits may not apply. The current CLI refuses to rewrite the file.
+- **Damaged file.** `smart-flash caps list --json` can succeed with `"unreadable": true`. Check that field in scripts. Repair the file manually, or run `smart-flash caps clear --all` only if you want to reset every limit. The current CLI first saves `client-caps.v1.json.<id>.bak` in the same folder. If backup fails, the original stays intact.
+- **Clearing readable settings.** `smart-flash caps clear --all` removes only the limits this version recognises. Make your own backup first if you want to undo the change.
 
 ## diag
 
@@ -173,7 +178,8 @@ smart-flash completion pwsh | Out-String | Invoke-Expression           # PowerSh
 | `INVALID_TOKEN_ENV` | The variable name must be upper case | Use an upper-case name |
 | `GATEWAY_OFF` | The local gateway is off | Turn it on in DSH |
 | `TOKEN_MISSING`, `TOKEN_INVALID` | No token found, or it has the wrong format | Open a new terminal or set the variable again |
-| `STORE_CORRUPT` | The limits file is damaged | Run `smart-flash caps clear --all` |
-| `STORE_BUSY` | The limits file is locked by another process | Retry shortly, or remove a stale `.lock` file if no Smart Flash process is running |
+| `STORE_CORRUPT` | The limits file is damaged | See [repair and backup options](#caps) |
+| `STORE_UNSUPPORTED` | This version cannot read the format or number of entries | Keep the file. Use a compatible version and restart the gateway |
+| `STORE_BUSY` | Another process has the limits file open | Retry shortly. After all Smart Flash processes exit, remove only a stale `gateway/client-caps.v1.json.lock` |
 
 For the fields of `--json`, see [JSON and storage formats](./SCHEMA-CONTRACTS-V1.md).

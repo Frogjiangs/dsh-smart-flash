@@ -93,7 +93,7 @@ export interface GatewayStatus {
   readonly telemetry?: GatewayTelemetrySnapshot
   /** This month, kept over restarts. */
   readonly usage?: readonly ToolUsage[]
-  readonly capStore?: { readonly unreadable: boolean, readonly rejected: number }
+  readonly capStore?: { readonly unreadable: boolean, readonly rejected: number, readonly unsupported?: boolean }
   readonly models: readonly GatewayModelSummary[]
   readonly clients: readonly GatewayClientSummary[]
   readonly errorCode?: GatewayErrorCode

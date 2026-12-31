@@ -3,15 +3,13 @@ import {useId,useLayoutEffect,useRef,useState,type CSSProperties,type JSX} from 
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import {lineAccount,remainNow,remainText,shortWindow,type CapacitySummary,type LiveViewExt} from './client-live.tsx'
 import type {OpenManage,PanelProps} from './client-panel-types.ts'
-import {IDLE_LABEL,IDLE_WHY,NOT_READ,UNREAD_CELL,credentialProblem,type CellKind,type QuotaLine} from './client-quota.ts'
+import {IDLE_LABEL,IDLE_WHY,NOT_READ,UNREAD_CELL,credentialProblem,quotaTiming,type CellKind,type QuotaLine} from './client-quota.ts'
 import {shareModeLabel} from './client-share.tsx'
 import {SUBSCRIPTION_PROVIDER_COUNT} from './profiles/builtin.ts'
 import {ChevronIcon,Switch} from './client-ui.tsx'
 import {Savings} from './client-savings.tsx'
 import {clock} from './client-health.ts'
 import {localBoundary,usePlanNow} from './client-plan-guide.tsx'
-import {planTime} from './plan-time.ts'
-import {planRateWindow} from './profiles/plan-guide.mjs'
 
 function KindBar({kind,left=0}:{kind:CellKind;left?:number|undefined}):JSX.Element {
   return <span className="sfl-qbar" data-kind={kind} style={{'--sfl-fill':left.toFixed(1)+'%'} as CSSProperties} aria-hidden="true"><i/></span>
@@ -70,11 +68,7 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
   const [why,setWhy]=useState<string>()
   const {planWindow}=line
   const now=usePlanNow(planWindow!==undefined)
-  const validity=planWindow&&planRateWindow(line.route,now)
-  const timing=planWindow&&validity&&now>=validity.since?planTime(line.route,now,planWindow.model):undefined
-  const expired=validity?.expired??line.peakExpired
-  const busy=timing?.busy??line.peak
-  const estimate=timing?expired:planWindow!==undefined||line.peakEstimate
+  const {validity,timing,expired,busy,estimate}=quotaTiming(line,now)
   const next=timing?.nextAt
   const boundary=next!==undefined&&validity&&next<validity.expires?next:undefined
   const until=planWindow?(timing?.busy?clock(boundary):undefined):line.peakUntil

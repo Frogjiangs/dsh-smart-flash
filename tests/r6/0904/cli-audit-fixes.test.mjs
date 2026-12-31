@@ -15,7 +15,7 @@ const cliEntry = fileURLToPath(new URL('../../../scripts/smart-flash-cli.mjs', i
 function spawnCli(home, args) {
   return new Promise(resolve => {
     const child = spawn(process.execPath, [cliEntry, ...args], {
-      env: { ...process.env, HOME: home, USERPROFILE: home },
+      env: { ...process.env, HOME: home, USERPROFILE: home, DSH_HOME: join(home, '.dsh') },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })

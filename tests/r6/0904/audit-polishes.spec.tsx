@@ -122,11 +122,11 @@ describe('0.9.4 deep audit P3 polishes', () => {
     const now = Date.parse('2026-12-29T02:00:00Z')
     const go: LineNow = {
       id: 'go-1', group: 'g-go', groupAt: 0, route: 'go', paid: false, on: true, at: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
-      limit: 2, busy: 0, restUntil: 0, strikes: 0, window: 200_000, sees: false, speedAt: now,
+      limit: 2, busy: 0, restUntil: 0, strikes: 0, window: 200_000, sees: false, reading: false, speedAt: now,
     }
     const ol: LineNow = {
       id: 'ol-1', group: 'g-ol', groupAt: 1, route: 'ollama', paid: false, on: true, at: { provider: 'ollama-cloud', model: 'deepseek-v4.1-flash:1214' },
-      limit: 2, busy: 0, restUntil: 0, strikes: 0, window: 200_000, sees: false, speedAt: now,
+      limit: 2, busy: 0, restUntil: 0, strikes: 0, window: 200_000, sees: false, reading: false, speedAt: now,
     }
     const ask: Ask = {
       rank: 0, quick: false, aux: false, primary: true, compare: false, pay: 'never', image: false, reads: false,
@@ -134,7 +134,7 @@ describe('0.9.4 deep audit P3 polishes', () => {
       account: { id: 'go-1', provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
       inputTokens: 10_000, limit: { seat: now + 60_000, quota: 0, undated: false },
     }
-    const rule: Rule = { mode: 'balance', order: ['g-go', 'g-ol'], weights: {}, counts: {}, resetDay: 1, attendedMs: 120_000 }
+    const rule: Rule = { mode: 'balance', order: ['g-go', 'g-ol'], weights: {}, counts: {}, attendedMs: 120_000 }
     const d = choose(ask, [go, ol], rule, now)
     expect(d.kind).toBe('take')
     if (d.kind === 'take') {
@@ -165,7 +165,7 @@ describe('0.9.4 deep audit P3 polishes', () => {
       routeStatus: { 'my-cmd': { kind: 'ok' }, 'my-mm': { kind: 'ok' } },
       channels: [
         { id: 'my-cmd', name: 'My Command Code', shortName: 'Cmd', billing: 'subscription', quota: 'command-code', enabled: true, limit: 2, limitSource: 'default', usable: 2, peakMultiplier: 2, peakEndsAt: Date.parse('2026-12-29T10:00:00Z') },
-        { id: 'my-mm', name: 'My MiniMax', shortName: 'MM', billing: 'subscription', quota: 'minimax-m-plan-cn', enabled: true, limit: 2, limitSource: 'default', usable: 2, peakMultiplier: 2, peakEndsAt: Date.parse('2026-12-29T10:00:00Z') },
+        { id: 'my-mm', name: 'My MiniMax', shortName: 'MM', billing: 'subscription', quota: 'minimax', enabled: true, limit: 2, limitSource: 'default', usable: 2, peakMultiplier: 2, peakEndsAt: Date.parse('2026-12-29T10:00:00Z') },
       ],
       endpoints: [
         { id: 'c1', label: 'My Cmd', route: 'my-cmd', group: 'g-cmd', limit: 2, enabled: true, providerRef: 'my-cmd', inFlight: 0, groupInFlight: 0, groupLimit: 2, state: 'ready', checkState: 'ok', status: { kind: 'ok' } },

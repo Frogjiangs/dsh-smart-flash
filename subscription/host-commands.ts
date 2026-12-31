@@ -18,6 +18,7 @@ import { isAccountCommand, runAccountCommand, type AccountCommand } from './acco
 import { ACCOUNT_CHANGED, checkEdit, editEpochs } from './account-edit.ts'
 import type { SubscriptionDispatches } from './bridge-port.ts'
 import { DEFAULT_REGISTRY, createChannelRegistry, customRouteId, customUnavailable, isOfficialBalanceRoute, isSubscriptionChannel, otherModels, type ChannelRegistry, type DiscoveredChannel } from './channels.ts'
+import { isUnverifiablePlan, UNVERIFIABLE_PLAN } from './profiles/builtin.ts'
 import { LIVE_CONTEXT_WINDOW, compactionTriggerTokens, declaredContextWindow, lineWindowOf } from './compaction.ts'
 import {
   DEFAULT_COMPACTION_PRESET, JOIN_REQUIRED, LIVE_PROVIDER, LOGIN_CANNOT_PAY, OFFICIAL_UNSET, isCompactionPreset,
@@ -130,7 +131,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     }
   }
   // Non-Flash-only plans must verify a supported model.
-  const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
+  const boundTarget = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
     const ch = deps.registry.get(ep.route)
     const firstOther = ch ? (row: Parameters<typeof otherModels>[0], ref: string) => otherModels(row, ch, ref, LIVE_CONTEXT_WINDOW).values().next().value : undefined
     if (ch?.catalog?.flash1214Ids.length === 0) {
@@ -147,6 +148,14 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         throw fallbackErr
       }
     }
+  }
+  const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
+    const unsupported = isUnverifiablePlan(ep.route)
+    try { boundTarget(providers, ep, locked) } catch (err) {
+      // Retain real provider/address errors. Changing a model cannot make subscription billing verifiable.
+      if (!unsupported || !(err instanceof Error) || !['MODEL_NOT_CONFIGURED', 'MODEL_ABSENT'].includes(err.message)) throw err
+    }
+    if (unsupported) throw Error(UNVERIFIABLE_PLAN)
   }
   let warmOffUnsaved: string | undefined
   return async (rawId: string, value: unknown, peer?: { readonly principal: { readonly kind: string }; readonly signal: AbortSignal }): Promise<unknown> => {

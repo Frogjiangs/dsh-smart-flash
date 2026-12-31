@@ -62,7 +62,7 @@ it('keeps the old Continue launcher if it changes while the new one is being pre
     const receipt = join(f.root, 'gateway/connection-' + clientId + '.json'), r = JSON.parse(read(receipt))
     const start = join(f.root, 'gateway/sf-continue'), next = start + '.yaml'
     const { was } = launcher(join(f.root, 'gateway'), {}, false, getHarness('continue')!,
-      { model, port: r.port, wire: 'chat', tokenEnvVar: 'SMART_FLASH_CONTINUE_TOKEN' }).extra!
+      { model, port: r.port, wire: 'chat', tokenEnvVar: 'SMART_FLASH_CONTINUE_TOKEN', lang: 'en' }).extra!
     unlinkSync(next)
     writeFileSync(start, was!.body, { mode: 0o700 })
     writeFileSync(receipt, JSON.stringify({ ...r, extra: 'sf-continue', ...written(was!) }))

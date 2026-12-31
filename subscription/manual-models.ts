@@ -5,7 +5,7 @@ import type { None } from './choose.ts'
 import type { LiveStatus } from './contracts.ts'
 import { READ_REFUSED } from './line-health.ts'
 import type { Line, LinesState } from './lines-state.ts'
-import { catalogSubscriptionPlanOf } from './profiles/builtin.ts'
+import { catalogSubscriptionPlanOf, isUnverifiablePlan } from './profiles/builtin.ts'
 import { readHold } from './quota-adapters/read-hold.mjs'
 
 /** `add`: DSH has none of the plan's models. `fault`: its key or account was refused, which comes first. `choose`: one is ticked. */
@@ -34,13 +34,13 @@ export function manualStep(state: LinesState, line: Line, model: string | undefi
   return state.needsConsent(line) ? 'consent' : ticked ? 'choose' : 'tick'
 }
 
-/** These lines are listed as 「找不到模型」 (LinesState.facts). Leave them to what holds each account back, and any other
- * paused line to its own words. */
+/** A missing 1214 can mean "pick a different model" or "this plan cannot be used at all".
+ * Let holdOf explain these cases. Keep real model failures on other accounts. */
 export function withoutManual(state: LinesState, none: None, model: string | undefined): None {
   if (none.why !== 'paused') return none
   const lines = none.lines.filter(({ id, paused }) => {
     const line = paused === 'model' ? state.lines.get(id) : undefined
-    return !line || !manualStep(state, line, model)
+    return !line || (!isUnverifiablePlan(line.ep.route) && !manualStep(state, line, model))
   })
   return lines.length ? { ...none, lines } : { why: 'off' }
 }

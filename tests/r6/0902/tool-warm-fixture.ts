@@ -10,7 +10,7 @@ import { createSavings } from '../../../subscription/savings.ts'
 import { frame, meter, ownerFixture } from '../0617/owner/fixture.ts'
 
 export const second = 1000, minute = 60 * second, GO = WARM_EVERY_MS.go!
-export const FAKE_CLOCK = { now: Date.UTC(2026, 11, 28, 12), toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const }
+export const FAKE_CLOCK = { now: Date.UTC(2026, 11, 28, 12), toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] } satisfies Parameters<typeof vi.useFakeTimers>[0]
 
 export const rest = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(resolve => { setImmediate(resolve) }) }
 export async function pass(ms: number, step = 15 * second) {

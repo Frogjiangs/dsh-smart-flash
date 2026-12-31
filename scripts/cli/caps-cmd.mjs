@@ -1,8 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, lstatSync, openSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { posix, win32 } from 'node:path'
-import { openClientCapsStore, withCapsLock } from '../../subscription/gateway-client-caps-store.mjs'
+import { openClientCapsStore } from '../../subscription/gateway-client-caps-store.mjs'
 import { getHarness } from '../../subscription/harness/templates/catalog.mjs'
 import { resolveSmartFlashPaths } from '../xplat-cli-paths.mjs'
 
@@ -24,7 +23,9 @@ const ERRORS = {
   INVALID_BOUNDS: ['Invalid cap bounds. Provide integer max-concurrent (1..32) and/or max-per-window (1..600).', '限流参数超出范围。请提供整数 max-concurrent（1..32）和/或 max-per-window（1..600）。'],
   INVALID_ARGS: ['Invalid caps arguments. See smart-flash caps --help.', 'caps 参数无效，请查看 smart-flash caps --help。'],
   CONFIG_UNSAFE: ['Unsafe cap store path. Keep the store inside $HOME without symlinks or links.', '限流存储路径不安全。请将其保留在 $HOME 内，且不使用符号链接或硬链接。'],
-  STORE_CORRUPT: [STORE_DISPLAY + ' is malformed. Repair it or run smart-flash caps clear --all to reset.', STORE_DISPLAY + ' 格式损坏。请手动修复，或运行 smart-flash caps clear --all 重置。'],
+  STORE_UNSUPPORTED: [`This version cannot read the format or number of entries in ${STORE_DISPLAY}. The file is unchanged. Use the version that saved it or upgrade Smart Flash.`,
+    `当前版本不支持 ${STORE_DISPLAY} 的格式或条目数。原文件已保留。请使用保存它的版本，或升级 Smart Flash。`],
+  STORE_CORRUPT: [STORE_DISPLAY + ' is damaged. Repair it or run smart-flash caps clear --all to back it up and reset all limits.', STORE_DISPLAY + ' 格式损坏。请手动修复，或运行 smart-flash caps clear --all 备份原件并重置全部限流。'],
   STORE_FULL: ['Too many client caps (max 64). Clear an existing entry first.', '客户端限流数量已达上限（最多 64 项），请先清除已有条目。'],
   STORE_BUSY: [STORE_DISPLAY + ' is locked by another process. Retry shortly, or remove a stale .lock file if no Smart Flash process is running.', STORE_DISPLAY + ' 正被其他进程锁定。请稍后重试；若没有运行中的 Smart Flash 进程，可删除残留的 .lock 文件。'],
   WRITE_FAILED: ['Could not update ' + STORE_DISPLAY + '. Check permissions and retry.', '无法更新 ' + STORE_DISPLAY + '，请检查目录权限后重试。'],
@@ -98,21 +99,12 @@ function parseBound(raw, max) {
   return Number.isInteger(n) && n >= 1 && n <= max ? { ok: true, value: n } : { ok: false }
 }
 
-function resetStoreFile(file) {
-  withCapsLock(file, () => {
-    const staging = file + '.' + randomUUID() + '.tmp', fd = openSync(staging, 'wx', 0o600)
-    try {
-      try { writeFileSync(fd, '{"schemaVersion":1,"clients":{}}\n'); fsyncSync(fd) } finally { closeSync(fd) }
-      renameSync(staging, file)
-    } catch (err) { rmSync(staging, { force: true }); throw err }
-  })
-}
-
 function withFreshStore(storeRoot, step) {
   const deadline = Date.now() + RETRY_BUDGET_MS
   for (let attempt = 0; ; attempt++) {
     const left = Math.max(0, deadline - Date.now())
     const store = openClientCapsStore(storeRoot, { waitMs: Math.min(3000, left) })
+    if (store.unsupported) return { error: 'STORE_UNSUPPORTED' }
     try { return step(store) }
     catch (err) {
       if (!(err instanceof Error) || !CHANGED_RE.test(err.message) || Date.now() >= deadline || attempt >= 30) throw err
@@ -126,8 +118,8 @@ export function formatCapsTable(result, lang = 'en') {
   const head = (zh ? `Smart Flash 客户端公平限流（只读）· 已配置 ${result.caps.length} 项` : `Smart Flash client fairness caps (read-only) · ${result.caps.length} configured`) +
     (result.unreadable ? (zh ? ' · 存储文件损坏' : ' · unreadable store') : '')
   const body = result.unreadable
-    ? (zh ? [`警告：${STORE_DISPLAY} 格式损坏，当前回退为默认不限流。`, '请运行 smart-flash caps clear --all 重置，或手动修复该文件。']
-      : [`Warning: ${STORE_DISPLAY} is malformed; falling back to uncapped defaults.`, 'Run smart-flash caps clear --all to reset, or repair the file manually.'])
+    ? (zh ? [`警告：${STORE_DISPLAY} 读取不完整，部分限流可能未生效。`, '请手动修复文件，或运行 smart-flash caps clear --all 备份原件并重置全部限流。']
+      : [`Warning: Some limits in ${STORE_DISPLAY} could not be read.`, 'Repair the file, or run smart-flash caps clear --all to back it up and reset all limits.'])
     : result.caps.length ? buildTable([
       zh ? ['客户端', '最大并发', '窗口上限'] : ['Client', 'Max Concurrent', 'Max / Window'],
       ...result.caps.map(c => [c.client, c.maxConcurrent === null ? inf : String(c.maxConcurrent), c.maxPerWindow === null ? inf : String(c.maxPerWindow)]),
@@ -151,6 +143,7 @@ export function runCaps({
   const aliasMeta = n => n.aliasNormalized ? { aliasNormalized: true, ...((zh || ASCII_RE.test(n.raw)) && { normalizedFrom: n.raw }) } : {}
   if (action === 'list') {
     let store; try { store = openClientCapsStore(loc.storeRoot) } catch { return fail('WRITE_FAILED') }
+    if (store.unsupported) return fail('STORE_UNSUPPORTED')
     const snap = store.snapshot(), caps = Object.keys(snap).sort().map(id => ({ client: id, maxConcurrent: snap[id].maxConcurrent ?? null, maxPerWindow: snap[id].maxPerWindow ?? null }))
     const res = { ok: true, action: 'list', lang: outLang, readOnly: true, defaultPolicy: 'uncapped', unreadable: store.unreadable, caps }
     return out(res, formatCapsTable(res, outLang))
@@ -161,10 +154,10 @@ export function runCaps({
     if (!mc.ok || !mw.ok || (mc.value === undefined && mw.value === undefined)) return fail('INVALID_BOUNDS')
     try {
       const done = withFreshStore(loc.storeRoot, store => {
-        if (store.unreadable) return { corrupt: true }
+        if (store.unreadable) return { error: 'STORE_CORRUPT' }
         return { merged: store.setClientCap(norm.id, { ...(mc.value !== undefined && { maxConcurrent: mc.value }), ...(mw.value !== undefined && { maxPerWindow: mw.value }) }) }
       })
-      if (done.corrupt) return fail('STORE_CORRUPT')
+      if (done.error) return fail(done.error)
       const { merged } = done
       const cap = { maxConcurrent: merged.maxConcurrent ?? null, maxPerWindow: merged.maxPerWindow ?? null }, meta = aliasMeta(norm)
       const from = meta.normalizedFrom ? (zh ? `（来自 ${meta.normalizedFrom}）` : ` (from ${meta.normalizedFrom})`) : ''
@@ -180,24 +173,26 @@ export function runCaps({
     let recovered = false, cleared = []
     try {
       const done = withFreshStore(loc.storeRoot, store => {
-        if (store.unreadable) { resetStoreFile(loc.storeFile); return { recovered: true, cleared: [] } }
+        if (store.unreadable) { store.resetDamaged(); return { recovered: true, cleared: [] } }
         return { recovered: false, cleared: store.clearAll() }
       })
+      if (done.error) return fail(done.error)
       recovered = done.recovered; cleared = done.cleared
     } catch (err) { return fail(isBusyError(err) ? 'STORE_BUSY' : 'WRITE_FAILED') }
     const changed = recovered || cleared.length > 0
-    const text = recovered ? (zh ? `已重置存储 · ${STORE_DISPLAY} 已修复 · 所有客户端默认不限流。` : `Store reset · ${STORE_DISPLAY} recovered · all clients uncapped by default.`)
+    const text = recovered ? (zh ? `已重置全部限流。原文件已备份到 ${STORE_DISPLAY} 同目录的 .bak 文件中。` : `Client limits reset. A .bak copy of the original is next to ${STORE_DISPLAY}.`)
       : changed ? (zh ? `已清除 ${cleared.length} 项客户端限流 · 所有客户端默认不限流。` : `Cleared ${cleared.length} client cap(s) · all clients uncapped by default.`)
         : (zh ? '当前未配置客户端限流 · 未做任何更改。' : 'No client caps configured · nothing changed.')
     return out({ ok: true, action: 'clear', lang: outLang, all: true, cleared, changed, ...(recovered && { recovered: true }) }, text)
   }
   let initialStore; try { initialStore = openClientCapsStore(loc.storeRoot) } catch { return fail('WRITE_FAILED') }
+  if (initialStore.unsupported) return fail('STORE_UNSUPPORTED')
   const norm = normalizeClient(client, resolver, true, id => !initialStore.unreadable && initialStore.capFor(id) !== undefined)
   if (!norm) return fail('INVALID_CLIENT')
   let changed = false
   try {
-    const done = withFreshStore(loc.storeRoot, store => store.unreadable ? { corrupt: true } : { changed: store.clearClient(norm.id) })
-    if (done.corrupt) return fail('STORE_CORRUPT')
+    const done = withFreshStore(loc.storeRoot, store => store.unreadable ? { error: 'STORE_CORRUPT' } : { changed: store.clearClient(norm.id) })
+    if (done.error) return fail(done.error)
     changed = done.changed
   } catch (err) { return fail(isBusyError(err) ? 'STORE_BUSY' : 'WRITE_FAILED') }
   const text = changed ? (zh ? `已清除限流 · ${norm.id} · 已恢复默认不限流。` : `Cap cleared · ${norm.id} · now uncapped by default.`)

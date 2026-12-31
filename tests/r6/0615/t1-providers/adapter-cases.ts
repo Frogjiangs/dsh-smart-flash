@@ -4,7 +4,7 @@ import { getCatalogProfile, resolveProfileBinding } from '../../../../subscripti
 import { QUOTA_TARGETS } from '../../../../subscription/quota-adapters/http.mjs'
 import { parseGoUsage } from '../../../../subscription/quota-adapters/go.mjs'
 import { dispatchQuotaRead, listRegisteredQuotaKinds, readingToMeterReasonCode } from '../../../../subscription/quota-adapters/registry.mjs'
-import type { HttpQuotaKind } from '../../../../subscription/quota-adapters/types.mjs'
+import type { ApprovedOperation, HttpQuotaKind } from '../../../../subscription/quota-adapters/types.mjs'
 import { runQuotaReadProbe } from '../../../../subscription/quota-probe.mjs'
 import { subscriptionProfile } from '../../../../subscription/native.mjs'
 import type { Register } from './host-cases.ts'
@@ -58,7 +58,7 @@ function read(kind: HttpQuotaKind, data: unknown) {
   const profile = getCatalogProfile(id)!
   return dispatchQuotaRead(kind, { model: profile.supportedModelIds[0], now,
     variant: QUOTA_TARGETS[kind].variant, signal: new AbortController().signal,
-    get: async op => op === 'subscriptions' ? [{ status: 'active' }] : kind === 'chutes' ? (data as Record<string, unknown>)[op] : data, diff: () => {} })
+    get: async (op: ApprovedOperation) => op === 'subscriptions' ? [{ status: 'active' }] : kind === 'chutes' ? (data as Record<string, unknown>)[op] : data, diff: () => {} })
 }
 
 export function adapterCases(test: Register) {

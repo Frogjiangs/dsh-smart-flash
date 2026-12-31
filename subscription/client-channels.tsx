@@ -19,6 +19,8 @@ import {getCatalogProfile} from './profiles/catalog-0615.mjs'
 import {providerLabel,wholeOf} from './client-providers.ts'
 import {PROBE_I18N,planNoticeKey} from './probe-format-i18n.mjs'
 import {SavedQuotaProbe} from './client-accounts.tsx'
+import {TeamCopyNotice} from './client-account-entry.tsx'
+import {sharedEdition} from './setup-address.ts'
 import {CellHead,NotSaved,describedBy,type Save,type Saves} from './client-cells.tsx'
 
 /** 设置页用的一整块：合计加每个账号各一行。 */
@@ -372,6 +374,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
           <p className="sfl-note" data-sfl="discovered-reason">
             {item.status==='excluded'?discoveryReason(item.reason):[trOpt(item.model),!noFlash&&item.enrollment==='opt-in'&&discoveryReason(item.reason),detail].filter(Boolean).join(' · ')}
           </p>
+          {canAdd&&<TeamCopyNotice provider={item.providerId} edition={sharedEdition(plan)}/>}
           {item.sharedCredential&&<p className="sfl-note" data-sfl="shared-models">{tr(SHARED_MODELS)}</p>}
           {notice&&<div className="sfl-warn-text" data-sfl={notice==='paidPack'?'paid-pack-warning':'plan-warning'}>{PROBE_I18N[lang][notice]}</div>}
           <SavedQuotaProbe providerRef={item.providerId} accountName={name} route={item.route} warningShown={!!notice}/>

@@ -8,7 +8,7 @@ import {maxOutputCapOf} from '../../../subscription/profiles/builtin.ts'
 import {choose} from '../../../subscription/choose.ts'
 import {Dock} from '../../../subscription/client.tsx'
 import {asLiveView} from '../../../subscription/client-live.tsx'
-import {quotaLines} from '../../../subscription/client-quota.ts'
+import {nextQuotaNote,quotaLines} from '../../../subscription/client-quota.ts'
 import {fakeDirectory} from '../subscription-ui/fixture.tsx'
 import {served} from '../subscription-ui/served.ts'
 import {allowanceEstimate} from '../../../subscription/receipt-allowance.ts'
@@ -66,6 +66,19 @@ it('does not infer peak times from a Synthetic account named command-code',async
   const home=quotaLines(asLiveView(served(view)),at).find(l=>l.route===route)!
   expect(home.accounts.length).toBeGreaterThan(0)
   expect(home.peak).toBeFalsy()
+  expect(home.planWindow).toBeUndefined()
+  expect(nextQuotaNote(home,at)).toBeUndefined()
+})
+it('shows the window of the verified service even if the user chose a different name',async()=>{
+  const {lines,route}=custom('synthetic',cc,cmd)
+  await lines.refresh(signal())
+  const view=asLiveView(served(lines.view('chat')))
+  const line=()=>quotaLines(view,at).find(l=>l.route===route)!
+  expect(line().planWindow?.guide).toBe('command-code')
+  expect(nextQuotaNote(line(),at)).toMatch(/2× plan quota/)
+  view.channels.find(c=>c.id===route)!.guideId=''
+  expect(line().planWindow).toBeUndefined()
+  expect(nextQuotaNote(line(),at)??'').not.toContain('2×')
 })
 it('uses the upstream pricing policy for new background requests regardless of the account label',()=>{
   const row=(id:string,groupAt:number,quota:'synthetic'|'ollama'|'command-code')=>({

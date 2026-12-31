@@ -98,11 +98,14 @@ export class LinesState {
    * the plan in force has it off (lines.ts apply), lines.json marks it so a restart keeps it off, and state-files.ts flush retries it. */
   offPending: OfficialOffBy | false = false
   syncingPlan = false
+  /** Only for receipt names. A skipped revision can hide deletion and reuse of an endpoint. */
+  receiptGaps = 0
   /** Only consecutive label-only edits by a peer preserve an already checked gateway binding. */
   private renamed?: { revision: number; binding: number }
   get bindingRevision(): number { return this.renamed?.revision === this.storedPlan.revision ? this.renamed.binding : this.storedPlan.revision }
   observeEdit(next: EndpointPlan): void {
     const old = this.storedPlan
+    if (next.revision !== old.revision + 1) this.receiptGaps++
     const namesChanged = next.groups.some((g, i) => g.label !== old.groups[i]?.label)
       || next.endpoints.some((e, i) => e.label !== old.endpoints[i]?.label)
     const withoutNames = (plan: EndpointPlan) => JSON.stringify([plan.groups, plan.endpoints], (k, v) => k === 'label' ? undefined : v)

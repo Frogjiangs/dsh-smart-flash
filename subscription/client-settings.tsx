@@ -145,7 +145,7 @@ export function SettingsInfo({hub,close}:{hub?:SettingsHub;close?:()=>void}={}):
   },[hub,sessionId,load])
 
   // 静静读：按钮不置灰，报错不清掉。保存和点出来的读取优先，它们一开始，还没回来的这次就作废。
-  const again=!saving&&loading===null&&view?.endpoints.some(e=>e.status?.reading)===true
+  const again=!saving&&loading===null&&view?.endpoints.some(e=>e.status?.reading||e.status?.rereading)===true
   useEffect(()=>{
     if(!hub||!again)return
     let live=true,timer:ReturnType<typeof setTimeout>|undefined

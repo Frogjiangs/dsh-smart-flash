@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { ACCOUNT_HOST, ACCOUNT_PROVIDER, type MessagesGateHandlers } from '../../../subscription/account-line.ts'
 import { DEFAULT_REGISTRY } from '../../../subscription/channels.ts'
 import { handoverFailure } from '../../../subscription/endings.ts'
 import { LIVE_CODES, safeFailure } from '../../../subscription/failures.ts'
 import type { Live, LiveAttempt } from '../../../subscription/live-state.ts'
-import type { PaidSteps } from '../../../subscription/paid-steps.ts'
+import { openPaidStepsFile, PAID_STEPS_FILE, type PaidSteps } from '../../../subscription/paid-steps.ts'
 import { gateKey, installSendGate } from '../../../subscription/send-gate.ts'
 import { judge } from '../../../subscription/send-helpers.ts'
 
@@ -38,6 +41,35 @@ function hold(messages: boolean, ledger: PaidSteps, wrongAddress = false) {
 }
 
 describe.each([true, false])('local payment holds, Messages=%s', messages => {
+  it.each(['before', 'during', 'throw'] as const)('blocks a record that cannot be read %s admission without claiming a charge', when => {
+    const dir = mkdtempSync(join(tmpdir(), 'sf-hold-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    const file = join(dir, PAID_STEPS_FILE), future = '{"op":"future","data":"fixture-private-record"}\n'
+    if (when === 'before') writeFileSync(file, future)
+    const ledger: PaidSteps = when === 'throw'
+      ? { has(): boolean { throw Error('fixture-private-record') }, add() { throw Error('unexpected write') } }
+      : openPaidStepsFile(dir)
+    const record = ledger.add
+    let writes = 0
+    ledger.add = (session, step) => {
+      writes++
+      if (when === 'during') writeFileSync(file, future)
+      record(session, step)
+    }
+    const { f, verdict, attempt } = hold(messages, ledger)
+    if (when !== 'throw') expect(readFileSync(file, 'utf8')).toBe(future)
+    expect(f.code).toBe(LIVE_CODES.UNVERIFIED)
+    expect(verdict.state).toBe('unsent')
+    expect(attempt.approved).toBe(false)
+    expect(writes).toBe(when === 'during' ? 1 : 0)
+    const zh = safeFailure(f).message, en = safeFailure(f, [], [], 'en').message
+    expect(zh).toMatch(/无法读取.*付款记录/)
+    expect(zh).toContain('保留原文件')
+    expect(en).toMatch(/cannot read.*payment record/i)
+    expect(en).toMatch(/keep the original file/i)
+    expect(zh + en).not.toMatch(/其他窗口|已扣费|already (charged|used)|another window|fixture-private-record/i)
+  })
+
   it.each(['marked', 'concurrent', 'busy'])('distinguishes %s from a provider outage', reason => {
     let attempts = 0
     const ledger = {

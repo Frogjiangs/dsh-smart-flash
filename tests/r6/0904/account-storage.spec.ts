@@ -77,7 +77,9 @@ describe('Use saved DSH accounts without sharing credentials',()=>{
    const f=fake({[plan.route]:profile},true)
    await addKeyIfOwned(f.api,plan,'replacement',true)
    expect(f.save).toHaveBeenCalledTimes(1)
-   await expect(removeAddedProfile(f.api,plan)).rejects.toThrow()
+   const lost=vi.fn()
+   await expect(removeAddedProfile(f.api,plan,lost)).rejects.toThrow()
+   expect(lost).not.toHaveBeenCalled()
    for(const changed of [{models:[{id:'other'}]},{headers:{x:'test'}},{baseURL:'https://other.example'}]){
      const g=fake({[plan.route]:{...profile,...changed}},true)
      await expect(addKeyIfOwned(g.api,plan,'replacement',true)).rejects.toThrow()
@@ -88,7 +90,9 @@ describe('Use saved DSH accounts without sharing credentials',()=>{
    for(const changed of [{apiKeyEnv:'OTHER'},{apiKeyEnv:plan.ref,baseURL:'https://somewhere.example/new'}]){
      const f=fake({[plan.route]:changed})
      await expect(addKeyIfOwned(f.api,plan,'fixture')).rejects.toThrow()
-     await expect(removeAddedProfile(f.api,plan)).rejects.toThrow()
+     const lost=vi.fn()
+     await expect(removeAddedProfile(f.api,plan,lost)).rejects.toThrow()
+     expect(lost).not.toHaveBeenCalled()
      expect(f.mutate).not.toHaveBeenCalled()
      expect(f.save).not.toHaveBeenCalled()
    }
@@ -97,13 +101,24 @@ describe('Use saved DSH accounts without sharing credentials',()=>{
    const f=fake({[plan.route]:{apiKeyEnv:plan.ref},manual:{apiKeyEnv:'KEEP_ME'}})
    await addKeyIfOwned(f.api,plan,'fixture')
    expect(f.save).toHaveBeenCalledWith(plan.ref,'fixture')
-   await removeAddedProfile(f.api,plan)
+   const lost=vi.fn()
+   await removeAddedProfile(f.api,plan,lost)
+   expect(lost).not.toHaveBeenCalled()
    expect(f.mutate).toHaveBeenCalledWith('llm-pi-ai',[{op:'unset',path:['providers',plan.route]}],2)
+ })
+ it('reports a lost removal reply exactly once without retrying the write',async()=>{
+   const f=fake({[plan.route]:{apiKeyEnv:plan.ref}})
+   const lost=vi.fn()
+   f.mutate.mockRejectedValueOnce(Error('transport closed'))
+   await expect(removeAddedProfile(f.api,plan,lost)).rejects.toThrow('transport closed')
+   expect(lost).toHaveBeenCalledTimes(1)
+   expect(f.mutate).toHaveBeenCalledTimes(1)
+   expect(f.save).not.toHaveBeenCalled()
  })
  it('refuses reuse if discovery switched to another plan, model or billing type',()=>{
    const row={providerId:'mine',route:'synthetic',name:'Original',model:'model-a',quota:'none',billing:'subscription',status:'opt-in-required',limit:1,limitSource:'default'} as const
    const intent={addProvider:'mine',expected:{route:row.route,model:row.model,billing:row.billing}}
-   const plan={groups:[],endpoints:[]}
+   const plan={revision:0,groups:[],endpoints:[]}
    expect(changePlan(plan,intent,[row]).endpoints[0]?.providerRef).toBe('mine')
    for(const update of [{route:'other'},{model:'other'},{billing:'payg' as const},{bound:true},{status:'excluded' as const}]){
      expect(()=>changePlan(plan,intent,[{...row,...update}])).toThrow()

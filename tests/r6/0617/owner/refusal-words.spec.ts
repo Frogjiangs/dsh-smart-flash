@@ -24,14 +24,13 @@ describe('what a tool prints when no account can answer', () => {
     // This assertion is for a same-day reset. A real evening run would include tomorrow's date.
     const noon = new Date(2026, 11, 20, 12).getTime()
     const now = vi.spyOn(Date, 'now').mockReturnValue(noon)
-    let lang: 'zh' | 'en' | undefined
-    const f = await ownerFixture({ locale: () => lang })
+    const f = await ownerFixture()
     try {
       const { token } = await f.issue('hermes', 'openai-chat')
       const both = async (res: () => Promise<Response>) => {
-        lang = 'zh'
+        f.deps.locale = () => 'zh'
         const zh = await said(await res())
-        lang = undefined
+        f.deps.locale = undefined
         const en = await said(await res())
         expect([en.status, en.type, en.code]).toEqual([zh.status, zh.type, zh.code])
         return [zh.status, zh.code, zh.message, en.message]

@@ -71,7 +71,7 @@ function deskAt(file: string | undefined, ...added: string[]) {
   const lines = new Lines({
     file,
     configuredModels: () => configured?.map(id => ({ id })),
-    registry: createChannelRegistry(() => added.includes(COMMAND) ? { [COMMAND]: command } : {}), target, keyStamp: async ep => 'key of ' + ep.id,
+    registry: createChannelRegistry(() => added.includes(COMMAND) ? { [COMMAND]: command } : undefined), target, keyStamp: async ep => 'key of ' + ep.id,
     store: { read: () => structuredClone(plan), save: (next: EndpointPlan) => structuredClone(plan = { ...structuredClone(next), revision: plan.revision + 1 }) } as never,
     check: async ep => {
       const said = (reads[ep.route] ?? (() => unmetered))()

@@ -1,13 +1,65 @@
 import { DEFAULT_REGISTRY } from './channels.ts'
 import { meterSource } from './line-health.ts'
 import type { LinesState } from './lines-state.ts'
-import type { KeyHealth, Line, Receipt } from './lines-types.ts'
-import { quotaDisplayModeOf } from './profiles/builtin.ts'
+import { isLiveRefusalReason } from './contracts.ts'
+import { finite, type KeyHealth, type Line, type Receipt, type Result } from './lines-types.ts'
+import { knownModelId, quotaDisplayModeOf } from './profiles/builtin.ts'
+import { builtinCatalogOf } from './accounts.ts'
+
+/** A menu alias can differ from the upstream ID. Check the shipped provider
+ * catalog at admission, without copying a user's display name or settings. */
+export function noteReceiptModel(row: Receipt, model: string): void {
+  const known = knownModelId(model)
+  if (known) { row.model = known; return }
+  const provider = DEFAULT_REGISTRY.get(row.route)?.defaultProvider
+  if (provider && row.guideId === undefined && builtinCatalogOf(provider)?.some(entry => entry.id === model)) {
+    row.model = model
+    row.builtinModel = true
+  }
+}
+
+/** Keep token and retry hints attached to the exact settled receipt, including when clocks coincide. */
+export function noteReceiptResult(row: Receipt, result: Result, context: {
+  admitted: boolean; paid: boolean; main: boolean; gateway: boolean
+}): void {
+  const { admitted, paid, main, gateway } = context
+  row.state = result.state
+  if (admitted && main && !gateway) {
+    if (result.state === 'ok' && result.outputLimited) row.tokenLimit = 'output'
+    if (result.state === 'refused' && result.reason === 'request' && result.contextOverflow) row.tokenLimit = 'context'
+  }
+  if (admitted && result.state !== 'unsent') row.endedAt = Date.now()
+  if (admitted && result.state === 'unsent') {
+    delete row.sentAt
+    delete row.model
+    delete row.builtinModel
+    delete row.routeReason
+    delete row.balancePick
+  }
+  if (result.state === 'refused' && isLiveRefusalReason(result.reason)) {
+    row.refusal = result.reason
+    if (admitted && !paid && main && (result.reason === 'rate' || result.reason === 'quota' || result.reason === 'upstream')
+      && finite(result.retryMs) && result.retryMs > 0) row.retryAfterMs = result.retryMs
+  }
+  const usage = result.usage
+  if (usage) {
+    row.input = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+    row.output = usage.outputTokens
+    if (usage.cacheReadTokens !== undefined) row.cacheRead = usage.cacheReadTokens
+    if (usage.cacheWriteTokens !== undefined) row.cacheWrite = usage.cacheWriteTokens
+    // Some adapters clamp a negative prompt remainder to zero or drop an invalid cache count.
+    // Preserve the counters as reported, but do not quote an allowance for ambiguous usage.
+    if (!Number.isSafeInteger(usage.inputTokens) || usage.inputTokens <= 0 ||
+        (usage.totalTokens !== undefined && usage.totalTokens !== row.input + usage.outputTokens) ||
+        (usage.reasoningTokens !== undefined && (!Number.isSafeInteger(usage.reasoningTokens)
+          || usage.reasoningTokens < 0 || usage.reasoningTokens > usage.outputTokens))) row.usageUncertain = true
+  }
+}
 
 // A label can change while the conversation is open. A row ID can also be reused by another person.
 // Keep the in-memory binding next to the receipt, never in the data the panel receives.
 const accountsAtSend = new WeakMap<Receipt, {
-  acct: Line['acct']; group: string; key?: KeyHealth; epoch: number; label: string; main: boolean; observedRevision: number
+  acct: Line['acct']; group: string; key?: KeyHealth; epoch: number; label: string; main: boolean; observedRevision: number; gaps: number
 }>()
 
 export function noteSentAccount(state: LinesState, line: Line, row: Receipt): void {
@@ -18,7 +70,7 @@ export function noteSentAccount(state: LinesState, line: Line, row: Receipt): vo
   const binding = state.replay.seen.get(id)
   accountsAtSend.set(row, {
     acct: line.acct, group, key: binding?.key, epoch: binding?.rekeyed ?? 0, label, main,
-    observedRevision: state.storedPlan.revision,
+    observedRevision: state.storedPlan.revision, gaps: state.receiptGaps,
   })
 }
 
@@ -28,15 +80,20 @@ function displayedReceipt(state: LinesState, row: Receipt, meteredKeys: Readonly
   copy.label = at.label
   if (at.main) copy.defaultAccount = true
   const line = state.lines.get(row.endpointId)
-  if (!line || state.d.store.unreadable || state.d.store.incomplete) return copy
+  if (state.d.store.unreadable || state.d.store.incomplete) return copy
+  if (!line) {
+    if (state.storedPlan.revision >= at.observedRevision && !state.storedPlan.endpoints.some(e => e.id === row.endpointId))
+      copy.endpointRemoved = true
+    return copy
+  }
   const epoch = state.replay.seen.get(row.endpointId)?.rekeyed ?? 0
   if (line.acct !== at.acct || line.ep.group !== at.group || epoch > at.epoch) copy.bindingChanged = true
-  // If a peer made several unseen edits, it could have deleted and re-created the same row.
-  // Consecutive verified renames retain their earlier binding revision.
-  else if (epoch === at.epoch && state.storedPlan.revision >= at.observedRevision
-    && state.bindingRevision <= at.observedRevision + 1) {
+  else if (epoch === at.epoch && state.storedPlan.revision >= at.observedRevision) {
+    // A stable account object across consecutive local edits proves the current name.
+    // It does not establish that the current meter belongs to this receipt.
+    if (at.gaps === state.receiptGaps && line.ep.label !== at.label) copy.currentLabel = line.ep.label
+    if (state.bindingRevision > at.observedRevision + 1) return copy
     at.observedRevision = state.storedPlan.revision
-    if (line.ep.label !== at.label) copy.currentLabel = line.ep.label
     if (at.key && meteredKeys.get(row.endpointId) === at.key) copy.bindingChanged = false
   }
   return copy

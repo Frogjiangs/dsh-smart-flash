@@ -2,6 +2,7 @@
  * Red->Green regression suite for P1-1..P1-5 and P2-1..P2-3 from the 0.9.2 cross-provider billing review.
  * 100% offline fakes; zero outbound network calls; every test exercises real production paths.
  */
+import assert from 'node:assert/strict'
 import type { IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -30,6 +31,10 @@ import { sendOnce } from '../../../subscription/send.ts'
 const T0 = Date.UTC(2027, 0, 15, 12, 0, 0)
 const HOUR = 3_600_000
 const FUTURE_ISO = new Date(T0 + 12 * HOUR).toISOString()
+
+async function drain(stream: AsyncIterable<unknown>) {
+  for await (const _ of stream) { /* Consume the stream so any rejection reaches the assertion. */ }
+}
 
 afterEach(() => {
   vi.useRealTimers()
@@ -90,7 +95,7 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
         ...decodeChatRequest({ model: modelKey ?? FLASH_PUBLIC, messages: [{ role: 'user', content: 'hi' }] }),
         requestId: 'r1', deadline: Date.now() + 60_000, session: { scope: 'c1' }, affinity: { kind: 'none' },
       } as unknown as GatewayTurn
-      await expect(Array.fromAsync(engine.run(turn, new AbortController().signal))).rejects.toThrow()
+      await expect(drain(engine.run(turn, new AbortController().signal))).rejects.toThrow()
       return { finishes, paused }
     }
     const r429 = await runEngine(bailian, bTarget, mkRes(429, '{"error":{"code":"insufficient_quota","message":"quota"}}'))
@@ -204,8 +209,9 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
 
   it('P1-4: MiniMax DeepSeek-Flash rejects tool_choice=none and stale Venice->MiniMax swaps, while MiniMax-M4 retains full capabilities', async () => {
     const mm = getCatalogProfile('minimax-m-plan-cn')!, tools = [{ type: 'function', function: { name: 'ls', parameters: { type: 'object' } } }]
-    const flashDesc = describeModel(FLASH_PUBLIC, [{ product: mm, target: { model: 'DeepSeek-Flash' } }], ['chat'])
-    const m4Desc = describeModel('minimax-m4', [{ product: mm, target: { model: 'MiniMax-M4' } }], ['chat'])
+    const limits = { contextWindow: undefined, maxOutputTokens: undefined }
+    const flashDesc = describeModel(FLASH_PUBLIC, [{ product: mm, target: { model: 'DeepSeek-Flash' }, ...limits }], ['chat'])
+    const m4Desc = describeModel('minimax-m4', [{ product: mm, target: { model: 'MiniMax-M4' }, ...limits }], ['chat'])
 
     expect(() => checkModelControls(decodeChatRequest({ model: FLASH_PUBLIC, messages: [{ role: 'user', content: 'hi' }], tools, tool_choice: 'none' }), flashDesc))
       .toThrow('UNSUPPORTED_TOOL_CHOICE')
@@ -233,7 +239,7 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
         ...decodeChatRequest({ model: FLASH_PUBLIC, messages: [{ role: 'user', content: 'hi' }], ...body }),
         requestId: 'swap-' + code, deadline: Date.now() + 60_000, session: { scope: 'c1' }, affinity: { kind: 'none' },
       } as unknown as GatewayTurn
-      await expect(Array.fromAsync(engine.run(turn, new AbortController().signal)), code).rejects.toMatchObject({ status: 400, code })
+      await expect(drain(engine.run(turn, new AbortController().signal)), code).rejects.toMatchObject({ status: 400, code })
     }
     expect(sent).toBe(0)
   })
@@ -365,7 +371,11 @@ it.each([
   vi.setSystemTime(T0)
   const { lines, gwRoutes } = makeConsentHarness(route, key)
   const pool = openPoolStore(':memory:', { busyTimeoutMs: 0 })
-  const mount = () => createGatewayLeases(pool, pool.bootOwner(Date.now()).epoch, lines, gwRoutes)
+  const mount = () => {
+    const boot = pool.bootOwner(Date.now())
+    assert.ok('epoch' in boot, 'Expected to acquire the in-memory gateway owner')
+    return createGatewayLeases(pool, boot.epoch, lines, gwRoutes)
+  }
   const leases = mount()
   try {
     await lines.setOverageConsent('e1', true)
@@ -381,7 +391,7 @@ it.each([
       ...decodeChatRequest({ model: FLASH_PUBLIC, messages: [{ role: 'user', content: 'test' }] }),
       wire: 'chat', requestId: 'cap', deadline: T0 + 60_000, session: { scope: 'client', source: 'gateway', subscriptionOnly: true }, affinity: { kind: 'none' },
     } as unknown as GatewayTurn
-    await expect(Array.fromAsync(engine.run(turn, new AbortController().signal))).rejects.toMatchObject({ status: 429 })
+    await expect(drain(engine.run(turn, new AbortController().signal))).rejects.toMatchObject({ status: 429 })
     expect(send).toHaveBeenCalledTimes(1)
     await leases.drain()
     vi.setSystemTime(T0 + 61_000)

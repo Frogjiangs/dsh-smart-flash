@@ -456,6 +456,13 @@ export const SUBSCRIPTION_PROVIDER_COUNT = new Set(CATALOG_SUBSCRIPTION_PLANS.fi
 
 const CATALOG_PLAN_BY_ROUTE = new Map<string, CatalogAddPlan>(CATALOG_SUBSCRIPTION_PLANS.map(p => [p.route, p]))
 
+/** Old bindings may still exist even when no meter or consent can establish subscription-only billing. */
+export function isUnverifiablePlan(route?: string): boolean {
+  const plan = route && getCatalogProfile(route)
+  return !!plan && plan.billingBoundary === 'requires-proof' && plan.quota === 'none' && !plan.overageConsent
+}
+export const UNVERIFIABLE_PLAN = '这个套餐无法确认只扣订阅额度，Smart Flash 暂不支持接入'
+
 export function catalogSubscriptionPlanOf(route: string | undefined): CatalogAddPlan | undefined {
   return route ? CATALOG_PLAN_BY_ROUTE.get(route) : undefined
 }

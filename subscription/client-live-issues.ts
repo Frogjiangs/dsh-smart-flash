@@ -166,18 +166,28 @@ export function routeIssue(
 const waitingOnUsage=(d:RouteMeterDiagnosis,view?:LiveViewExt)=>d.status?.usagePending===true||
   ((d.code==='unread'||d.code==='reading')&&!!view?.nextAuto&&isPaygRoute(view,view.nextAuto.route))
 
+const newerEndpointSettingsTitle=()=>t('线路设置需要新版 Smart Flash','Route settings require a newer version of Smart Flash')
+export function endpointSettingsNotice(newer:boolean|undefined,page:'home'|'editor'){
+  if(newer)return {
+    summary:newerEndpointSettingsTitle(),
+    next:t('原线路设置已保留。请切回写入这些设置的 Smart Flash 版本，再重启 DSH。',
+      'Your route settings are preserved. Switch back to the version of Smart Flash that saved these settings, then restart DSH.'),
+  }
+  return {
+    summary:t('线路设置读不了','Cannot read route settings'),
+    next:page==='home'?t('现在发不出消息。请到「管理线路和账号」点「用默认重建」，原来的设置会另存一份。',
+      'You cannot send messages right now. Go to Manage routes and accounts and click Restore defaults to back up your settings and reset the routes.')
+      :t('现在发不出消息。点「用默认重建」恢复默认线路，原来的设置会另存一份。','You cannot send messages right now. Restore defaults to reset routes and back up the existing settings.'),
+  }
+}
+
 /** Top-level actionable banner when the user's currently chosen strategy cannot run smoothly. */
 export function activePickIssue(
   view:LiveViewExt,diags:Record<LiveRoute,RouteMeterDiagnosis>,cap:CapacitySummary,now=Date.now(),suppressWaiting=false,
 ):ActionableIssue|undefined {
-  if(view.endpointsLocked){
-    return {
-      kind:'all-disabled',tone:'warn',
-      summary:t('线路设置读不了','Cannot read route settings'),
-      next:t('现在发不出消息。请到「管理线路和账号」点「用默认重建」，原来的设置会另存一份。',
-        'You cannot send messages right now. Go to Manage routes and accounts and click Restore defaults; your existing settings will be backed up.'),
-      action:manageAction(),
-    }
+  if(view.endpointsLocked)return {
+    kind:'all-disabled',tone:'warn',...endpointSettingsNotice(view.endpointsNewerFormat,'home'),
+    ...view.endpointsNewerFormat?{}:{action:manageAction()},
   }
   const routes=Object.keys(cap.routes).filter(r=>diags[r]!==undefined)
   const manual=view.manualPaymentFor,address=view.manualPaymentIssue
@@ -346,7 +356,7 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
   if(error)return {text:cutOffText(viewAt),tone:'bad'}
   if(refreshing)return {text:t('正在刷新用量…','Refreshing usage…'),tone:'busy'}
   if(failure?.kind==='refresh')return {text:t('刷新失败：','Refresh failed. ')+tr(failure.text),tone:'warn'}
-  if(view.endpointsLocked)return {text:t('线路设置读不了','Cannot read route settings'),tone:'warn'}
+  if(view.endpointsLocked)return {text:view.endpointsNewerFormat?newerEndpointSettingsTitle():t('线路设置读不了','Cannot read route settings'),tone:'warn'}
   const shownEntries=Object.entries(diags).filter(([,d])=>d.state!=='disabled')
   const shown=shownEntries.map(([,d])=>d)
   const read=shown.filter(d=>d.checkedAt!==undefined)

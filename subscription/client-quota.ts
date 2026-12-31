@@ -2,11 +2,11 @@
 import type {Tone} from './client-ui.tsx'
 import {DEFAULT_REGISTRY} from './channels.ts'
 import {peakKeyFor} from './double-hours.ts'
-import {peakIsEstimate} from './plan-time.ts'
+import {peakIsEstimate,planTime,planHours} from './plan-time.ts'
 import {planRateWindow} from './profiles/plan-guide.mjs'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import {accountCache,accountSpeed} from './client-metrics.ts'
-import {hasSharedAccountCache,isCoreBuiltinRoute,peakHoursFor,quotaDisplayModeOf} from './profiles/builtin.ts'
+import {hasSharedAccountCache,isCoreBuiltinRoute,isUnverifiablePlan,peakHoursFor,quotaDisplayModeOf} from './profiles/builtin.ts'
 import {WARNING_ORDER,WORDS,backAt,brokenKeys,clock,dayText,healthCounts,healthOf,isBusy,needsUsageCheck,statusHealth,type Health} from './client-health.ts'
 import {
   QUOTA_UNKNOWN,WINDOW,accountsOf,quotaAccounts,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,planHealth,usageHold,
@@ -72,7 +72,7 @@ export interface QuotaLine {
   /** 峰时到几点结束（HH:MM）。宿主没报或已经过了就没有。 */
   peakUntil?:string
   /** The home row can show the bundled schedule for this selected model. */
-  planWindow?:{model:string|undefined}
+  planWindow?:{guide:string;model:string|undefined}
   shared?:boolean;speech:string
 }
 
@@ -186,6 +186,37 @@ function paceOf(a:AccountRemain,h:Health,mode:QuotaLine['mode'],resetDay:number|
   return paceWords(shown,now,shown.name,back,mode==='money'?total:undefined)
 }
 
+function windowFor(route:string,channel:LiveViewExt['channels'][number]|undefined,now:number,model?:string){
+  // A custom name can look like a catalog ID. The host resolves custom guides from the approved address.
+  const known=DEFAULT_REGISTRY.get(route)
+  const guide=channel?.guideId??(known&&known.quota===channel?.quota?route:undefined)
+  if(!guide||isUnverifiablePlan(guide))return
+  if(isCoreBuiltinRoute(guide))return peakHoursFor(guide)?.length?{guide,model}:undefined
+  const hours=planHours(guide,model)
+  if(hours?.busy===2&&hours.windows.length&&!peakIsEstimate(guide,now,model))return {guide,model}
+}
+
+/** The account card and the next chat preview should describe the same schedule, even on a holiday. */
+export function quotaTiming(line:QuotaLine,now:number){
+  const schedule=line.planWindow
+  const validity=schedule&&planRateWindow(schedule.guide,now)
+  const timing=schedule&&validity&&now>=validity.since?planTime(schedule.guide,now,schedule.model):undefined
+  const expired=validity?.expired??line.peakExpired
+  const busy=timing?.busy??line.peak
+  const estimate=schedule?!timing||expired||peakIsEstimate(schedule.guide,now,schedule.model):line.peakEstimate
+  return {validity,timing,expired,busy,estimate}
+}
+
+/** A conservative routing weight alone cannot establish how much quota the plan deducts. */
+export function nextQuotaNote(line:QuotaLine|undefined,now:number):string|undefined{
+  if(!line)return
+  const {expired,busy,estimate,timing}=quotaTiming(line,now)
+  if(expired)return t('时段资料已过期，当前扣额待核实','Schedule expired. Current quota rate unconfirmed.')
+  if(!busy)return
+  if(estimate||timing?.multiplier!==2)return t('当前扣额倍率待核实','Current quota rate unconfirmed')
+  return t('当前高峰，套餐额度预计按 2 倍计','Peak now, estimated 2× plan quota')
+}
+
 /** 这个会话自己的账号：还能用的话，它的下一条先去那里。 */
 export const ownAccount=(view:LiveViewExt)=>view.pick==='auto'&&view.preferredEndpoint
   ?view.endpoints.find(e=>e.id===view.preferredEndpoint&&!isPaygRoute(view,e.route)&&['ready','expired','unknown'].includes(statusHealth(e.status).state))
@@ -289,7 +320,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,
     const scope=[count,old].filter(Boolean).join(' · ')||undefined
     const ch=view.channels.find(c=>c.id===route)
     const modelId=view.model?.id
-    const planWindow=selected&&accounts.length>0&&isCoreBuiltinRoute(route)&&peakHoursFor(route)?.length?{model:modelId}:undefined
+    const planWindow=selected&&accounts.length?windowFor(route,ch,now,modelId):undefined
     const shared=accounts.length>0&&hasSharedAccountCache(route)
     const ends=ch?.peakEndsAt
     const fresh=ch?.peakMultiplier!==undefined&&(!finite(ends)||ends>now)

@@ -86,7 +86,7 @@ export type LiveStatusKind =
   | 'permission' | 'model' | 'balance' | 'gone' | 'unread' | 'stale' | 'unset' | 'login' | 'off' | 'absent'
 export type LiveStatus = {
   kind: LiveStatusKind
-  until?: number, day?: number, source?: 'provider' | 'router', reading?: true
+  until?: number, day?: number, source?: 'provider' | 'router', reading?: true, rereading?: true
 }
 export type LiveAccountMeter = {
   route: LiveRoute, group: string, label: string, endpointIds?: readonly string[],

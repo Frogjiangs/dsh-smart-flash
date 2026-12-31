@@ -3,7 +3,7 @@
 import { statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { LIMIT_GUARD, type EndpointConfig, type EndpointPlan, type LimitMode } from '../src/endpoints.ts'
-import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute, needsPlanKey, type BillingKind } from './channels.ts'
+import { DEFAULT_REGISTRY, isOfficialBalanceRoute, needsPlanKey, type BillingKind } from './channels.ts'
 import { DEFAULT_WEIGHT } from './choose.ts'
 import type { LiveMeter, LivePick, LiveRoute, LiveSharePolicy, LiveWaitDetail, SendAuthorization } from './contracts.ts'
 import { readState } from './files.ts'
@@ -19,7 +19,7 @@ import {
 import { view, waitDetail, waiting, type LinesView } from './panel-view.ts'
 import { wrongPlanKeyMessage } from './plan-consent.ts'
 import { restoreReplay, syncReplay } from './replay-epoch.ts'
-import { detachDisposed, followPick, forgetSession, parsePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
+import { detachDisposed, followPick, forgetSession, parsePicks, reconcilePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
 import { sharedOf } from './shared-settings.ts'
 import { fileOf, flush, restoreSpent, save, type SavedLines } from './state-files.ts'
 import type { Account } from './tool-usage.ts'
@@ -154,24 +154,7 @@ function rebuild(state: LinesState, saved?: SavedLines['lines'], officialOffNote
     }
     save(state, 'lines')
   }
-  const official = state.isOfficialEnabled()
-  const note = officialOffNote ?? '官方余额已关闭，这个会话已改回「自动」'
-  let moved = false
-  const dropPick = (route: LivePick): boolean => {
-    if (route === 'auto' || DEFAULT_REGISTRY.get(route)) return false
-    const ch = state.d.registry.get(route), eps = state.plan.endpoints.filter(e => e.route === route)
-    if (ch) return ch.billing !== 'subscription' || (!state.d.store.unreadable && !eps.length)
-    return !state.d.store.unreadable && (!eps.length || state.d.registry.dropUnknown?.(eps.map(e => e.providerRef)) === true)
-  }
-  // The kept picks (disk & evicted in-memory picks) too: a conversation not opened since start must not return to official.
-  for (const s of [...state.sessions.values(), ...state.picks.values(), ...state.memPicks.values()]) {
-    if (!official && s.pick === OFFICIAL_BALANCE_ROUTE) Object.assign(s, { pick: 'auto', picked: { by: 'fallback', note } })
-    else if (dropPick(s.pick)) Object.assign(s, { pick: 'auto', picked: { by: 'fallback' } })
-    else if (official && s.picked?.by === 'fallback' && s.picked.note !== undefined) delete s.picked.note
-    else continue
-    moved = true
-  }
-  if (moved) save(state, 'picks')
+  reconcilePicks(state, officialOffNote)
   // A different window may have confirmed an account since this one last read the file.
   if (!state.d.store.unreadable && !state.d.store.incomplete) {
     // A removed endpoint's id can be reused. Stamp its new binding before the first quota check, not when taking a seat.

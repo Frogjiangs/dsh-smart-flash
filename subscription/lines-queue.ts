@@ -2,17 +2,17 @@
  * Keeps `lines.ts` concise while avoiding any circular dependency (`lines.ts` -> `lines-queue.ts` -> state/health/choose/view). */
 import { ACCOUNT_PROVIDER, isOfficialBalanceRoute, planGuideRef } from './channels.ts'
 import { able, subscriptionRoom, tryStopped, type Decision, type Limits } from './choose.ts'
-import { isLiveRefusalReason } from './contracts.ts'
+import { noteReceiptModel, noteReceiptResult } from './receipt-binding.ts'
 import { isPause, noLineError } from './failures.ts'
 import { learn, noteRefusal, read } from './line-health.ts'
 import { extend, nextWake, refreshDue, slept } from './lines-wake.ts'
 import {
-  CLOSED, WAIT, LinesState, finite, lostAt, meterReadDue, withinWorkRoutes, workFacts,
+  CLOSED, WAIT, LinesState, lostAt, meterReadDue, withinWorkRoutes, workFacts,
   type AcquireOptions, type GatewayOccupant, type Line, type Receipt, type Result, type Seat, type Waiter, type Want,
 } from './lines-state.ts'
 import { disableOfficialInsufficient, syncPlan } from './owner-settings.ts'
 import { endFacts, noLineFacts, noteSentAccount, reportGone, reportWaits } from './panel-view.ts'
-import { hasSharedAccountCache, knownModelId } from './profiles/builtin.ts'
+import { hasSharedAccountCache } from './profiles/builtin.ts'
 import { canReplay, syncReplay } from './replay-epoch.ts'
 import { bindingId } from './account-references.ts'
 import { WORK_SESSION_PREFIX, isBackgroundAuxiliary, sessOf, sweepDisposed } from './sessions.ts'
@@ -44,6 +44,8 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
     reads: was !== undefined, image: options?.requireImage === true, primary, compare: primary && options?.afterCheckpoint === true,
     pay: options?.subscriptionOnly === true || options?.allowOfficialFallback === false || options?.model !== undefined || aux || rank === 3 || marked ? 'never' : 'auto',
     ...options?.paidOnce ? { paidOnce: true } : {}, ...options?.model === undefined ? {} : { model: options.model },
+    ...options?.paymentRecordUnavailable && !marked && !aux && !options.model
+      ? { paymentRecordUnavailable: true, ...options.paymentRecordBusy ? { paymentRecordBusy: true } : {} } : {},
     exclude: new Set(options?.excludeEndpoints ?? []),
     ...options?.refusedSubscriptions?.length ? { refusedSubscriptions: [...options.refusedSubscriptions] } : {},
     avoid: new Set([...options?.avoidEndpoints ?? [], ...options?.avoidRoutes ?? []]),
@@ -336,42 +338,13 @@ export function takeSeat(state: LinesState, line: Line, want: Want,
       try { state.d.onSettlement?.(line.ep.route, line.ep.group, result, want.cacheWarm, step, sentWith) }
       catch { /* Statistics must never interfere with a settlement. */ }
     }
-    row.state = result.state
-    if (admitted && !want.aux && !gateway) {
-      if (result.state === 'ok' && result.outputLimited) row.tokenLimit = 'output'
-      if (result.state === 'refused' && result.reason === 'request' && result.contextOverflow) row.tokenLimit = 'context'
-    }
-    if (admitted && result.state !== 'unsent') row.endedAt = Date.now()
-    if (admitted && result.state === 'unsent') {
-      delete row.sentAt
-      delete row.model
-      delete row.routeReason
-      delete row.balancePick
-      if (!want.aux) s.sent = (s.sent ?? 1) - 1
-    }
+    noteReceiptResult(row, result, { admitted, paid, main: !want.aux, gateway })
+    if (admitted && result.state === 'unsent' && !want.aux) s.sent = (s.sent ?? 1) - 1
     if (counted && result.state !== 'ok') {
       const g = line.ep.group, next = Math.max(0, (state.share.counts[g] ?? 1) - 1)
       state.share.counts[g] = next
       if (state.balanceTurn[g] === myTurn) { if (prevTurn === undefined || next === 0) delete state.balanceTurn[g]; else state.balanceTurn[g] = prevTurn }
       if (state.share.mode === 'ratio') save(state, 'share', 1_000)
-    }
-    if (result.state === 'refused' && isLiveRefusalReason(result.reason)) {
-      row.refusal = result.reason
-      if (admitted && !paid && !want.aux && (result.reason === 'rate' || result.reason === 'quota' || result.reason === 'upstream')
-        && finite(result.retryMs) && result.retryMs > 0) row.retryAfterMs = result.retryMs
-    }
-    const usage = result.usage
-    if (usage) {
-      row.input = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-      row.output = usage.outputTokens
-      if (usage.cacheReadTokens !== undefined) row.cacheRead = usage.cacheReadTokens
-      if (usage.cacheWriteTokens !== undefined) row.cacheWrite = usage.cacheWriteTokens
-      // Some adapters clamp a negative prompt remainder to zero or drop an invalid cache count.
-      // Preserve the counters as reported, but do not quote an allowance for ambiguous usage.
-      if (!Number.isSafeInteger(usage.inputTokens) || usage.inputTokens <= 0 ||
-          (usage.totalTokens !== undefined && usage.totalTokens !== row.input + usage.outputTokens) ||
-          (usage.reasoningTokens !== undefined && (!Number.isSafeInteger(usage.reasoningTokens)
-            || usage.reasoningTokens < 0 || usage.reasoningTokens > usage.outputTokens))) row.usageUncertain = true
     }
     sweepDisposed(state, entry.sessionId)
     // Keep the receipt but do not teach a replacement account the previous key's result.
@@ -487,8 +460,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want,
       admitted = entry.admitted = true
       row.sentAt = at
       if (!paid && !gateway && !want.cacheWarm) noteSentAccount(state, line, row)
-      const modelId = knownModelId(target.model)
-      if (modelId) row.model = modelId
+      noteReceiptModel(row, target.model)
       line.slots.admitted++
       state.admittedTotal++
       lastAlive = at
@@ -510,6 +482,10 @@ export function takeSeat(state: LinesState, line: Line, want: Want,
       return true
     },
     finish: release, bindStep: id => { step = id },
+    noteEarlierRejection: () => {
+      if (admitted && !paid && !gateway && !want.aux && !want.cacheWarm && row.state === 'refused'
+        && row.refusal && row.refusal !== 'request') row.earlierRejection = true
+    },
     effort: (note, sent) => { row.effort = note; level = sent },
     alive: () => { heard = true; lastAlive = Date.now() },
     lifts: () => state.lifts,

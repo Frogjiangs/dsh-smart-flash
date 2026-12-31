@@ -78,6 +78,7 @@ async function setup(p:typeof plans[number],lang:'zh'|'en',own=false){
 type Environment=Awaited<ReturnType<typeof setup>>
 const copy=async(p:typeof plans[number],lang:'zh'|'en')=>{
   const f=await setup(p,lang,true)
+  expect(get('dsh-only')).toBeNull()
   await fill('key',(prefixes[getCatalogProfile(p.route)!.credentialKind]??'')+'test-fixture-1002')
   await click('submit')
   expect(f.writes).toHaveLength(1)
@@ -106,6 +107,59 @@ async function linkAndUndo(f:Environment,id:string,lang:'zh'|'en'){
   expect(f.keys).toEqual(keys)
 }
 for(const lang of ['zh','en'] as const){
+  const nano=plans.find(p=>p.route==='nanogpt-subscription')!
+  const zh=lang==='zh'
+  it.each([
+    ['website','https://nano-gpt.com','anthropic-messages',nano.model],
+    ['protocol',nano.baseURL,'anthropic-messages',nano.model],
+    ['model',nano.baseURL,nano.api,'fixture-model'],
+    ['unlisted','https://plan.example/v1',nano.api,'fixture-model'],
+    ['quota','https://api.kimi.com/coding/v1',nano.api,'k3.2-flash'],
+  ] as const)(lang+' · explains a DSH-only copy before asking for a key and after saving it (%s)',async(kind,baseURL,api,id)=>{
+    const p={...nano,provider:'custom-1',name:'Fixture',baseURL,api,models:[{id}]}
+    const f=await setup(p,lang,true)
+    const before=structuredClone(f.providers[p.provider])
+    const note=get('dsh-only'),key=get('key')
+    expect(note?.textContent).toMatch(zh?/只.*DSH.*Smart Flash 不会/:/only in DSH.*Smart Flash (?:will not|won’t)/i)
+    expect(note.compareDocumentPosition(key)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(key.getAttribute('aria-describedby')?.split(' ')).toContain(note.id)
+    expect(f.writes).toHaveLength(0)
+    await fill('key',(kind==='quota'?'sk-kimi-':'')+'offline-fixture')
+    await click('submit')
+    expect(get('dsh-only')).toBeNull()
+    expect(get('done')).toBe(document.activeElement)
+    expect(get('open-models')?.disabled).toBe(false)
+    expect(get('reuse')).toBeNull()
+    const status=get('status').textContent!
+    expect(status).not.toContain('offline-fixture')
+    if(kind==='website')expect(status).toMatch(zh?/推荐配置/:/Presets/)
+    else if(kind==='protocol'||kind==='model')expect(status).toMatch(zh?/协议.*模型/:/protocol.*model/i)
+    else expect(status).not.toMatch(/可接入|已有账号|推荐配置|Saved accounts|link it|Presets/i)
+    expect(f.providers[p.provider]).toEqual(before)
+    const copy=Object.keys(f.providers).find(key=>key!==p.provider)!
+    expect(f.providers[copy]).toMatchObject({baseURL,api,models:[{id}]})
+    expect(f.writes).toHaveLength(1)
+    expect(f.keys.size).toBe(2)
+    expect(f.changes).toEqual([])
+  })
+  it.each([true,false])(lang+' · gives the right next step without connecting a custom entry (listed %s)',async listed=>{
+    const f=await setup(nano,lang)
+    await click('mode-custom')
+    await fill('name','My other account')
+    await fill('custom-url',listed?nano.baseURL:'https://plan.example/v1')
+    await fill('custom-api',nano.api)
+    await fill('custom-model',nano.model)
+    await fill('key','fixture-account')
+    await click('submit')
+    expect(get('status')?.textContent).toMatch(zh?/已保存到 DSH.*未加入/:/Saved in DSH.*routing stays off/i)
+    expect(get('open-models')?.disabled).toBe(false)
+    const suggested=zh?/已有账号/:/Saved accounts|under Saved/i
+    expect(suggested.test(get('status').textContent!)).toBe(listed)
+    expect(get('reuse')).toBeNull()
+    expect(f.writes).toHaveLength(1)
+    expect(f.keys.size).toBe(2)
+    expect(f.changes).toEqual([])
+  })
   it.each(proofPlans)(lang+' · reuses a configured $route with a visible check before chat and without soliciting a key',async p=>{
     const f=await setup(p,lang)
     expect(get('saved')?.value).toBe(p.provider)

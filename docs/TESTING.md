@@ -140,6 +140,26 @@ Using synthetic addresses, we checked that a token value in the URL path stayed 
 
 We checked the Go and Ollama quota schedules in Chromium at 240, 300, 360 and 460 pixels in English and Chinese. All 16 layouts fit without clipping or overlap. We also checked date changes and daylight saving time across five time zones. A simulated Tencent TokenHub request on New Year’s Day confirmed that receipts leave unverified holiday rates out of the estimate.
 
+**During 0.9.10 development.** We checked 49 name queries, 30 website domains, 24 API domains and 26 full HTTPS endpoints offline. The two domain lists overlapped, with 51 distinct domains in total. A domain showed candidates for selection. A full URL could be carried over to custom setup.
+
+In Chrome we tested Add account in English and Chinese at widths of 280 and 360 pixels. The 24 scenarios covered mouse and keyboard selection, clearing a draft key when switching domains, scrolling to the buttons and preserving full URLs. Another 16 scenarios covered a failed Step Plan Global prepaid check. Holding Enter or double-clicking Add left the result open. An explicit undo ran once. The tests used simulated accounts and local files without sending requests to providers.
+
+**During 0.9.11 development.** None of the 99 provider and key pages checked became a chat endpoint. We also checked 30 API URLs. In Chrome, 42 English and Chinese scenarios at widths of 280, 360 and 1024 pixels covered accounts with identical names, the actual settings saved, clearing draft keys and revealing custom details.
+
+We alternated older and newer readers of simulated payment logs at the sign-in and API key entry points. An unreadable log allowed only available subscriptions to take over. We also changed limits for one client through the CLI and the internal interface, then compared the other clients’ long IDs and precise decimals byte for byte.
+
+**During 0.9.12 development.** We pasted 30 API URLs. Of these, 26 matched existing presets. The other four did not select a subscription. We checked 52 choices in Chinese and English. Using synthetic accounts created by 0.9.9, we verified retention, copying, renaming, changing keys and removal with isolated DSH 0.3.0-rc.2 and 0.4.0-rc.2 components. Keys stayed in test memory and no real provider requests were sent.
+
+We restored two sets of test files from interrupted payment writes and started three separate processes for each set. Each set allowed one new request and blocked all repeats of recorded steps. We also tested upgrades, downgrades and hot reloads with the internal 0.6.18 package. An old instance running alongside a newer one can miss a payment. Quit and reopen all DSH instances after an update.
+
+**During 0.9.14 development.** Two local processes used SQLite with real clocks. We ran 73 trials on Windows and 73 in each of two isolated Linux environments with DSH 0.3.0-rc.2 and 0.4.0-rc.2 components. The mock provider received no requests in 60 cancellation trials and 54 other blocked trials. It received exactly one request in each of the remaining 105 trials. These tests covered a busy record at the start and just before sending.
+
+We checked six combinations of cancellations, routine compaction and compaction after a torn record using the 0.9.9 package and synthetic payments. In the two cases where compaction removed the cancellation history, Smart Flash blocked new payments and preserved the files. After two, three or six brief lock conflicts, it sent one request to the mock provider. Stopping, switching off Official Balance or recording the same step in another window during the wait prevented the send.
+
+We used synthetic accounts on the same endpoint to check failover after a rate limit, removal and repeated renames. We compared the receipt with the account that actually handled each local request. We also checked the 14 OpenCode Go models offered by the installed DSH catalog in this fixture. A model entered by the user needs an exact catalog match to appear on the receipt.
+
+**During 0.9.15 development.** Three save paths in 0.9.9 produced legacy Team routes. We reopened 14 synthetic databases in separate processes and compared the files byte for byte. All were unchanged. We also checked the copy form, separate billing confirmation and two requests sharing a timestamp and sequence number. Schedule tests used simulated sleep and clock changes.
+
 ## Simulated workdays
 
 We built a simulator that creates a busy day: a few main chats and a batch of background tasks, with per-minute rate limits, a used-up 5-hour quota, a route that is down for 20 minutes, 5 minutes without network and an expired key. Time is virtual and answers are fake. Routing, queueing and billing run the real code.

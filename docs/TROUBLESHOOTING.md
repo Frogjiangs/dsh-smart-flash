@@ -99,8 +99,11 @@ Its API does not show whether extra charges are off, so it stays unused. See [su
 **An account says "Not confirmed"**<br />
 MiniMax, Tencent Cloud, Bailian, Baidu Qianfan, ZenMux and StepFun Global are used only after you confirm them. Open ⚡ → **Manage routes and accounts** and tick the box on the account's card. A new key needs a new confirmation, and so does an account you turned off and on again. [What you confirm](./INSTALL.md#plans-that-need-confirmation)
 
+**Route settings require a newer version of Smart Flash**<br />
+Keep your settings, switch back to the version that saved them and restart DSH. This version cannot rebuild a newer route database.
+
 **Cannot read route settings**<br />
-The settings file is damaged or was written by a newer version. Open ⚡ → **Manage routes and accounts** and click **Restore defaults** at the top. Your old settings are saved to a separate file, and keys are not affected.
+Open ⚡ → **Manage routes and accounts**. If **Restore defaults** appears at the top, you can use it to reset the routes. Smart Flash saves a separate copy of your old settings and leaves keys intact.
 
 **Sharing settings could not be read, so defaults are used**<br />
 Only the small file with your ratios or limits is damaged, and chats keep working. The damaged file stays where it was, with `.unreadable-` and the time added to its name. Choose how to split work once more and you are done.
@@ -111,6 +114,18 @@ Check file permissions, quit DSH and reopen it. If the warning remains, open the
 **Official Balance is on but the payment source is unavailable**<br />
 Check file permissions and restart DSH. If the saved approval is missing or damaged, turn off **Official Balance**. Check the payment source and turn it back on only if you want to use that balance. If you run multiple DSH instances, quit and restart all of them after updating so they share the billing lock.
 
+**The local payment record is busy**<br />
+Smart Flash checks again after a short wait. You can stop generation while it waits. If the message persists, check the other windows for a reply before retrying. Leave the payment files in place.
+
+**Cannot read the local payment record**<br />
+Smart Flash pauses Official Balance and can still use an available subscription. Quit all instances of DSH. Keep both `paid-steps.jsonl` and `paid-steps.jsonl.lock` in the state directory. In 0.9.15 the lock file also helps verify payment records. Never delete it as a stale lock.
+
+Check read and write access to the state directory. If DSH quit during a write, leave `paid-steps.jsonl.lock-journal` and related files in place. On the next payment check after restart, Smart Flash tries to recover the interrupted write. Avoid resending a message as a test.
+
+After moving data, locate the latest complete set of originals. Check the backup time against the provider’s bill before restoring anything. Make sure no payments occurred after the backup. Keep the journal and its lock file from the same snapshot together. If both main files are lost, restarting cannot identify earlier paid steps.
+
+If you went back to 0.9.9, a cancellation followed by log compaction can leave only the active payments. On upgrading again, Smart Flash cannot tell a cancelled entry from a lost payment. Switching versions cannot bring back discarded entries. Keep Official Balance off and use an available subscription until you can verify the complete record against the provider’s bill.
+
 **Usage not saved**<br />
 Expand the warning and check write access to `state/smart-flash-subscriptions` in the DSH data folder. If another item occupies `savings.v1.json.lock`, keep it and check what created it. Smart Flash retries the save. Totals may be incomplete after a restart. There is no need to resend a message to fix the counters.
 
@@ -118,6 +133,9 @@ Expand the warning and check write access to `state/smart-flash-subscriptions` i
 
 **Stuck in the queue**<br />
 Requests wait while every account is full or rate limited, for up to 6 hours. You can stop at any time. Adding an account or stopping background tasks speeds things up.
+
+**An earlier provider rejected this request**<br />
+Open ⚡ → **This chat** and check the status and advice for the last attempt on that request. Check what already ran before retrying.
 
 **Only one token came back or the reply says “Output limit”**<br />
 Check ⚡ → **Recent requests**. Generation stopped at the output limit and reported usage still counts. Check what the chat and its tools already completed, then shorten the material or start a new chat and send it in parts. A normal one-token reply does not trigger the warning. If the composer warns of dropped messages, take care of the original text first.
@@ -182,6 +200,8 @@ export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
 ### One tool takes too much
 
 Limit it with `smart-flash caps`, see the [command-line reference](./CLI-REFERENCE.md#caps). Chats in DSH are not affected.
+
+If the gateway warns that limits may not apply, run `smart-flash caps list` with the current CLI. For an unsupported format, keep the original and switch to a compatible version. If the file is damaged, follow the [recovery instructions](./CLI-REFERENCE.md#caps). Restart the gateway after the repair.
 
 ### Why some tools cannot be connected in one click
 

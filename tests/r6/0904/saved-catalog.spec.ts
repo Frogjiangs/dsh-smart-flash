@@ -17,15 +17,32 @@ function choices() {
 
 describe('Recommendations keep the user’s existing regions, without ranking a metered provider first', () => {
   it('keeps a native MiMo account next to both other regions', () => {
-    const visible = filterAccountSources(choices(), true, 'opencode-go', '')
+    const { matches: visible, byHost } = filterAccountSources(choices(), true, 'opencode-go', '')
+    expect(byHost).toBe(false)
     const matches = visible.filter(s => s.route.startsWith('xiaomi-token-plan-')).map(s => s.route)
     expect(matches.sort()).toEqual(['xiaomi-token-plan-ams', cn, 'xiaomi-token-plan-sgp'])
     expect(visible.some(s => s.route === 'minimax-cn')).toBe(false)
   })
+  it('matches a renamed account by its exact endpoint and compatible model, never its name alone', () => {
+    const baseURL = 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'
+    const profile = { api: 'openai-completions', apiKeyEnv: 'PLAN', baseURL, models: [{ id: flash }] }
+    const stored = {
+      renamed: profile,
+      othermodel: { ...profile, models: [{ id: 'unlisted' }] },
+      [plan]: { ...profile, baseURL: baseURL + '-changed' },
+    }
+    const rows = Object.keys(stored).map(provider => ({ provider, displayName: provider, settingsNs: 'llm-pi-ai' }))
+    const { sources } = listSources(rows, stored, new Set(), { includeCatalog: true })
+    const { matches, byHost } = filterAccountSources(sources, true, '', new URL(baseURL).hostname)
+    expect(byHost).toBe(true)
+    expect(matches.map(s => s.route)).toEqual(['renamed'])
+  })
+
   it.each(['minimax', 'MiniMax', '  miniMAX  '])('lists the plans before the separate native provider for %s', q => {
-    const matches = filterAccountSources(choices(), true, 'opencode-go', q)
+    const { matches, byHost } = filterAccountSources(choices(), true, 'opencode-go', q)
+    expect(byHost).toBe(false)
     expect(matches.map(s => s.route)).toEqual(['minimax-m-plan-cn', 'minimax-m-plan-global', 'minimax-cn'])
-    expect(filterAccountSources(choices(), true, '', 'minimax-cn')[0]?.route).toBe('minimax-cn')
+    expect(filterAccountSources(choices(), true, '', 'minimax-cn').matches[0]?.route).toBe('minimax-cn')
   })
 })
 

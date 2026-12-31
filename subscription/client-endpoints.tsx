@@ -7,15 +7,16 @@
  * - 官方余额的开关走它自己的命令（client.tsx onSetOfficial），不跟别的格子混在一起。 */
 import {Fragment,useEffect,useId,useLayoutEffect,useRef,useState,type JSX,type KeyboardEvent as ReactKey} from 'react'
 import {t,tr,trOpt,useLocale} from './client-i18n.ts'
+import {isUnverifiablePlan,UNVERIFIABLE_PLAN} from './profiles/builtin.ts'
 import type {EndpointConfig,EndpointPlan,EndpointStatus,PoolGroup} from '../src/endpoints.ts'
 import {LOGIN_CANNOT_PAY,OFFICIAL_UNSET,type LiveEndpointStatus,type LiveGroupStatus} from './contracts.ts'
 import {AskRemove,CellHead,NotSaved,TextCell,describedBy,endpointLabel,type Saves} from './client-cells.tsx'
 import {AccountConsent,RouteBillingNotices} from './client-consent.tsx'
 import {SavedQuotaProbe} from './client-accounts.tsx'
 import {GroupLimitDetails,limitName} from './client-channels.tsx'
-import {displayGroupLabel,finite,isLiveRoute,isOfficialBalanceRoute,isUnnamed} from './client-live.tsx'
+import {displayGroupLabel,endpointSettingsNotice,finite,isLiveRoute,isOfficialBalanceRoute,isUnnamed} from './client-live.tsx'
 import {badKeys,healthCounts,healthOf,needsUsageCheck,paymentGuide,statusHealth,switching,withFlight,type Health} from './client-health.ts'
-import {CORE,choicesOf,defaultRefOf,freeProviders,inDsh,labelProblem,needsFill,parentLabel,refOf,wholeOf,type Providers,type RouteMeta} from './client-providers.ts'
+import {CORE,choicesOf,defaultRefOf,freeProviders,inDsh,labelProblem,needsFill,parentLabel,refOf,removalNotice,wholeOf,type Providers,type RouteMeta} from './client-providers.ts'
 import {ChevronIcon,CloseIcon,Switch,Tag,type Tone} from './client-ui.tsx'
 
 /** 订阅账号多于这个数才出找账号的框。 */
@@ -46,8 +47,8 @@ export interface EndpointEditorProps {
   /** 「补齐」一个账号缺的模型资料。 */
   onFill?:((providerId:string)=>void)|undefined
   toolsNote?:((own:readonly EndpointConfig[])=>JSX.Element|false)|undefined // 外部工具还没用上这个账号时说一句（client-gateway-entry.tsx）。
-  /** 存着的设置读不了（更新的版本写的，或坏了），原样留着；只有「用默认重建」会换掉它。 */
-  locked?:boolean
+  /** 存着的线路设置读不了，先保留原样。 */
+  locked?:boolean;newerFormat?:boolean|undefined
   /** 管理页已把重建提示置顶时，不再在这里重复画一遍。 */
   hideLockedCallout?:boolean
   busy?:boolean
@@ -83,14 +84,12 @@ const liveGroupOf=(group:string,ctx:Pick<Ctx,'liveGroups'>)=>ctx.liveGroups?.fin
 export const goneEndpointsOf=(plan:EndpointPlan,statuses:readonly EndpointStatus[]):EndpointConfig[]=>
   plan.endpoints.filter(e=>liveOf(e.id,{statuses})?.status?.kind==='gone')
 
-export function EndpointsLockedCallout({busy,onRebuild}:{busy?:boolean;onRebuild?:(()=>void)|undefined}):JSX.Element {
+export function EndpointsLockedCallout({busy,newerFormat,onRebuild}:{busy?:boolean;newerFormat?:boolean|undefined;onRebuild?:(()=>void)|undefined}):JSX.Element {
   useLocale()
+  const notice=endpointSettingsNotice(newerFormat,'editor')
   return <div className="sfl-callout" data-tone="warn" role="alert" data-sfl="endpoints-kept">
-    <span className="sfl-callout-text">
-      <b>{t('线路设置读不了：来自更新的版本，或已损坏','Cannot read route settings. They are damaged or from a newer version.')}</b>
-      <span>{t('现在发不出消息。点「用默认重建」恢复默认线路，原来的设置会另存一份。','You cannot send messages right now. Restore defaults to reset routes and back up the existing settings.')}</span>
-    </span>
-    {onRebuild&&<button type="button" className="sfl-btn sfl-btn-primary" data-sfl="rebuild" disabled={busy}
+    <span className="sfl-callout-text"><b>{notice.summary}</b><span>{notice.next}</span></span>
+    {!newerFormat&&onRebuild&&<button type="button" className="sfl-btn sfl-btn-primary" data-sfl="rebuild" disabled={busy}
       onClick={onRebuild}>{t('用默认重建','Restore defaults')}</button>}
   </div>
 }
@@ -98,7 +97,7 @@ export function EndpointsLockedCallout({busy,onRebuild}:{busy?:boolean;onRebuild
 export function EndpointEditor(props:EndpointEditorProps):JSX.Element {
   useLocale()
   return props.locked?<div className="sfl-editor" data-sfl="endpoint-editor">
-    {!props.hideLockedCallout&&<EndpointsLockedCallout busy={props.busy} onRebuild={props.onRebuild}/>}
+    {!props.hideLockedCallout&&<EndpointsLockedCallout busy={props.busy} newerFormat={props.newerFormat} onRebuild={props.onRebuild}/>}
   </div>:<Accounts {...props}/>
 }
 
@@ -240,6 +239,7 @@ const mustOpen=(g:PoolGroup,own:readonly EndpointConfig[],ctx:Ctx):boolean=>
 
 function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[];match:(g:PoolGroup,own:EndpointConfig[])=>boolean;ctx:Ctx}):JSX.Element {
   const headingId=useId(),label=parentLabel(route,ctx.meta),official=isOfficialBalanceRoute(route)
+  const meta=ctx.meta?.[route],unsupported=isUnverifiablePlan(route)
   const keys=ctx.plan.endpoints.filter(e=>e.route===route),live=ctx.statuses.filter(s=>s.route===route)
   const inFlight=live.reduce((n,s)=>n+(finite(s.inFlight)?s.inFlight:0),0)
   const cards=groups.map(group=>{
@@ -267,19 +267,19 @@ function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[]
   order.current??=new Map([...cards].sort((a,b)=>a.h.rank-b.h.rank).map(({group},i)=>[group.id,i]))
   const at=(g:PoolGroup)=>order.current!.get(g.id)??1e6+groups.indexOf(g)
   // DSH 里没有空着的提供商了，加账号是唯一的办法，才让它显眼。
-  const free=official?undefined:freeProviders(ctx.plan,route,ctx.providers,ctx.meta)[0]?.id
-  const notice=ctx.meta?.[route]?.overageWarning
+  const free=official||unsupported?undefined:freeProviders(ctx.plan,route,ctx.providers,ctx.meta)[0]?.id
   return <section className="sfl-parent" aria-labelledby={headingId} data-sfl-parent={route}>
     <header data-sfl-base="">
       <b id={headingId} role="heading" aria-level={3}>{label}</b>
       <span className="sfl-mute" data-sfl="parent-summary">
         {parts.map((p,i)=><Fragment key={i}>{i>0?' · ':''}<span className="sfl-sum-part" data-tone={p.tone}>{p.text}</span></Fragment>)}
       </span>
-      {!official&&ctx.onAddAccount&&(CORE.includes(route)||ctx.meta?.[route]?.subscription===true)&&
+      {!official&&!unsupported&&ctx.onAddAccount&&(CORE.includes(route)||meta?.subscription===true)&&
         <button type="button" data-sfl="add-account" aria-label={t('＋ 加账号（'+label+'）',`Add account (${label})`)}
           className={free?'sfl-btn sfl-add':'sfl-btn sfl-add sfl-btn-primary'} onClick={()=>ctx.onAddAccount?.(route)}>{t('＋ 加账号','+ Add account')}</button>}
     </header>
-    <RouteBillingNotices route={ctx.meta?.[route]?.guideId??(CORE.includes(route)?route:'')} model={ctx.meta?.[route]?.model} notice={notice} consent={ctx.meta?.[route]?.overageConsent}/>
+    {unsupported&&<p data-sfl="plan-unsupported" className="sfl-warn-text">{tr(UNVERIFIABLE_PLAN)}{t('。','.')}</p>}
+    <RouteBillingNotices route={meta?.guideId??(CORE.includes(route)?route:'')} model={meta?.model} notice={meta?.overageWarning} consent={meta?.overageConsent}/>
     <div className="sfl-acct-list" role="list" aria-label={t(label+' 的账号',`${label} accounts`)}>
       {cards.sort((a,b)=>at(a.group)-at(b.group)).filter(c=>match(c.group,c.own)).map(card=>
         <Account key={card.group.id} {...card} free={free} last={(CORE.includes(route)||official)&&keys.length<=1} ctx={ctx}/>)}
@@ -289,7 +289,7 @@ function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[]
 
 function KeySwitch({row,name,ctx}:{row:EndpointConfig;name:string;ctx:Ctx}):JSX.Element {
   const cell=enabledCell(row.id),official=isOfficialBalanceRoute(row.route),who=limitName(parentLabel(row.route,ctx.meta),name)
-  return <Switch checked={official?ctx.officialPending??isOn(row):isOn(row)} label={t('启用 '+who,`Enable ${who}`)} busy={ctx.saves.of(cell)?.state==='saving'}
+  return <Switch disabled={!isOn(row)&&isUnverifiablePlan(row.route)} checked={official?ctx.officialPending??isOn(row):isOn(row)} label={t('启用 '+who,`Enable ${who}`)} busy={ctx.saves.of(cell)?.state==='saving'}
     onChange={on=>official?ctx.onSetOfficial?.(on,row.id)
       :void ctx.saves.save(cell,{kind:'changePlan',change:{key:row.id,set:{enabled:on}}},String(on))}/>
 }
@@ -453,7 +453,7 @@ function useRemoval(row:EndpointConfig|undefined,last:boolean,ctx:RemovalContext
   return [ask,
     seen?<AskRemove id={id} text={question+(binding
       ?t('会保留你在 DSH 里的账号与密钥。',' Your account and keys will stay in DSH.')
-      :alone?t('仅从 Smart Flash 移出，保留你在 DSH「设置 → 模型」里的账号与密钥。',' This only removes it from Smart Flash. Your account and keys will stay in DSH under Settings → Models.'):'')} removing={busy}
+      :alone?removalNotice(seen,ctx.plan):'')} removing={busy}
       {...binding?{yes:t('移除','Unlink'),busy:t('正在移除…','Unlinking…')}:{}}
       onYes={()=>{keep();ctx.remove(seen)}} onKey={onKey}/>:null,
     <Fragment key="remove">

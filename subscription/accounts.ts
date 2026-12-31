@@ -192,6 +192,8 @@ export function builtinCatalogOf(provider:string):readonly CatalogModel[]|undefi
   return result
 }
 
+type WithCatalog<T> = T & Pick<StoredProfile,'api'|'baseURL'|'models'>
+
 const UNREADABLE_CATALOG_PROFILES=new WeakSet<object>()
 export const isCatalogUnreadable=(profile:unknown):boolean=>!!profile&&typeof profile==='object'&&UNREADABLE_CATALOG_PROFILES.has(profile)
 
@@ -203,7 +205,7 @@ export function materializeBuiltinProvider<T extends Record<string,unknown>>(
   providerId:string,
   row:T,
   readCatalog:(provider:string)=>readonly CatalogModel[]|undefined=builtinCatalogOf,
-):T {
+):WithCatalog<T> {
   if(!record(row))return row
   const product=getCatalogProfile(providerId.toLowerCase())
   if(!product||(product.tier!=='A'&&product.tier!=='B')||product.defaultProvider!==providerId)return row
@@ -267,10 +269,10 @@ export function materializeBuiltinProvider<T extends Record<string,unknown>>(
 export function materializeBuiltinProviders<T extends Record<string,unknown>>(
   rows:Record<string,T>|undefined,
   readCatalog:(provider:string)=>readonly CatalogModel[]|undefined=builtinCatalogOf,
-):Record<string,T>|undefined {
+):Record<string,WithCatalog<T>>|undefined {
   if(!rows||typeof rows!=='object')return rows
   let changed=false
-  const entries=Object.entries(rows).map(([id,row]):[string,T]=>{
+  const entries=Object.entries(rows).map(([id,row]):[string,WithCatalog<T>]=>{
     const next=materializeBuiltinProvider(id,row,readCatalog)
     if(next!==row)changed=true
     return [id,next]

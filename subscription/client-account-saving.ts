@@ -1,5 +1,5 @@
 import type {AccountPlan} from './account-plan.ts'
-import {accountRemoved,addKeyIfOwned,checkAddedProfile,inspectAddition,readKeyStates,sameAddition,writeAccountConfig,type AccountsApi} from './account-storage.ts'
+import {accountRemoved,addKeyIfOwned,checkAddedProfile,inspectAddition,readKeyStates,sameAddition,prepareAccountConfig,type AccountsApi,type Loaded} from './account-storage.ts'
 import {additionChanged,additionGone,type AdditionState} from './client-account-rollback.ts'
 import type {Step} from './client-accounts-parts.tsx'
 import {t} from './client-i18n.ts'
@@ -36,16 +36,27 @@ export async function matchingEmptyProfile(a:AccountsApi,p:AccountPlan){
 }
 
 /** On transport failure DSH may already have written the intended row. Avoid retrying as a new account. */
-export async function startProfile(a:AccountsApi,p:AccountPlan,reload:()=>void):Promise<'saved'|'profile'|Step>{
-  try{await writeAccountConfig(a,p);return 'saved'}catch(e){
+export async function startProfile(a:AccountsApi,p:AccountPlan,reload:()=>void,custom?:Loaded):Promise<{plan:AccountPlan;provisional:boolean}|Step>{
+  let attempted=false
+  try{
+    const pending=await prepareAccountConfig(a,p,custom)
+    p=pending.plan
+    attempted=true
+    await pending.save()
+    return {plan:p,provisional:false}
+  }catch(e){
+    if(e instanceof Error&&e.message==='CANNOT_CHECK_KEY')return {kind:'fail',retry:'all',text:()=>t(
+      '无法确认密钥位置是否空闲，账号尚未保存。请稍后重试。','DSH could not confirm that the key slot is free. Nothing was saved. Try again later.')}
+    if(e instanceof Error&&e.message==='CUSTOM_SLOTS_FULL')return {kind:'fail',text:()=>t(
+      '自定义账号编号已用完。请到「设置 → 模型」核对已有账号。','All custom account numbers are in use. Check existing accounts in Settings → Models.')}
     if(e instanceof Error&&e.message==='ACCOUNT_KEY_IN_USE')return {kind:'fail',text:()=>t(
       'DSH 已有这把密钥。请到「设置 → 模型」核对已有账号，原密钥已保留。',
       'DSH already has a key for this name. Check the account under Settings → Models. The key was left unchanged.')}
     const conflict=(e as {code?:string})?.code==='settings/conflict'
     // A rejected revision never mutated DSH. A lost reply has to be checked independently.
     if(conflict)reload()
-    else if(!await accountRemoved(a,p)){
-      if(await matchingEmptyProfile(a,p))return 'profile'
+    else if(attempted&&!await accountRemoved(a,p)){
+      if(await matchingEmptyProfile(a,p))return {plan:p,provisional:true}
       return unconfirmedSetup()
     }
     return {kind:'fail',retry:'all',text:()=>conflict

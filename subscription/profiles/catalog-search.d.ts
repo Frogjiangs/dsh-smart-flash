@@ -1,4 +1,8 @@
-import type { CatalogIntro } from './catalog-0615.mjs'
+import type { CatalogIntro, CatalogProfile } from './catalog-0615.mjs'
+
+export declare function isBailianConsole(origin: string): boolean
+export declare function plansForHost(query: string): readonly CatalogProfile[] | undefined
+export declare function plansForPage(input: string): readonly CatalogProfile[] | undefined
 
 export interface ProviderSearchMeta extends CatalogIntro {
   readonly keyPage?: string

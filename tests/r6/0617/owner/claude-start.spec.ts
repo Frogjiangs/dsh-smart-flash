@@ -25,7 +25,8 @@ const start = {
 }
 const go = getCatalogProfile('go')!
 function send(id: string, target: string, body: object) {
-  const row = { product: go, target: { model: target }, ...(id !== FLASH_PUBLIC && { model: id }) }
+  const row = { product: go, target: { model: target }, contextWindow: undefined, maxOutputTokens: undefined,
+    ...(id !== FLASH_PUBLIC && { model: id }) }
   const { turn } = checkModelControls(decodeMessagesRequest({ model: id, ...start, ...body }), describeModel(id, [row], ['messages']))
   return toChatRequest(turn as unknown as GatewayTurn, { ...row, id } as unknown as GatewayBinding) as Record<string, any>
 }

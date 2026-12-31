@@ -190,6 +190,8 @@ Synthetic shows its terms only after signing in, and the MiniMax user agreement 
 
 The panel uses the system clock and the schedule bundled for each plan. It shows the next change in local time. New tasks try to avoid double rates. The table covers common DeepSeek models. Check the plan card when changing models or regions.
 
+With **Auto** selected, the open panel refreshes the next route when the rate period changes. While it shows **Updating the next route** or **Cannot read the next route**, the previous prediction is hidden. The next successful check restores the preview. Replies in progress continue, and you can still review past requests in **This chat**.
+
 Each release includes plan details and their individual verification dates. The panel does not fetch prices on demand. It can show a verified multiplier even when a unit price is missing or out of date. In that case it skips the conversion. A monthly fee, plan allowance and usage charge are separate amounts. Unavailable usage does not mean zero. Check the provider’s bill for actual charges.
 
 | Plan | Peak hours (UTC, Monday to Friday) |

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createChannelRegistry } from '../../../subscription/channels.ts'
 import { Lines } from '../../../subscription/lines.ts'
-import { createLive } from '../../../subscription/live-state.ts'
+import { CallScope, createLive } from '../../../subscription/live-state.ts'
 import { confirmSubscription } from '../../../subscription/native.mjs'
 import { getCatalogProfile } from '../../../subscription/profiles/catalog-0615.mjs'
 import { msUntilNextUtc8Midnight, planQuotaRest } from '../../../subscription/retry-hint.ts'
@@ -31,7 +31,7 @@ describe('0900 host invariants: Command Code Session-Id across all send paths', 
       const attempt: LiveAttempt = {
         key: JSON.stringify(['cmd', 'deepseek/deepseek-v4.1-flash-1214', sessionId]),
         sessionId,
-        step: { id: label },
+        step: label,
         auxiliary,
         lease: {
           endpointId: 'cmd-1', provider: 'cmd', model: 'deepseek/deepseek-v4.1-flash-1214',
@@ -40,7 +40,7 @@ describe('0900 host invariants: Command Code Session-Id across all send paths', 
         },
         signal: new AbortController().signal,
         stop: new AbortController(),
-        scope: { signal: new AbortController().signal, closed: false },
+        scope: new CallScope(new AbortController().signal),
         authorize: () => true, approved: false, headerCalls: 0, settled: false,
       }
       live.attempts.add(attempt)
@@ -52,6 +52,7 @@ describe('0900 host invariants: Command Code Session-Id across all send paths', 
         ),
       )
       live.attempts.delete(attempt)
+      attempt.scope.close('done')
       expect(out.get('CommandCode-Session-Id'), label).toMatch(/^dsh-[0-9a-f]{32}$/)
     }
   })

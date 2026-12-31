@@ -14,13 +14,13 @@ import {quotaLines} from './client-quota.ts'
 export interface SharePolicyInput {mode:ShareMode;weights?:Record<string,number>;order?:string[];edit?:ShareEdit}
 
 export const SHARE_MODES:readonly Readonly<{id:ShareMode;title:string;desc:string}>[]=[
-  {id:'balance',title:'按本月余额平分',desc:'优先剩余多、快重置的账号，差不多的轮着用。新对话先用答得快的，新任务避开峰时双倍扣费。'},
+  {id:'balance',title:'按本月余额平分',desc:'优先剩余多、快重置的账号，差不多的轮着用。新对话也看速度，峰时可能用掉双倍套餐额度。后台任务优先避峰。'},
   {id:'ratio',title:'按我定的比例',desc:'用滑块定每个账号分多少。拉到 0 的，只在别的账号都满了或用不了时才用。'},
   {id:'order',title:'按顺序',desc:'先用排第一的账号，满了再用下一个。'},
 ]
 
 const SHARE_MODE_EN:Readonly<Record<ShareMode,Readonly<{title:string;desc:string}>>>={
-  balance:{title:'Balance by monthly quota',desc:'Favors accounts with more remaining quota or sooner resets, rotating similar ones. New chats pick faster accounts; tasks avoid 2× peak hours.'},
+  balance:{title:'Balance by monthly quota',desc:'Favors accounts with more remaining quota or sooner resets, rotating similar ones. New chats also consider speed and may use 2× quota at peak times. Background tasks favor off-peak routes.'},
   ratio:{title:'Custom ratio',desc:"Use sliders to set each account's share. Accounts at 0 are only used when others are full or unavailable."},
   order:{title:'Priority order',desc:'Uses the top account first and spills over to the next when full.'},
 }

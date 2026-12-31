@@ -1,5 +1,6 @@
 // DSH owns credentials. Only a configured yes/no is kept in the account picker.
-import {PI_AI_NS,listSources,record,settingsOps,shownName,type AccountPlan,type AccountSource,type DirectoryRow,type Unavailable} from './account-plan.ts'
+import {PI_AI_NS,keyRefOf,listSources,record,settingsOps,shownName,type AccountPlan,type AccountSource,type DirectoryRow,type Unavailable} from './account-plan.ts'
+import {availableCustomRoutes,claimsCustomKey} from './custom-account.ts'
 import type {AdditionReceipt} from './account-edit.ts'
 import {keyNamed} from './channels-helpers.ts'
 
@@ -81,21 +82,60 @@ async function snapshot(a:AccountsApi){
 }
 
 function otherRef(providers:Record<string,unknown>,ref:string,except?:string){
-  return Object.entries(providers).some(([id,p])=>id!==except&&record(p)&&typeof p.apiKeyEnv==='string'
-    &&p.apiKeyEnv.toUpperCase()===ref.toUpperCase())
+  const numbered=/^CUSTOM_[1-9]\d{0,2}_API_KEY$/.test(ref)
+  return Object.entries(providers).some(([id,p])=>{
+    if(id===except)return false
+    const named=record(p)?p.apiKeyEnv:undefined
+    return numbered?claimsCustomKey(id,named,ref):typeof named==='string'&&named.toUpperCase()===ref.toUpperCase()
+  })
+}
+
+type CustomNames = Pick<Loaded, 'routes' | 'refs'>
+
+/** Only a fresh, automatically numbered account can move. A saved alias or a fixed
+ * preset must keep its own reference. Look up configured flags, never key values. */
+async function nextCustomPlan(a:AccountsApi,p:AccountPlan,known:CustomNames,layers:Record<string,unknown>[]):Promise<AccountPlan>{
+  if(p.first||p.subscription||p.optIn||p.route!==availableCustomRoutes(known).next().value
+    ||p.ref!==keyRefOf(p.route)||p.profile.apiKeyEnv!==p.ref)throw Error('ACCOUNT_KEY_IN_USE')
+  const candidates=Array.from(availableCustomRoutes({
+    routes:[...known.routes,...layers.flatMap(layer=>Object.keys(layer))],
+    refs:[p.ref,...known.refs,...layers.flatMap(providerRefs)],
+  }))
+  for(let i=0;i<candidates.length;i+=64){
+    const routes=candidates.slice(i,i+64)
+    const states=await readKeyStates(a,routes.map(keyRefOf))
+    for(const route of routes){
+      const ref=keyRefOf(route),used=states.get(ref)
+      if(used===undefined)throw Error('CANNOT_CHECK_KEY')
+      if(!used&&!layers.some(layer=>otherRef(layer,ref)))
+        return {...p,route,ref,profile:{...p.profile,apiKeyEnv:ref}}
+    }
+  }
+  throw Error('CUSTOM_SLOTS_FULL')
+}
+
+/** Keep the actual destination available to the caller even if the write reply is lost. */
+export async function prepareAccountConfig(a:AccountsApi,p:AccountPlan,custom?:CustomNames){
+  const {providers,user,revision}=await snapshot(a)
+  const layers=[providers,user]
+  if(layers.some(layer=>Object.keys(layer).some(k=>k.toLowerCase()===p.route.toLowerCase())))throw conflict()
+  const claimed=layers.some(layer=>otherRef(layer,p.ref))
+  if(claimed&&!custom)throw Error('ACCOUNT_KEY_IN_USE')
+  if(a.remotes.credentials.describe||custom){
+    const used=claimed||(await readKeyStates(a,[p.ref])).get(p.ref)
+    if(used===undefined)throw Error('CANNOT_CHECK_KEY')
+    if(used){
+      if(!custom)throw Error('ACCOUNT_KEY_IN_USE')
+      p=await nextCustomPlan(a,p,custom,layers)
+    }
+  }
+  const plan=p
+  return {plan,save:async()=>{unwrap(await a.remotes.settings.mutate(PI_AI_NS,settingsOps(plan),revision))}}
 }
 
 export async function writeAccountConfig(a:AccountsApi,p:AccountPlan):Promise<void>{
-  const {providers,user,revision}=await snapshot(a)
-  for(const layer of [providers,user]){
-    if(Object.keys(layer).some(k=>k.toLowerCase()===p.route.toLowerCase()))throw conflict()
-    if(otherRef(layer,p.ref))throw Error('ACCOUNT_KEY_IN_USE')
-  }
-  if(a.remotes.credentials.describe){
-    const state=(await readKeyStates(a,[p.ref])).get(p.ref)
-    if(state!==false)throw Error(state?'ACCOUNT_KEY_IN_USE':'CANNOT_CHECK_KEY')
-  }
-  unwrap(await a.remotes.settings.mutate(PI_AI_NS,settingsOps(p),revision))
+  const prepared=await prepareAccountConfig(a,p)
+  await prepared.save()
 }
 
 // A provider can be edited, moved or replaced between the settings write, saving a key and undo.

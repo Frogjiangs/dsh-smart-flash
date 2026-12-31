@@ -44,7 +44,7 @@ describe('existing-five UX and consent fixes', () => {
 
     // Host-like provider ids are excluded from isReusableDiscovered to stay in sync with SavedAccounts' refOk().
     expect(isReusableDiscovered({
-      providerId: 'go.example.com', name: 'Go', route: 'go', billing: 'subscription', quota: 'go',
+      providerId: 'go.example.com', name: 'Go', route: 'go', billing: 'subscription', quota: 'opencode-go',
       limit: 2, limitSource: 'official', status: 'auto-enrolled', bound: false, enabled: true, model: 'deepseek-v4.1-flash',
     })).toBe(false)
 
@@ -88,10 +88,19 @@ describe('existing-five UX and consent fixes', () => {
         if (checking) return undefined
         throw Object.assign(Error('INVALID_CREDENTIAL_KIND'), { code: 'INVALID_CREDENTIAL_KIND' })
       },
-    } as never)
+    })
     open.push(lines)
-    const zenErr = await lines.setOverageConsent('zenmux-builder', true).catch(e => e as Error)
-    const tenErr = await lines.setOverageConsent('tencent-tokenhub-personal', true).catch(e => e as Error)
+    async function wrongKey(route: string): Promise<Error> {
+      try {
+        await lines.setOverageConsent(route, true)
+      } catch (error) {
+        if (error instanceof Error) return error
+        throw error
+      }
+      throw Error('Expected the mismatched key to block consent')
+    }
+    const zenErr = await wrongKey('zenmux-builder')
+    const tenErr = await wrongKey('tencent-tokenhub-personal')
     expect(rawErrorText(zenErr, 'FALLBACK')).toBe(zenErr.message)
     expect(rawErrorText(tenErr, 'FALLBACK')).toBe(tenErr.message)
     expect(renderToStaticMarkup(<NotSaved save={{ state: 'failed', want: 'on', why: zenErr.message, again: () => {} }} />)).toContain('sk-ss-v1-')
@@ -109,12 +118,12 @@ describe('existing-five UX and consent fixes', () => {
       registry,
       store: { read: () => structuredClone(plan), save: next => structuredClone(next) },
       target: (ep, model) => {
-        const { target } = routeProfile(() => providers as never, ep, registry, undefined, model === undefined ? undefined : () => undefined)
+        const { target } = routeProfile(() => providers, ep, registry, undefined, model === undefined ? undefined : () => undefined)
         return { ...target, provider: target.ref }
       },
       hasLinkable: (workRoutes?: ReadonlySet<string>) =>
-        discoverChannels(providers as never, registry).some(d => isReusableDiscovered(d) && (!workRoutes || workRoutes.has(d.route!))),
-    } as never)
+        discoverChannels(providers, registry).some(d => isReusableDiscovered(d) && (!workRoutes || workRoutes.has(d.route!))),
+    })
     open.push(lines)
     const err = await lines.acquire('s1', new AbortController().signal, undefined, undefined, { until: Date.now() }).catch(e => e)
     const zh = safeFailure(failureOf(err), [], [], 'zh').message
@@ -134,8 +143,8 @@ describe('existing-five UX and consent fixes', () => {
 
   it('lists unbound custom-named Go and Ollama accounts in DiscoveredChannels while hiding bound defaults', () => {
     const items: DiscoveredChannel[] = [
-      { providerId: 'opencode-go', name: 'OpenCode Go', route: 'go', billing: 'subscription', quota: 'go', limit: 2, limitSource: 'official', status: 'auto-enrolled', bound: true, enabled: true, model: 'deepseek-v4.1-flash' },
-      { providerId: 'my-go', name: 'My Go', route: 'go', billing: 'subscription', quota: 'go', limit: 2, limitSource: 'official', status: 'auto-enrolled', bound: false, enabled: true, model: 'deepseek-v4.1-flash' },
+      { providerId: 'opencode-go', name: 'OpenCode Go', route: 'go', billing: 'subscription', quota: 'opencode-go', limit: 2, limitSource: 'official', status: 'auto-enrolled', bound: true, enabled: true, model: 'deepseek-v4.1-flash' },
+      { providerId: 'my-go', name: 'My Go', route: 'go', billing: 'subscription', quota: 'opencode-go', limit: 2, limitSource: 'official', status: 'auto-enrolled', bound: false, enabled: true, model: 'deepseek-v4.1-flash' },
       { providerId: 'my-ollama', name: 'My Ollama', route: 'ollama', billing: 'subscription', quota: 'ollama', limit: 3, limitSource: 'official', status: 'auto-enrolled', bound: false, enabled: true, model: 'deepseek-v4.1-flash:1214' },
     ]
     const saves = { of: () => undefined, failed: () => false, any: () => false, save: async () => ({ ok: true as const, view: {} as never }), leave: () => {} }
@@ -193,7 +202,7 @@ describe('existing-five UX and consent fixes', () => {
 
   it('excludes address/port-like ids and standalone-namespace providers from linkable discovery', () => {
     const base: DiscoveredChannel = {
-      providerId: 'my-go', name: 'My Go', route: 'go', billing: 'subscription', quota: 'go',
+      providerId: 'my-go', name: 'My Go', route: 'go', billing: 'subscription', quota: 'opencode-go',
       limit: 2, limitSource: 'official', status: 'auto-enrolled', bound: false, enabled: false, model: 'deepseek-v4.1-flash',
     }
     expect(isReusableDiscovered(base)).toBe(true)

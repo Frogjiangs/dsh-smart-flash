@@ -1,9 +1,15 @@
 /** 状态的唯一词表：服务报一种状态（panel-view.ts statusOf），这里查出一个代号、一个词和一种颜色，每个地方都用它，不再看原因文字。
  * 判断只看代号，词只拿来显示，改词不会改行为。绿能用，蓝在干活，橙等等会好（「待确认」等你勾一下），红要你处理，灰是你关的或没接。原因和恢复时刻写进 note，不靠悬停。 */
 import {ADDRESS_ISSUES,isAddressIssue} from './address-issues.ts'
-import {PAYMENT_RECOVERY,type LiveStatus,type LiveStatusKind} from './contracts.ts'
+import {PAYMENT_RECOVERY,type LiveStatus,type LiveStatusKind,type LiveWaitDetail} from './contracts.ts'
 import type {Tone} from './client-ui.tsx'
 import {isEn,t,tr} from './client-i18n.ts'
+
+export function paymentWaitText(detail?:LiveWaitDetail):string|undefined{
+  if(detail?.paymentRecordBusy)return t('付款记录正忙，这一步只等订阅，不使用官方余额','The payment record is busy. This step is waiting for a subscription only')
+  if(detail?.paymentRecordUnavailable)return t('无法读取付款记录，这一步只等订阅，不使用官方余额','Cannot read the payment record. This step is waiting for a subscription only')
+  if(detail?.paidOnce)return t('这一步已经用过一次官方余额，不会再扣','Your official balance was already charged for this step. You won’t be charged again')
+}
 
 /** rank：组里排序用，小的排前。待更新不是要你处理的事，和可用同档，不把号往前挪。
  * 对话报错里的那几个词在 failures.ts（BRIEF），两边要一样，tests/r6/service/one-word.spec.ts 守着。 */
@@ -13,6 +19,7 @@ export const WORDS={
   ok:entry('可用','Available','ok',3),running:entry('在跑','Running','busy',3),full:entry('已满','Full','busy',3),
   unread:entry('待更新','Update pending','mute',3),reading:entry('读取中','Reading','mute',3),
   billing:entry('计费待核对','Check billing','warn',1),terms:entry('套餐或余额待核对','Check plan or balance','warn',1),
+  unsupported:entry('不支持接入','Unsupported','warn',2),
   'usage-key':entry('管理密钥无效','Invalid management key','warn',1),refused:entry('用量查询被拒','Usage check denied','warn',1),
   rate:entry('限流中','Rate limited','warn',1),fault:entry('线路故障','Route error','warn',1),quota:entry('额度用完','Quota exhausted','warn',1),
   key:entry('密钥无效','Invalid key','bad',0),signin:entry('登录已过期','Sign-in expired','bad',0),permission:entry('没权限','Access denied','bad',0),model:entry('找不到模型','Model not found','bad',0),
@@ -70,6 +77,7 @@ export function statusHealth(status:LiveStatus|undefined,now?:number):Health {
     return {...healthOf('binding',undefined,'unavailable'),word:text,text}
   }
   if(status?.bindingMismatch)return healthOf('binding',undefined,'unavailable')
+  if(status?.unsupportedPlan)return healthOf('unsupported',undefined,'unavailable')
   if(status?.chatDenied)return healthOf('chat-denied',t('尚未确认恢复','Recovery unconfirmed'),'unknown')
   if(status?.confirm)return healthOf('confirm',undefined,'disabled')
   if(status?.manual)return healthOf('manual',undefined,'unavailable')
@@ -93,7 +101,7 @@ export const brokenKeys=(code:HealthCode,keys:readonly (LiveStatus|undefined)[])
   healthCounts(badKeys(code,keys)).map(c=>isEn()?`${c.word} × ${c.count}`:c.count+' 个'+c.word).join(' · ')||undefined
 
 /** 组标题的计数顺序；可用、在跑、已满不算问题。 */
-export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','window','gone','balance','binding','chat-denied',...USAGE_CHECKS,'confirm','manual','quota','fault','rate','off','unset','unread','reading']
+export const SUMMARY_ORDER:readonly HealthCode[]=['key','signin','permission','model','window','gone','balance','binding','chat-denied',...USAGE_CHECKS,'confirm','manual','quota','fault','rate','unsupported','off','unset','unread','reading']
 export const healthCounts=(list:readonly Health[],order=SUMMARY_ORDER):{word:string;count:number;tone:Tone}[]=>
   order.map(code=>({word:WORDS[code].word,count:list.filter(h=>h.code===code).length,tone:WORDS[code].tone})).filter(x=>x.count>0)
 

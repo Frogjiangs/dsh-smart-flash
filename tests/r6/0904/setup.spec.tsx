@@ -52,10 +52,97 @@ async function form(items:DiscoveredChannel[]=[],missing=false,stored=profile){
   await act(async()=>root.render(<AddAccountDialog api={api} view={{discovered:items}} onClose={()=>{}} subscriptions/>))
   let openings=0
   const reopen=async()=>{await act(async()=>root.render(<AddAccountDialog key={++openings} api={api} view={{discovered:items}} onClose={()=>{}} subscriptions/>))}
-  return {host,bind,mutations,set,unset,providers,reopen}
+  return {host,bind,mutations,set,unset,providers,reopen,credentials}
 }
 
 describe('First use and existing DSH accounts',()=>{
+ it.each(['config','key'])('keeps an orphan key and the chosen new account when the %s acknowledgement is lost',async lost=>{
+   const f=await form()
+   f.credentials.add('CUSTOM_1_API_KEY')
+   if(lost==='config'){
+     const save=f.mutations.getMockImplementation()!
+     f.mutations.mockImplementationOnce(async(...args)=>{await save(...args);throw Error('missing reply')})
+   }else{
+     const save=f.set.getMockImplementation()!
+     f.set.mockImplementationOnce(async(...args)=>{await save(...args);throw Error('missing reply')})
+   }
+   await click('mode-custom')
+   await fill('name','Private project')
+   await fill('custom-url','https://local.example/v1')
+   await fill('custom-model','private-model')
+   await fill('key','fixture-key')
+   await click('submit')
+   expect(f.providers['custom-2']).toMatchObject({apiKeyEnv:'CUSTOM_2_API_KEY',baseURL:'https://local.example/v1'})
+   if(lost==='config'){
+     expect(f.set).not.toHaveBeenCalled()
+     await click('cancel')
+     await f.reopen()
+     expect(get('key').value).toBe('')
+     expect(get('custom-url').value).toBe('https://local.example/v1')
+     expect(get('custom-error')).toBeNull()
+     await fill('key','fixture-key')
+     await click('retry-key')
+   }else{
+     expect(get('status').textContent).toContain('没有重复提交')
+     await click('done')
+     await f.reopen()
+     expect(get('retry-key')).toBeNull()
+   }
+   expect(f.mutations).toHaveBeenCalledTimes(1)
+   expect(f.set).toHaveBeenCalledExactlyOnceWith('CUSTOM_2_API_KEY','fixture-key')
+   expect(f.credentials.has('CUSTOM_1_API_KEY')).toBe(true)
+   expect(Object.keys(f.providers)).toEqual(['custom-2'])
+   expect(f.host).not.toHaveBeenCalled()
+   expect(f.unset).not.toHaveBeenCalled()
+ })
+ it.each([
+   ['zh','qwen-token-plan-individual-cn','https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1','sk-sp-local-fixture'],
+   ['en','synthetic','https://api.synthetic.new/openai/v1','syn-local-fixture'],
+ ] as const)('keeps a pasted alternate endpoint through selection, a second search and save (%s)',async(lang,route,baseURL,key)=>{
+   setLocale(lang)
+   const f=await form()
+   await fill('key','old-draft')
+   await fill('search',baseURL+'/')
+   expect(get('provider').value).toBe('')
+   expect(get('choose')).not.toBeNull()
+   expect(get('key').disabled).toBe(true)
+   expect(get('key').value).toBe('')
+   expect(f.host).not.toHaveBeenCalled()
+   await fill('provider',route)
+   expect(get('details').querySelector('dd')?.textContent).toBe(baseURL)
+   if(lang==='zh')expect(get('edition').textContent).toContain('团队版')
+   await fill('search','')
+   await fill('key','discard-on-change')
+   await fill('search','not-in-catalog')
+   await fill('search','')
+   expect(get('provider').value).toBe(route)
+   expect(get('details').querySelector('dd')?.textContent).toBe(baseURL)
+   expect(get('key').value).toBe('')
+   expect(f.mutations).not.toHaveBeenCalled()
+   expect(f.set).not.toHaveBeenCalled()
+   await fill('key',key)
+   await click('submit')
+   expect(f.providers[route]).toMatchObject({baseURL,api:'openai-completions'})
+   expect(f.set).toHaveBeenCalledTimes(1)
+ })
+ it('clears the key when switching between two addresses for the same plan',async()=>{
+   const f=await form()
+   for(const url of ['https://api.synthetic.new/openai/v1','https://api.synthetic.new/v1']){
+     await fill('search',url)
+     expect(get('key').value).toBe('')
+     expect(get('key').disabled).toBe(true)
+     await fill('provider','synthetic')
+     expect(get('details').querySelector('dd')?.textContent).toBe(url)
+     await fill('key','draft')
+   }
+   await fill('search','https://api.stepfun.ai/v1')
+   expect(get('key').disabled).toBe(true)
+   expect(get('key').value).toBe('')
+   expect(get('search-empty').textContent).toContain('按量')
+   expect(f.host).not.toHaveBeenCalled()
+   expect(f.set).not.toHaveBeenCalled()
+   expect(f.mutations).not.toHaveBeenCalled()
+ })
  it.each([
    ['zh','阿里云','qwen-token-plan-individual-cn','qwen-token-plan-individual'],
    ['zh','百炼','qwen-token-plan-individual','qwen-token-plan-individual-cn'],

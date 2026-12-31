@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 const maxClients = 64
 const bounds = { maxConcurrent: 32, maxPerWindow: 600 }
-const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value) && !JSON.isRawJSON(value)
 const dictionary = source => Object.assign(Object.create(null), source)
 const sleepBuf = new Int32Array(new SharedArrayBuffer(4))
 const sleepSync = ms => { if (ms > 0) Atomics.wait(sleepBuf, 0, 0, ms) }
@@ -123,12 +123,27 @@ function publicId(id) {
   return typeof id === 'string' && /^[a-zA-Z0-9._:-]{1,64}$/.test(id) && !/^[a-zA-Z0-9_-]{43}$/.test(id)
 }
 
-function knownCap(row) {
+// Newer clients can store 64-bit IDs and precise decimals alongside v1 limits.
+// Keep a numeric token verbatim if a Number round trip would rewrite it.
+function preserveNumber(_key, value, context) {
+  return typeof value === 'number' && context.source !== String(value) ? JSON.rawJSON(context.source) : value
+}
+
+function diskInteger(value) {
+  if (!JSON.isRawJSON(value)) return value
+  const n = Number(value.rawJSON)
+  if (!Number.isSafeInteger(n)) return
+  // Allow 2.0 and 2e1, but never round 2.0000000000000001 into a known cap.
+  const significant = text => text.split(/[eE]/, 1)[0].replace('.', '').replace(/^0+|0+$/g, '')
+  if (significant(value.rawJSON) === significant(String(n))) return n
+}
+
+function knownCap(row, fromDisk = false) {
   if (!record(row)) return
   const cap = Object.create(null)
   for (const [key, max] of Object.entries(bounds)) {
     if (!Object.hasOwn(row, key)) continue
-    const n = row[key]
+    const n = fromDisk ? diskInteger(row[key]) : row[key]
     if (!Number.isInteger(n) || n < 1 || n > max) return
     cap[key] = n
   }
@@ -138,13 +153,20 @@ function knownCap(row) {
 function load(file) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const value = JSON.parse(readFileSync(file, 'utf8'))
-      if (record(value) && Object.hasOwn(value, 'schemaVersion') && Number.isSafeInteger(value.schemaVersion)
-          && value.schemaVersion >= 1 && Object.hasOwn(value, 'clients') && record(value.clients)) return value
-      return
+      const bytes = readFileSync(file)
+      let value
+      try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes), preserveNumber) }
+      catch { return { bytes } }
+      // Higher versions with the same clients table are editable. Other shapes belong to a different reader.
+      if (record(value) && Object.hasOwn(value, 'schemaVersion')) {
+        const version = diskInteger(value.schemaVersion)
+        if (Number.isSafeInteger(version) && version >= 1 &&
+          Object.hasOwn(value, 'clients') && record(value.clients)) return { document: value, bytes }
+        if (version === 0 || version === 1) return { bytes }
+      }
+      return { unsupported: true }
     } catch (error) {
-      if (error.code === 'ENOENT') return { schemaVersion: 1, clients: Object.create(null) }
-      if (error instanceof SyntaxError) return
+      if (error.code === 'ENOENT') return { document: { schemaVersion: 1, clients: Object.create(null) } }
       if (process.platform === 'win32' && WIN_RETRY.has(error?.code) && attempt < 6
           && lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
         sleepSync(8)
@@ -156,12 +178,13 @@ function load(file) {
 }
 
 function replace(file, data) {
+  const bytes = Buffer.from(JSON.stringify(data) + '\n')
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   const staging = file + '.' + randomUUID() + '.tmp'
   const fd = openSync(staging, 'wx', 0o600)
   try {
     try {
-      writeFileSync(fd, JSON.stringify(data) + '\n')
+      writeFileSync(fd, bytes)
       fsyncSync(fd)
     } finally {
       closeSync(fd)
@@ -169,7 +192,7 @@ function replace(file, data) {
     for (let attempt = 0; ; attempt++) {
       try {
         renameSync(staging, file)
-        break
+        return bytes
       } catch (error) {
         const dir = lstatSync(file, { throwIfNoEntry: false })?.isDirectory()
         if (process.platform !== 'win32' || dir || !WIN_RETRY.has(error?.code) || attempt >= 8) throw error
@@ -185,7 +208,8 @@ function replace(file, data) {
 export function openClientCapsStore(root, opts = {}) {
   const waitMs = typeof opts?.waitMs === 'number' && opts.waitMs >= 0 ? opts.waitMs : LOCK_WAIT_MS
   const file = join(root, 'gateway', 'client-caps.v1.json')
-  let document = load(file)
+  const source = load(file)
+  let document = source.document, snapshot = source.bytes
   const rules = Object.create(null)
   let clients = Object.create(null)
   let unreadable = !document
@@ -197,20 +221,47 @@ export function openClientCapsStore(root, opts = {}) {
     }
     clients[id] = row
     count++
-    const cap = publicId(id) && knownCap(row)
+    const cap = publicId(id) && knownCap(row, true)
     if (!cap || !Object.keys(row).length) {
       // Higher schemas may have different bounds. Leave their unsupported rows untouched.
-      if (document.schemaVersion === 1) unreadable = true
+      if (diskInteger(document.schemaVersion) === 1) unreadable = true
       continue
     }
     // A rule containing only newer fields stays on disk but has no v1 effect.
     if (Object.keys(cap).length) rules[id] = Object.freeze(cap)
   }
 
+  const unsupported = source.unsupported === true || Object.keys(document?.clients ?? {}).length > maxClients
+  const damaged = unreadable && !unsupported ? source.bytes : undefined
+
+  // Only an explicit clear --all can recover a damaged store. Recheck the exact bytes under the writer lock.
+  function resetDamaged() {
+    if (unsupported) throw Error('Unsupported client caps format')
+    if (!unreadable || !damaged) throw Error('Client caps store is not damaged')
+    withCapsLock(file, () => {
+      if (!load(file).bytes?.equals(damaged)) throw Error('Client caps store is busy')
+      writeFileSync(file + '.' + randomUUID() + '.bak', damaged, { flag: 'wx', mode: 0o600, flush: true })
+      const empty = { schemaVersion: 1, clients: Object.create(null) }
+      snapshot = replace(file, empty)
+      document = empty
+      clients = empty.clients
+      for (const id of Object.keys(rules)) delete rules[id]
+      unreadable = false
+    }, waitMs)
+  }
+
+  function assertUnchanged() {
+    const current = load(file)
+    // Missing and newly created empty files have the same defaults, but different owners.
+    if (!current.document || (snapshot ? !current.bytes?.equals(snapshot) : current.bytes !== undefined)) {
+      throw Error('Client caps changed, reopen before editing')
+    }
+  }
+
   function commit(id, cap) {
     if (unreadable) throw Error('Repair the client caps file before editing')
     const { updated, next } = withCapsLock(file, () => {
-      if (JSON.stringify(load(file)) !== JSON.stringify(document)) throw Error('Client caps changed, reopen before editing')
+      assertUnchanged()
       const next = dictionary(clients)
       // Preserve existing extensions on disk. New input contributes only validated limits.
       if (cap) next[id] = { ...clients[id], ...cap }
@@ -220,7 +271,7 @@ export function openClientCapsStore(root, opts = {}) {
         else delete next[id]
       }
       const updated = { ...document, clients: next }
-      replace(file, updated)
+      snapshot = replace(file, updated)
       return { updated, next }
     }, waitMs)
     document = updated
@@ -234,7 +285,7 @@ export function openClientCapsStore(root, opts = {}) {
     const ids = Object.keys(rules).sort()
     if (!ids.length) return []
     const { updated, next } = withCapsLock(file, () => {
-      if (JSON.stringify(load(file)) !== JSON.stringify(document)) throw Error('Client caps changed, reopen before editing')
+      assertUnchanged()
       const next = dictionary(clients)
       for (const id of ids) {
         const { maxConcurrent, maxPerWindow, ...other } = next[id]
@@ -242,7 +293,7 @@ export function openClientCapsStore(root, opts = {}) {
         else delete next[id]
       }
       const updated = { ...document, clients: next }
-      replace(file, updated)
+      snapshot = replace(file, updated)
       return { updated, next }
     }, waitMs)
     document = updated
@@ -255,7 +306,7 @@ export function openClientCapsStore(root, opts = {}) {
     if (!publicId(id)) throw new TypeError('Invalid public client ID')
     const cap = knownCap(patch)
     if (!cap || !Object.keys(cap).length) throw new RangeError('Invalid client limits')
-    if (Object.hasOwn(clients, id) && !knownCap(clients[id])) throw Error('Unsupported client limits')
+    if (Object.hasOwn(clients, id) && !knownCap(clients[id], true)) throw Error('Unsupported client limits')
     if (!Object.hasOwn(clients, id) && Object.keys(clients).length === maxClients) throw new RangeError('Too many client limits')
     const merged = Object.freeze(Object.assign(dictionary(rules[id]), cap))
     commit(id, merged)
@@ -284,7 +335,7 @@ export function openClientCapsStore(root, opts = {}) {
   }
 
   return {
-    unreadable, setClientCap, clearClient, clearAll, hydrate,
+    get unreadable() { return unreadable }, unsupported, resetDamaged, setClientCap, clearClient, clearAll, hydrate,
     capFor: id => publicId(id) ? rules[id] : undefined,
     snapshot: () => Object.freeze(dictionary(rules)),
   }

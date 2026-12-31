@@ -1,4 +1,5 @@
 import {useEffect,useState,type JSX} from 'react'
+import {watchLocalClock} from './client-clock.ts'
 import {getCatalogProfile} from './profiles/catalog-0615.mjs'
 import {guideFor,PRICE_DAYS,rateWindow,planRateWindow,type PlanGuide,type UnitPrice} from './profiles/plan-guide.mjs'
 import {peakIsEstimate,planHours,planTime,type PlanTime} from './plan-time.ts'
@@ -147,25 +148,7 @@ function Schedule({route,model,embedded}:Props&{embedded:boolean}){
 /** Re-read the local clock and time zone after sleep, a tab change or a clock correction. No network or model calls. */
 export function usePlanNow(active=true):number{
   const [,tick]=useState(0)
-  useEffect(()=>{
-    if(!active)return
-    let timer:ReturnType<typeof setTimeout>
-    const schedule=()=>{
-      clearTimeout(timer)
-      if(!document.hidden)timer=setTimeout(refresh,60_000-Date.now()%60_000)
-    }
-    const refresh=()=>{tick(x=>x+1);schedule()}
-    schedule()
-    document.addEventListener('visibilitychange',refresh)
-    window.addEventListener('focus',refresh)
-    window.addEventListener('pageshow',refresh)
-    return ()=>{
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange',refresh)
-      window.removeEventListener('focus',refresh)
-      window.removeEventListener('pageshow',refresh)
-    }
-  },[active])
+  useEffect(()=>active?watchLocalClock(()=>tick(x=>x+1)):undefined,[active])
   return Date.now()
 }
 

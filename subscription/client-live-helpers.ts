@@ -11,10 +11,11 @@ export type {DiscoveredChannel,LimitSource} from './channels.ts'
 export {OFFICIAL_BALANCE_ROUTE,QUOTA_UNKNOWN,QUOTA_UNKNOWN_TEXT,isOfficialBalanceRoute} from './channels.ts'
 import {BASELINE_ROUTES,ROUTE_LABELS,ROUTE_SHORT_LABELS} from './profiles/builtin.ts'
 import type {Tone} from './client-ui.tsx'
-import {UNKNOWN_BACK,WORDS,backAt,backTime,clock,dayClock,statusHealth,type HealthCode} from './client-health.ts'
+import {UNKNOWN_BACK,WORDS,backAt,backTime,clock,dayClock,statusHealth,paymentWaitText,type HealthCode} from './client-health.ts'
 export {clock,recoverTime} from './client-health.ts'
 import {hideSecrets,keyStub} from './secret-shape.ts'
 import {isEn,t,tr} from './client-i18n.ts'
+import {sharedRouteName} from './client-route-label.ts'
 
 export type Endpoint=LiveView['endpoints'][number]
 export type Receipt=LiveView['receipts'][number]
@@ -55,7 +56,8 @@ export const isLiveRoute=(route:unknown):route is LiveRoute=>isLiveRouteId(route
 export const plainRoute=(route:unknown):route is LiveRoute=>isLiveRouteId(route)&&!/^(?:bearer|token|secret|password)/i.test(route)
 
 const channelLabel=(id:string,field:'name'|'shortName',table:Readonly<Record<string,string>>,fallback:(id:LiveRoute)=>string,view?:LiveViewExt):string=>{
-  const label=view?.channels.find(c=>c.id===id)?.[field]||(table[id]??(isLiveRouteId(id)?fallback(id):id))
+  const channel=view?.channels?.find(c=>c.id===id)
+  const label=sharedRouteName(channel,field,view)||channel?.[field]||(table[id]??(isLiveRouteId(id)?fallback(id):id))
   if(isOfficialBalanceRoute(id)){
     if(label===ROUTE_LABELS[id])return ROUTE_NAME[id]
     if(label===ROUTE_SHORT_LABELS[id])return PICK_SHORT[id]
@@ -296,10 +298,9 @@ export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWa
   const other=view.pick!=='auto'&&waiting.route!==undefined&&view.endpoints.some(e=>e.state==='ready'&&!isPaygRoute(view,e.route)&&e.route!==waiting.route)
   const more=!detail?.quotaHolds&&anotherAccountHelps(waiting,view,sessionOnly)?t('加一个别家账号，这条会自己接着答','Add an account from another provider and this message goes on by itself'):undefined
   const stop=waiting.reason==='quota_reset'||waiting.reason==='rate_limited'?other?t('不想等可换线路，或点「停止生成」','To stop waiting, switch routes or click “Stop generating”'):t('不想等可点「停止生成」','To stop waiting, click “Stop generating”'):undefined
-  if(isEn())return ['Queued. No need to resend',why+(meta.length?` (${meta.join(', ')})`:''),waiting.reason==='quota_reset'?undefined:cost,
-    detail?.paidOnce?'Your official balance was already charged for this step. You won’t be charged again':undefined,more,stop].filter(Boolean).join('. ')+'.'
-  return ['正在排队，不用重发',why+(meta.length?`（${meta.join('，')}）`:''),waiting.reason==='quota_reset'?undefined:cost,
-    detail?.paidOnce?'这一步已经用过一次官方余额，不会再扣':undefined,more,stop].filter(Boolean).join('。')
+  const notes=[waiting.reason==='quota_reset'?undefined:cost,paymentWaitText(detail),more,stop]
+  if(isEn())return ['Queued. No need to resend',why+(meta.length?` (${meta.join(', ')})`:''),...notes].filter(Boolean).join('. ')+'.'
+  return ['正在排队，不用重发',why+(meta.length?`（${meta.join('，')}）`:''),...notes].filter(Boolean).join('。')
 }
 
 type GroupSource={route:string;group?:string;id?:string}
