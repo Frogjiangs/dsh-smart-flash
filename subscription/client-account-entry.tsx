@@ -3,7 +3,7 @@ import type {AccountPlan,AccountSource} from './account-plan.ts'
 import {catalogSubscriptionPlanOf,type CatalogAddPlan} from './profiles/builtin.ts'
 import {getCatalogProfile,normalizeExactBase} from './profiles/catalog-0615.mjs'
 import type {Loaded} from './account-storage.ts'
-import {CUSTOM_ACCOUNT_APIS,planCustomAccount,type CustomAccountDraft} from './custom-account.ts'
+import {CUSTOM_ACCOUNT_APIS,customAccountAddress,planCustomAccount,type CustomAccountDraft} from './custom-account.ts'
 import {inspectAddress,type SharedEdition} from './setup-address.ts'
 import {PlanGuideDetails,PlanSummary} from './client-plan-guide.tsx'
 import {isEn,t} from './client-i18n.ts'
@@ -42,15 +42,16 @@ export function planReference(source:AccountSource,plan:AccountPlan){
   if(typeof model==='string')return {preset,model}
 }
 
-/** Copy public, catalog-backed fields only. A shared endpoint still needs an explicit edition choice. */
+/** Start from a catalog plan or a validated search input. A shared endpoint still needs an explicit edition choice. */
 export function suggestedDraft(source:AccountSource|undefined,plan:AccountPlan|undefined,search:string):CustomDraft{
   const info=source&&plan&&planReference(source,plan)
   if(info&&plan){
     const name=labelProblem(plan.displayName)?getCatalogProfile(info.preset.route)?.shortName??'':plan.displayName
     return {name,baseURL:plan.baseURL,api:plan.api,model:info.model}
   }
-  const name=search.trim()
-  return {...emptyDraft(),name:!source&&!labelProblem(name)?name:''}
+  const input=search.trim()
+  if(!source&&customAccountAddress(input))return {...emptyDraft(),baseURL:input}
+  return {...emptyDraft(),name:!source&&!labelProblem(input)?input:''}
 }
 
 /** Preserve a supported alternate URL on the user's first add. No transfer to a different region or plan. */

@@ -8,6 +8,10 @@ import {shareModeLabel} from './client-share.tsx'
 import {SUBSCRIPTION_PROVIDER_COUNT} from './profiles/builtin.ts'
 import {ChevronIcon,Switch} from './client-ui.tsx'
 import {Savings} from './client-savings.tsx'
+import {clock} from './client-health.ts'
+import {localBoundary,usePlanNow} from './client-plan-guide.tsx'
+import {planTime} from './plan-time.ts'
+import {planRateWindow} from './profiles/plan-guide.mjs'
 
 function KindBar({kind,left=0}:{kind:CellKind;left?:number|undefined}):JSX.Element {
   return <span className="sfl-qbar" data-kind={kind} style={{'--sfl-fill':left.toFixed(1)+'%'} as CSSProperties} aria-hidden="true"><i/></span>
@@ -64,21 +68,52 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
     :hasSingle?{...SPEED,gridTemplateColumns:'0 6.6em',columnGap:0}
     :{...SPEED,gridTemplateColumns:'4.6em 0',columnGap:0}
   const [why,setWhy]=useState<string>()
-  const peak=line.peakExpired?t('资料过期','Rates outdated')
-    :line.peak&&(line.peakEstimate?t('预估 2×','Est. 2×'):t('2× 峰时','2× Peak'))+(line.peakUntil?t(' · 到 ',' · until ')+line.peakUntil:'')
-  const estimated=line.peakExpired?t('时段资料已过期，自动避峰仍按 2 倍处理','Rate data expired. Peak avoidance still assumes 2×')
+  const {planWindow}=line
+  const now=usePlanNow(planWindow!==undefined)
+  const validity=planWindow&&planRateWindow(line.route,now)
+  const timing=planWindow&&validity&&now>=validity.since?planTime(line.route,now,planWindow.model):undefined
+  const expired=validity?.expired??line.peakExpired
+  const busy=timing?.busy??line.peak
+  const estimate=timing?expired:planWindow!==undefined||line.peakEstimate
+  const next=timing?.nextAt
+  const boundary=next!==undefined&&validity&&next<validity.expires?next:undefined
+  const until=planWindow?(timing?.busy?clock(boundary):undefined):line.peakUntil
+  const nextTime=boundary===undefined?undefined:<time dateTime={new Date(boundary).toISOString()}>{localBoundary(boundary,isEn())}</time>
+  const nextChange=timing?.nextBusy?t('进入高峰','Peak starts'):t('恢复平时','Peak ends')
+  const estimated=expired?t('时段资料已过期，自动避峰仍按 2 倍处理','Rate data expired. Peak avoidance still assumes 2×')
     :t('实际倍率待核实，避峰按 2 倍计算','Actual rate unconfirmed. Peak avoidance assumes 2×')
-  const peakTip=line.peak?(line.peakEstimate?estimated:t('2× 峰时：现在用量按 2 倍算','2× Peak: usage currently counts at 2×'))+(line.peakUntil?t('，到 ',', until ')+line.peakUntil:''):undefined
+  const peakTip=busy?(estimate?estimated:t('2× 峰时：现在用量按 2 倍算','2× Peak: usage currently counts at 2×'))+(until?t('，到 ',', until ')+until:'')
+    :expired?t('套餐时段资料已过期','Plan schedule is outdated'):undefined
+  const peak=expired?t('套餐时段资料过期','Plan schedule outdated')
+    :busy&&(estimate?t('预估 2×','Est. 2×'):planWindow?t('2× 峰时套餐扣额','2× plan quota (peak)'):t('2× 峰时','2× Peak'))+
+      (!planWindow&&until?t(' · 到 ',' · until ')+until:'')
+  const rate=peak||(timing?t(`平时 · 套餐扣额 ×${timing.multiplier}`,`Off-peak · ${timing.multiplier}× plan quota`):undefined)
+  const rateRef=useRef<HTMLSpanElement>(null)
+  useLayoutEffect(()=>{
+    // Keep the focused note in the panel's Tab order until the user leaves it.
+    const note=rateRef.current
+    if(!peak&&note&&note.ownerDocument.activeElement===note)note.tabIndex=0
+  },[peak])
+  const rateNote=rate&&<span ref={rateRef} className={peak?'sfl-peak':undefined} tabIndex={peak?0:-1} role="note" aria-label={peakTip}
+    data-tone={peak?'warn':undefined} data-sfl={peak?'peak-badge':'plan-rate'}
+    data-sfl-peak={peak?(expired?'expired':'2'):undefined} data-sfl-tip={peakTip}
+    onBlur={e=>{if(!peak)e.currentTarget.tabIndex=-1}}>{rate}</span>
   const sharedTip=line.shared?t('共享池：同线账号共用缓存，满了直接换另一个','Shared pool: accounts on this route share cache and fail over when full'):undefined
   return <div className="sfl-qline" role="group" aria-label={[line.speech,peakTip,sharedTip].filter(Boolean).join(t('；','; '))} data-sfl-line={line.route} data-sfl-mode={line.mode} data-sfl-pace={line.pace?'true':undefined}>
     <div className="sfl-qhead" data-sfl-base="">
       <b aria-hidden="true">{line.name}</b>
       {line.scope&&<span aria-hidden="true" style={{...truncate,flex:'0 2 auto'}}>{tr(line.scope)}</span>}
-      {peak&&<span className="sfl-peak" tabIndex={0} role="note" aria-label={peakTip} data-tone="warn" data-sfl="peak-badge" data-sfl-peak={line.peakExpired?'expired':'2'} data-sfl-tip={peakTip}>{peak}</span>}
+      {!planWindow&&rateNote}
       {line.shared&&<span className="sfl-shared" tabIndex={0} role="note" aria-label={sharedTip} data-sfl="shared-pool" data-sfl-tip={sharedTip}>{t('共享池','Shared pool')}</span>}
       <span className="sfl-qpool" aria-hidden="true" data-sfl="pool" data-kind={line.poolKind}>
         {line.pool!==undefined?<>{t('余 ','Left ')}<b>{remainText(line.pool)}</b></>:line.note?tr(line.note.text):t(NOT_READ,'No usage data yet')}</span>
     </div>
+    {planWindow&&<div className="sfl-note" data-sfl="plan-window"
+      style={{position:'relative',display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:'2px 8px',minWidth:0,overflowWrap:'anywhere'}}>
+      {rateNote}
+      {!timing&&!expired&&<span>{t('该模型的分时扣额待核实','Time-based quota for this model is unconfirmed')}</span>}
+      {nextTime&&<span>{isEn()?<>{nextChange} {nextTime}</>:<>本地 {nextTime} {nextChange}</>}</span>}
+    </div>}
     {line.pool!==undefined&&<KindBar kind={line.poolKind} left={line.pool}/>}
     {line.accounts.length>0&&<ul className="sfl-qrows" style={cols} aria-label={line.accounts.some(a=>a.speed?.single)?t('各账号的单路速度按一条请求计算','Per-account single-stream speed is measured per request'):undefined}>
       {(line.columns.length>0||line.pace)&&<li className="sfl-qrow sfl-qcols" data-sfl-base="" aria-hidden="true"><span/>{line.columns.map(c=><span key={c} data-sfl-column={c}>{shortWindow(c)}</span>)}{line.pace&&line.mode==='money'&&<span/>}{line.pace&&<span data-sfl="pace-head">{t('预计','Est.')}</span>}</li>}

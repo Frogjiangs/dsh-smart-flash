@@ -486,7 +486,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want,
       }
       admitted = entry.admitted = true
       row.sentAt = at
-      if (!paid && !gateway && !want.aux) noteSentAccount(state, line, row)
+      if (!paid && !gateway && !want.cacheWarm) noteSentAccount(state, line, row)
       const modelId = knownModelId(target.model)
       if (modelId) row.model = modelId
       line.slots.admitted++

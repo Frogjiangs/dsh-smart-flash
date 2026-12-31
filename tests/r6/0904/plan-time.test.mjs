@@ -30,7 +30,7 @@ const TEN = {
   go: [STD, 'UTC', false], 'command-code': [STD, 'UTC', false], ollama: [[[12, 18]], 'UTC', false],
   'stepfun-step-plan-cn': [STD, CHINA, true], 'stepfun-step-plan-global': [STD, CHINA, true],
   'minimax-m-plan-cn': [STD, 'UTC', false], 'minimax-m-plan-global': [STD, 'UTC', true],
-  'tencent-tokenhub-personal': [STD, CHINA, false],
+  'tencent-tokenhub-personal': [STD, CHINA, 'unconfirmed'],
   'qwen-token-plan-individual': [STD, CHINA, true], 'qwen-token-plan-individual-cn': [STD, CHINA, true],
 }
 const MONDAY = at('2027-01-11T00:00Z') // an ordinary week for every provider
@@ -69,6 +69,12 @@ test('public holidays are off-peak only where the provider says so', () => {
   const eve = at('2026-12-31T10:00Z'), newYear = at('2027-01-01T02:00Z')
   for (const [route, [, , exempt]] of Object.entries(TEN)) {
     if (route === 'ollama') continue
+    if (exempt === 'unconfirmed') {
+      assert.equal(next(route, newYear), undefined, route)
+      assert.deepEqual(next(route, eve), [false, undefined, undefined], route)
+      assert.equal(doubleNow(route, newYear), true, route)
+      continue
+    }
     assert.deepEqual(next(route, newYear), exempt ? [false, '2027-01-04T01:00', true] : [true, '2027-01-01T04:00', false], route)
     assert.deepEqual(next(route, eve), [false, exempt ? '2027-01-04T01:00' : '2027-01-01T01:00', true], route)
   }

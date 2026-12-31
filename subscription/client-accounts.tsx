@@ -13,9 +13,9 @@ import {
 import {newAccountStepOf} from './profiles/builtin.ts'
 import {t,useLocale} from './client-i18n.ts'
 import {CustomFields,EntryChoices,customChoice,emptyDraft,fromPlan,presetDestination,suggestedDraft,type Entry} from './client-account-entry.tsx'
-import {SavedAccounts,canReuse,reusableCopy,savedAccounts} from './client-account-saved.tsx'
+import {AccountConsentLink,SavedAccounts,canReuse,reusableCopy,savedAccounts,type OpenAccountConsent} from './client-account-saved.tsx'
 import {WindowImpact} from './client-account-context.tsx'
-import {linkFirstAccount} from './account-storage.ts'
+import {checkAddedProfile,linkFirstAccount} from './account-storage.ts'
 import {AccountCleanup,forgetCleanup,rememberCleanup} from './client-account-cleanup.tsx'
 import {additionChanged,rememberAddition,resumeBinding,takeBackAddition,unboundKeyStamp,type AdditionState} from './client-account-rollback.ts'
 import {accountSession,type AccountSession,currentKeyMatches,keyFound,profileFound,saveKeyStep,savedKeyRefused,startProfile} from './client-account-saving.ts'
@@ -23,7 +23,7 @@ import {openDshModelSettings} from './client-open-settings.ts'
 import {providerLabel} from './client-providers.ts'
 import {
   AddAccountFields,AddAccountFooter,AddAccountHeader,chatSetupNote,checkResult,correctKey,rejectedAccount,type RejectedAccount,type AccountCheck,
-  armFocusHandoff,errText,filterAccountSources,focusFallback,handleDialogKeyDown,loadAccounts,
+  errText,filterAccountSources,handleDialogKeyDown,loadAccounts,restoreAccountFocus,
   linkFailedStep,presetAccount,savedStep,shorten,trPlan,unfinishedStep,
   type AccountRemotes,type AccountsApi,type FormProps,type InputEnterEvent,type Loaded,type Retry,type Step,
 } from './client-accounts-parts.tsx'
@@ -45,13 +45,15 @@ const hosts:((route?:string)=>boolean)[]=[]
 /** Open the form, optionally on one provider. False when no form host is on screen or DSH offers no way to write. */
 export const openAddAccount=(route?:string):boolean=>hosts.at(-1)?.(route)??false
 
-export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element {
+type DialogActions={onClose:()=>void;onConfirm?:OpenAccountConsent}
+
+export function AddAccountDialog(props:FormProps&DialogActions):JSX.Element {
   const session=accountSession(props.api)
   return <AccountForm key={session.id} {...props} session={session}/>
 }
-function AccountForm(props:FormProps&{onClose:()=>void;session:AccountSession}):JSX.Element {
+function AccountForm(props:FormProps&DialogActions&{session:AccountSession}):JSX.Element {
   useLocale()
-  const {api:a,onClose,onChanged,session}=props
+  const {api:a,onClose,onChanged,onConfirm,session}=props
   const {unfinished}=session
   const id=useId()
   const [data,setData]=useState<Loaded|{error:true}>()
@@ -319,6 +321,8 @@ function AccountForm(props:FormProps&{onClose:()=>void;session:AccountSession}):
     setFlash(savedChoice?.flash??true);setShare(savedChoice?.share??false)
   }
   const busy=step.kind==='busy'||linking,finished=step.kind==='done',locked=busy||finished||!!done.current.plan
+  const confirmation=finished&&step.pendingConsent&&done.current.addition
+  const directConsent=!!(plan&&confirmation&&onConfirm&&!props.view?.endpointsLocked)
   const nameInvalid=!source?.first&&!done.current.plan&&!!preset?.nameInvalid
   const keyInvalid=step.kind==='fail'&&(!retry||retry==='key'),statusTone=step.kind==='done'?step.tone:step.kind==='fail'?'bad':step.kind==='busy'?'busy':undefined
   const onInputEnter=(e:InputEnterEvent)=>{
@@ -345,7 +349,7 @@ function AccountForm(props:FormProps&{onClose:()=>void;session:AccountSession}):
           :<>
           {!done.current.plan&&!finished&&!copy&&!props.view?.endpointsLocked&&<AccountCleanup api={a} busy={busy} once={once} onBusy={setLinking} onChanged={onChanged}/>}
           {chooseMode&&!copy&&<EntryChoices value={entry} saved={saved.length} disabled={locked} onChange={switchEntry}/>}
-          {entry==='saved'||copy?<SavedAccounts api={a} view={props.view} savedNow={!!copy} rows={copy?[copy]:saved} picked={copy?.source.route??picked} onSelect={setPicked} busy={busy} readOnly={!!props.view?.endpointsLocked} onBusy={setLinking} onChanged={onChanged} onClose={onClose}/>
+          {entry==='saved'||copy?<SavedAccounts api={a} view={props.view} savedNow={!!copy} rows={copy?[copy]:saved} picked={copy?.source.route??picked} onSelect={setPicked} busy={busy} readOnly={!!props.view?.endpointsLocked} onBusy={setLinking} onChanged={onChanged} onClose={onClose} onConfirm={onConfirm}/>
           :choice?<CustomFields draft={custom} choice={choice} keyRef={keyRef} locked={locked}
             keyLocked={retry==='remove'||retry==='unset'||busy||finished||!!done.current.key||!plan} keyInvalid={keyInvalid} hasKey={!!done.current.key}
             onInputEnter={onInputEnter} onKeyChange={()=>{if(!done.current.plan)setStep({kind:'idle'})}}
@@ -373,11 +377,13 @@ function AccountForm(props:FormProps&{onClose:()=>void;session:AccountSession}):
             onInputEnter={onInputEnter} onFlashChange={setFlash} onShareChange={setShare}
             onOpenModels={props.subscriptions?openModels:undefined} modelsFallback={modelsFallback}/>}</>}
         {entry!=='saved'&&!copy&&<><div className="sfa-status sfl-acc-status" data-sfl="acc-status" data-tone={statusTone} role="status" aria-live="polite">
-          {step.kind==='fail'?<span className="sfl-acc-err" data-sfl="acc-error">{step.text()}</span>:step.kind!=='idle'?step.text():null}
+          {step.kind==='fail'?<span className="sfl-acc-err" data-sfl="acc-error">{step.text()}</span>:step.kind!=='idle'?step.text(directConsent):null}
         </div>
         {!finished&&!repair&&flash&&subscription&&plan&&<WindowImpact view={props.view} profile={plan.profile} route={subscription} provider={plan.route}/>}
         {finished&&subscription&&(done.current.key||repair&&statusTone==='ok')&&
           <p className="sfl-acc-note" data-sfl="acc-chat-status">{chatSetupNote(statusTone==='ok'&&(flash||!!repair))}</p>}
+        {directConsent&&plan&&confirmation&&onConfirm&&<AccountConsentLink api={a} open={onConfirm}
+          target={{ref:plan.route,receipt:confirmation}} checkProfile={()=>checkAddedProfile(a,plan).then(()=>true)}/>}
         <AddAccountFooter correcting={!!repair} finished={finished} busy={busy} hasPlan={!!done.current.plan&&!done.current.provisional&&!done.current.keyWitness} canSubmit={!!plan} doneBtnRef={doneBtnRef}
           failure={failure} retry={retry} partial={partial} onClose={onClose}
           onDiscard={()=>void once(()=>remove(failure?.added===true))} onSubmit={()=>void submit()}/></>}
@@ -387,7 +393,7 @@ function AccountForm(props:FormProps&{onClose:()=>void;session:AccountSession}):
 }
 
 /** Mount point for the form. The newest host on screen receives openAddAccount. */
-export function AccountDialogHost(props:Partial<Pick<FormProps,'api'|'onChanged'|'subscriptions'|'view'>>={}):JSX.Element|null {
+export function AccountDialogHost(props:Partial<Pick<FormProps,'api'|'onChanged'|'subscriptions'|'view'>>&{onConfirm?:OpenAccountConsent}={}):JSX.Element|null {
   useLocale()
   const [open,setOpen]=useState<{route?:string}>()
   // Whatever opened the form gets focus back when it closes, so keyboard users land where they started.
@@ -412,25 +418,21 @@ export function AccountDialogHost(props:Partial<Pick<FormProps,'api'|'onChanged'
     const refresh=props.onChanged?.()
     changed.current=refresh?refresh.catch(()=>{}):true
   },[props.onChanged])
-  const close=useCallback(()=>{
+  const dismiss=useCallback((restoreFocus:boolean)=>{
     setOpen(undefined)
     const back=opener.current,root=owner.current,didChange=changed.current
     opener.current=owner.current=null;changed.current=null;cancelHandoff()
-    let live=true
-    disarm.current=()=>{live=false}
-    queueMicrotask(()=>{
-      if(!live)return
-      disarm.current=null
-      if(!back?.isConnected){if(root?.isConnected)focusFallback(root);return}
-      back.focus({preventScroll:true})
-      const doc=root?.ownerDocument
-      if(!didChange||!root?.isConnected||!doc||doc.activeElement!==back)return
-      disarm.current=armFocusHandoff(back,root,didChange,stop=>{if(disarm.current===stop)disarm.current=null})
-    })
+    if(restoreFocus)restoreAccountFocus(back,root,didChange,disarm)
   },[cancelHandoff])
+  const close=useCallback(()=>dismiss(true),[dismiss])
   const using=props.api??api
+  const confirm:OpenAccountConsent|undefined=props.onConfirm&&((target,event)=>{
+    const result=props.onConfirm?.(target,event)??false
+    if(result===true)dismiss(false)
+    return result
+  })
   if(!open||!using)return null
-  return createPortal(<div className="sfl sfl-acc"><AddAccountDialog api={using} view={props.view} {...open.route?{route:open.route}:{}} onClose={close} subscriptions={props.subscriptions===true} onChanged={notifyChanged}/></div>,document.body)
+  return createPortal(<div className="sfl sfl-acc"><AddAccountDialog api={using} view={props.view} {...open.route?{route:open.route}:{}} onClose={close} subscriptions={props.subscriptions===true} onChanged={notifyChanged} onConfirm={confirm}/></div>,document.body)
 }
 
 export function AccountsFooter():JSX.Element {

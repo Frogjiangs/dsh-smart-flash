@@ -10,8 +10,8 @@ export interface Rule {
   readonly calm: number
   /** Weekends too. Otherwise Monday to Friday. */
   readonly daily?: boolean
-  /** Chinese public holidays are off-peak all day. */
-  readonly holidays?: boolean
+  /** True means confirmed off-peak on Chinese statutory holidays. */
+  readonly holidays?: true | 'unconfirmed'
 }
 
 export const CHINA = 'Asia/Shanghai'
@@ -38,7 +38,7 @@ export const RULES: ReadonlyMap<string, readonly Rule[]> = new Map([
   // The CN archive supports the regular hours, not a region-specific holiday waiver.
   ...each(['minimax-m-plan-cn'], id => [double(id, UTC)]),
   // Credits. "Monday to Friday", with no word on holidays. The other models have one price all day.
-  ...each(['tencent-tokenhub-personal'], id => [double(id, CHINA),
+  ...each(['tencent-tokenhub-personal'], id => [double(id, CHINA, { holidays: 'unconfirmed' }),
     flat(CHINA, ['hy4-flash', 'glm-5.4', 'kimi-k3.1-pro', 'minimax-m4', 'mimo-v2.6-flash', 'step-5'])]),
   // Personal and team plans, both regions. The night discount on some Qwen models is not on file.
   ...each(['qwen-token-plan-individual', 'qwen-token-plan-individual-cn', 'qwen-token-plan', 'qwen-token-plan-cn',

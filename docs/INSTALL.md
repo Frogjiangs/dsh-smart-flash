@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.7/dsh-smart-flash-0.9.7.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.9/dsh-smart-flash-0.9.9.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -29,6 +29,8 @@ If Git is installed on your computer, `https://github.com/Frogjiangs/dsh-smart-f
 ## Install from the package file
 
 Use this if DSH cannot reach GitHub, or if you want to check the file first.
+
+**Already using Smart Flash?** Read the [update notes](#update) before pasting the new package path, and keep your current `.tgz`. If an interrupted update leaves ⚡ missing or shows a version mismatch, [restore the previous package](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
 
 Download two files from the [latest release](https://github.com/Frogjiangs/dsh-smart-flash/releases/latest) into the same folder. Do not unpack them:
 
@@ -246,7 +248,8 @@ Do not delete the whole `.dsh` folder. Your chats and settings are in it.
 ## Where your data lives
 
 - **Keys** are stored by DSH under **Settings → Models**. Uninstalling the plugin does not remove them.
-- **Settings and logs** are in `%USERPROFILE%\.dsh\state\smart-flash-subscriptions`. Logs hold times, usage and account names, not chats or keys, for up to 14 days and 64 MiB.
+- **The DSH data directory** defaults to `%USERPROFILE%\.dsh` on Windows and `~/.dsh` on macOS and Linux. If the instance was launched with `DSH_HOME` set, use that directory.
+- **Settings and logs** are under `state/smart-flash-subscriptions` in the data directory. Logs hold times, usage and account names, not chats or keys, for up to 14 days and 64 MiB. [Find an update backup](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update)
 - If you ever changed the cache warming switch, there is also a `smart-flash-v2` folder next to it.
 
 ### What stays after uninstalling

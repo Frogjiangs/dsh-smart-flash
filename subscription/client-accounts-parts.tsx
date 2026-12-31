@@ -14,7 +14,7 @@ import {isEn,t,tr} from './client-i18n.ts'
 import {LABEL_MAX,labelProblem,providerLabel} from './client-providers.ts'
 
 export {loadAccounts,writeAccountConfig,unwrap,type AccountRemotes,type AccountsApi,type Loaded,type NsView,type Res} from './account-storage.ts'
-export type Step={kind:'idle'}|{kind:'busy';text:()=>string}|{kind:'done';text:()=>string;tone:'ok'|'warn'|'bad'}
+export type Step={kind:'idle'}|{kind:'busy';text:()=>string}|{kind:'done';text:(directConsent?:boolean)=>string;tone:'ok'|'warn'|'bad';pendingConsent?:true}
   /** `added`: the account was saved and linked, but the key was refused. */
   |{kind:'fail';text:()=>string;retry?:'all'|'key'|'flash'|'unset'|'remove';added?:true}
 export type Retry='all'|'key'|'flash'
@@ -214,11 +214,13 @@ export function checkResult(p:AccountPlan,bound?:AccountCheck):Step {
       '账号已保存，暂不使用。请到服务商控制台核对套餐是否生效和超额计费设置，再刷新用量。',
       'Account saved. It stays off. Check your plan status and extra charges in the provider console, then refresh usage.')}
   }else if(product?.overageConsent&&(bound?.verified!==false||bound.reason==='UNSUPPORTED_QUOTA_KIND'||bound.reason==='QUOTA_KEY_NOT_CONFIGURED')){
-    return {kind:'done',tone:'warn',text:()=>{
+    return {kind:'done',tone:'warn',pendingConsent:true,text:direct=>{
       const check=bound?.verified===true&&bound.reason!=='QUOTA_LOW'?accountCheckText(product.requirePrepaid):''
+      const zh=direct?'请确认这个账号的付款条件':'请点输入栏的闪电，到「管理线路和账号」勾上它的确认'
+      const en=direct?'Confirm the billing terms for this account.':'Click the lightning icon in the input bar and confirm it in Manage routes & accounts.'
       return t(
-        `「${p.displayName}」已加上，还没开始用。${check}请点输入栏的闪电，到「管理线路和账号」勾上它的确认${byHand?'，再勾选要用的模型，然后到模型菜单的「智能订阅」下面选它':''}。`,
-        `"${p.displayName}" was added but is not used yet. ${check?check+' ':''}Click the lightning icon in the input bar and confirm it in Manage routes & accounts.${byHand?' Tick a model there too, then select it under Smart Subscription in the model menu.':''}`)
+        `「${p.displayName}」已加上，还没开始用。${check}${zh}${byHand?'，再勾选要用的模型，然后到模型菜单的「智能订阅」下面选它':''}。`,
+        `"${p.displayName}" was added but is not used yet. ${check?check+' ':''}${en}${byHand?' Tick a model there too, then select it under Smart Subscription in the model menu.':''}`)
     }}
   }else if(bound?.verified===false&&bound.reason==='UNSUPPORTED_QUOTA_KIND'){
     return {kind:'done',tone:'warn',text:()=>t(
@@ -285,6 +287,21 @@ export function focusFallback(root:HTMLElement):void {
     ??root.querySelector<HTMLElement>('button[data-sfl="settings-refresh"]:not(:disabled,[aria-disabled="true"])')
     ??root.querySelector<HTMLElement>('button:not(:disabled,[aria-disabled="true"])')
   ;(target??root).focus({preventScroll:true})
+}
+
+export function restoreAccountFocus(back:HTMLElement|null,root:HTMLElement|null,didChange:true|Promise<void>|null,
+  disarm:RefObject<(()=>void)|null>):void {
+  let live=true
+  disarm.current=()=>{live=false}
+  queueMicrotask(()=>{
+    if(!live)return
+    disarm.current=null
+    if(!back?.isConnected){if(root?.isConnected)focusFallback(root);return}
+    back.focus({preventScroll:true})
+    const doc=root?.ownerDocument
+    if(!didChange||!root?.isConnected||!doc||doc.activeElement!==back)return
+    disarm.current=armFocusHandoff(back,root,didChange,stop=>{if(disarm.current===stop)disarm.current=null})
+  })
 }
 
 /** One-shot focus handoff across async empty -> configured refresh while the removed opener still owns focus. */

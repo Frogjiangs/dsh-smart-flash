@@ -144,7 +144,7 @@ export async function inspectAddition(a:AccountsApi,p:Pick<AccountPlan,'route'>,
 }
 
 /** Check both the binding and its credential-change marker. No key material is returned. */
-export async function sameAddition(a:AccountsApi,p:AccountPlan,receipt?:AdditionReceipt):Promise<boolean>{
+export async function sameAddition(a:AccountsApi,p:Pick<AccountPlan,'route'>,receipt?:AdditionReceipt):Promise<boolean>{
   if(!receipt)return false
   const seen=(await inspectAddition(a,p))?.addition
   return !!seen&&seen.id===receipt.id&&seen.generation===receipt.generation&&seen.observed===receipt.observed&&seen.keyStamp===receipt.keyStamp

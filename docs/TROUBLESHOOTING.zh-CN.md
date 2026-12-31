@@ -27,7 +27,13 @@
 **没有按钮或插件已消失时**，按下面的步骤恢复。
 
 1. 关闭占用插件目录的终端和编辑器。点「应用 → 退出」，再打开 DSH。若 ⚡ 恢复、版本正确且没有安装记录不一致的提示，可以继续使用。
-2. 找到上次能用的 `.tgz`。从 0.9.4 起，面板更新会把原包和新包存入 DSH 数据目录的 `state/smart-flash-subscriptions/recovery` 子目录。从 0.9.5 起，更新时还会尝试在包旁留下 `RESTORE-原版本号.txt`，写明原包文件名。比如从 0.9.4 升级中断时，应找 `dsh-smart-flash-0.9.4.tgz`，这次还没有新按钮。没有备份时先到[发布页](https://github.com/Frogjiangs/dsh-smart-flash/releases)下载原版。
+2. 找到上次能用的 `.tgz`。从 0.9.4 起，面板更新会把原包和新包存入恢复目录下的子文件夹。
+
+   - **Windows 默认目录**。把 `%USERPROFILE%\.dsh\state\smart-flash-subscriptions\recovery` 粘贴到文件资源管理器的地址栏。
+   - **macOS 和 Linux 默认目录**。打开 `~/.dsh/state/smart-flash-subscriptions/recovery`。`~` 是你的主目录，找不到 `.dsh` 时可显示隐藏文件。
+   - **自定义目录**。查看启动出问题的那个 DSH 实例时设置的 `DSH_HOME`，例如启动脚本中的值。桌面实例和当前终端的设置可能不同。在该目录下打开 `state/smart-flash-subscriptions/recovery`。
+
+   从 0.9.5 起，更新时还会尝试在包旁留下 `RESTORE-原版本号.txt`，写明原包文件名。比如从 0.9.4 升级中断时，应找 `dsh-smart-flash-0.9.4.tgz`，这次还没有新按钮。没有本地备份时，可从[发布页](https://github.com/Frogjiangs/dsh-smart-flash/releases)下载原版。
 3. 若「插件」里仍列着出错的版本，先卸载它并**保留数据**。按[从文件安装](./INSTALL.zh-CN.md#用安装包装)的方法粘贴原版包的完整路径并启用。不要移动用于安装的本地包。
 4. 完全退出 DSH 再打开。新建会话，确认 ⚡、当前版本、账号和付款开关。
 

@@ -1,7 +1,7 @@
-import {useEffect,useRef,useState,type JSX} from 'react'
-import {ACCOUNT_CHANGED,observedAccount} from './account-edit.ts'
+import {useEffect,useLayoutEffect,useRef,useState,type JSX,type MouseEvent} from 'react'
+import {ACCOUNT_CHANGED,observedAccount,type AdditionReceipt} from './account-edit.ts'
 import type {LiveView} from './contracts.ts'
-import {readKeyStates,stillConfigured,type AccountsApi,type Loaded} from './account-storage.ts'
+import {inspectAddition,readKeyStates,sameAddition,stillConfigured,type AccountsApi,type Loaded} from './account-storage.ts'
 import {discoverChannels,isOfficialBalanceRoute,isReusableDiscovered,linkSelection} from './channels.ts'
 import type {DiscoveredChannel} from './quota-dto.ts'
 import type {AccountPlan,AccountSource} from './account-plan.ts'
@@ -17,6 +17,46 @@ import {WindowChanged,WindowImpact,changedWindow,undersized} from './client-acco
 import {sharedEdition} from './setup-address.ts'
 
 export type SavedRow={source:AccountSource;item:DiscoveredChannel;copy?:AccountPlan}
+
+export type AccountConsentTarget={ref:string;receipt:AdditionReceipt}
+export type ConsentClick=Pick<MouseEvent<HTMLButtonElement>,'button'|'detail'|'clientX'|'clientY'|'timeStamp'|'currentTarget'>
+export type OpenAccountConsent=(target:AccountConsentTarget,click:ConsentClick)=>boolean|'waiting'
+
+export function AccountConsentLink({api,target,checkProfile,open}:{
+  api:AccountsApi;target:AccountConsentTarget;checkProfile:()=>Promise<boolean>;open:OpenAccountConsent
+}):JSX.Element {
+  const [state,setState]=useState<'checking'|'waiting'|'changed'>()
+  const current=useRef({open,active:false,checking:false})
+  useLayoutEffect(()=>{current.current.open=open},[open])
+  useLayoutEffect(()=>{current.current.active=true;return ()=>{current.current.active=false}},[])
+  async function jump(e:MouseEvent<HTMLButtonElement>){
+    if(current.current.checking)return
+    // A native disabled button loses keyboard focus. Guard the request before React renders.
+    current.current.checking=true
+    const {button,detail,clientX,clientY,timeStamp,currentTarget}=e
+    setState('checking')
+    let same=false
+    try{
+      same=await checkProfile()&&await sameAddition(api,{route:target.ref},target.receipt)
+    }catch{ /* A failed read cannot establish the account identity. */ }
+    if(!current.current.active)return
+    const result=same&&current.current.open(target,{button,detail,clientX,clientY,timeStamp,currentTarget})
+    if(result==='waiting')current.current.checking=false
+    if(result!==true)setState(result==='waiting'?'waiting':'changed')
+  }
+  return <>{state==='changed'?<p role="status" data-sfl="acc-confirm-changed" className="sfl-acc-note">
+    {t('暂时无法核对这次接入的待确认账号。请到「管理线路和账号」查看。','Could not verify the account waiting for confirmation. Check Manage routes and accounts.')}
+  </p>:<>
+    {state==='waiting'&&<p role="status" className="sfl-acc-note" data-sfl="acc-confirm-waiting">
+      {t('面板还没显示刚接入的账号。请稍后重新核对。','The new account has not appeared in the panel yet. Check again in a moment.')}
+    </p>}
+    <button type="button" className="sfl-acc-btn" data-sfl="acc-confirm-account" aria-disabled={state==='checking'||undefined}
+      aria-busy={state==='checking'||undefined} onKeyDown={e=>{if(e.key==='Enter'&&e.repeat)e.preventDefault()}}
+      onClick={e=>void jump(e)}>
+      {state==='checking'?t('正在核对…','Checking…'):state==='waiting'?t('重新核对','Check again'):t('去确认','Confirm')}
+    </button>
+  </>}</>
+}
 
 // Discovery is authoritative for route eligibility. The list from DSH supplies the identity, never a new destination.
 export function savedAccounts(data:Loaded,view:FormProps['view']):SavedRow[]{
@@ -43,11 +83,11 @@ export function reusableCopy(plan:AccountPlan):SavedRow|undefined{
 
 type Props={
   view?:FormProps['view'];savedNow?:boolean;picked?:string;onSelect:(id:string)=>void
-  api:AccountsApi;rows:SavedRow[];busy:boolean;readOnly:boolean;onBusy:(value:boolean)=>void;onChanged:FormProps['onChanged'];onClose:()=>void
+  api:AccountsApi;rows:SavedRow[];busy:boolean;readOnly:boolean;onBusy:(value:boolean)=>void;onChanged:FormProps['onChanged'];onClose:()=>void;onConfirm?:OpenAccountConsent
 }
-type Result={kind:'linked';id:string;ref:string;observed:string;label:string;consent:boolean;proof:boolean;manual:boolean;short:boolean;mayPay:boolean;effect?:ReturnType<typeof changedWindow>}|{kind:'failed'|'undone'|'disabled'|'stale'|'already'|'duplicate'|'unknown'|'undoChanged'|'undoUnknown'}
+type Result={kind:'linked';id:string;ref:string;observed:string;label:string;consent:boolean;proof:boolean;manual:boolean;short:boolean;mayPay:boolean;effect?:ReturnType<typeof changedWindow>;confirmation?:{receipt:AdditionReceipt;account:SavedRow}}|{kind:'failed'|'undone'|'disabled'|'stale'|'already'|'duplicate'|'unknown'|'undoChanged'|'undoUnknown'}
 
-export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBusy,onChanged,onClose,savedNow}:Props):JSX.Element{
+export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBusy,onChanged,onClose,savedNow,onConfirm}:Props):JSX.Element{
   const locked=busy||readOnly
   const selected=picked??rows[0]?.source.route??''
   useEffect(()=>{if(picked===undefined&&selected)onSelect(selected)},[picked,selected,onSelect])
@@ -55,6 +95,8 @@ export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBus
   const [result,setResult]=useState<Result>()
   const working=useRef(false),active=rows.find(r=>r.source.route===selected)
   const linked=result?.kind==='linked'?result:undefined
+  const confirmation=linked?.confirmation
+  const directConsent=!locked&&onConfirm&&confirmation
   const finished=!!result&&result.kind!=='failed'
   const undoError=result?.kind==='undoChanged'||result?.kind==='undoUnknown'
   const item=active?.item,ref=active?.source.profile.apiKeyEnv
@@ -84,6 +126,8 @@ export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBus
     const {source,item:d}=active
     try{
       if(!await stillConfigured(api,source,active.copy)){setResult({kind:'stale'});return}
+      const watch=onConfirm&&product?.overageConsent&&!proof
+        ?await inspectAddition(api,{route:d.providerId},true):undefined
       const response=await api.host({kind:'changePlan',change:linkSelection(d)}) as LiveView|undefined
       const added=response?.linkedAccount
       const row=response?.endpointPlan?.endpoints?.find(e=>e.id===added?.id&&e.providerRef===d.providerId&&e.route===d.route)
@@ -92,7 +136,10 @@ export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBus
       const status=response?.endpoints?.find(e=>e.id===row?.id)?.status
       const short=response?.model?.id===view?.model?.id&&(status?!!status.windowTooSmall:below)
       const mayPay=!!response?.autoMayBill&&!!response.nextAuto&&isOfficialBalanceRoute(response.nextAuto.route)
-      setResult(row&&observed&&observed!=='?'?{kind:'linked',id:row.id,ref:d.providerId,observed,label:label(active),consent:!!product?.overageConsent,proof,manual,short,mayPay,effect:changedWindow(view,response)}:{kind:'unknown'})
+      const receipt=row&&observed&&watch?.absent&&watch.keyStamp?(await inspectAddition(api,{route:d.providerId}))?.addition:undefined
+      const confirmation=receipt&&receipt.id===row?.id&&receipt.observed===observed&&receipt.keyStamp===watch?.keyStamp
+        ?{receipt,account:active}:undefined
+      setResult(row&&observed&&observed!=='?'?{kind:'linked',id:row.id,ref:d.providerId,observed,label:label(active),consent:!!product?.overageConsent,proof,manual,short,mayPay,effect:changedWindow(view,response),confirmation}:{kind:'unknown'})
       onChanged?.()
     }catch(error){
       const message=error instanceof Error?error.message:''
@@ -154,7 +201,8 @@ export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBus
     <div className="sfl-acc-status" data-sfl="acc-status" role="status"
       data-tone={busy?'busy':undoError?'bad':result?.kind==='undone'||linked&&!linked.consent&&!linked.short?'ok':'warn'}>
       {busy?t('正在保存…','Saving…'):linked?<>{t('已接入「','Linked “')}{linked.label}{t('」。','”. ')}
-        {linked.proof?verifyFirst:linked.consent?t('请到「管理线路和账号」确认付款条件。','Confirm the billing terms in Manage routes & accounts.'):null}{linked.manual&&<> {pickModel}</>}</>
+        {linked.proof?verifyFirst:linked.consent?(directConsent?t('请确认这个账号的付款条件。','Confirm the billing terms for this account.')
+          :t('请到「管理线路和账号」确认付款条件。','Confirm the billing terms in Manage routes & accounts.')):null}{linked.manual&&<> {pickModel}</>}</>
         :result?.kind==='duplicate'?tr(REFERENCE_IN_USE)
         :result?.kind==='already'?t('其他窗口已经添加了这个账号，这次没有重复添加。','Already linked in another window. Nothing was added here.')
         :result?.kind==='disabled'?t('已关闭这条线路。最后一条线路需要保留，可在「管理线路和账号」重新开启。','Turned off the last line for this provider. You can turn it back on in Manage routes & accounts.')
@@ -174,6 +222,9 @@ export function SavedAccounts({api,view,rows,picked,onSelect,busy,readOnly,onBus
         :t('未能确认撤销结果，请到「管理线路和账号」核对。','Could not confirm the undo. Check Manage routes & accounts.')}</p>}
     </div>
     <footer className="sfl-acc-foot">
+      {!locked&&onConfirm&&linked&&confirmation&&<AccountConsentLink api={api} open={onConfirm}
+        target={{ref:linked.ref,receipt:confirmation.receipt}}
+        checkProfile={()=>stillConfigured(api,confirmation.account.source,confirmation.account.copy)}/>}
       {linked&&<button type="button" className="sfl-acc-btn" data-sfl="acc-unlink" disabled={locked} onClick={()=>void undo()}>{t('撤销接入','Undo link')}</button>}
       <button ref={done} type="button" className={'sfl-acc-btn'+(finished?' sfl-acc-primary':'')} data-sfl={finished||savedNow?'acc-done':'acc-cancel'} disabled={busy} onClick={onClose}>
         {finished||savedNow?t('完成','Done'):t('取消','Cancel')}</button>

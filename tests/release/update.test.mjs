@@ -162,13 +162,22 @@ test('never auto-install a major version or one after a consent change, offer no
 test('confirm the update that tightens subscription URLs even when skipping that release', async t => {
   const text = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8')
   const current = selectRelease(text('CHANGELOG.md'), JSON.parse(text('package.json')).version)
-  const migration = '0.9.7', next = '0.9.8'
+  const migration = '0.9.7', next = '0.9.9'
   const boundary = current.history.findIndex(r => r.version === migration)
   assert(boundary >= 0, 'Missing public 0.9.7 subscription URL migration notes')
   const history = current.history.slice(boundary)
   assert.equal(history[1]?.version, '0.9.5', 'The preceding public release is 0.9.5')
   const migrationManifest = releaseFacts({ version: migration, history }, bytes)
-  const nextManifest = releaseFacts({ version: next, history: [{ version: next, manual: false }, ...history] }, bytes)
+  const nextIndex = current.history.findIndex(r => r.version === next)
+  assert(!current.history.some(r => r.version === '0.9.8'), 'Internal build must not be an update target')
+  assert.equal(nextIndex, boundary - 1, 'Expected 0.9.9 directly after the public migration')
+  assert(nextIndex >= 0, 'Missing public 0.9.9 update notes')
+  const nextRelease = current.history[nextIndex]
+  for (const suffix of ['zh-CN.md', 'md']) {
+    assert(nextRelease.notes.includes('/blob/v' + next + '/docs/INSTALL.' + suffix + '#'), 'Explain the inherited billing confirmation')
+    assert(nextRelease.notes.includes('/blob/v' + next + '/docs/TROUBLESHOOTING.' + suffix + '#'), 'Link to local recovery')
+  }
+  const nextManifest = releaseFacts({ version: next, history: current.history.slice(nextIndex) }, bytes)
   assert.deepEqual(migrationManifest, { version: migration, manual: migration, sha256 })
   assert.deepEqual(nextManifest, { version: next, manual: migration, sha256 })
   for (const manifest of [migrationManifest, nextManifest]) {

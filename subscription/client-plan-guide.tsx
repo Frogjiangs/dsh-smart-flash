@@ -132,6 +132,7 @@ function Schedule({route,model,embedded}:Props&{embedded:boolean}){
     ?step?t('Flash 在中国法定节假日不加倍，其他调休日待核实。Step 5 在这些高峰时段仍按 ×2 计算。',
       'Flash skips the multiplier on Chinese statutory holidays. Other days off are unconfirmed. Step 5 still counts as ×2 during these hours.')
       :t('中国法定节假日除外。其他调休日是否优惠待核实。','Excludes Chinese statutory holidays. Discounts on additional days off are unconfirmed.')
+    :timing.holidayUnknown?t('节假日和调休日是否适用这些时段待核实。','Whether these hours apply on holidays and extra days off is unconfirmed.')
     :id==='minimax-m-plan-cn'
       ?t('中国区时段按常规规则估算，节假日例外待核实。','The CN schedule is an estimate. Holiday exceptions are unconfirmed.')
       :t('节假日照常按周一至周五的时段计算。','The weekday schedule also applies on holidays.')
@@ -179,7 +180,7 @@ function PlanClock({route,model,now}:Props&{now:number}):JSX.Element|null{
   const boundary=product.id==='stepfun-step-plan-cn'&&model?.toLowerCase()==='step-5'
   const hours=planHours(route,model)
   if(p&&hours&&!hours.windows.length)return <div data-sfl="plan-time">{t('全天扣额','All-day quota rate')} ×{p.multiplier}</div>
-  const uncertain=p?.nextAt===undefined&&hours?.holidays
+  const uncertain=p?.nextAt===undefined&&(hours?.holidays||hours?.holidayUnknown)
   return <div data-sfl="plan-time">
     <span>{p?describeTime(p,en,mimo,peakIsEstimate(route,now,model),validity?.expires):t('未核实当前时段的扣额倍率。','No confirmed multiplier for this period.')}</span>
     {uncertain&&<p className="sfl-acc-note">{p

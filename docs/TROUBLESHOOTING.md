@@ -27,7 +27,13 @@ If an update stops halfway, DSH may record a new version before it replaces the 
 **If the button or plugin is missing**, follow these steps.
 
 1. Close terminals and editors using the plugin folder. Choose **App → Quit**, then reopen DSH. If ⚡ returns, the version is correct and there is no installation warning, you can continue.
-2. Find the `.tgz` for the last working version. Starting with 0.9.4, panel updates keep both packages in a subfolder of `state/smart-flash-subscriptions/recovery` in your DSH data directory. Starting with 0.9.5, look for `RESTORE-<previous version>.txt` next to the packages. It names the original file. For example, if an update from 0.9.4 stopped halfway, use `dsh-smart-flash-0.9.4.tgz`. That version does not have the repair button. If there is no backup, download the previous package from [Releases](https://github.com/Frogjiangs/dsh-smart-flash/releases) first.
+2. Find the `.tgz` for the last working version. Starting with 0.9.4, panel updates keep both packages in a subfolder of the recovery directory.
+
+   - **Windows default.** Paste `%USERPROFILE%\.dsh\state\smart-flash-subscriptions\recovery` into the File Explorer address bar.
+   - **macOS and Linux default.** Open `~/.dsh/state/smart-flash-subscriptions/recovery`. The `~` is your home folder. Show hidden files if you cannot see `.dsh`.
+   - **Custom data directory.** Check the `DSH_HOME` set when the affected DSH instance was launched, for example in its launcher script. Your desktop instance and current terminal may use different settings. Open `state/smart-flash-subscriptions/recovery` inside that directory.
+
+   Starting with 0.9.5, the updater also tries to leave a `RESTORE-<previous version>.txt` file beside the packages. It names the original file. For example, if an update from 0.9.4 stopped halfway, use `dsh-smart-flash-0.9.4.tgz`. That version does not have the repair button. If there is no local backup, download the previous package from [Releases](https://github.com/Frogjiangs/dsh-smart-flash/releases).
 3. If DSH still lists the failed version under **Plugins**, uninstall it and **keep the data**. [Install from the package file](./INSTALL.md#install-from-the-package-file) using its full path, then enable it. Leave the file in place.
 4. Quit and reopen DSH. Start a new chat and check ⚡, the version, your accounts and payment switches.
 

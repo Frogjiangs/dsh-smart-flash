@@ -3,9 +3,31 @@
 <!-- 格式固定，GitHub Release 正文和文档站时间线从这里自动生成：新版在上；每版「## [版本] - 日期」，下面先「### 中文」后「### English」；各以一行加粗的一句话开头，再列条目，先写用户最能感到的。
      Fixed format, used to generate GitHub Releases and the site timeline: newest first; "## [version] - date", then "### 中文" and "### English"; each starts with one bold line, then items, most noticeable first. -->
 
-这里只写用得到的变化。0.6.13 是第一个公开版本，0.6.14 到 0.8.0 和 0.9.6 是开发版本，改动随下一版公开。
+这里只写用得到的变化。0.6.13 是第一个公开版本，0.6.14 到 0.8.0、0.9.6 和 0.9.8 是开发版本，改动随下一版公开。
 
-Only changes you can notice are listed. 0.6.13 was the first public release. Development builds 0.6.14 through 0.8.0 and 0.9.6 shipped as part of the next public release.
+Only changes you can notice are listed. 0.6.13 was the first public release. Changes from development builds 0.6.14 through 0.8.0, 0.9.6 and 0.9.8 are included in the public release that followed each.
+
+## [0.9.9] - 2026-12-31
+
+### 中文
+
+**在 ⚡ 首页就能看到 Go 和 Ollama 的套餐扣额倍率，以及本地几点进入高峰或恢复平时。**
+
+- 面板开着时会刷新时段。跨午夜会写出日期，资料过期后不再预告。腾讯 TokenHub 的节假日规则尚未核实，相关时段的回执不再估算扣额，自动避峰仍按可能加倍处理。
+- 在「加账号」的搜索框里贴入有效的 HTTPS 接口地址，再选「用自定义配置添加」，无需重贴。已编辑的草稿会保留，识别到套餐时仍由你选择。请把密钥单独填在密钥栏，地址路径中疑似令牌的值会被拦下。
+- 加完百炼等需要确认付款条件的账号，可从保存结果直接前往该账号的确认项。如果账号还没显示，稍后点「重新核对」。在其他窗口删除、换绑或更换密钥后，请先核对最新配置。付款条件仍由你勾选。
+- 「最近的请求」里，勾选计入辅助请求后，Ollama 剩余额度试算会纳入可确认属于同一账号、同一型号的标题和摘要用量。对话被拒绝、取消或结果未知时，首页显示「上次对话请求」。
+- **从 0.9.0–0.9.5 直接升级？** 请先核对[订阅地址和官方余额的变化](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.9/docs/INSTALL.zh-CN.md#更新)，保留当前版本的 `.tgz`。即使开着自动更新，也需要点一次「更新」。如果更新中断或提示版本不一致，请先[装回原包](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.9/docs/TROUBLESHOOTING.zh-CN.md#更新后插件不见了)。
+
+### English
+
+**See how much plan quota Go and Ollama use right now and when peak hours start or end in your time zone.**
+
+- The ⚡ home panel refreshes while open, shows the date across midnight and stops predicting changes when the schedule expires. Tencent TokenHub receipts skip estimates during unconfirmed holiday peaks. Peak avoidance still treats them as potentially double.
+- Paste a valid HTTPS endpoint into the account search box and switch to custom setup without pasting it again. Your edits are kept, and you choose whether to use a suggested plan. Put your key in the separate key field. Smart Flash rejects suspected tokens in the URL path.
+- After saving an account that requires billing consent, such as a Bailian plan, go straight to its checkbox. If the account has not appeared yet, select **Check again**. A change to the account or its key in another window requires another check. You still decide whether to accept.
+- Turn on auxiliary requests under **Recent requests** to include verified titles and summaries for the same account and model in your Ollama allowance estimate. Rejected, cancelled and unknown outcomes appear under **Last chat request**.
+- **Upgrading directly from 0.9.0–0.9.5?** Review the [subscription URL and Official Balance changes](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.9/docs/INSTALL.md#update) and keep the current `.tgz`. Click **Update** once even with auto-update on. If the update is interrupted or the versions differ, [restore the previous package](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.9/docs/TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
 
 ## [0.9.7] - 2026-12-31
 

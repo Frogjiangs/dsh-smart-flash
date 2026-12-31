@@ -4,7 +4,7 @@ import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
 import type {HomePosition,ReceiptFilter} from './client-panel-types.ts'
 import type {LiveRoute} from './contracts.ts'
 import {
-  accountName,clock,isAuxiliaryReceipt,isOfficialBalanceRoute,isPaygRoute,isSettledState,isUnnamed,nonnegative,receiptHint,recentReceipts,
+  accountName,clock,displayGroupLabel,isAuxiliaryReceipt,isOfficialBalanceRoute,isPaygRoute,isSettledState,isUnnamed,nonnegative,receiptHint,recentReceipts,
   refusalName,refusalStands,refusalTone,retryAfterText,routeName,routeReasonName,stateText,stateTone,tokenLine,tokens,
   type DispatchFact,type LiveReceiptExt,type LiveViewExt,type SessionFacts,
 } from './client-live.tsx'
@@ -114,6 +114,9 @@ const GOES_ON:ReadonlySet<string|undefined>=new Set(['rate','quota','upstream','
 export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiting:boolean;told:LiveRoute|undefined;inactive?:boolean}):JSX.Element {
   useLocale()
   const run=facts.inFlight,last=facts.lastUsed,nextDiffers=run!==undefined&&facts.nextPick!=='auto'&&facts.nextPick!==run.route
+  const lastLabel=last?.state==='ok'
+    ?(inactive?t('上次智能订阅回复','Last Smart Subscription reply'):t('上次回答','Last reply'))
+    :(inactive?t('上次智能订阅请求','Last Smart Subscription request'):t('上次对话请求','Last chat request'))
   const observed=view.projection?.lastReceipt
   const lastModel=last&&observed?.model&&last.endpointId===observed.endpointId&&last.provider===observed.provider
     &&last.at===observed.admittedAt?(knownModelId(observed.model)??t('未收录模型','Unlisted model')):undefined
@@ -137,7 +140,7 @@ export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiti
         {(run.effort||nextDiffers)&&<>{' '}<span className="sfl-fact-meta">{effortNote(run.effort)}{run.effort&&nextDiffers?' ':null}{nextDiffers&&<span>{t('答完这条再换线路','Switching routes after this reply')}</span>}</span></>}</>
       :<span className="sfl-mute">{t('现在没有进行中的消息','No messages in progress')}</span>}</p>}
     {(last||showEmpty)&&<p data-sfl="last-used">{last
-      ?<><span className="sfl-fact-head"><span className="sfl-fact-main"><span className="sfl-fact-label">{inactive?t('上次智能订阅回复','Last Smart Subscription reply'):t('上次回答','Last reply')}</span> <FactName fact={last} view={view}/></span>
+      ?<><span className="sfl-fact-head"><span className="sfl-fact-main"><span className="sfl-fact-label">{lastLabel}</span> <FactName fact={last} view={view}/></span>
         {last.state&&<>{' '}<ResultTag fact={last}/></>}</span>{' '}
         <span className="sfl-fact-meta"><span className={lastMissing?'sfl-mute':undefined}>{tr(tokenLine(last.input,last.output,last.cacheRead))}</span>
           {last.effort&&<>{' '}{effortNote(last.effort)}</>}
@@ -253,7 +256,8 @@ function Capacity({rows,position,view}:SummaryProps):JSX.Element|null {
   const combined=rows.some(isAuxiliaryReceipt)?allowanceReport(rows,now,'with-auxiliary'):undefined
   const canInclude=combined?.plans.some(p=>p.auxiliarySamples>0)
   const {plans,expired}=includeAux&&canInclude&&combined?combined:allowanceReport(rows,now)
-  const readings=balanceCapacity(view,rows,now,!!(includeAux&&canInclude))
+  const accounts=(view.accounts??[]).map(account=>({...account,label:displayGroupLabel(account.label,account)}))
+  const readings=balanceCapacity({...view,accounts},rows,now,!!(includeAux&&canInclude))
   // A reading can expire between the minute ticks used by the rate schedule.
   const nextExpiry=Math.min(...readings.map(r=>r.expiresAt))
   const [,refresh]=useState(0)

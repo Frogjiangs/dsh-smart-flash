@@ -16,7 +16,7 @@
 2. 把下面这行网址贴进输入框，点「安装」。看到「已安装」后，点「立即启用」。
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.7/dsh-smart-flash-0.9.7.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.9/dsh-smart-flash-0.9.9.tgz
 ```
 
 3. 点「新会话」。输入框右下方、模型菜单旁边出现 ⚡，就装好了。没出现的话，点「应用 → 退出」再打开 DSH。只点窗口的 × 不算退出。
@@ -29,6 +29,8 @@ https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.7/dsh-smart
 ## 用安装包装
 
 DSH 连不上 GitHub，或者想先核对文件时，用这个办法。
+
+**已装旧版？** 粘贴新包路径前，先看[更新说明](#更新)，并保留当前版本的 `.tgz`。如果更新中断后 ⚡ 没有恢复，或提示版本不一致，请按[恢复步骤](./TROUBLESHOOTING.zh-CN.md#更新后插件不见了)装回原包。
 
 到[最新发布页](https://github.com/Frogjiangs/dsh-smart-flash/releases/latest)下载两个文件，放在同一个文件夹，不要解压：
 
@@ -246,7 +248,8 @@ if (Test-Path -LiteralPath $Dsh) {
 ## 数据放在哪
 
 - **密钥**由 DSH 保存，在「设置 → 模型」里管理。卸载插件不会删掉它们。
-- **设置和日志**在 `%USERPROFILE%\.dsh\state\smart-flash-subscriptions`。日志记时间、用量和账号名，不记对话和密钥，最多留 14 天、64 MiB。
+- **DSH 数据目录**默认是 Windows 的 `%USERPROFILE%\.dsh`，或 macOS 和 Linux 的 `~/.dsh`。如果启动时设置了 `DSH_HOME`，以该 DSH 实例使用的目录为准。
+- **设置和日志**在数据目录的 `state/smart-flash-subscriptions` 下。日志记时间、用量和账号名，不记对话和密钥，最多留 14 天、64 MiB。[查找更新备份](./TROUBLESHOOTING.zh-CN.md#更新后插件不见了)
 - 改过保温开关的话，旁边还有一个 `smart-flash-v2` 文件夹。
 
 ### 卸载以后留下什么

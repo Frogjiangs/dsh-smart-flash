@@ -6,7 +6,7 @@ import {peakIsEstimate} from './plan-time.ts'
 import {planRateWindow} from './profiles/plan-guide.mjs'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import {accountCache,accountSpeed} from './client-metrics.ts'
-import {hasSharedAccountCache,quotaDisplayModeOf} from './profiles/builtin.ts'
+import {hasSharedAccountCache,isCoreBuiltinRoute,peakHoursFor,quotaDisplayModeOf} from './profiles/builtin.ts'
 import {WARNING_ORDER,WORDS,backAt,brokenKeys,clock,dayText,healthCounts,healthOf,isBusy,needsUsageCheck,statusHealth,type Health} from './client-health.ts'
 import {
   QUOTA_UNKNOWN,WINDOW,accountsOf,quotaAccounts,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,planHealth,usageHold,
@@ -71,6 +71,8 @@ export interface QuotaLine {
   peakEstimate?:boolean;peakExpired?:boolean
   /** 峰时到几点结束（HH:MM）。宿主没报或已经过了就没有。 */
   peakUntil?:string
+  /** The home row can show the bundled schedule for this selected model. */
+  planWindow?:{model:string|undefined}
   shared?:boolean;speech:string
 }
 
@@ -287,6 +289,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,
     const scope=[count,old].filter(Boolean).join(' · ')||undefined
     const ch=view.channels.find(c=>c.id===route)
     const modelId=view.model?.id
+    const planWindow=selected&&accounts.length>0&&isCoreBuiltinRoute(route)&&peakHoursFor(route)?.length?{model:modelId}:undefined
     const shared=accounts.length>0&&hasSharedAccountCache(route)
     const ends=ch?.peakEndsAt
     const fresh=ch?.peakMultiplier!==undefined&&(!finite(ends)||ends>now)
@@ -308,7 +311,8 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,
     }
     return {route,name,short:pickShort(route,view),mode,columns,accounts,...scope?{scope}:{},...pool!==undefined?{pool}:{},poolKind,
       ...note!==undefined?{note:{text:note,tone:'mute' as const}}:{},on,pace:accounts.some(x=>x.pace!==undefined),
-      ...peak?{peak:true}:{},...peakEstimate?{peakEstimate:true}:{},...peakExpired?{peakExpired:true}:{},...peakUntil?{peakUntil}:{},...shared?{shared:true}:{},speech}
+      ...peak?{peak:true}:{},...peakEstimate?{peakEstimate:true}:{},...peakExpired?{peakExpired:true}:{},...peakUntil?{peakUntil}:{},
+      ...planWindow?{planWindow}:{},...shared?{shared:true}:{},speech}
   })
 }
 

@@ -43,7 +43,7 @@ function busyAt(rule: Rule, at: number): boolean | undefined {
   if (!rule.daily && (week === 0 || week === 6)) return false
   if (!rule.holidays) return true
   const day = date.toISOString().slice(0, 10)
-  if (CN_HOLIDAYS.has(day)) return false
+  if (CN_HOLIDAYS.has(day)) return rule.holidays === true ? false : undefined
   if (date.getUTCFullYear() < 2026 || date.getUTCFullYear() > 2027 || EXTRA_WEEKDAYS_OFF.has(day)) return
   return true
 }
@@ -63,7 +63,8 @@ export function planHours(route: string, model?: string) {
   const offset = rule.zone === CHINA ? 8 : 0
   const hour = (h: number) => String((h + offset) % 24).padStart(2, '0') + ':00'
   return {
-    zone: rule.zone, holidays: !!rule.holidays, daily: !!rule.daily, busy: rule.busy, calm: rule.calm,
+    zone: rule.zone, holidays: rule.holidays === true, daily: !!rule.daily, busy: rule.busy, calm: rule.calm,
+    ...(rule.holidays === 'unconfirmed' ? { holidayUnknown: true } : {}),
     windows: rule.hours.map(([from, to]) => hour(from) + '–' + hour(to)),
   }
 }

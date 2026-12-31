@@ -134,6 +134,12 @@ On Windows we ran DSH 0.4.0-rc.1 with a local update server. We ended the test p
 
 We checked 12 Chromium layouts at 280, 360 and 480 pixels in English and Chinese, using light and dark themes. None had horizontal overflow or overlapping text. Four more cases checked vertical scrolling at 280 × 816 pixels.
 
+**During 0.9.8 and 0.9.9 development.** We added and reused simulated accounts that require billing consent. Cases included two accounts with the same name, a key change in another window and an account deleted and recreated with the same ID. Opening the billing settings selected the account without sending a consent command. When the list lagged behind, a second click checked the account again. A replacement account could not inherit the selection.
+
+Using synthetic addresses, we checked that a token value in the URL path stayed out of both the custom form and the saved provider settings. We also checked ordinary paths and long tenant IDs.
+
+We checked the Go and Ollama quota schedules in Chromium at 240, 300, 360 and 460 pixels in English and Chinese. All 16 layouts fit without clipping or overlap. We also checked date changes and daylight saving time across five time zones. A simulated Tencent TokenHub request on New Year’s Day confirmed that receipts leave unverified holiday rates out of the estimate.
+
 ## Simulated workdays
 
 We built a simulator that creates a busy day: a few main chats and a batch of background tasks, with per-minute rate limits, a used-up 5-hour quota, a route that is down for 20 minutes, 5 minutes without network and an expired key. Time is virtual and answers are fake. Routing, queueing and billing run the real code.

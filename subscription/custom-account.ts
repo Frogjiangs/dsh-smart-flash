@@ -3,7 +3,7 @@ import { beginsLikeKey } from '../src/endpoints.ts'
 import { keyRefOf, planAccount, str, type AccountPlan } from './account-plan.ts'
 import { customBaseURL, providerName } from './channels.ts'
 import { CATALOG_PROFILES_0615 } from './profiles/catalog-0615.mjs'
-import { hideSecrets, keyStub, typedKey } from './secret-shape.ts'
+import { hideSecrets, holdsKey, keyStub, typedKey } from './secret-shape.ts'
 
 export type CustomAccountDraft = { name: string; baseURL: string; api: string; model: string }
 type Taken = { routes: readonly string[]; names: readonly string[]; refs: readonly string[] }
@@ -30,14 +30,30 @@ function freeRoute({ routes, refs }: Taken): string | undefined {
 const credential = (text: string) => keyStub(text) || hideSecrets(text) !== text
   || /(?:^|[^a-z0-9])(?:t?tp-[\w-]|(?:api[-_]?key|key|(?:access[-_]?)?token|secret|password|authorization)\s*=)/i.test(text)
 
-function address(raw: string): string | undefined {
+function credentialPath(path: string): boolean {
+  // Check the value after each field, ignoring separators. A tenant ID alone may look like a key.
+  const parts = path.split('/').map(s => s.trim()).filter(s => s && s !== '.')
+  return parts.some((value, i) => {
+    const field = parts[i - 1]
+    if (!field) return false
+    if (/^(?:api[-_]?key|access[-_]?token)$/i.test(field)) return true
+    return /^(?:key|(?:api[-_]?)?token|secret|auth(?:orization)?|password)$/i.test(field)
+      && (holdsKey(value) || /^[a-f0-9]{32,}$/i.test(value))
+  })
+}
+
+export function customAccountAddress(raw: string): string | undefined {
   const base = customBaseURL(raw)
-  if (!base || /^https:\/\/[^/]*@/i.test(raw) || new URL(base).port === '0') return
-  // Inspect escapes without rewriting the path. A long path with several ordinary segments isn't a token.
-  let decoded: string
-  try { decoded = decodeURIComponent(raw) } catch { return }
-  if (/[\p{C}\\?#]/u.test(decoded) || credential(decoded)
-    || /\/(?:api[-_]?key|access[-_]?token)\/[^/]+/i.test(decoded)) return
+  if (!base || /^https:\/\/[^/]*@/i.test(raw)) return
+  const url = new URL(base)
+  if (url.port === '0') return
+  // Check the original input and the path DSH will actually store. Keep legitimate escapes intact.
+  let decoded: string, path: string
+  try {
+    decoded = decodeURIComponent(raw)
+    path = decodeURIComponent(url.pathname)
+  } catch { return }
+  if (/[\p{C}\\?#]/u.test(decoded) || credential(decoded) || credentialPath(path)) return
   return base
 }
 
@@ -47,7 +63,7 @@ export function planCustomAccount(draft: CustomAccountDraft, taken: Taken): Resu
     return { error: 'name' }
   if (taken.names.some(n => folded(n) === folded(name))) return { error: 'duplicate' }
 
-  const baseURL = address(str(draft.baseURL) ?? '')
+  const baseURL = customAccountAddress(str(draft.baseURL) ?? '')
   if (!baseURL) return { error: 'address' }
   const { api } = draft
   if (!CUSTOM_ACCOUNT_APIS.includes(api)) return { error: 'protocol' }

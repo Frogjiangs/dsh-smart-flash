@@ -8,6 +8,8 @@ export type {Note,Page,PanelProps} from './client-panel-types.ts'
 import {ToolsEntry} from './client-gateway-entry.tsx'
 import {UpdatePanel} from './client-updates.tsx'
 import {AccountDialogHost} from './client-accounts.tsx'
+import type {AccountConsentTarget,ConsentClick} from './client-account-saved.tsx'
+import {observedAccount} from './account-edit.ts'
 import {switching} from './client-health.ts'
 import {Main,TWO_LINES,waitLine} from './client-home.tsx'
 import {Manage,backgroundSwitches} from './client-manage.tsx'
@@ -16,13 +18,32 @@ import {receiptSets,type IssueJump} from './client-receipts.tsx'
 import {ChevronIcon,CloseIcon,RefreshIcon,Switch,useOverflowTitle} from './client-ui.tsx'
 import {isEn,t,toggleLocale,tr,useLocale} from './client-i18n.ts'
 
-/** 只在切页时定位。落点是标题或展开按钮，连续按 Enter 不会误改开关。 */
-function revealTarget(body:HTMLElement|null,target:ManageTarget):boolean {
+type PanelTarget=ManageTarget|{group:string;consent:AccountConsentTarget}
+
+function pendingConsentRow(view:PanelProps['view'],{ref,receipt}:AccountConsentTarget){
+  if(!view||view.endpointsLocked)return
+  const row=view.endpointPlan.endpoints.find(e=>e.id===receipt.id&&e.providerRef===ref&&e.enabled)
+  if(!row)return
+  const rule=view.channels?.find(c=>c.id===row.route)?.overageConsent
+  if(!rule||rule.confirmed.includes(row.id)||rule.pending?.includes(row.id))return
+  const status=view.endpoints.find(e=>e.id===row.id)?.status?.kind
+  if(status==='gone'||status==='unset'||status==='login')return
+  const observed=observedAccount({kind:'changePlan',change:{remove:[row.id]}},view)
+  if(observed===receipt.observed)return row
+}
+
+/** 落点是标题或账号区域，连续按 Enter 不会误勾确认。 */
+function revealTarget(body:HTMLElement|null,target:PanelTarget,view:PanelProps['view']):boolean {
   if(!body)return false
   let head:HTMLElement|null
+  let endpoint:HTMLElement|undefined
   if(typeof target==='object'){
+    const row='consent' in target?pendingConsentRow(view,target.consent):undefined
+    if('consent' in target&&row?.group!==target.group)return false
     const group=[...body.querySelectorAll<HTMLElement>('[data-sfl-group-edit]')].find(el=>el.dataset.sflGroupEdit===target.group)
     head=group?.querySelector<HTMLElement>('[data-sfl="account-open"]')??null
+    if(row&&group)endpoint=[...body.querySelectorAll<HTMLElement>('[data-sfl-endpoint]')]
+      .find(el=>el.dataset.sflEndpoint===row.id&&group.contains(el))
     if(head?.getAttribute('aria-expanded')==='false')head.click()
   }else{
     const markers={'total-limit':'manage-total-limit',share:'share-policy',background:'background-settings'}
@@ -34,15 +55,20 @@ function revealTarget(body:HTMLElement|null,target:ManageTarget):boolean {
     if(head&&!head.hasAttribute('tabindex'))head.tabIndex=-1
   }
   if(!head)return false
-  const place=()=>{
-    const rect=head.getBoundingClientRect()
+  const place=(el:HTMLElement)=>{
+    const rect=el.getBoundingClientRect()
     if(rect.height||rect.width)body.scrollTop+=rect.top-body.getBoundingClientRect().top-8
   }
   head.focus({preventScroll:true})
-  place()
+  place(head)
   const top=body.scrollTop,doc=head.ownerDocument
   doc.defaultView?.requestAnimationFrame?.(()=>{
-    if(head.isConnected&&doc.activeElement===head&&body.scrollTop===top)place()
+    if(!head.isConnected||doc.activeElement!==head||body.scrollTop!==top)return
+    if(endpoint?.isConnected&&!endpoint.closest('[hidden]')){
+      endpoint.tabIndex=-1
+      endpoint.focus({preventScroll:true})
+      place(endpoint)
+    }else place(head)
   })
   return true
 }
@@ -94,13 +120,14 @@ export function PanelContent(props:PanelProps):JSX.Element {
     if(block){e.preventDefault();e.stopPropagation()}
   }
   // Accounts 在 layout effect 置顶，外壳同时聚焦返回键。等它们完成再跳转一次。
-  const jump=useRef<ManageTarget|undefined>(undefined)
+  const jump=useRef<PanelTarget|undefined>(undefined)
   const source=useRef<{marker?:string;group?:string}|null>(null)
-  const openManage:OpenManage=(target,e)=>{
+  const openManage=(target:PanelTarget|undefined,e:ConsentClick)=>{
     jumpClick.current=e.button===0&&e.detail>0?{x:e.clientX,y:e.clientY,at:e.timeStamp}:null
     if(editing){
-      if(!target||!revealTarget(bodyRef.current,target))jumpClick.current=null
-      return
+      const opened=!!target&&revealTarget(bodyRef.current,target,view)
+      if(!opened)jumpClick.current=null
+      return opened
     }
     const body=bodyRef.current
     homePosition.top=body?.scrollTop??0
@@ -108,13 +135,14 @@ export function PanelContent(props:PanelProps):JSX.Element {
     source.current={marker:e.currentTarget.dataset.sfl,group:typeof target==='object'?target.group:undefined}
     jump.current=target
     setPage('endpoints')
+    return true
   }
   useEffect(()=>{
     const body=bodyRef.current
     if(editing){
       const target=jump.current
       jump.current=undefined
-      if(target&&!revealTarget(body,target))jumpClick.current=null
+      if(target&&!revealTarget(body,target,view))jumpClick.current=null
       return
     }
     jumpClick.current=null
@@ -226,7 +254,13 @@ export function PanelContent(props:PanelProps):JSX.Element {
             background={background} onBackground={e=>openManage('background',e)}/>
           :<Main {...props} view={view} diags={diags} cap={cap} issue={issue} now={now} wait={wait} receipts={receipts} homePosition={homePosition}
             background={background} openManage={openManage} issueJump={issueJump}/>}
-        {!sessionOnly&&<AccountDialogHost subscriptions view={view} onChanged={props.onRetry}/>}
+        {!sessionOnly&&<AccountDialogHost subscriptions view={view} onChanged={props.onRetry} onConfirm={(target,event)=>{
+          const row=pendingConsentRow(view,target)
+          if(row)return openManage({group:row.group,consent:target},event)
+          if(view?.endpointsLocked||view?.endpointPlan.endpoints.some(e=>e.id===target.receipt.id||e.providerRef===target.ref))return false
+          props.onRetry()
+          return 'waiting'
+        }}/>}
       </Flow>
     </div>
     {!sessionOnly&&!editing&&<PanelFoot props={props} openManage={openManage} tools={!!view&&!!diags&&!noneAdded(diags,view)}/>}

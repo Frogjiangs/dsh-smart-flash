@@ -160,21 +160,21 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.7',notes:[
-  '展开「最近的请求」里的「订阅对话」，按 Ollama Cloud 本期剩余额度试算闲时和高峰能用多少 token。',
-  'Go 或 Ollama 地址末尾有多余斜杠，或模型地址冲突时，「自动」不会用余额。请到 DSH 核对地址并刷新用量。',
-  '加账号时可选套餐和地区，添加中断后可核对进度。查到用量后，模型能否回复仍待验证。',
-  '长消息优先找能留出回答空间的订阅。DSH 0.4 压缩前会提醒哪些消息可能被省略。',
-  '「最近的请求」会标明换绑前的记录、回答中断或使用官方余额的原因。',
-  '更新完成后请完全退出所有 DSH 再重开。回退前请先断开工具。',
+export const RELEASE={version:'0.9.9',notes:[
+  '在首页查看 Go 和 Ollama 现在按几倍扣套餐额度，以及本地几点切换。',
+  '搜索框里的 HTTPS 地址可以直接带到自定义配置。请把密钥单独填在密钥栏。',
+  '保存后可直接前往付款确认项。如果账号还没显示，可以重新核对。仍由你勾选。',
+  '勾选计入辅助请求后，可核实的标题和摘要也会参与 Ollama 剩余额度试算。',
+  '腾讯 TokenHub 的节假日规则待核实，相关时段的回执不估算扣额。',
+  '从 0.9.5 或更早版本升级时，请核对订阅地址和官方余额设置。更新完成后退出所有 DSH 再重开。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'Open Subscription chat under Recent requests to estimate how many tokens your remaining Ollama Cloud allowance covers at peak and off-peak rates.',
-  'Auto avoids Official Balance for Go or Ollama accounts with extra trailing slashes or a conflicting model URL. Check the URL in DSH and refresh usage.',
-  'Choose a plan and region in Add account or resume an interrupted setup. Checking usage leaves chat replies untested.',
-  'Long messages favor a subscription with room for the reply. On DSH 0.4, check for warnings before compaction.',
-  'Recent requests flags earlier account bindings and explains why a reply stopped or used Official Balance.',
-  'Quit and reopen all instances of DSH after updating. Disconnect tools before rolling back.',
+  'See the Go and Ollama quota multiplier and the next change in local time on the home panel.',
+  'Carry the HTTPS address from search into custom setup. Enter your key in the separate key field.',
+  'Go to billing consent after saving. If the account has not appeared yet, select Check again. You still choose whether to accept.',
+  'Opt in to include verified titles and summaries in your Ollama allowance estimate.',
+  'Tencent TokenHub receipts skip estimates during unconfirmed holiday peaks.',
+  'Coming from 0.9.5 or earlier? Check your subscription URLs and Official Balance settings. Quit and reopen all DSH instances after updating.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)
