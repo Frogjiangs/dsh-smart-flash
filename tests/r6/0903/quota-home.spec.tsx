@@ -54,7 +54,7 @@ it('keeps the key hint on its own account when a sibling supplies the 5h and 7d 
   expect(html).toMatch(/>5h<.*>7d</)
   expect(html).toMatch(/data-sfl-account="g".*data-sfl="remain-unread"[^>]*>No management key.*data-sfl-account="other"/)
   expect(line.accounts[1]!.speech).not.toContain('management key')
-  expect(status.text).toContain('Auto-updated')
+  expect(status.text).toContain('Usage refreshed')
   setLocale('zh')
   expect(home(view).html).toMatch(/>5 小时<.*>7 天</)
 })

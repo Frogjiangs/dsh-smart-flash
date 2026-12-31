@@ -18,8 +18,9 @@ import { registerRemote } from '../src/remote.ts'
 import { LocalEndpointStore } from '../src/endpoint-store.ts'
 import { ACCOUNT_PROVIDER, MessagesGate, createAccountLine } from './account-line.ts'
 import { SUBSCRIPTIONS_API_VERSION, SUBSCRIPTIONS_SERVICE, SUBSCRIPTIONS_UNAVAILABLE, SubscriptionDispatches, leaseBillingOf, type SmartFlashSubscriptions } from './bridge-port.ts'
-import { DEFAULT_REGISTRY, createChannelRegistry, isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute, type ChannelRegistry } from './channels.ts'
-import { createCompactionProjection, declaredContextWindow, lineWindowOf } from './compaction.ts'
+import { DEFAULT_REGISTRY, createChannelRegistry, type ChannelRegistry } from './channels.ts'
+import { belowMinimum, createCompactionProjection, declaredContextWindow, lineWindowOf } from './compaction.ts'
+import { createLeftOut, type Meter } from './left-out.ts'
 import { LIVE_MODEL, LIVE_PROVIDER, type LiveRouting, type LiveView } from './contracts.ts'
 import { checkHostApis, createDifferences, type NoteDifference } from './differences.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
@@ -33,7 +34,7 @@ import {
   createOfficialLocks, planForDesktop,
 } from './host-providers.ts'
 import {
-  createActivationRecorder, createKeepWarmConfig, createSessionTracker, createWorkRoutesReader,
+  createActivationRecorder, createKeepWarmConfig, createRouteChecks, createSessionTracker, createWorkRoutesReader,
 } from './host-runtime-helpers.ts'
 import { createKeepAwake, type KeepAwakeOptions } from './keep-awake.ts'
 import { Lines, WAIT, isBackgroundSession, type Seat } from './lines.ts'
@@ -48,6 +49,7 @@ import { installLiveAdapter } from './step.ts'
 import { UPDATING, createUpdates, standIn, type UpdateManager } from './updates.ts'
 import { createDefaultModel, type DefaultModelHost } from './default-model.ts'
 import { V2_STATE_DIR_NAME } from './storage/v2-store.ts'
+import { waitFor } from './wait-for.ts'
 
 export const name = 'smart-flash-subscriptions'
 declare const __HB_VERSION__: string
@@ -110,7 +112,6 @@ export function apply(ctx: Context, options: {
     ctx, root, store, registry, providers, stored, account, officialLocks,
     endSignal: end.signal, noteDiff, setBindings: next => { bindings = next }, effectiveProfiles,
   })
-
   const lines = new Lines({
     onExternalPlan(next, namesOnly) { bindings = next; officialLocks.refresh?.(); if (!namesOnly) hp.invalidateDiscovery() },
     paymentCurrent: officialLocks.current,
@@ -119,14 +120,13 @@ export function apply(ctx: Context, options: {
     models: () => hp.otherModels().map(m => m.id), configuredModels: ep => providers()?.[actualRef(ep, registry) ?? '']?.models,
     yieldWarm: () => { sessionWarmer.yieldSeat(); gateway.yieldWarm() },
     target: (ep, model, strict) => { const { target: { ref, ...target } } = hp.profileOf(ep, model, strict); return { ...target, provider: ref } },
-    contextWindow: hp.contextWindow, supportsImage: hp.supportsImage,
+    contextWindow: hp.contextWindow, lastWindow: hp.lastWindow, supportsImage: hp.supportsImage,
     file: join(root, 'lines.json'), sharePolicyFile: join(root, 'share-policy.json'), modesFile: join(root, 'limit-modes.json'),
   })
   hp.attachLines(lines)
   if (lines.isOfficialEnabled()) officialLocks.seedFromPlan(lines.endpointPlan().endpoints, registry, providers())
   onAccountChange = () => { try { hp.invalidateDiscovery(); lines.invalidateProviders() } catch { /* ignore */ } }
-  const compaction = createCompactionStore(root, ctx, APP_IDENTITY.version)
-
+  const compaction = createCompactionStore(root, ctx, APP_IDENTITY.version), leftOut = createLeftOut(() => ctx.get('tokenMeter' as never) as Meter | undefined)
   ctx.on('settings/document-updated', ns => {
     // 供应商也可以写在自己单独的一行配置里，那一行改了同样要重读。
     const shared = String(ns) === PROVIDERS_NS, resync = () => { try { hp.syncDiscovery(true) } catch { /* ignore */ } }
@@ -218,19 +218,7 @@ export function apply(ctx: Context, options: {
   ctx.effect(() => () => sessions.clearDispatchObservers(), 'smart-flash: release dispatch observers')
   ctx.effect(() => { const stop = lines.onWait((id, wait) => sessions.notifyWait(id, wait)); return () => { stop(); sessions.clearWaitObservers() } }, 'smart-flash: release wait observers')
 
-  const isAllowedRoute = (route: string): boolean => {
-    if (!isLiveRouteId(route)) return false
-    if (isOfficialBalanceRoute(route)) return true
-    const ch = registry.get(route)
-    return ch !== undefined ? isAllowedChannel(ch) : lines.billingOf(route) === 'subscription'
-  }
-  const canPick = (route: string) => isAllowedRoute(route)
-    && (!registry.get(route)?.custom || lines.endpointPlan().endpoints.some(e => e.route === route && e.enabled))
-  const isAllowedLease = (lease: ActiveLease): boolean => {
-    if (!isAllowedRoute(lease.route)) return false
-    if (lease.billing === 'subscription') return true
-    return isOfficialBalanceRoute(lease.route) && lease.paidApproved === true
-  }
+  const { isAllowedRoute, canPick, isAllowedLease } = createRouteChecks(registry, lines)
 
   const findPendingLease = (provider: string, model: string, id: string, purpose?: string): ActiveLease | undefined => {
     if (purpose !== undefined && (typeof purpose !== 'string' || !purpose)) return undefined
@@ -258,12 +246,13 @@ export function apply(ctx: Context, options: {
   const defaultModelFields = () => { const value = defaultModel(); return { ...value ? { defaultModel: value } : {}, ...defaults.fields(updates?.view()?.notice === 'installing') } }
   const diffFields = () => { const d = diffs.unread().filter(i => i.line !== ACCOUNT_PROVIDER || hp.loginPays()); return d.length ? { differences: d } : {} }
   const fullView = (id: string, model: string | undefined): LiveView => {
-    const discovered = hp.syncDiscovery(), base = lines.view(id, model)
+    const discovered = hp.syncDiscovery(), base = lines.view(id, model, sessions.earlierAccount)
+    const compacts = projectCompaction(compaction.status(hp.windowValues(model ?? LIVE_MODEL), hp.outputCap(model ?? LIVE_MODEL)), model)
+    const dropped = id ? leftOut(sessionOf(id), compacts, hp.subWindows(model ?? LIVE_MODEL), base) : undefined
     const fields = {
       ...hp.modelFields(model), providers: configuredProviders(providers, registry, hp.getAskFill()),
       discovered, keepAwake: keepAwake.status(), ...savings.view(gateway.tools()),
-      compaction: projectCompaction(compaction.status(hp.windowValues(model ?? LIVE_MODEL), hp.outputCap(model ?? LIVE_MODEL)), model),
-      ...defaultModelFields(), ...diffFields(),
+      compaction: compacts, ...dropped ? { leftOut: dropped } : {}, ...defaultModelFields(), ...diffFields(),
     }
     // Power, discovery and model/window reads can finish between RPCs without a command.
     if (previous?.revision === (base.revision ?? 0) + hostVersion && !isDeepStrictEqual(previous.fields, fields)) hostChanged()
@@ -337,14 +326,24 @@ export function apply(ctx: Context, options: {
         if (signal.aborted) signal.throwIfAborted()
         const owner = sessionOf(id), background = ephemeral || t3 || isBackgroundSession(id, owner?.header)
         const primary = !!owner && !background && purpose === undefined && owner.header?.origin !== 'subagent'
-        lease = await lines.acquire(id, AbortSignal.any([end.signal, signal]), required, purpose, {
+        const stop = AbortSignal.any([end.signal, signal])
+        lease = await lines.acquire(id, stop, required, purpose, {
           ...opts, ...background ? { background: true } : {}, ...subscriptionOnly ? { subscriptionOnly: true } : {}, primary,
           ...only ? { workRoutes: only } : {},
         })
-        trace.leased(lease)
-        if (!current()) { lease.finish({ state: 'unsent' }); throw unavailable() }
-        if (purpose === undefined && mainBusy(id, callerSession)) { lease.finish({ state: 'unsent' }); throw ourError('SMART_FLASH_LIVE_BUSY') }
-        if (!isAllowedLease(lease) || (subscriptionOnly && lease.billing !== 'subscription')) { lease.finish({ state: 'unsent' }); throw ourError('SUBSCRIPTION_ONLY') }
+        try {
+          trace.leased(lease)
+          // Taking a seat invalidates the strict reading. An earlier small window only triggers
+          // a fresh lookup. Admission still checks the current facts before paying.
+          if (lease.billing === 'payg' && lines.isAuto(id, opts?.model) && hp.needsWindows(opts?.model)
+            && [...(hp.subWindows(opts?.model)?.values() ?? [])].some(belowMinimum)) {
+            await waitFor(hp.ensureWindows(stop, opts?.model), { signal: stop })
+            stop.throwIfAborted()
+          }
+          requireCurrent()
+          if (purpose === undefined && mainBusy(id, callerSession)) throw ourError('SMART_FLASH_LIVE_BUSY')
+          if (!isAllowedLease(lease) || (subscriptionOnly && lease.billing !== 'subscription')) throw ourError('SUBSCRIPTION_ONLY')
+        } catch (error) { lease.finish({ state: 'unsent' }); throw error }
       } catch (error) {
         endAcquire()
         if (!acquiring.has(id) && !active.has(id) && !active.has(`${id}${AUX_LANE}`)) lines.sweepSession(id)
@@ -447,7 +446,7 @@ export function apply(ctx: Context, options: {
       if (purpose === undefined) sessions.notifyFailure(id, code)
     },
     noteDifference: noteDiff, watched: id => !isT3Session(id) && !isBackgroundSession(id, sessionOf(id)?.header),
-    copiedFrom: id => { const h = sessionOf(id)?.header; return h?.isSeeded && h.origin === 'subagent' ? h.parentSession : undefined },
+    copiedFrom: sessions.copiedFrom,
     reachable: id => lines.reach(id),
     ...(options.firstTokenTimeoutMs !== undefined ? { firstTokenTimeoutMs: options.firstTokenTimeoutMs } : {}),
     ...(options.streamStallTimeoutMs !== undefined ? { streamStallTimeoutMs: options.streamStallTimeoutMs } : {}),
@@ -487,7 +486,7 @@ export function apply(ctx: Context, options: {
     ctx, root, store, registry, lines, providers, account, officialLocks, keepAwake, sessionWarmer: { setEnabled(on) { sessionWarmer.setEnabled(on); gateway.warmSwitched() } }, diffs, dispatches,
     quotaFetch: options.quotaFetch, endSignal: end.signal, runtimeVersion: typeof __HB_VERSION__ === 'string' ? __HB_VERSION__ : undefined,
     record, sessionOf, isSubagentSession, syncSubagentPick, isAllowedRoute, canPick, modelOf, fullView, hostChanged, saveKeepWarm(on) { warm.saveKeepWarm(on); if (!on) sessionWarmer.savedOff() },
-    syncDiscovery: hp.syncDiscovery, invalidateDiscovery: () => { hp.invalidateDiscovery(); sessionWarmer.accountsChanged() }, readGoModels: hp.readGoModels,
+    syncDiscovery: hp.syncDiscovery, references: hp.references, invalidateDiscovery: () => { hp.invalidateDiscovery(); sessionWarmer.accountsChanged() }, readGoModels: hp.readGoModels,
     askOllama: hp.askOllama, modelRows: hp.modelRows, setModelTicked: hp.setModelTicked, needsWindows: hp.needsWindows,
     ensureWindows: hp.ensureWindows, hasAskFill: pid => hp.getAskFill().has(pid),
     completeProfiles: hp.completeProfiles,

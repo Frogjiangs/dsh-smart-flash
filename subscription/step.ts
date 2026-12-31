@@ -34,7 +34,7 @@ import { hideKeys } from './hide-keys.ts'
 import { analyzeHistory, lastSubscription, unseenImage, type FinishChunk } from './history.ts'
 import { SLEPT_MS, WAIT } from './lines.ts'
 import { CallScope, createLive, type Live, type LiveAdapterHooks, type LiveAttempt } from './live-state.ts'
-import { approve, estimateRequestTokens, isUnattended, readingMs, stepKey } from './request.ts'
+import { approve, isUnattended, measureRequest, readingMs, stepKey } from './request.ts'
 import { gateKey, installSendGate, type SendGate } from './send-gate.ts'
 import type { Deferred } from './send-types.ts'
 import { notTaken, returnUnused, sendOnce, settle, STREAM_STALL_TIMEOUT_MS } from './send.ts'
@@ -131,7 +131,7 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   // entire output here would make even a one-word prompt ineligible for ordinary fallback.
   const sharedOutput = Math.min(approved.maxTokens, LIVE_DEFAULT_MAX_TOKENS)
   // P2-09 & P2-10: compute pure input token estimate for all requests so 150k cache preservation & 8k hot-aux stay decoupled from minContextTokens.
-  const inputTokens = estimateRequestTokens(outer.messages, outer.tools, 0, outer.system)
+  const { inputTokens, roomyContext } = measureRequest(outer.messages, outer.tools, outer.system, sharedOutput)
   const estimatedTokens = inputTokens + sharedOutput
   const minContextTokens = estimatedTokens > LIVE_CONTEXT_WINDOW ? estimatedTokens : undefined
   const shortAux = aux && isBackgroundAuxiliary(outer.purpose) && inputTokens < LONG_AUX_TOKENS
@@ -209,7 +209,9 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         ...paidStep() ? { subscriptionOnly: true, paidOnce: true } : {},
         ...(paidRedo || paymentHeld) ? { noQuotaWait: true } : {}, ...elsewhereBy === undefined ? {} : { subscriptionOnly: true, ...unattended ? {} : { noQuotaWait: true } },
         ...minContextTokens !== undefined ? { minContextTokens } : {},
+        ...roomyContext.text + roomyContext.pictures > LIVE_CONTEXT_WINDOW ? { roomyContext } : {},
         estimatedInputTokens: inputTokens,
+        ...!aux && !unattended && key ? { stepKey: key } : {},
         ...timedOutOthers.length ? { timedOutOthers } : {},
         ...exclude.size ? { excludeEndpoints: [...exclude] } : {},
         ...refusedSubscriptions.length ? { refusedSubscriptions: [...refusedSubscriptions] } : {},

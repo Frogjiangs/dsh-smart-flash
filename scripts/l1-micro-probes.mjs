@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SOP v3.0 L1 15-second local adversarial micro-probe runner (pure Node 24 ESM, zero deps/network/Slurm).
+// Local release probes. The export check uses the project's TypeScript parser, offline.
 import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
@@ -212,7 +212,17 @@ async function p5TypedSdkCodecs(repo) {
   assert.throws(() => decodeChatRequest({ model: MODEL, messages: msgs, enable_thinking: false, reasoning_effort: 'high' }), { code: 'INVALID_REASONING' })
 }
 
-const PROBES = [['p1-cjk-drain', p1CjkDrain], ['p2-inv05-boundary', p2Inv05Boundary], ['p3-rollback-storage', p3RollbackStorage], ['p4-cli-safety', p4CliSafety], ['p5-typed-sdk-codecs', p5TypedSdkCodecs]]
+async function p6ExportClosure(repo) {
+  const { checkExport } = await import('./publish.mjs')
+  const pin = JSON.parse(readFileSync(join(repo, 'scripts/dsh-canary/base.json'), 'utf8')).dsh
+  assert.match(pin, /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/)
+  for (const version of [process.env.SF_GATE_DSH, process.env.SF_LOCAL_DSH]) {
+    if (version) assert.equal(pin, version, 'DSH release target and detected host disagree')
+  }
+  assert(checkExport(repo) > 0, 'Empty public export')
+}
+
+const PROBES = [['p1-cjk-drain', p1CjkDrain], ['p2-inv05-boundary', p2Inv05Boundary], ['p3-rollback-storage', p3RollbackStorage], ['p4-cli-safety', p4CliSafety], ['p5-typed-sdk-codecs', p5TypedSdkCodecs], ['p6-export-closure', p6ExportClosure]]
 export async function runProbes(repoPath) {
   const repo = resolve(repoPath), tStart = performance.now(), probes = []; assert.ok(existsSync(repo), 'repo not found: ' + repo)
   for (const [id, fn] of PROBES) {

@@ -36,11 +36,12 @@ async function form(items:DiscoveredChannel[]=[],missing=false,stored=profile){
   })
   const set=vi.fn(async(ref:string,_value:string)=>{credentials.add(ref);return {ok:true as const,value:null}})
   const unset=vi.fn(async()=>({ok:true as const,value:null}))
+  const bind=vi.fn(async():Promise<unknown>=>({verified:true}))
   const host=vi.fn(async(c:unknown)=>{
     const cmd=c as {kind:string;change?:{addProvider?:string}}
     if(cmd.kind==='changePlan')return {linkedAccount:{id:'step-2',generation:7},editEpochs:{'step-2':7},
       endpointPlan:{revision:2,endpoints:cmd.change?.addProvider?[{id:'step-2',providerRef:'my-step',group:'step-g2',enabled:true,route:row.route}]:[]}}
-    if(cmd.kind==='bindAccount')return {verified:true}
+    if(cmd.kind==='bindAccount')return bind()
     return {}
   })
   const api:AccountsApi={host,remotes:{
@@ -51,13 +52,65 @@ async function form(items:DiscoveredChannel[]=[],missing=false,stored=profile){
   await act(async()=>root.render(<AddAccountDialog api={api} view={{discovered:items}} onClose={()=>{}} subscriptions/>))
   let openings=0
   const reopen=async()=>{await act(async()=>root.render(<AddAccountDialog key={++openings} api={api} view={{discovered:items}} onClose={()=>{}} subscriptions/>))}
-  return {host,mutations,set,unset,providers,reopen}
+  return {host,bind,mutations,set,unset,providers,reopen}
 }
 
 describe('First use and existing DSH accounts',()=>{
+ it.each([
+   ['zh','阿里云','qwen-token-plan-individual-cn','qwen-token-plan-individual'],
+   ['zh','百炼','qwen-token-plan-individual','qwen-token-plan-individual-cn'],
+   ['en','MiniMax','minimax-m-plan-cn','minimax-m-plan-global'],
+   ['en','StepFun','stepfun-step-plan-global','stepfun-step-plan-cn'],
+   ['en','Xiaomi','xiaomi-token-plan-sgp','xiaomi-token-plan-ams'],
+ ] as const)('asks which destination before accepting a key for %s %s (%s)',async(lang,query,selected,other)=>{
+   setLocale(lang)
+   const f=await form()
+   await fill('provider',selected)
+   await fill('key','draft')
+   await fill('search',query)
+   const choices=()=>get('provider') as unknown as HTMLSelectElement
+   expect(choices().value).toBe('')
+   expect(choices().size).toBeGreaterThan(1)
+   expect(Array.from(choices().options).map(o=>o.value)).toEqual(expect.arrayContaining([selected,other]))
+   expect(get('choose').textContent).toMatch(lang==='zh'?/套餐.*地区/:/plan.*region/i)
+   expect(get('key').value).toBe('')
+   expect(get('key').disabled).toBe(true)
+   expect(get('submit').disabled).toBe(true)
+   expect(get('key-page')).toBeNull()
+   expect(get('details')).toBeNull()
+   await click('submit')
+   expect(f.mutations).not.toHaveBeenCalled()
+   expect(f.set).not.toHaveBeenCalled()
+   await fill('provider',selected)
+   expect(choices().value).toBe(selected)
+   expect(get('key').disabled).toBe(false)
+   const address=get('details').querySelector('dd')!.textContent
+   await fill('key','another-draft')
+   await fill('provider',other)
+   expect(get('key').value).toBe('')
+   expect(get('details').querySelector('dd')!.textContent).not.toBe(address)
+   await fill('search','zenmux')
+   expect(choices().value).not.toBe('')
+   expect(get('key').disabled).toBe(false)
+   expect(f.mutations).not.toHaveBeenCalled()
+   expect(f.set).not.toHaveBeenCalled()
+ })
+ it('requires a fresh choice when widening a precise query and keeps a deliberate selection on clear',async()=>{
+   await form()
+   await fill('search','minimax-m-plan-global')
+   expect(get('provider').value).toBe('minimax-m-plan-global')
+   await fill('key','draft')
+   await fill('search','minimax')
+   expect(get('provider').value).toBe('')
+   expect(get('key').value).toBe('')
+   await fill('provider','minimax-m-plan-global')
+   await fill('search','')
+   expect(get('provider').value).toBe('minimax-m-plan-global')
+   expect(get('key').value).toBe('')
+ })
  it.each([false,true])('remembers the difference between an unlinked account and a disabled one (bound=%s)',async bound=>{
    const items:DiscoveredChannel[]=[],f=await form(items)
-   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
+   f.bind.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
    await fill('provider','opencode-go');await fill('key','typo-fixture');await click('submit')
    expect(get('retry-key')).toBeTruthy()
    items.push({...row,providerId:'opencode-go',route:'go',model:'deepseek-v4.1-flash',bound,enabled:false})
@@ -68,7 +121,7 @@ describe('First use and existing DSH accounts',()=>{
  it.each([true,false])('stops a correction when the link disappeared or its receipt is missing (receipt=%s)',async receipt=>{
    const f=await form()
    const addition={id:'go-1',generation:1,keyStamp:'first-key',observed:'original-line'}
-   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401',...receipt?{addition}:{}}))
+   f.bind.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401',...receipt?{addition}:{}}))
    await fill('provider','opencode-go');await fill('key','error-fixture');await click('submit')
    f.host.mockImplementationOnce(async()=>({absent:true,keyStamp:addition.keyStamp}))
    await fill('key','fixed-fixture');await click('retry-key')
@@ -81,7 +134,7 @@ describe('First use and existing DSH accounts',()=>{
  })
  it.each(['retry','discard'])('recognizes a deletion in DSH during %s without recreating the profile',async action=>{
    const f=await form()
-   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
+   f.bind.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
    await fill('provider','opencode-go');await fill('key','error-fixture');await click('submit')
    delete f.providers['opencode-go']
    if(action==='retry'){await fill('key','fixed-fixture');await click('retry-key')}
@@ -146,7 +199,7 @@ describe('First use and existing DSH accounts',()=>{
  })
  it('does not discard a pending correction when adding separately was cancelled',async()=>{
    const f=await form()
-   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
+   f.bind.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
    await fill('provider','opencode-go');await fill('key','mistyped-fixture');await click('submit')
    await f.reopen();await click('add-separate');await click('cancel');await f.reopen()
    expect(get('add-separate')).toBeTruthy()
@@ -155,7 +208,7 @@ describe('First use and existing DSH accounts',()=>{
  })
  it('forgets the correction when an incompatible edit made it inapplicable',async()=>{
    const f=await form()
-   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
+   f.bind.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
    await fill('provider','opencode-go');await fill('key','mistyped-fixture');await click('submit')
    await f.reopen()
    f.providers['opencode-go']={...profile,baseURL:'https://other.example/v1'}
@@ -187,7 +240,7 @@ describe('First use and existing DSH accounts',()=>{
  })
  it('allows a separate new account instead of replacing the key; changing intent clears the draft',async()=>{
    const f=await form()
-   f.host.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
+   f.bind.mockImplementationOnce(async()=>({endpointId:'go-1',verified:false,reason:'SERVICE_HTTP_401'}))
    await fill('provider','opencode-go');await fill('key','mistyped-fixture');await click('submit')
    await click('cancel');await f.reopen()
    await fill('key','correction');await click('add-separate')
@@ -203,7 +256,7 @@ describe('First use and existing DSH accounts',()=>{
    const f=await form()
    const wait=Promise.withResolvers<void>()
    if(phase==='key')f.set.mockImplementationOnce(async()=>{await wait.promise;return {ok:true,value:null}})
-   else f.host.mockImplementationOnce(async()=>{await wait.promise;return {endpointId:'go-1',verified:true}})
+   else f.bind.mockImplementationOnce(async()=>{await wait.promise;return {endpointId:'go-1',verified:true}})
    await fill('provider','opencode-go');await fill('key','first-fixture');await click('submit')
    expect(f.set).toHaveBeenCalledTimes(1)
    await f.reopen()

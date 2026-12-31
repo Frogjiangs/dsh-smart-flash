@@ -3,9 +3,41 @@
 <!-- 格式固定，GitHub Release 正文和文档站时间线从这里自动生成：新版在上；每版「## [版本] - 日期」，下面先「### 中文」后「### English」；各以一行加粗的一句话开头，再列条目，先写用户最能感到的。
      Fixed format, used to generate GitHub Releases and the site timeline: newest first; "## [version] - date", then "### 中文" and "### English"; each starts with one bold line, then items, most noticeable first. -->
 
-这里只写用得到的变化。0.6.13 是第一个公开版本，0.6.14 到 0.8.0 是没有单独发布的开发版本，里面的变化都会进入下一个公开版本。
+这里只写用得到的变化。0.6.13 是第一个公开版本，0.6.14 到 0.8.0 和 0.9.6 是开发版本，改动随下一版公开。
 
-Only changes you can notice are listed. 0.6.13 was the first public release. 0.6.14 to 0.8.0 were development builds, and everything in them goes into the next public release.
+Only changes you can notice are listed. 0.6.13 was the first public release. Development builds 0.6.14 through 0.8.0 and 0.9.6 shipped as part of the next public release.
+
+## [0.9.7] - 2026-12-31
+
+### 中文
+
+**打开「本会话」，看看 Ollama Cloud 本期剩余额度在闲时和高峰各能用多少 token。**
+
+- 在「最近的请求」里展开「订阅对话」。当面板读到本期剩余美元额度，且当前账号有至少两条可核算的 Flash 对话请求时，就会按本次对话的输入、缓存和输出比例试算。共享额度只算一次，换绑前的请求不计入新账号。也可以手填美元额度，比较 OpenCode Go 和 Ollama Cloud 的用量。
+
+- **旧版 OpenCode Go 或 Ollama Cloud 地址有冲突时，「自动」不会改扣官方余额。** 如果已启用的订阅地址末尾有多个斜杠，或模型单独填写的地址与套餐冲突，其他正常订阅仍能用。请先[核对地址](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.7/docs/TROUBLESHOOTING.zh-CN.md#账号)，修好后点「刷新用量」。修好或停用有问题的订阅后，自动选路恢复原有余额设置。手选官方仍可能扣费。
+- 从 0.9.0–0.9.5 升到 0.9.7 或以后时，即使开着自动更新，也要点一次「更新」。从 0.9.0–0.9.3 升级前还请保留当前安装包，关掉占用插件目录的终端和编辑器。更新时保持 DSH 运行，装好后完全退出所有 DSH 再重开。
+- 在「加账号」里搜索服务商，若有多个套餐或地区，由你选定。可以复用 DSH 保存的账号，也可以把推荐地址和模型带到「自定义」。查到用量后，面板会提醒你还没有发送对话。保存中断后，重新打开先核对已完成的步骤。撤销已有账号的接入会保留原账号和密钥。
+- 同一份密钥配置了多条线路时，共享的名额和限流不会重复计算。短时限流后，符合条件的前台对话会等订阅恢复一次，再考虑已开启的余额。
+- 在两个窗口同时修改账号时，如果其中一个窗口的换绑没能保存，给新账号填写的名称和重置日也不会落到旧账号上。请先重新读取账号，再修改。
+- 长消息遇到上下文超窗，下一条仍很长时，自动选路会尝试可用的大窗口订阅。DSH 0.4 压缩对话可能丢掉整条原文，输入框上方会提示哪些小窗口账号会影响这次压缩。
+- 「最近的请求」区分「输出上限」与「超出上下文窗口」，列出发送时间、账号和使用余额的原因。多窗口共用的统计避免重复补算，写不进去会提示「统计未保存」。
+
+### English
+
+**Open This chat to see how many tokens your remaining Ollama Cloud allowance could cover at peak and off-peak rates.**
+
+- Expand **Subscription chat** under **Recent requests**. With a fresh dollar reading and at least two eligible Flash chat requests for the current account, Smart Flash estimates tokens from this chat’s mix of input, cache reads and output. Shared allowances appear once. Changing accounts excludes requests from the previous binding. You can still enter a dollar amount to compare OpenCode Go and Ollama Cloud.
+
+- **Auto stops using Official Balance if an enabled OpenCode Go or Ollama Cloud account has extra trailing slashes or a conflicting model URL.** Other working subscriptions remain available. [Check the URL](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.7/docs/TROUBLESHOOTING.md#accounts) and refresh usage after correcting it. Fixing or disabling the affected account restores your balance preference. Choosing Official Balance manually can still incur charges.
+- Upgrading from 0.9.0–0.9.5 to 0.9.7 or later requires one click on **Update**, even with automatic updates on. If you use 0.9.0–0.9.3, keep the current package and close terminals and editors using the plugin folder first. Keep DSH open during the update, then quit and reopen every instance.
+- **Add account** asks you to choose when a provider has several plans or regions. Link a saved DSH account or copy a preset URL and model into **Custom**. Checking usage sends no chat message. Reopen an interrupted setup to check what was saved. Undoing a link keeps the original account and key.
+- Routes sharing the same key now share available slots and rate limits. After a brief rate limit, an eligible foreground chat waits once for the subscription before considering an enabled balance.
+- When two windows edit the same account and a provider change fails, the name and reset day you entered for the new provider no longer get saved to the old one. Reload the account before editing again.
+- After a context rejection, Auto can choose a larger available subscription for your next long message. On DSH 0.4, a warning above the composer identifies smaller windows that could cause earlier messages to drop out during compaction.
+- Under **Recent requests**, you can tell an output limit from a context rejection and check the send time, account and reason for using the balance. Multiple DSH windows avoid importing the same usage twice. **Usage not saved** warns you if the totals cannot be written.
+
+<!-- manual -->
 
 ## [0.9.5] - 2026-12-30
 

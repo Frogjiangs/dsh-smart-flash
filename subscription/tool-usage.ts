@@ -18,8 +18,14 @@ const toolOf = new Map(HARNESS_IDS.map(id => [tag(id), id]))
 export type Account = {
   readonly id: string; readonly route: string; readonly group: string; readonly label: string
   readonly providerRef?: string; readonly rekeyed?: number
+  /** In memory only, never saved or shown: the key reference on this plan, and the group its shared account goes by. */
+  readonly key?: string; readonly pool?: string
 }
-export type UsageBinding = Pick<Account, 'route' | 'group' | 'providerRef' | 'rekeyed'>
+export type UsageBinding = Pick<Account, 'route' | 'group' | 'providerRef' | 'rekeyed' | 'key' | 'pool'>
+/** Two rows with one key, or with keys of one account, are one account. */
+export const sameAccount = (a: UsageBinding, b: UsageBinding) => a.route === b.route && (
+  a.group === b.group || (a.key !== undefined && a.key === b.key) || (a.pool !== undefined && a.pool === b.pool)
+)
 /** Stable binding identity on disk: keeps a deleted account from matching a new one that reuses the same group id. */
 export const accountTag = (a: UsageBinding) => {
   const base = a.providerRef ? `${a.route}\0${a.group}\0${a.providerRef.toLowerCase()}` : a.group

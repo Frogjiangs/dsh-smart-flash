@@ -279,7 +279,7 @@ function Line({route,groups,match,ctx}:{route:string;groups:readonly PoolGroup[]
         <button type="button" data-sfl="add-account" aria-label={t('＋ 加账号（'+label+'）',`Add account (${label})`)}
           className={free?'sfl-btn sfl-add':'sfl-btn sfl-add sfl-btn-primary'} onClick={()=>ctx.onAddAccount?.(route)}>{t('＋ 加账号','+ Add account')}</button>}
     </header>
-    <RouteBillingNotices route={route} model={ctx.meta?.[route]?.model} notice={notice} consent={ctx.meta?.[route]?.overageConsent}/>
+    <RouteBillingNotices route={ctx.meta?.[route]?.guideId??(CORE.includes(route)?route:'')} model={ctx.meta?.[route]?.model} notice={notice} consent={ctx.meta?.[route]?.overageConsent}/>
     <div className="sfl-acct-list" role="list" aria-label={t(label+' 的账号',`${label} accounts`)}>
       {cards.sort((a,b)=>at(a.group)-at(b.group)).filter(c=>match(c.group,c.own)).map(card=>
         <Account key={card.group.id} {...card} free={free} last={(CORE.includes(route)||official)&&keys.length<=1} ctx={ctx}/>)}

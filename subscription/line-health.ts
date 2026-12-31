@@ -9,6 +9,7 @@
 import { waitFor } from './wait-for.ts'
 import { isOfficialBalanceRoute } from './channels.ts'
 import { keyNamed } from './channels-helpers.ts'
+import type { KeyHealth } from './lines-types.ts'
 import type { LiveMeter } from './contracts.ts'
 import { OFFICIAL_EMPTY, isPause, redactSecrets } from './failures.ts'
 import {
@@ -25,6 +26,23 @@ export type { LineFacts } from './line-health-helpers.ts'
 
 /** These say something about the account, whatever model asked: its key, its rate limit, its quota, its billing. */
 const OF_ACCOUNT: ReadonlySet<string> = new Set(['refused:auth', 'refused:rate', 'refused:quota', 'refused:billing'])
+
+/** An in-flight response belongs to its original key, even if its row was removed. Keep the latest deadline.
+ * A refusal on the usage page or on just one model says nothing about another configuration. */
+export function noteRefusal(key: KeyHealth, r: Result, owner?: Line['acct']): void {
+  if (r.state !== 'refused' || r.ofModel || !OF_ACCOUNT.has('refused:' + r.reason)) return
+  if (r.reason === 'auth') {
+    key.denied = owner ?? { restUntil: 0, strikes: 0, keyDenied: true, paused: 'auth' }
+    return
+  }
+  if (!owner) {
+    const told = finite(r.retryMs) && r.retryMs > 0 ? Math.min(r.retryMs, MAX_REST_MS) : undefined
+    const ms = r.reason === 'billing' ? WAIT.unattendedMs : told ?? jittered(WAIT.restMs)
+    owner = { restUntil: Date.now() + ms, strikes: 1, guess: !told,
+      restKind: r.reason === 'quota' ? 'quota' : r.reason === 'rate' ? 'rate' : 'billing' }
+  }
+  if (!key.rest || owner.restUntil > key.rest.restUntil) key.rest = owner
+}
 
 /** `own`: the line's record with the model that was asked; for Flash 1214 the line itself. */
 export function learn(
@@ -50,9 +68,10 @@ export function learn(
     const m = r.metrics
     // INV-03a: bounded recovery back to configured epCap/groupCap after steady healthy full use; never climbs above configured cap.
     line.okRun++
-    const gid = line.ep.group, cfgGCap = state.configuredGroupCap(gid)
-    const epCap = Math.min(state.cap(line.ep.route), cfgGCap, Math.max(1, Math.round(line.ep.limit)))
-    const curGCap = state.groupCap(gid)
+    const pool = state.readBindings && state.sharedLimits().get(line.ep.group)
+    const gid = pool?.tag ?? line.ep.group, cfgGCap = pool?.ceiling ?? state.configuredGroupCap(gid)
+    const epCap = Math.min(state.cap(line.ep.route), state.configuredGroupCap(line.ep.group), Math.max(1, Math.round(line.ep.limit)))
+    const curGCap = pool?.limit ?? state.groupCap(gid)
     const groupTight = state.groupLearned.has(gid) && curGCap < cfgGCap
     if (line.limit >= epCap && !groupTight && now - Math.max(line.decAt, line.probedAt ?? 0) >= MAX_RECOVER_HOLD_MS) {
       line.probeHoldMs = undefined
@@ -66,7 +85,11 @@ export function learn(
     const healthy = (own.qualityUntil === undefined || now >= own.qualityUntil)
       && (own.degradedRun ?? 0) === 0
       && tpsHealthy && ttftHealthy
-    const due = line.nextProbeAt ?? line.decAt + RECOVER_HOLD_MS
+    let due = line.nextProbeAt ?? line.decAt + RECOVER_HOLD_MS
+    // A second alias may be the first to succeed after a refusal. It inherits the same probe hold.
+    if (pool && groupTight) for (const peer of state.lines.values()) {
+      if (pool.groups.has(peer.ep.group)) due = Math.max(due, peer.nextProbeAt ?? 0)
+    }
     if (!state.paid(line) && line.fixed === undefined && line.full && healthy && (line.limit < epCap || groupTight)
       && line.okRun >= Math.max(4, line.limit * 2) && now >= due
       && now - Math.max(line.decAt, state.groupDecAt.get(gid) ?? 0) >= DEC_GAP_MS && now - state.probeAt >= WAIT.probeGapMs) {
@@ -103,6 +126,7 @@ export function learn(
   if (r.state === 'refused' && isPause(r.reason)) {
     // A person has to fix it: no retries on a timer. A key or settings change in DSH, ↻ 刷新, or their next message lifts it.
     at.paused = login && r.reason === 'auth' ? 'login' : r.reason
+    if (isAccount) line.acct.keyDenied = true
     if (r.reason === 'auth' || r.reason === 'permission') maybeScheduleGoBoundaryProbe(state, line, r.reason, now)
     return
   }
@@ -214,6 +238,8 @@ function clearMeter(state: LinesState, line: Line) {
 export function credentialSaved(state: LinesState, id: string): void {
   const line = state.lines.get(id)
   if (!line) return
+  const pool = state.readBindings && state.sharedLimits().get(line.ep.group)
+  if (pool) { state.groupLearned.delete(pool.tag); state.groupDecAt.delete(pool.tag) }
   clearMeter(state, line)
   line.answered = undefined
   if (line.spent) line.spent = { look: 0, unread: true }
@@ -338,7 +364,7 @@ export async function boundaryReprobe(
     if (!state.current(line) || line.meter?.readFailed || line.meter?.quotaUnknown === true) return
   }
   let cleared = false
-  if (line.acct.paused === probe.reason) { line.acct.paused = undefined; cleared = true }
+  if (line.acct.paused === probe.reason) { line.acct.paused = line.acct.keyDenied = undefined; cleared = true }
   for (const own of owns(line)) if (own.paused === probe.reason) { own.paused = undefined; cleared = true }
   if (cleared) {
     line.lifted = ++state.lifts
@@ -368,7 +394,9 @@ function backOn(state: LinesState, line: Line): void {
 /** A fresh chance for a line, for the steps it refused too (choose.ts refused). */
 function lift(state: LinesState, l: Line, of?: Own[]): void {
   if (of === undefined) {
-    Object.assign(l.acct, { restUntil: 0, strikes: 0, paused: undefined, restKind: undefined, retrySource: undefined, guess: undefined })
+    Object.assign(l.acct, { restUntil: 0, strikes: 0, paused: undefined, keyDenied: undefined, restKind: undefined, retrySource: undefined, guess: undefined })
+    const key = state.keyOf(l)
+    if (key) key.rest = key.denied = undefined
     l.boundaryProbe = undefined
     l.recheck = undefined
   }

@@ -1,6 +1,8 @@
 import type {TokenUsage} from '@deepseek-ai/dsh-llm'
 import type {EndpointPlan,EndpointRoute,EndpointStatus,LimitMode,LimitSource} from '../src/endpoints.ts'
 import type {PlanChange} from './plan-change.ts'
+import type {LiveGroupSpeed,LiveGroupCache,LiveSavings} from './metrics-contract.ts'
+export type {LiveGroupSpeed,LiveGroupCache,LiveSavings,SavingsRow,UsageAccount,UsageCount,ToolUsage} from './metrics-contract.ts'
 export type {LimitMode,LimitSource} from '../src/endpoints.ts'
 import type {BillingKind,DiscoveredChannel,QuotaKind} from './channels.ts'
 export type {BillingKind,DiscoveredChannel,QuotaKind} from './channels.ts'
@@ -56,7 +58,7 @@ export type LiveRouteReason=
   |'peak'
   /** The previous send of this same step failed on another account. */
   |'retry'
-  /** The session's account cannot take this request: off, removed, paused, resting, out of quota, or it does not fit. */
+  |'context' // Left a short window for a subscription with room for this reply.
   |'unavailable'
 /** Observed real-request timing metrics passed from the adapter on completion (numbers only, never content). */
 export type LiveRequestMetrics={ttftMs?:number;genMs?:number;totalMs?:number;outputTokens?:number;stripped?:number}
@@ -69,13 +71,17 @@ export type LiveLease={
   /** The most this model may be asked to write, for any other than Flash 1214. */
   maxTokens?:number
   /** Billing kind of the leased channel; adapter refuses payg/unknown unless `paidApproved === true`. */
-  billing?:BillingKind
-  paidApproved?:boolean
+  billing?:BillingKind;paidApproved?:boolean
+  titleSignal?:AbortSignal
   finish:(result:{
     state:'ok'|'refused'|'unknown'|'cancelled'|'unsent';usage?:TokenUsage;retryMs?:number;reason?:LiveRefusalReason
     metrics?:LiveRequestMetrics
     /** The refusal is about the model that was asked. The account may still serve others. */
     ofModel?:true
+    /** Only an explicit overflow can influence a later message. */
+    contextOverflow?:true
+    /** The provider ended a successful stream at its token limit. */
+    outputLimited?:true
     /** The connected tool that asked, or '' if its token is gone. Absent: DSH itself. */
     client?:string
   })=>void
@@ -92,15 +98,14 @@ export type LiveLease={
 }
 /** Local, display-only queue details: facts, never a sentence. No server error or authorization token crosses here. */
 export type LiveWaitDetail={
-  readonly position?:number
-  readonly ahead?:number
-  /** The request waits for this very account, a row of the same view's `endpoints`, until then; after that any idle
-   * subscription may take it. */
+  readonly position?:number;readonly ahead?:number
+  /** Wait for this account before considering other subscriptions. */
   readonly waitsFor?:{readonly endpointId:string;readonly until:number}
   /** The only free subscription seat is left for the user's own conversations. */
   readonly reserved?:true
-  /** When the official balance may take this wait: `0` means already eligible now; a timestamp means after waiting for home. */
+  /** When the official balance may take this wait: `0` means eligible now, otherwise after the next routing check. */
   readonly paysFrom?:number
+  readonly keyWait?:true // A shared subscription gets its chance before paid fallback.
   /** This step went to the official balance once and may have cost money: it never goes there again. */
   readonly paidOnce?:true
   /** Local display only. A previous hold or an unresolved billing question does not prove exhaustion. */
@@ -124,9 +129,11 @@ export type LiveAcquireHandover={
   readonly allowOfficialFallback?:boolean
   /** …because this step already went to the official balance once: the wait says so. */
   readonly paidOnce?:boolean
-  readonly minContextTokens?:number
+  readonly minContextTokens?:number;readonly roomyContext?:{readonly text:number;readonly pictures:number}
   /** Estimated input tokens (without reserved output) used for 150k cache preservation & 8k hot-aux affinity. */
   readonly estimatedInputTokens?:number
+  /** In memory only. A new message and the host's redo after compaction must be distinguishable. */
+  readonly stepKey?:string
   /** Prior subscriptions in this step that timed out silently before a later refusal (P2-24). */
   readonly timedOutOthers?:readonly string[]
   /** The request carries images: only endpoints whose upstream model declares image input may take it. */
@@ -148,9 +155,9 @@ export type LiveRouting={
   acquire(sessionId:string,signal:AbortSignal,requiredProvider?:string,purpose?:string,options?:LiveAcquireHandover):Promise<LiveLease>
 }
 export type LiveCapacityHint={
-  totalEffectiveLimit:number
-  totalInFlight:number
-  totalLimit:number
+  totalEffectiveLimit:number;totalInFlight:number;totalLimit:number
+  /** Present while an edit or removal outlives a request. Without a group it is only finishing. */
+  inProgress?:readonly {route:LiveRoute;group?:string;count:number}[]
   /** Sum of effective account caps with at least one healthy, usable key, before the user's total cap. */
   totalUsableLimit?:number
   /** The user's total cap has been reached. */
@@ -172,6 +179,8 @@ export type LiveStatus={
   chatDenied?:true
   /** A configured subscription whose provider no longer matches this plan. */
   bindingMismatch?:true
+  addressIssue?:import('./address-issues.ts').AddressIssue
+  windowTooSmall?:true
   /** When it comes back (epoch ms). A used-up quota has it only when somebody said so; past: that reset came, and a
    * newer reading still says used up. */
   until?:number
@@ -197,29 +206,12 @@ export type LiveEndpointStatus=EndpointStatus&{
   checkState?:EndpointCheckState;reason?:string
   limitSource?:LimitSource
 }
-export type LiveGroupSpeed={
-  ttftMs:number
-  estMs:number
-  samples:number
-  updatedAt:number
-  ready:boolean
-  tokPerSec?:number
-  quality?:'ok'|'degraded'
-  qualityReason?:'tps'|'ttft'
-}
-export type LiveGroupCache={
-  /** Weighted cache-read hit ratio 0..100 across the last 20 measured main requests. */
-  hitPct:number
-  samples:number
-  /** Missing reads in the window. When present, hitPct is a lower bound. */
-  unreported?:number
-  /** True only with complete reporting, samples >= 5 and hitPct < 95. */
-  bleed?:boolean
-}
 export type LiveGroupStatus={
   id:string;route:EndpointRoute;label:string;limit:number;limitSource:LimitSource;limitMode:LimitMode
   inFlight:number;retryAtMs?:number;speed?:LiveGroupSpeed;monthlyResetDay?:number
   cache?:LiveGroupCache
+  /** Account groups pointing at one DSH reference share a live limit. */
+  capacityGroup?:string;capacityLimit?:number;capacityBusy?:number
 }
 /** Public summary of one active or registered channel (never credentials or URLs). */
 export type LiveChannelInfo={
@@ -228,6 +220,8 @@ export type LiveChannelInfo={
   shortName:string
   billing:BillingKind
   quota:QuotaKind
+  /** Price reference for a custom route. Empty when the address is not in the catalog. */
+  guideId?:string
   overageWarning?:DiscoveredChannel['overageWarning']
   /** This plan can also bill. `confirmed`: the endpoints the user said it does not do that for; the others are not used. */
   overageConsent?:{kind:'minimax-credit-pack'|'tencent-personal-plan'|'bailian-personal-plan'|'qianfan-personal-plan'|'zenmux-extra-usage'|'stepfun-global-unmetered';confirmed:readonly string[];pending?:readonly string[]}
@@ -344,27 +338,17 @@ export type LiveCompaction={
   declaredWindow:number
   /** The smallest real window among the lines in use of 128k or more (128k while none can be read). */
   lineWindow:number
-  /** Where the running DSH starts compacting for `declaredWindow` (compaction.ts). */
-  triggerTokens:number
+  /** Where the running DSH starts compacting; DSH 0.4 `summaryTokens` caps what one summary holds before dropping old messages. */
+  triggerTokens:number;summaryTokens?:number
 }
-/** Work open now that takes this conversation's pick: subagents at any depth, and T3's work sessions during a turn.
- * Never an id or a name of one. `waiting` and `sending` are parts of `total`; the rest are between two requests, usually
- * while a tool runs. `accounts` counts them by account group: the one the request out now went to, else the one the next
- * request returns to. Queued ones, and those without an account yet, are in none. */
+/** User messages dropped by DSH 0.4 compaction without a summary (`next`: upcoming, `gone`: already dropped). `pays`: turn the official balance off before following the advice. */
+export type LiveLeftOut={readonly when:'next'|'gone';readonly messages:number;readonly chars:number;readonly small?:readonly string[];readonly preset?:true;readonly pays?:true}
+/** Open subagents/T3 work following this conversation's pick; never ids/names. `accounts` groups active or next-returning work. */
 export type LiveFollowers={readonly total:number;readonly waiting:number;readonly sending:number
   readonly accounts?:readonly {readonly group:string;readonly count:number}[]}
 /** A model these accounts have in DSH or can be given there. `on`: listed in the model menu, and then written into each of them;
  * `groups`: the account groups that have it or can. */
 export type LiveModelRow={id:string;name:string;on:boolean;groups:string[]}
-export type SavingsRow={provider:string;read:number;saved:number;warm:number;rescued:number}
-export type LiveSavings={month:SavingsRow[];week:SavingsRow[];tools?:ToolUsage[]}
-/** Requests only, keep-warm is not in it. `input`: all that was read, `read`: the part of it from the cache.
- * `cost`: at DeepSeek's own off-peak price. Nobody was charged this. */
-export type UsageCount={input:number;read:number;output:number;cost:number}
-/** Without `account`: it is not in the plan any more. */
-export type UsageAccount={provider:string;account?:{id:string;route:string;group:string;label:string};today:UsageCount;month:UsageCount}
-/** `tool`: connected now. `gone`: every tool that was disconnected. `before`: counted before 0.9.2, so only `read` is known. */
-export type ToolUsage={kind:'tool'|'dsh'|'gone'|'before';tools:string[];today:UsageCount;month:UsageCount;accounts:UsageAccount[]}
 export type ModelChoice={provider:string;model:string;reasoningEffort?:string}
 /** What new chats start with once this plugin is off: the default stays, the one from before returns, or the user picks.
  * `paid`: there is one from before, but it may charge, so it is not put back by itself. */
@@ -381,14 +365,17 @@ export type LiveView={
   editApplied?:{before:string;after:string;revision?:number;rows?:Readonly<Record<string,readonly [EditRow|null,EditRow|null]>>}
   capacity:LiveCapacityHint
   endpointPlan:EndpointPlan;endpoints:LiveEndpointStatus[];groups:LiveGroupStatus[];pick:LivePick;active?:string
-  /** A configured default model retired. Auto cannot substitute an official balance charge. */
+  /** A subscription lost compatibility on upgrade. Auto cannot substitute an official balance charge. */
   manualPaymentFor?:LiveRoute
+  manualPaymentIssue?:import('./address-issues.ts').AddressIssue
+  /** This conversation permits a paid fallback even if the current preview points to a subscription. */
+  autoMayBill?:true
   /** This conversation's model when it is not Flash 1214: every status here is about it. */
   model?:{id:string;name:string}
   /** What the model menu can offer besides Flash 1214. */
   models?:LiveModelRow[]
   /** An eligible subscription this conversation will prefer. This does not hold a seat. */
-  preferredEndpoint?:string
+  preferredEndpoint?:string;earlierSubscription?:true;pickedEndpoint?:string
   /** Whom a new pick here moves besides this conversation. Absent without any. */
   followers?:LiveFollowers
   meters:Partial<Record<LiveRoute,LiveMeter>>
@@ -400,14 +387,20 @@ export type LiveView={
     input?:number;output?:number;cacheRead?:number;cacheWrite?:number;auxiliary?:boolean;effort?:string
     /** In-memory receipt only. Keep the original reservation timestamp and the actual send interval separate. */
     model?:string;sentAt?:number;endedAt?:number;usageUncertain?:true
+    /** Original guide and account at send time. A verified later rename never overwrites label. */
+    guideId?:string;defaultAccount?:true;currentLabel?:string
+    /** True records a changed binding. False confirms the displayed meter belongs to the same Ollama binding. */
+    bindingChanged?:boolean
     /** Local to the conversation. Multiple requests may share a timestamp. */
     localSequence?:number
     /** This request only. Never store upstream text. */
     refusal?:LiveRefusalReason
+    /** Only on this main receipt. Keep usage and the original settlement state. */
+    tokenLimit?:'output'|'context'
     /** Response-specific positive upstream retry delay in ms. Never inferred from an account's cooldown. */
     retryAfterMs?:number
-    /** Only on main subscription requests that were sent, and only when the cause is known. */
-    routeReason?:LiveRouteReason
+    /** Only for a sent, non-auxiliary request. Subscriptions and the official balance record separate facts. */
+    routeReason?:LiveRouteReason;balancePick?:'full'|'unavailable'|'specified'
   }[]
   message?:string
   /** Providers configured under llm-pi-ai: id and display name only, never an address or a credential.
@@ -443,7 +436,7 @@ export type LiveView={
   keepWarm?:LiveKeepWarm
   savings?:LiveSavings
   /** 0.2.27: the compaction preset and the window it declares. */
-  compaction?:LiveCompaction
+  compaction?:LiveCompaction;leftOut?:LiveLeftOut
 }
 export type { QuotaProbeResult } from './quota-probe.mjs'
 export type TestQuotaRead = {kind:'testQuotaRead';providerRef:string;revision:number;requestId:string}
@@ -456,7 +449,7 @@ export type LiveCommand=
   /** The whole plan at once, against the revision it was read at. The panel sends changePlan; the bridge's scripts still send this. */
   |{kind:'saveEndpoints';plan:EndpointPlan}
   /** One cell of 「管理线路和账号」, put into the plan in force and then saved like a whole one. */
-  |{kind:'changePlan';change:PlanChange;observed?:string}
+  |{kind:'changePlan';change:PlanChange;observed?:string;trackAddition?:true;prepared?:string}
   /** 0.3.5: the official balance's switch alone (panel foot, manage page). Off turns every official row of the plan in
    * force off at once and looks at nothing else; on turns on row `id` (default: the first official row) and is checked
    * like a save. `provider`: the one the owner sees beside the switch; on is refused when another is in force. */

@@ -260,6 +260,59 @@ it('does not claim a replacement key after a second lost reply',async()=>{
   }finally{act(()=>root.unmount());el.remove()}
 })
 
+it.each(['original','another-key','another-line','no-reply'] as const)(
+  'undo of a refused first opt-in can only remove the original unlinked setup (%s)',async action=>{
+    const el=document.createElement('div'),root=createRoot(el)
+    document.body.append(el)
+    const input=(key:string)=>el.querySelector<HTMLInputElement>('[data-sfl="acc-'+key+'"]')!
+    const providers:Record<string,unknown>={}
+    let stamp:string|undefined,linked=false
+    const unset=vi.fn(async()=>({ok:true as const,value:null}))
+    const api:AccountsApi={
+      remotes:{
+        llm:{listConfigurableProviders:async()=>({ok:true,value:[]})},
+        settings:{
+          describe:async()=>({ok:true,value:{namespaces:[{ns:'llm-pi-ai',revision:4,value:{providers}}]}}),
+          mutate:async(_ns,ops)=>{
+            const op=ops[0] as {op:string;value?:unknown}
+            if(op.op==='unset')delete providers[route]
+            else providers[route]=op.value
+            return {ok:true,value:null}
+          },
+        },
+        credentials:{set:async()=>({ok:true,value:null}),unset},
+      },
+      host:async raw=>{
+        const c=raw as {kind:string;trackAddition?:boolean;inspectAddition?:boolean}
+        if(c.kind==='changePlan'){
+          if(c.trackAddition)stamp='initial-write'
+          throw Error('NO_OPEN_SESSION')
+        }
+        if(c.inspectAddition){
+          if(action==='no-reply')throw Error('TIMEOUT')
+          return linked?{addition}:{absent:true,keyStamp:stamp}
+        }
+        return {models:null,taken:[]}
+      },
+    }
+    const open=()=>act(async()=>root.render(<AddAccountDialog subscriptions api={api} onClose={()=>{}}/>))
+    try{
+      await open()
+      await act(async()=>{input('provider').value=route;input('provider').dispatchEvent(new Event('change',{bubbles:true}))})
+      input('key').value='first-fixture'
+      await act(async()=>input('submit').click())
+      expect(input('retry-flash')).toBeTruthy()
+      await act(async()=>root.render(null))
+      if(action==='another-key')stamp=undefined
+      if(action==='another-line')linked=true
+      await open()
+      await act(async()=>input('discard').click())
+      expect(Object.hasOwn(providers,route)).toBe(action!=='original')
+      expect(unset).toHaveBeenCalledTimes(action==='original'?1:0)
+      expect(input('status').textContent).toMatch(action==='original'?/已删除|Deleted/:/无法确认|could not be confirmed/)
+    }finally{act(()=>root.unmount());el.remove()}
+  })
+
 it('keeps retrying only removal when undo unlinked the account but DSH refused to delete the profile',async()=>{
   const el=document.createElement('div'),root=createRoot(el)
   document.body.append(el)

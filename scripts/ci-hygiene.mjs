@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, posix, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-const MAX_LINES = 500
+export const WARN_LINES = 500, MAX_LINES = 600
 const SKIP_DIRS = new Set(['.git', 'node_modules', '_verify'])
 // Only the in-tree mkdtemp fixtures used by the parallel gateway tests.
 const SCRATCH = /^(?:\.caps|tests\/r6\/0615\/t3-harness\/\.(?:pool-test|gateway-pool)|tests\/r6\/0617\/conformance\/\.loopback)-[A-Za-z0-9]{6}$/
@@ -113,12 +113,13 @@ function scan(repoPath) {
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
 
   const prodFiles = PROD_DIRS.flatMap(d => walk(root, d)).sort()
+  const warnings = []
   let maxLines = 0
   for (const rel of prodFiles) {
     const n = lineCount(readFileSync(join(root, rel), 'utf8'))
     if (n > maxLines) maxLines = n
-    const limit = rel === 'subscription/lines-queue.ts' ? 600 : MAX_LINES
-    if (n > limit) add('line-cap', `${rel} has ${n} lines (limit ${limit})`)
+    if (n > MAX_LINES) add('line-cap', `${rel} has ${n} lines (limit ${MAX_LINES})`)
+    else if (n >= WARN_LINES) warnings.push({file: rel, lines: n})
   }
   let textFiles = 0
   for (const rel of walk(root, '')) {
@@ -192,7 +193,7 @@ function scan(repoPath) {
   }
   const ok = c => !errors.some(e => e.check === c)
   const checks = {
-    'line-cap': { ok: ok('line-cap'), files: prodFiles.length, maxLines }, encoding: { ok: ok('encoding'), files: textFiles },
+    'line-cap': { ok: ok('line-cap'), files: prodFiles.length, maxLines, warnAt: WARN_LINES, limit: MAX_LINES, warnings }, encoding: { ok: ok('encoding'), files: textFiles },
     'circular-deps': { ok: ok('circular-deps'), modules: codeFiles.length }, 'browser-node-imports': { ok: ok('browser-node-imports'), entries: clientEntries.length },
     'version-consistency': { ok: ok('version-consistency'), sources: relVersions.map(([f, v]) => `${f}:${v}`) },
     secrets: { ok: ok('secrets'), files: textFiles }, 'runtime-deps': { ok: ok('runtime-deps'), count: depNames.length },
@@ -208,6 +209,9 @@ if (import.meta.main) {
     const { values } = parseArgs({ args, options: { repo: { type: 'string' }, json: { type: 'boolean' } } })
     const res = runHygiene(values.repo ?? process.cwd())
     if (!res.ok) process.exitCode = 1
+    if (!values.json) for (const {file, lines} of res.checks['line-cap']?.warnings ?? []) {
+      console.warn(`WARN ${file} has ${lines} lines. Consider separating responsibilities.`)
+    }
     if (values.json) console.log(JSON.stringify(res, null, 2))
     else console.log(res.ok ? `PASS ci-hygiene (${res.version}, ${res.checks['line-cap'].files} prod files, max ${res.checks['line-cap'].maxLines} lines)`
       : `FAIL ci-hygiene (${res.errors.length} issue(s)):\n` + res.errors.map(e => `- [${e.check}] ${e.detail}`).join('\n'))

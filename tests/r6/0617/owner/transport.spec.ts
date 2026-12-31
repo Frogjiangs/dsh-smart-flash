@@ -182,7 +182,9 @@ describe('single physical upstream', () => {
 
   it('continues a completed Response once, with the original call and no previous instructions', async () => {
     const sent: Record<string, unknown>[] = []
+    let attempted = 0
     const f = await ownerFixture({ transport: async function* (req, _, admit) {
+      attempted++
       if (!admit()) return
       sent.push(req)
       if (sent.length === 1) yield Buffer.from(frame({ reasoning_content: 'thought' }) +
@@ -193,11 +195,30 @@ describe('single physical upstream', () => {
     try {
       const { token, clientId } = await f.issue('codex-cli', 'openai-responses')
       const ask = (token: string, body: object) => f.post(token, body, '/v1/responses')
-      const initial = await ask(token, { instructions: 'not replayed', input: 'question', include: ['reasoning.encrypted_content'] })
-      const first = await initial.json() as { id: string }
+      const publicCodes = new Set([
+        'UNAUTHORIZED', 'model_denied', 'model_unavailable', 'invalid_request', 'UNSUPPORTED_PARAMETER',
+        'UNSUPPORTED_PREVIOUS_RESPONSE_ID', 'INVALID_FUNCTION_CALL_OUTPUT', 'UNMATCHED_TOOL_RESULT',
+        'context_length_exceeded', 'RATE_LIMITED', 'LOCAL_SEATS_BUSY', 'DEADLINE_EXCEEDED', 'upstream_error', 'gateway_error',
+      ])
+      const exchange = async (input: object) => {
+        const reply = await ask(token, input).catch(() => undefined)
+        const body = await reply?.json().catch(() => undefined) as { id?: string; error?: { code?: unknown } } | null | undefined
+        const code = body?.error?.code
+        let error = 'none'
+        if (!reply) error = 'fetch_failed'
+        else if (body === undefined) error = 'invalid_json'
+        else if (typeof code === 'string' && publicCodes.has(code)) error = code
+        else if (!reply.ok || body?.error) error = 'other_error'
+        return { id: body?.id, outcome: { status: reply?.status ?? null, attempted, received: sent.length, error } }
+      }
+      const first = await exchange({ instructions: 'not replayed', input: 'question', include: ['reasoning.encrypted_content'] })
+      expect(first.outcome, 'Initial response').toEqual({ status: 200, attempted: 1, received: 1, error: 'none' })
       expect(first.id).toMatch(/^resp_/)
       const next = { input: [{ type: 'function_call_output', call_id: 'read_42', output: 'file' }], previous_response_id: first.id, store: false }
-      const second = await (await ask(token, next)).json() as { id: string }
+      const second = await exchange(next)
+      expect(second.outcome, 'Continuation after ' + JSON.stringify(first.outcome))
+        .toEqual({ status: 200, attempted: 2, received: 2, error: 'none' })
+      expect(second.id).toMatch(/^resp_/)
       expect(sent[1]!.messages).toEqual([{ role: 'user', content: 'question' },
         { role: 'assistant', reasoning_content: 'thought', content: null, tool_calls: [
           { id: 'read_42', type: 'function', function: { name: 'read', arguments: '{"n":7}' } },

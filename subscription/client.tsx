@@ -35,8 +35,8 @@ import {PanelContent,type Note,type Page} from './client-panel.tsx'
 import {BoltIcon,type Tone} from './client-ui.tsx'
 import {accountInjections,connectHostUi,queueResumeAvailable} from './client/host-bridges.ts'
 import {accountsPlugin} from './client-accounts.tsx'
-import {PendingDock,QuotaWaitLine} from './client-pending.tsx'
-import {chipWord,ownAccount,quotaLines,quotaSpeech,stripLines} from './client-quota.ts'
+import {PendingDock,QuotaWaitLine,leftOutText,limitedReplyText} from './client-pending.tsx'
+import {autoBalanceWarning,chipWord,ownAccount,quotaLines,quotaSpeech,stripLines} from './client-quota.ts'
 import {SettingsInfo,composerRow,usePopoverBehavior,type ActiveDock,type SettingsHub} from './client-settings.tsx'
 import {isEn,t,tr,useLocale} from './client-i18n.ts'
 import {connectOff} from './client-off.tsx'
@@ -226,7 +226,9 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
   const waitingSuppressed=turnKnown&&!turnRunning&&!turnSubmitting
   const waiting=model.selected&&!inFlight&&!waitingSuppressed?view?.projection?.waiting:undefined
   const waitDetail=waiting?view?.projection?.waitDetail:undefined
-  const quotaWait=view&&quotaWaitText(waiting,view,now,sessionOnly)
+  const idle=!inFlight&&!waiting&&!turnRunning&&!turnSubmitting
+  const quotaWait=view&&(quotaWaitText(waiting,view,now,sessionOnly)??(model.selected
+    ?leftOutText(view,idle)??(idle?limitedReplyText(view,lastUsed):undefined):undefined))
   useEffect(()=>{publishQuotaWait(id,quotaWait)},[id,quotaWait])
   useEffect(()=>()=>publishQuotaWait(id,undefined),[id])
   const strip=model.selected&&view?stripLines(quotaLines(view,now,cap),view.pick):[]
@@ -238,6 +240,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
   const newPays=view?.pick==='auto'&&!inFlight&&!waiting&&!ownAccount(view)&&view.nextAuto!==undefined&&isPaygRoute(view,view.nextAuto.route)
   const nextOfficial=Boolean(model.selected&&view&&(pickIssue?.kind==='payg-fallback'||newPays||(view.pick!=='auto'&&isOfficialBalanceRoute(view.pick)&&officialUsable(view.pick))))
   const showOfficialBadge=inFlightOfficial||nextOfficial||(strip.length===0&&lastUsedOfficial&&lastUsed!==undefined&&officialUsable(lastUsed.route))
+  const costHint=model.selected&&view&&!inFlight&&!waiting&&!showOfficialBadge?autoBalanceWarning(view):undefined
   const officialDiag=diags?.[OFFICIAL_BALANCE_ROUTE]
   const officialBadgeText=view&&isOfficialBalanceRoute(view.pick)
     ?(officialDiag?.balanceCny!==undefined?'¥'+officialDiag.balanceCny.toFixed(2)
@@ -290,7 +293,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
   const repairHint=repair?.notice==='repair'?t('安装记录待修复','Installation repair needed')
     :repair?.notice==='installing'&&repair.recovery?t('正在修复安装记录','Repairing installation record')
     :repair?.repairedVersion&&!seenRepair?t('安装记录已修复','Installation record repaired'):undefined
-  const fold=useFold(trigger,[locale,text,waitText,word?.text,repairHint].join('|'))
+  const fold=useFold(trigger,[locale,text,waitText,word?.text,repairHint,costHint,showOfficialBadge].join('|'))
   const scopeRoutes=view?(view.pick==='auto'?routes.filter(r=>!isPaygRoute(view,r)):[view.pick]):[]
   const hasScopeBadFault=Boolean(view&&diags&&scopeRoutes.some(r=>{
     const d=diags[r]
@@ -306,7 +309,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
     else if(lastUsed?.state&&stateTone(lastUsed.state)==='warn')dot='warn'
   }
   const diffN=sessionOnly?0:view?.differences?.length??0,hasDiff=diffN>0
-  const labelParts=[summary,repairHint,hasDiff?t(`有 ${diffN} 处变化待查看`,`${diffN} change${diffN===1?'':'s'} to review`):''].filter(Boolean)
+  const labelParts=[summary,costHint,repairHint,hasDiff?t(`有 ${diffN} 处变化待查看`,`${diffN} change${diffN===1?'':'s'} to review`):''].filter(Boolean)
   const lineName=(model.other??'Flash 1214')+t(' 订阅线路',' Subscription Routes')
   const label=lineName+(labelParts.length?t('：',': ')+labelParts.join(t('；','; ')):'')
 
@@ -344,7 +347,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
       data-sfl-diff={hasDiff?'true':undefined}
       data-sfl-cells={strip.length?'true':undefined}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open?panelId:undefined}
-      aria-label={label} title={repairHint} onClick={onToggle}
+      aria-label={label} title={repairHint??costHint} onClick={onToggle}
       onKeyDown={e=>{
         if(!open||e.key!=='Escape')return
         if(e.nativeEvent.isComposing||e.keyCode===229){e.stopPropagation();return}
@@ -369,6 +372,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
         :strip.length>0
           ?word&&<span className="sfl-trigger-text" data-sfl="chip-word" data-tone={word.tone}>{word.text}</span>
           :text&&<span className="sfl-trigger-text" data-sfl="chip-text">{text}</span>}
+      {costHint&&<span className="sfl-trigger-pct" data-sfl="entry-auto-cost" data-tone="warn" aria-hidden="true">{t('可能扣费','May charge')}</span>}
       {showOfficialBadge&&<span className="sfl-trigger-pct" data-sfl="entry-payg" data-tone="warn" aria-hidden="true">{officialBadgeText}</span>}
       {dot&&<span className="sfl-dot" data-sfl="chip-dot" data-tone={dot} aria-hidden="true"/>}
     </button>

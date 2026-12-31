@@ -79,7 +79,7 @@ function mergeModelCooldown(currentWindows, cooldown, now) {
   } else {
     models[model] = { until: end, at: resetAt, guess: Boolean(guess) }
   }
-  return JSON.stringify({ gateway: stamp, models })
+  return JSON.stringify({ gateway: stamp, models, ...Number.isSafeInteger(meta.limit) && meta.limit > now && { limit: meta.limit } })
 }
 
 export function settleQuota(db, accountId, receipt, now) {

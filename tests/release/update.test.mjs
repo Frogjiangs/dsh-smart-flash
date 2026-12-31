@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUpdates, standIn } from '../../subscription/updates.ts'
 import { archive } from '../../subscription/update-contract.ts'
+import { releaseFacts, selectRelease } from '../../scripts/release-content.mjs'
 
 const bytes = 'an archive', sha256 = createHash('sha256').update(bytes).digest('hex')
 function fixture(t) {
@@ -156,6 +157,62 @@ test('never auto-install a major version or one after a consent change, offer no
     await u.tick()
     assert.deepEqual([f.installs.length, u.view().available, u.view().manual], [0, offer, offer && true], JSON.stringify(next))
   }
+})
+
+test('confirm the update that tightens subscription URLs even when skipping that release', async t => {
+  const text = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8')
+  const current = selectRelease(text('CHANGELOG.md'), JSON.parse(text('package.json')).version)
+  const migration = '0.9.7', next = '0.9.8'
+  const boundary = current.history.findIndex(r => r.version === migration)
+  assert(boundary >= 0, 'Missing public 0.9.7 subscription URL migration notes')
+  const history = current.history.slice(boundary)
+  assert.equal(history[1]?.version, '0.9.5', 'The preceding public release is 0.9.5')
+  const migrationManifest = releaseFacts({ version: migration, history }, bytes)
+  const nextManifest = releaseFacts({ version: next, history: [{ version: next, manual: false }, ...history] }, bytes)
+  assert.deepEqual(migrationManifest, { version: migration, manual: migration, sha256 })
+  assert.deepEqual(nextManifest, { version: next, manual: migration, sha256 })
+  for (const manifest of [migrationManifest, nextManifest]) {
+    const { version } = manifest
+    for (const installed of ['0.9.4', '0.9.5']) {
+      const transition = installed + ' → ' + version
+      const f = fixture(t)
+      f.load()
+      f.swap(installed)
+      f.manager.answer = { application: 'applied', stage: 'enable' }
+      f.github.next = { version: installed }
+      const u = f.load()
+      await u.tick()
+      u.command({ kind: 'updateMode', mode: 'auto' })
+      f.github.next = manifest
+      f.day()
+      await u.tick()
+      const restarted = f.load()
+      await restarted.tick()
+      const state = restarted.view()
+      assert.deepEqual([state.mode, state.available, state.manual], ['auto', version, true], transition)
+      assert.equal(f.github.downloads, 0, transition)
+      assert.deepEqual(f.installs, [], transition)
+      restarted.command({ kind: 'installUpdate', version })
+      await restarted.tick()
+      assert.equal(f.github.downloads, 1, transition)
+      assert.deepEqual(f.installs, [archive(version)], transition)
+      assert.equal(restarted.view().notice, 'restart', transition)
+    }
+  }
+  // Users who already accepted this migration keep automatic updates for ordinary releases.
+  const f = fixture(t)
+  f.load()
+  f.swap(migration)
+  f.manager.answer = { application: 'applied', stage: 'enable' }
+  f.github.next = nextManifest
+  const u = f.load()
+  await u.tick()
+  assert.deepEqual([u.view().available, u.view().manual], [next, false])
+  u.command({ kind: 'updateMode', mode: 'auto' })
+  await u.tick()
+  assert.equal(f.github.downloads, 1)
+  assert.deepEqual(f.installs, [archive(next)])
+  assert.equal(u.view().notice, 'restart')
 })
 
 test('no answer from GitHub stays quiet until the next day', async t => {

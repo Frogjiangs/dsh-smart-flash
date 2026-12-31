@@ -12,7 +12,11 @@ type Outcome = Parameters<Seat['finish']>[0]['state']
 /** Ask again after a day even if the provider said a month: the user may have bought more meanwhile. */
 const maxCooldownMs = 86_400_000
 type ModelRest = Rest & { until: number }
-type GatewayMeta = { gateway?: string; models?: Record<string, ModelRest> }
+/** Use the binding generation at dispatch. A late response cannot put a new key on hold. */
+type Refused = ModelRest & { id: string; credential?: string; bindingEpoch: number }
+type Peer = Pick<GatewayBinding, 'credential' | 'rekeyed'>
+/** `limit`: until when the key itself is limited. The ledger's own cooldown also holds trouble of one line, which no other row shares. */
+type GatewayMeta = { gateway?: string; models?: Record<string, ModelRest>; limit?: number }
 // The ledger counts seats by endpoint. A refusal belongs to its particular provider and key, even after a restart.
 // Store only a stamp of the binding (plus any per-model cooldowns by model digest) with the account's quota.
 // Older records have no stamp and keep their cooldown.
@@ -28,17 +32,19 @@ function parseMeta(raw: string | null | undefined): GatewayMeta | undefined {
 }
 const sameStamp = (raw: string | null | undefined, account: string | undefined) =>
   Boolean(account) && parseMeta(raw)?.gateway === accountStamp(account)
-function encodeMeta(gateway: string, models?: Record<string, ModelRest>): string {
+function encodeMeta(gateway: string, models?: Record<string, ModelRest>, limit = 0): string {
   const entries = models && Object.keys(models).length ? models : undefined
-  return JSON.stringify(entries ? { gateway, models: entries } : { gateway })
+  return JSON.stringify({ gateway, ...entries && { models: entries }, ...limit > Date.now() && { limit } })
 }
 export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines, routes: GatewayRoutes, onFailure = () => {},
   toolOf: (scope: string) => string | undefined = () => undefined) {
   const signatures = new Map<string, string>()
   const pending = new Set<Promise<void>>()
-  const refused = new Map<string, ModelRest>()
-  const refusedModels = new Map<string, ModelRest & { account: string; model: string }>()
+  const refused = new Map<string, Refused>()
+  const refusedModels = new Map<string, Refused & { account: string; model: string }>()
   const modelCooldownKey = (account: string, model: string) => JSON.stringify([account, model])
+  const shares = (pause: Refused, id: string, row?: Peer) => pause.id !== id && pause.credential !== undefined
+    && pause.credential === row?.credential && row.rekeyed <= pause.bindingEpoch
   let failed = false, deadline = Infinity, nextRecovery = 0
 
   // Only prior owners' gateway requests can be recovered here. Keep the original attempts and any paid marks.
@@ -61,21 +67,39 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
     for (const [key, pause] of refused) if (pause.until <= now) refused.delete(key)
     for (const [key, pause] of refusedModels) if (pause.until <= now) refusedModels.delete(key)
     recover(now)
-    const groups = Object.fromEntries(rows.map(row => [row.ep.group, row.groupCap]))
+    const groups = Object.fromEntries(rows.map(row => [row.capacityGroup ?? row.ep.group, row.groupCap]))
     pool.setPoolLimits({ globalCap, endpointCaps: groups }, now)
     const accounts = new Set([...pool.accountIds(), ...rows.map(r => r.ep.id)])
-    for (const id of accounts) {
-      const current = pool.getAccount(id), all = rows.filter(row => row.ep.id === id)
+    // Read each ledger row once. Do not make the result depend on which alias is visited first.
+    const stored = new Map([...accounts].map(id => [id, pool.getAccount(id)]))
+    const previous = new Map([...stored].map(([id, record]) => [id, parseMeta(record?.windowsJson)]))
+    for (const [id, current] of stored) {
+      const all = rows.filter(row => row.ep.id === id)
       const row = all.find(r => r.eligible) ?? all[0]
-      const cap = row?.eligible ? row.limit : 0, endpointId = row?.ep.group ?? current?.endpointId ?? null
-      const meta = parseMeta(current?.windowsJson)
+      const cap = row?.eligible ? row.limit : 0, endpointId = row?.capacityGroup ?? row?.ep.group ?? current?.endpointId ?? null
+      const meta = previous.get(id)
       const gateway = row ? accountStamp(row.account) : meta?.gateway
       const replaced = Boolean(current?.windowsJson && (!gateway || meta?.gateway !== gateway))
-      const cooldownUntil = Math.max(replaced ? 0 : current?.cooldownUntil ?? 0, row?.restUntil ?? 0)
+      // A provider limit follows the key. A local connection failure stays with the affected endpoint.
+      const saved: GatewayMeta[] = !replaced && meta ? [meta] : []
+      let limit = 0
+      if (row?.credential) {
+        for (const peer of rows) {
+          if (peer.ep.id === id || peer.credential !== row.credential) continue
+          const info = previous.get(peer.ep.id)
+          if (info && info.gateway === accountStamp(peer.account) && !saved.includes(info)) saved.push(info)
+          limit = Math.max(limit, peer.accountRest ?? 0)
+        }
+      }
+      for (const m of saved) if (Number.isSafeInteger(m.limit)) limit = Math.max(limit, m.limit!)
+      if (row) for (const [key, pause] of refused) {
+        if (key === row.account || shares(pause, id, row)) limit = Math.max(limit, pause.until)
+      }
+      const cooldownUntil = Math.max(replaced ? 0 : current?.cooldownUntil ?? 0, row?.restUntil ?? 0, limit)
       const models: Record<string, ModelRest> = {}
-      if (!replaced && meta?.models) {
-        for (const [mKey, pause] of Object.entries(meta.models)) {
-          if (pause && Number.isSafeInteger(pause.until) && pause.until > now) {
+      for (const { models: priorModels } of saved) if (priorModels) {
+        for (const [mKey, pause] of Object.entries(priorModels)) {
+          if (pause && Number.isSafeInteger(pause.until) && pause.until > Math.max(now, models[mKey]?.until ?? 0)) {
             models[mKey] = { until: pause.until, at: Number.isSafeInteger(pause.at) ? pause.at : pause.until, guess: Boolean(pause.guess) }
           }
         }
@@ -83,15 +107,15 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
       if (row) {
         const prefix = row.account ?? ''
         for (const pause of refusedModels.values()) {
-          if (pause.until <= now || pause.account !== prefix) continue
+          if (pause.until <= now || (pause.account !== prefix && !shares(pause, id, row))) continue
           const mKey = modelStamp(pause.model), prior = models[mKey]
           if (prior && prior.at > pause.at) models[mKey] = { ...prior, until: Math.max(prior.until, pause.until) }
           else models[mKey] = { until: pause.until, at: pause.at, guess: pause.guess }
         }
       }
-      const windowsJson = gateway ? encodeMeta(gateway, models) : (row ? undefined : current?.windowsJson)
+      const windowsJson = gateway ? encodeMeta(gateway, models, limit) : (row ? undefined : current?.windowsJson)
       // Not the quota reading itself: a new one would stop a request on its way out, although the account may still answer.
-      const signature = JSON.stringify([cap, endpointId, globalCap, row?.groupCap, cooldownUntil, all.map(r => [r.key, r.eligible])])
+      const signature = JSON.stringify([cap, endpointId, globalCap, row?.groupCap, cooldownUntil, windowsJson, all.map(r => [r.key, r.eligible])])
       if (signatures.get(id) === signature) continue
       const quotaRev = (current?.quotaRev ?? 0) + 1
       if (!pool.upsertAccountQuota(id, { cap, endpointId, cooldownUntil, windowsJson, quotaRev, sampledAt: now }, now)) throw Error('STORE_ERROR')
@@ -100,7 +124,7 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
   }
 
   /** A refusal sent through the gateway cools the account (or one model) in this store only. Lines still counts it as ready. */
-  function rest(id: string, account: string, model?: string): Rest | undefined {
+  function rest(id: string, account: string, model?: string, row?: Peer): Rest | undefined {
     const now = Date.now(), own = refused.get(account)
     const byModel = model === undefined ? undefined : refusedModels.get(modelCooldownKey(account ?? '', model))
     const saved = pool.getAccount(id), meta = parseMeta(saved?.windowsJson)
@@ -111,7 +135,8 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
       ? { until: rawSavedModel.until, at: Number.isSafeInteger(rawSavedModel.at) ? rawSavedModel.at : rawSavedModel.until, guess: Boolean(rawSavedModel.guess) }
       : undefined
     let best: ModelRest | undefined
-    for (const candidate of [own, byModel, savedModel]) {
+    const shared = [...refused.values(), ...[...refusedModels.values()].filter(p => p.model === model)].filter(p => shares(p, id, row))
+    for (const candidate of [own, byModel, savedModel, ...shared]) {
       if (candidate && candidate.until > now
         && (!best || candidate.until > best.until || (candidate.until === best.until && candidate.at > best.at))) {
         best = candidate
@@ -121,7 +146,7 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
     if (best && best.until >= until) return { at: best.at, guess: best.guess }
     return until > now ? { at: until, guess: true } : undefined
   }
-  const cooling = (id: string, account: string, model?: string) => rest(id, account, model) !== undefined
+  const cooling = (id: string, account: string, model?: string, row?: Peer) => rest(id, account, model, row) !== undefined
 
   function fail() {
     if (failed) return
@@ -154,7 +179,7 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
     }
     let finished = false, attempted = false, sent = false
     function admit() {
-      if (attempted || finished || failed || Date.now() >= until || cooling(accountId, row.account, row.target?.model)) return false
+      if (attempted || finished || failed || Date.now() >= until || cooling(accountId, row.account, row.target?.model, row)) return false
       attempted = true
       sync()
       if (!routes.recheck(row, seat)) return false
@@ -184,16 +209,16 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
       const modelScope = Boolean(rests?.ofModel && row.target?.model)
       if (cooldownUntil && rests) {
         // Concurrent refusals can both hit the one-day cap. Keep the later reset in the sentence.
-        const at = now + rests.ms
+        const at = now + rests.ms, from = { id: accountId, credential: row.credential, bindingEpoch: row.bindingEpoch }
         if (modelScope) {
           const account = row.account ?? '', model = row.target.model
           const key = modelCooldownKey(account, model), prior = refusedModels.get(key)
           if (prior && prior.until > now && prior.at > at) prior.until = Math.max(prior.until, cooldownUntil)
-          else refusedModels.set(key, { account, model, until: cooldownUntil, at, guess: rests.guess })
+          else refusedModels.set(key, { ...from, account, model, until: cooldownUntil, at, guess: rests.guess })
         } else {
           const prior = refused.get(row.account)
           if (prior && prior.until > now && prior.at > at) prior.until = Math.max(prior.until, cooldownUntil)
-          else refused.set(row.account, { until: cooldownUntil, at, guess: rests.guess })
+          else refused.set(row.account, { ...from, until: cooldownUntil, at, guess: rests.guess })
         }
       }
       try {
@@ -217,7 +242,13 @@ export function createGatewayLeases(pool: PoolStore, epoch: number, lines: Lines
           return pool.finishLease(id, epoch, Date.now(), receipt, { reconcile: true })
         }
         const work = pool.retryOnBusy(settle, { deadlineMs: deadline })
-          .then(r => { if (!r.ok && r.reason !== 'ALREADY_FINISHED') fail() }, fail)
+          .then(r => {
+            if (!r.ok && r.reason !== 'ALREADY_FINISHED') return fail()
+            // Rows with the same key learn of it now, so that a restart finds it too. Otherwise the next sync does it.
+            if (cooldownUntil) try { sync() } catch (error) {
+              if ((error as NodeJS.ErrnoException)?.code !== 'SQLITE_BUSY') fail()
+            }
+          }, fail)
           .finally(() => pending.delete(work))
         pending.add(work)
       } finally {

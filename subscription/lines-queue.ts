@@ -1,19 +1,20 @@
 /** Pure acyclic queue, waiter scheduling, wakeup timer & seat lifecycle helper for `lines.ts`.
  * Keeps `lines.ts` concise while avoiding any circular dependency (`lines.ts` -> `lines-queue.ts` -> state/health/choose/view). */
-import { ACCOUNT_PROVIDER, isOfficialBalanceRoute } from './channels.ts'
-import { able, subscriptionFree, tryStopped, type Limits } from './choose.ts'
-import { isLiveRefusalReason, type LiveRouteReason } from './contracts.ts'
+import { ACCOUNT_PROVIDER, isOfficialBalanceRoute, planGuideRef } from './channels.ts'
+import { able, subscriptionRoom, tryStopped, type Decision, type Limits } from './choose.ts'
+import { isLiveRefusalReason } from './contracts.ts'
 import { isPause, noLineError } from './failures.ts'
-import { learn, read } from './line-health.ts'
+import { learn, noteRefusal, read } from './line-health.ts'
 import { extend, nextWake, refreshDue, slept } from './lines-wake.ts'
 import {
   CLOSED, WAIT, LinesState, finite, lostAt, meterReadDue, withinWorkRoutes, workFacts,
   type AcquireOptions, type GatewayOccupant, type Line, type Receipt, type Result, type Seat, type Waiter, type Want,
 } from './lines-state.ts'
 import { disableOfficialInsufficient, syncPlan } from './owner-settings.ts'
-import { endFacts, noLineFacts, reportGone, reportWaits } from './panel-view.ts'
+import { endFacts, noLineFacts, noteSentAccount, reportGone, reportWaits } from './panel-view.ts'
 import { hasSharedAccountCache, knownModelId } from './profiles/builtin.ts'
 import { canReplay, syncReplay } from './replay-epoch.ts'
+import { bindingId } from './account-references.ts'
 import { WORK_SESSION_PREFIX, isBackgroundAuxiliary, sessOf, sweepDisposed } from './sessions.ts'
 import { save } from './state-files.ts'
 
@@ -37,7 +38,8 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
     sessOf(state, sessionId).account ??= { id: was.endpointId, provider: was.provider, model: was.model }
   }
   const want: Want = {
-    sessionId, rank, aux, quick: !aux && (rank === 0 || t3), cacheWarm: purpose === 'cache-warm',
+    sessionId, rank, aux, stepKey: options?.stepKey, quick: !aux && (rank === 0 || t3), cacheWarm: purpose === 'cache-warm',
+    title: purpose === 'session-title' || purpose === 'title-gen',
     workRoutes: options?.workRoutes,
     reads: was !== undefined, image: options?.requireImage === true, primary, compare: primary && options?.afterCheckpoint === true,
     pay: options?.subscriptionOnly === true || options?.allowOfficialFallback === false || options?.model !== undefined || aux || rank === 3 || marked ? 'never' : 'auto',
@@ -48,6 +50,7 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
     ...options?.rest ? { rest: options.rest } : {},
     ...required !== undefined ? { writer: required } : {},
     ...options?.minContextTokens !== undefined ? { minContext: options.minContextTokens } : {},
+    ...options?.roomyContext ? { roomyContext: options.roomyContext } : {},
     ...options?.estimatedInputTokens !== undefined ? { inputTokens: options.estimatedInputTokens } : {},
     ...options?.timedOutOthers?.length ? { timedOutOthers: [...options.timedOutOthers] } : {},
   }
@@ -63,7 +66,7 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
       : attended && options?.until !== undefined ? seat : Math.max(seat, now + WAIT.unattendedMs),
     undated: !attended,
   }
-  const who = state.who(want), canVerify = (id: string) => state.canWorkVerify(id, now)
+  const canVerify = (id: string) => state.canWorkVerify(id, now)
   // A newly enabled metered account may have no reading yet. Start only its
   // quota check and let the queue wait for proof or use another eligible line.
   for (const line of state.lines.values()) {
@@ -73,11 +76,16 @@ export function acquire(state: LinesState, sessionId: string, signal: AbortSigna
       void read(state, line, want.model)
   }
   let rawFacts = state.facts(want.model), facts = workFacts(want, rawFacts, canVerify)
+  let who = state.who(want, rawFacts)
   const again = tryStopped({ ...who, since: now, asked: now, limit }, facts, state.rule, now)
   if (again) {
     // CORE-08: never let a synchronous target() throw escape acquire(); fall through to normal queue evaluation.
-    try { return Promise.resolve(takeSeat(state, state.lines.get(again.line.id)!, want, again.why)) }
-    catch { rawFacts = state.facts(want.model); facts = workFacts(want, rawFacts, canVerify) }
+    try { return Promise.resolve(takeSeat(state, state.lines.get(again.line.id)!, want, again)) }
+    catch {
+      rawFacts = state.facts(want.model)
+      facts = workFacts(want, rawFacts, canVerify)
+      who = state.who(want, rawFacts)
+    }
   }
   const reprobe = want.rank === 0 && want.primary ? state.sessions.get(sessionId)?.reprobe : undefined
   if (reprobe && want.avoid.has(reprobe) && !want.exclude.has(reprobe) && !able(who, facts, now).length) want.reprobe = reprobe
@@ -141,6 +149,20 @@ export function serve(state: LinesState): void {
         continue
       }
     }
+    // Only a fresh foreground send may interrupt a title. A tool continuation or recovery
+    // still belongs to the chat, but rerouting it can displace the next user message.
+    const freshChat = want.primary && want.rank === 0 && !want.avoid.size && !want.exclude.size
+    if (d.kind === 'take' && d.line.paid && freshChat && at < w.limit.seat && state.pickOf(want.sessionId, want.model) === 'auto') {
+      for (const { title, endpointId, slots } of state.seats) {
+        if (!title || slots !== state.lines.get(endpointId)?.slots) continue
+        const freed = facts.of(want.model).map(l => l.id === endpointId ? { ...l, busy: Math.max(0, l.busy - 1) } : l)
+        const next = state.choose(w, at, freed)
+        if (next.kind !== 'take' || next.line.paid) continue
+        w.wakeAt = w.limit.seat
+        title.abort()
+        continue waiters
+      }
+    }
     // A full subscription can otherwise push an automatic desktop turn straight onto paid fallback.
     const needsSeat = d.kind === 'wait' ? d.on === 'seat' : d.kind === 'take' && d.line.paid
     if (needsSeat && at < w.limit.seat && atDesk(want)) {
@@ -164,7 +186,7 @@ export function serve(state: LinesState): void {
         const line = state.lines.get(d.line.id)
         if (line) {
           try {
-            seat = takeSeat(state, line, want, d.why)
+            seat = takeSeat(state, line, want, d)
           } catch { /* Retry the other targets below. */ }
         }
         if (seat) {
@@ -181,6 +203,8 @@ export function serve(state: LinesState): void {
       if (!state.queue.includes(w)) continue
     }
     w.wakeAt = d.wakeAt
+    if (d.kind === 'wait' && d.keyWait === 'shared') w.keyWait = true
+    if (d.kind === 'wait' && d.keyWait === 'brief' && w.step) w.step.rateBy ??= d.wakeAt
     if (d.kind === 'end') leave(state, w, noLineError(endFacts(state, w, d, at)))
   }
   reportWaits(state, facts)
@@ -225,15 +249,15 @@ export function arm(state: LinesState, seen = Date.now()): void {
 
 const atDesk = (want: Want): boolean => want.primary || (want.aux && want.rank === 0)
 
-export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRouteReason | undefined, gateway = false,
-  occupant?: GatewayOccupant): Seat {
+export function takeSeat(state: LinesState, line: Line, want: Want,
+  { why, line: chosen }: Extract<Decision, { kind: 'take' }>, gateway = false, occupant?: GatewayOccupant): Seat {
   if (state.needsProof(line)) throw Error('SUBSCRIPTION_UNPROVEN')
   const { store } = state.d
   const offered = store.planStamp?.(line.ep.id)
   const generation = offered?.revision === state.storedPlan.revision ? offered.generation : undefined
   syncReplay(state)
   const replayEpoch = String(state.replay.last)
-  const sentWith = state.d.onSettlement && state.usageBinding(line.ep)
+  const sentKey = !gateway && !want.aux && !state.paid(line) ? state.keyOf(line) : undefined
   const target = state.d.target(line.ep, want.model), own = state.own(line, want.model)
   let level: string | undefined, step: object | undefined
   const now = Date.now()
@@ -249,11 +273,13 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       }
     }
   }
+  // Resolve live bindings before taking a slot. A read failure must not leak a reservation.
+  const shared = state.sharedLimits().get(line.ep.group)
+  const sentWith = state.d.onSettlement && state.usageBinding(line.ep, shared?.id)
   line.slots.busy++
-  // P2-12: track both per-key peak and account-group overlap peak across sibling keys during seat lifetime.
-  const gBusy = state.groupBusy(line.ep.group)
+  const gBusy = shared ? shared.busy + 1 : state.groupBusy(line.ep.group)
   for (const sibling of state.lines.values()) {
-    if (sibling.ep.group !== line.ep.group) continue
+    if (sibling.ep.group !== line.ep.group && !shared?.groups.has(sibling.ep.group)) continue
     for (const openSeat of sibling.open) {
       if (gBusy > openSeat.groupPeak) openSeat.groupPeak = gBusy
       if (sibling === line && line.slots.busy > openSeat.peak) openSeat.peak = line.slots.busy
@@ -261,11 +287,12 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
   }
   const seatPeak = { peak: line.slots.busy, groupPeak: gBusy }
   line.open.add(seatPeak)
-  if (!gateway && (line.slots.busy >= state.limit(line) || gBusy >= state.groupCap(line.ep.group))) line.full = true
+  if (!gateway && (line.slots.busy >= state.limit(line) || gBusy >= (shared?.limit ?? state.groupCap(line.ep.group)))) line.full = true
   const paid = state.paid(line), stopped = state.as(line, want.model).paused
-  const requiresProof = state.d.registry.get(line.ep.route)?.catalog?.billingBoundary === 'requires-proof'
+  const channel = state.d.registry.get(line.ep.route)
+  const requiresProof = channel?.catalog?.billingBoundary === 'requires-proof'
   const row: Receipt = {
-    route: line.ep.route, endpointId: line.ep.id, label: line.ep.label,
+    route: line.ep.route, endpointId: line.ep.id, label: line.ep.label, ...planGuideRef(channel),
     provider: target.provider, state: 'pending', at: now, ...want.aux ? { auxiliary: true } : {},
   }
   // Keep the lease's own receipt for settlement and usage, but never evict a request for a cache warm.
@@ -287,7 +314,10 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
     return timer
   }
   let backstop = armBackstop(WAIT.seatMaxMs)
-  const entry = { sessionId: want.sessionId, warmEndpoint: want.cacheWarm ? line.ep.id : undefined, release: (r: Result) => release(r),
+  const binding = paid ? undefined : bindingId(line.ep.route, state.replay.seen.get(line.ep.id)?.ref)
+  const title = !gateway && want.title ? new AbortController() : undefined
+  const entry = { endpointId: line.ep.id, route: line.ep.route, slots: line.slots, binding, admitted: false, title,
+    sessionId: want.sessionId, warmEndpoint: want.cacheWarm ? line.ep.id : undefined, release: (r: Result) => release(r),
     external: occupant && { id: line.ep.id, occupant }, desk: !gateway && atDesk(want) ? line.ep.id : undefined }
   if (entry.desk) state.takenBack.get(entry.desk)?.pop()
   const release = (result: Result): void => {
@@ -307,11 +337,16 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       catch { /* Statistics must never interfere with a settlement. */ }
     }
     row.state = result.state
+    if (admitted && !want.aux && !gateway) {
+      if (result.state === 'ok' && result.outputLimited) row.tokenLimit = 'output'
+      if (result.state === 'refused' && result.reason === 'request' && result.contextOverflow) row.tokenLimit = 'context'
+    }
     if (admitted && result.state !== 'unsent') row.endedAt = Date.now()
     if (admitted && result.state === 'unsent') {
       delete row.sentAt
       delete row.model
       delete row.routeReason
+      delete row.balancePick
       if (!want.aux) s.sent = (s.sent ?? 1) - 1
     }
     if (counted && result.state !== 'ok') {
@@ -341,15 +376,26 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
     sweepDisposed(state, entry.sessionId)
     // Keep the receipt but do not teach a replacement account the previous key's result.
     const sameKey = (state.replay.seen.get(line.ep.id)?.rekeyed ?? 0) <= Number(replayEpoch)
-    if (state.current(line) && sameKey) {
+    const current = state.current(line) && sameKey
+    if (current) {
       if (admitted && !want.aux && !paid) {
         const { model, inputTokens } = want, route = line.ep.route
         if (result.state === 'refused' && result.reason === 'request' && !want.image && inputTokens !== undefined) {
-          s.declined = { route, model, inputTokens }
+          const window = chosen.window || chosen.lastWindow
+          const overflow = result.contextOverflow && window && want.primary && want.rank === 0 && want.stepKey && !gateway
+            ? { id: line.ep.id, provider: target.provider, model: target.model, step: want.stepKey, epoch: Number(replayEpoch),
+                window, reported: row.usageUncertain ? undefined : row.input }
+            : undefined
+          s.declined = { route, model, inputTokens, overflow }
         } else if (result.state === 'ok') {
           const prior = s.declined
-          if (prior && prior.model === model && (prior.route === route || (inputTokens !== undefined && inputTokens < prior.inputTokens))) delete s.declined
-          s.account = { id: line.ep.id, provider: target.provider, model: target.model }
+          if (prior && prior.model === model) {
+            if (prior.route === route || (inputTokens !== undefined && inputTokens < prior.inputTokens)) delete s.declined
+            else delete prior.overflow
+          }
+          // Only the last completed conversation request predicts a future peak switch. Never take a title’s size.
+          const size = inputTokens ?? (row.usageUncertain ? undefined : row.input)
+          s.account = { id: line.ep.id, provider: target.provider, model: target.model, selectedModel: model, inputTokens: size }
           if (want.primary) state.activeUserHomes.set(line.ep.id, Date.now())
         }
       }
@@ -368,7 +414,12 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       if (!want.aux) {
         const proved = result.state === 'ok' || (heard && result.state === 'unknown')
           || (result.state === 'refused' && result.reason !== 'connect' && result.reason !== 'upstream' && result.reason !== undefined)
-        if (stopped && proved) for (const o of [line.acct, own]) if (o.paused === stopped) o.paused = undefined
+        if (stopped && proved) {
+          for (const o of [line.acct, own]) if (o.paused === stopped) o.paused = undefined
+          // The key was tried again, whichever row it was first refused on.
+          if (sentKey) sentKey.denied = undefined
+          for (const l of state.lines.values()) if (l.acct.keyDenied && (l === line || sentKey && state.keyOf(l) === sentKey)) l.acct.paused = l.acct.keyDenied = undefined
+        }
         if (want.rank === 0 && want.primary) {
           s.reprobe = stopped && result.state === 'refused' && (result.reason === 'upstream' || result.reason === 'connect') ? line.ep.id : undefined
         }
@@ -377,11 +428,13 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
     } else if (!state.closed && isOfficialBalanceRoute(line.ep.route) && result.state === 'refused' && result.reason === 'billing') {
       disableOfficialInsufficient(state, Date.now())
     }
+    if (sentKey && admitted) noteRefusal(sentKey, result, current ? line.acct : undefined)
     state.wake()
   }
   state.seats.add(entry)
   return {
     endpointId: line.ep.id, provider: target.provider, model: target.model, route: target.route, baseURL: target.baseURL, replayEpoch,
+    ...title ? { titleSignal: title.signal } : {},
     ...target.maxTokens === undefined ? {} : { maxTokens: target.maxTokens }, ...want.cacheWarm ? { warm: true as const } : {},
     get billing(): Seat['billing'] {
       if (paid) return 'payg'
@@ -405,7 +458,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
         && state.d.registry.get(target.route)?.approvedBaseURLs.includes(target.baseURL) === true
     },
     admit: () => {
-      if (admitted || released || state.closed) return false
+      if (admitted || released || state.closed || title?.signal.aborted) return false
       syncPlan(state)
       const at = Date.now(), pick = state.pickOf(entry.sessionId, want.model)
       if (!state.current(line) || !state.usable(line, want.model) || (paid && pick !== 'auto' && pick !== line.ep.route)) return false
@@ -419,17 +472,21 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
       if (state.modes.totalLimit !== undefined && state.admittedTotal + 1 > state.modes.totalLimit) return false
       if (state.groupAdmitted(line.ep.group) + 1 > state.groupCap(line.ep.group)) return false
       if (line.slots.admitted + 1 > state.limit(line)) return false
-      if (paid && pick === 'auto') {
-        const who = state.who(want)
-        if (who.pay === 'never' || subscriptionFree(who, state.facts(want.model), state.rule, at)) return false
-      }
+      const pool = state.sharedLimits().get(line.ep.group), key = pool?.keys.get(line.ep.id)
+      if (pool && pool.admitted >= pool.limit || key && key.admitted >= key.limit) return false
+      const facts = paid && pick === 'auto' ? state.facts(want.model) : undefined
+      const who = facts && state.who(want, facts)
+      if (who?.pay === 'never') return false
+      const reason = who && facts ? subscriptionRoom(who, facts, state.rule, at) : 'specified'
+      if (reason === 'free') return false
       if (paid && state.d.paymentCurrent && !state.d.paymentCurrent(line.ep.id, target.provider)) return false
       if (store.planStamp) {
         const current = store.planStamp(line.ep.id)
         if (!current || current.revision !== state.storedPlan.revision || current.generation !== generation) return false
       }
-      admitted = true
+      admitted = entry.admitted = true
       row.sentAt = at
+      if (!paid && !gateway && !want.aux) noteSentAccount(state, line, row)
       const modelId = knownModelId(target.model)
       if (modelId) row.model = modelId
       line.slots.admitted++
@@ -440,6 +497,7 @@ export function takeSeat(state: LinesState, line: Line, want: Want, why: LiveRou
         if (want.primary && !paid) state.activeUserHomes.set(line.ep.id, at)
       }
       if (why) row.routeReason = why
+      if (paid && !gateway && !want.aux && isOfficialBalanceRoute(line.ep.route)) row.balancePick = reason
       if (!want.aux && !paid) {
         if (s.account?.id !== line.ep.id || s.account.provider !== target.provider || s.account.model !== target.model) {
           counted = true

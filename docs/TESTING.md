@@ -121,6 +121,19 @@ For 0.9.5 development builds we compared token estimates with independent intege
 
 On Windows we ran DSH 0.4.0-rc.1 with a local update server. We ended the test process after the installation record changed while the original files were still intact. On restart, the 0.9.5 development build repaired the record offline through the host command. A second window cleared its warning without another click, and both could answer. We used a stand-in for the next release. The interrupted upgrade from 0.9.4 required the documented manual recovery steps. We did not test a physical power loss.
 
+**0.9.5 release candidate.** On December 30 we ran 651 test files each on DSH 0.3.0-rc.2 and 0.4.0-rc.1. Each run passed 9,746 tests, skipped 13 and failed none. Another 2,895 offline tests passed and 7 were skipped.
+
+**During 0.9.6 development.** These checks used different development builds, temporary data and simulated providers.
+
+- We replayed 1,120 long-chat turns across DSH 0.3.0-rc.2 and 0.4.0-rc.2. Of these, 984 finished normally, 126 hit the output limit and 10 exceeded the context window. The new messages left sends and usage unchanged for every turn. We also checked eight turns that recovered after an intermediate limit. None retained a warning.
+- In an early development build, 64 DSH launches covered 16 URL upgrade and rollback cases. After a URL conflict, all eight cases with Official Balance enabled switched to the simulated official route. None of the eight with the balance off did. This led us to check the address when choosing a route and again before sending.
+- After the fix, we repeated the 64 launches with the same two hosts, two subscription providers, two URL problems and balance settings. All 16 cases blocked the request with the conflicting URL. None tried the official route. Chats continued on a healthy subscription, after fixing the URL and after rolling back. Balance settings stayed unchanged.
+- We checked 400 views using responses from both hosts and the packaged UI in English and Chinese, light and dark modes, and five widths down to 280 pixels. We fixed a payment badge that forced the provider name onto several lines.
+
+**During 0.9.7 development.** We used simulated accounts, the actual host and a temporary SQLite database. With US$11 remaining, two replies contributed to the estimate. After switching to another account with the same name and US$7 remaining, earlier requests stopped contributing. A separate test linked two configurations to one allowance and showed one estimate for four requests. No messages went to live providers.
+
+We checked 12 Chromium layouts at 280, 360 and 480 pixels in English and Chinese, using light and dark themes. None had horizontal overflow or overlapping text. Four more cases checked vertical scrolling at 280 × 816 pixels.
+
 ## Simulated workdays
 
 We built a simulator that creates a busy day: a few main chats and a batch of background tasks, with per-minute rate limits, a used-up 5-hour quota, a route that is down for 20 minutes, 5 minutes without network and an expired key. Time is virtual and answers are fake. Routing, queueing and billing run the real code.

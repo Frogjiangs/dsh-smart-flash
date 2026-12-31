@@ -7,10 +7,11 @@ import { ACCOUNT_MODEL, ACCOUNT_PROVIDER, ACCOUNT_URL, officialProvider, type Ac
 import { isCatalogUnreadable, materializeBuiltinProvider, materializeBuiltinProviders } from './accounts.ts'
 import {
   UNSUPPORTED_API_REASON, customBaseURL, isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute, isSubscriptionChannel,
-  keyNamed, providerName, providerNamed, readProfile, stripTrailingSlashes, unsafeHeaders,
+  keyNamed, providerName, providerNamed, readProfile, chatBaseURL, modelBaseMatches, unsafeHeaders,
   type AccountModel, type ChannelRegistry, type StoredProviderProfile,
 } from './channels.ts'
-import { LIVE_PROVIDER, type LiveRoute, type LiveView } from './contracts.ts'
+import { LIVE_MODEL, LIVE_PROVIDER, type LiveRoute, type LiveView } from './contracts.ts'
+import type { ReferenceCheck } from './account-references.ts'
 import { asObject } from './files.ts'
 import { subscriptionProfile, type Profile, type Target } from './native.mjs'
 import { DEEPSEEK_PROVIDER, OFFICIAL_BALANCE_ROUTE } from './profiles/builtin.ts'
@@ -65,6 +66,24 @@ export const actualRef = (ep: EndpointConfig, registry: ChannelRegistry): string
   ep.providerRef ?? (ep.route === 'official' ? undefined : registry.get(ep.route)?.defaultProvider)
 
 export type EffectiveProfiles = ReadonlyMap<string, StoredProviderProfile>
+
+/** Use the same effective credential and model lookup as sending, without checking the credential value. */
+export function referenceCheck(providers: Providers, live: EffectiveProfiles | undefined,
+    others: (row: Profile, ref: string) => ReadonlyMap<string, AccountModel>,
+    resolve: (ep: EndpointConfig, model: string) => unknown): ReferenceCheck {
+  const rows = providers()
+  return {
+    ref: id => (live?.has(id) ? live.get(id) : rows?.[id])?.apiKeyEnv,
+    models(id, route) {
+      const row = rows?.[id]
+      if (!row || !isLiveRouteId(route) || isOfficialBalanceRoute(route)) return []
+      const ep = { id, route, providerRef: id, label: '', group: id, enabled: true, limit: 1 }
+      return [LIVE_MODEL, ...others(row, id).keys()].filter(model => {
+        try { resolve(ep, model); return true } catch { return false }
+      })
+    },
+  }
+}
 export type EffectiveCheck = { profiles: EffectiveProfiles | undefined; strict?: boolean }
 
 export function configuredProviders(
@@ -129,13 +148,14 @@ export function effectiveProfileMatches(
   if (api !== undefined ? typeof api !== 'string' || !apis.includes(api) : !bare) return false
   if (baseURL !== undefined) {
     const url = channel.custom ? customBaseURL(baseURL)
-      : typeof baseURL === 'string' && baseURL === baseURL.trim() ? stripTrailingSlashes(baseURL) : undefined
+      : typeof baseURL === 'string' && baseURL === baseURL.trim() ? chatBaseURL(baseURL) : undefined
     if (url === undefined || url !== target.baseURL || !channel.approvedBaseURLs.includes(url)) return false
   } else if (!bare) return false
   if (models != null) {
     if (!Array.isArray(models)) return false
     if (models.length > 0 && !models.some(m => { const id = asObject(m)?.id; return typeof id === 'string' && id.trim() === target.model })) return false
     if (models.length === 0 && !bare) return false
+    if (channel.core && channel.billing === 'subscription' && !modelBaseMatches(models, target.model, target.baseURL)) return false
   } else if (!bare) return false
   return true
 }
@@ -197,10 +217,10 @@ export function routeProfile(
     // replay or background reads, and never allow them to override an endpoint with a configured address.
     const bare = channel?.match.allowBuiltinBare && channel.defaultProvider === provider && !live?.baseURL && !live?.api
     if (live && unsafeHeaders(live.headers) && (effective.strict || !bare)) throw Error('INVALID_PROVIDER_BINDING')
-    if (effective.strict || channel?.catalog?.billingBoundary === 'requires-proof') {
-      if (!effectiveProfileMatches(target, live, registry, true)) throw Error('UNAPPROVED_PROVIDER_TARGET')
-    } else if (live !== undefined && !effectiveProfileMatches(target, live, registry, false)) {
-      throw Error('UNAPPROVED_PROVIDER_TARGET')
+    const strict = effective.strict === true || channel?.catalog?.billingBoundary === 'requires-proof'
+    if ((strict || live !== undefined) && !effectiveProfileMatches(target, live, registry, strict)) {
+      const problem = live && channel && readProfile(provider, live, channel, target.model).addressProblem
+      throw Error('UNAPPROVED_PROVIDER_TARGET', { cause: problem })
     }
     // 单独一行配置盖过了同名供应商：查余量也用真正发请求的那把密钥。没写密钥就当读不到，不拿旧的顶上。
     if (live !== undefined && (live.apiKeyEnv !== profile.apiKeyEnv || unsafeHeaders(live.headers))) {

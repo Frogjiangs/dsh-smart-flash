@@ -14,6 +14,7 @@ import {Tag} from './client-ui.tsx'
 import type {Note} from './client-panel-types.ts'
 import {isCoreBuiltinRoute} from './profiles/builtin.ts'
 import {canLinkDiscovered,linkSelection} from './channels.ts'
+import {SHARED_MODELS} from './account-references.ts'
 import {getCatalogProfile} from './profiles/catalog-0615.mjs'
 import {providerLabel,wholeOf} from './client-providers.ts'
 import {PROBE_I18N,planNoticeKey} from './probe-format-i18n.mjs'
@@ -322,12 +323,21 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
   // 同一线路还有其他订阅时，换址的账号可能既没有线路编号也没有移除按钮，仍要显示停用原因。
   const extra=items.filter(d=>d.bound?d.billing==='payg'&&d.status==='excluded'
     :d.status!=='auto-enrolled'||!isCoreBuiltinRoute(d.route??'')||d.bound===false)
-  if(extra.length===0)return null
+  const missing=saves.failedJoins?.filter(id=>!extra.some(d=>d.providerId===id)).map(id=>{
+    const linked=items.some(d=>d.providerId===id&&d.bound)
+      ||saves.source?.endpointPlan.endpoints.some(e=>e.providerRef===id)
+    return <p key={id} data-sfl="join-result" role={linked?'status':'alert'} className={linked?'sfl-note':'sfl-field-error'}>
+      {linked?t(`「${id}」已接入。请在上方核对账号设置。`,`“${id}” is already linked. Check its settings above.`)
+        :t(`当前列表里找不到「${id}」。请到「设置 → 模型」核对。`,`“${id}” is no longer listed. Check Settings → Models.`)}
+    </p>
+  })
+  if(extra.length===0)return missing?.length?<>{missing}</>:null
   return <section ref={root} className="sfl-parent" aria-labelledby={headingId} data-sfl="discovered-channels">
     <header>
       <b id={headingId} role="heading" aria-level={3}>{t('DSH 里的其他供应商','Other providers in DSH')}</b>
       <span className="sfl-mute">{t('订阅线路默认不启用。加入前请确认超额后是否会扣费。','Subscription routes are off by default. Check for overage charges before adding one.')}</span>
     </header>
+    {missing}
     <div className="sfl-rows" role="list" aria-labelledby={headingId}>
       {extra.map(item=>{
         const plan=getCatalogProfile(item.route??item.providerId)
@@ -362,6 +372,7 @@ export function DiscoveredChannels({items,removals,unbound,saves,locked}:{
           <p className="sfl-note" data-sfl="discovered-reason">
             {item.status==='excluded'?discoveryReason(item.reason):[trOpt(item.model),!noFlash&&item.enrollment==='opt-in'&&discoveryReason(item.reason),detail].filter(Boolean).join(' · ')}
           </p>
+          {item.sharedCredential&&<p className="sfl-note" data-sfl="shared-models">{tr(SHARED_MODELS)}</p>}
           {notice&&<div className="sfl-warn-text" data-sfl={notice==='paidPack'?'paid-pack-warning':'plan-warning'}>{PROBE_I18N[lang][notice]}</div>}
           <SavedQuotaProbe providerRef={item.providerId} accountName={name} route={item.route} warningShown={!!notice}/>
           {!locked&&removals.get(item.providerId)}

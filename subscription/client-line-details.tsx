@@ -67,6 +67,7 @@ function keyHealth(view:LiveViewExt,ep:EndpointCapRow,now:number):Health {
 
 function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;now:number}):JSX.Element {
   const official=isOfficialBalanceRoute(parent.route),status=view.routeStatus[parent.route]
+  const removed=parent.inFlight-parent.endpoints.reduce((n,e)=>n+e.inFlight,0)
   return <div className="sfl-topo-parent" data-sfl-parent={parent.route}>
     <div className="sfl-topo-head">
       <b>{official?'DeepSeek':routeName(parent.route,view)}</b>
@@ -76,6 +77,7 @@ function ParentTopo({view,parent,now}:{view:LiveViewExt;parent:ParentCapSummary;
       </span>
       {parent.enabledCount===0&&<Tag tone="mute">{tr(WORDS[status?.confirm?'confirm':status?.kind==='absent'?'absent':'off'].word)}</Tag>}
     </div>
+    {removed>0&&<p className="sfl-note" data-sfl="finishing-route">{t(`已移出的配置还有 ${removed} 条请求正在收尾`,`${removed} ${removed===1?'request is':'requests are'} finishing on a removed configuration`)}</p>}
     <div className="sfl-topo-groups">
       {parent.groups.map(g=>{
         const single=g.endpoints.length===1?g.endpoints[0]:undefined

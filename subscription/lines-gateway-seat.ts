@@ -1,4 +1,5 @@
 /** Gateway seat selection extracted from `lines-queue.ts` (acyclic DAG: `lines.ts` -> `lines-gateway-seat.ts` -> `lines-queue.ts`). */
+import { capacityGroup } from './choose-share.ts'
 import { able, choose, type Account } from './choose.ts'
 import { takeSeat } from './lines-queue.ts'
 import { ACTIVE_HOME_MS, WAIT, LinesState, workFacts, type GatewayOccupant, type Seat, type Want } from './lines-state.ts'
@@ -36,14 +37,23 @@ export function tryGatewaySeat(state: LinesState, request: GatewaySeatRequest): 
     image: false, compare: false, pay: 'never', exclude: new Set(), avoid: avoid ?? new Set(),
   }
   // The desktop goes first wherever it can go. An account it cannot use is no reason to keep anyone waiting.
-  const first = new Set(state.queue.filter(w => w.want.primary || w.want.rank === 0).flatMap(({ want: w }) =>
-    able(state.who(w), workFacts(w, state.facts(w.model), id => state.canWorkVerify(id, now)), now).map(l => l.id)))
-  const back = kept(state, now), all = state.facts(model)
-  const seats = (group?: string) => all.reduce((n, l) => n + (group === undefined || l.group === group ? back.get(l.id)?.length ?? 0 : 0), 0)
+  const pass = state.factsBy()
+  const first = new Set(state.queue.filter(w => w.want.primary || w.want.rank === 0).flatMap(({ want: w }) => {
+    const facts = pass.of(w.model)
+    return able(state.who(w, facts), workFacts(w, facts, id => state.canWorkVerify(id, now)), now).map(l => l.id)
+  }))
+  // The gateway advertises each model's own window. It does not prepare a DSH subscription call.
+  const back = kept(state, now), all = state.facts(model, undefined, undefined, 'gateway')
+  const firstPools = new Set(all.filter(l => first.has(l.id) && l.capacityGroup !== undefined).map(capacityGroup))
+  const seats = (group?: string) => all.reduce((n, l) => n + (group === undefined || l.group === group || l.capacityGroup === group || l.keyPool?.id === group ? back.get(l.id)?.length ?? 0 : 0), 0)
   const facts = all.map(l => {
     if (!ids.has(l.id) || l.paid) return { ...l, on: false }
-    const limit = first.has(l.id) ? Math.min(l.busy, l.limit) : Math.max(0, l.limit - (back.get(l.id)?.length ?? 0))
-    const open = { ...l, limit, ...l.groupLimit === undefined ? {} : { groupLimit: l.groupLimit - seats(l.group) } }
+    const limit = first.has(l.id) || firstPools.has(capacityGroup(l)) ? Math.min(l.busy, l.limit) : Math.max(0, l.limit - (back.get(l.id)?.length ?? 0))
+    const open = { ...l, limit,
+      ...l.groupLimit === undefined ? {} : { groupLimit: l.groupLimit - seats(l.group) },
+      ...l.capacityLimit === undefined ? {} : { capacityLimit: l.capacityLimit - seats(l.capacityGroup) },
+      ...l.keyPool ? { keyPool: { ...l.keyPool, limit: l.keyPool.limit - seats(l.keyPool.id) } } : {},
+    }
     // Keep soft-avoided accounts from looking weak to keepGood() and displacing an available healthy seat.
     return avoid?.has(l.id) ? { ...open, strikes: 0, ttft: l.ttft ?? 0 } : open
   })
@@ -64,5 +74,5 @@ export function tryGatewaySeat(state: LinesState, request: GatewaySeatRequest): 
   if (decision.kind !== 'take' || decision.line.paid || !ids.has(decision.line.id)) return
   const line = state.lines.get(decision.line.id)
   if (!line || !state.usable(line, model) || state.billing(line.ep.route) !== 'subscription') return
-  return takeSeat(state, line, want, decision.why, true, occupant)
+  return takeSeat(state, line, want, decision, true, occupant)
 }

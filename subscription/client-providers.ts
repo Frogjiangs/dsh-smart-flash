@@ -13,7 +13,7 @@ export const DEFAULT_REF:Readonly<Record<string,string>>=ROUTE_DEFAULT_PROVIDERS
 /** 每个人都有的两条订阅线，各要留一把密钥。 */
 export const CORE:readonly string[]=CORE_ROUTE_IDS
 export type RouteMeta=Readonly<Record<string,{name?:string;defaultProvider?:string|undefined;subscription?:boolean
-  model?:string
+  model?:string;guideId?:string
   /** Which plan notice to show (planNoticeKey), never the catalog code itself. */
   overageWarning?:PlanNoticeKey
   overageConsent?:LiveChannelInfo['overageConsent']}>>

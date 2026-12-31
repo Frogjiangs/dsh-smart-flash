@@ -1,4 +1,5 @@
 /** Pure route issues and status text. Reads only the supplied snapshot and the active UI locale. */
+import {ADDRESS_ISSUES,isAddressIssue} from './address-issues.ts'
 import {t,tr,trOpt} from './client-i18n.ts'
 import type {LivePick,LiveRoute,LiveStatus} from './contracts.ts'
 import {BINDING_HELP,BINDING_MISMATCH,LOGIN_CANNOT_PAY,OFFICIAL_UNSET,SIGN_IN} from './contracts.ts'
@@ -57,8 +58,14 @@ export function routeIssue(
   const name=routeName(route,view)
   const toAuto=pinnedHere&&otherReady
   const auto={kind:'pick-auto',label:t('切回自动','Switch to Auto')} as const,refresh=refreshAction()
-  if(diag.status?.bindingMismatch)return {kind:'unavailable',tone:'warn',summary:name+' · '+tr(BINDING_MISMATCH),
-    next:tr(BINDING_HELP)+t('。','.'),action:manageAction()}
+  if(diag.status?.windowTooSmall)return {kind:'unavailable',tone:'warn',summary:name+' · '+t('上下文窗口太小','Context window too small'),
+    next:t('智能订阅至少需要 12.8 万 token。请到 DSH「设置 → 模型」核对窗口大小，或换一个账号。','Smart Subscription needs at least 128,000 tokens. Check the context window in DSH Settings → Models or select another account.'),
+    action:{kind:'settings',label:t('去设置','Open settings')}}
+  if(diag.status?.bindingMismatch){
+    const issue=diag.status.addressIssue
+    const [what,next]=isAddressIssue(issue)?ADDRESS_ISSUES[issue]:[BINDING_MISMATCH,BINDING_HELP]
+    return {kind:'unavailable',tone:'warn',summary:name+' · '+tr(what),next:tr(next)+t('。','.'),action:manageAction()}
+  }
   if(diag.code==='absent')return {kind:'disabled',tone:'mute',summary:t(name+' 的账号都没有这个模型',`No ${name} account offers this model`),
     ...toAuto?{next:t('切回「自动」换一条线路。','Switch to Auto to use another route.'),action:auto}:absent()}
   if(diag.code!=='billing'&&needsUsageCheck(diag.code))return {
@@ -173,9 +180,18 @@ export function activePickIssue(
     }
   }
   const routes=Object.keys(cap.routes).filter(r=>diags[r]!==undefined)
-  const retired=view.manualPaymentFor
-  if(retired&&(view.pick==='auto'||view.pick===retired)&&!routes.some(r=>!isPaygRoute(view,r)&&diags[r]!.state==='ready')){
-    return {kind:'unavailable',tone:'warn',route:retired,
+  const manual=view.manualPaymentFor,address=view.manualPaymentIssue
+  if(manual&&(view.pick==='auto'||view.pick===manual)&&
+    (address==='SUBSCRIPTION_TRAILING_SLASH'||address==='SUBSCRIPTION_MODEL_URL')){
+    const [what,repair]=ADDRESS_ISSUES[address]
+    return {kind:'unavailable',tone:'warn',route:manual,
+      summary:routeName(manual,view)+' · '+tr(what),
+      next:t('修好地址或到「管理线路和账号」停用这个订阅前，自动使用官方余额已暂停。',
+        'Auto use of Official Balance is paused until you fix the address or disable this subscription in Manage routes and accounts. ')+tr(repair)+t('。','.'),
+      action:address==='SUBSCRIPTION_TRAILING_SLASH'?{kind:'settings',label:t('去设置','Open settings')}:manageAction()}
+  }
+  if(manual&&!address&&(view.pick==='auto'||view.pick===manual)&&!routes.some(r=>!isPaygRoute(view,r)&&diags[r]!.state==='ready')){
+    return {kind:'unavailable',tone:'warn',route:manual,
       summary:t('千帆个人版尚未核实 Flash 1214，不会自动使用官方余额','Flash 1214 is unverified for Qianfan Personal. We won’t automatically charge your official balance.'),
       next:tr('若套餐包含 Flash 1017，请在 DSH「设置 → 模型」添加 deepseek-v4.1-flash-1017 并手动选择')+t('。','.'),
       action:{kind:'settings',label:t('去设置','Open settings')}}
@@ -220,15 +236,28 @@ export function activePickIssue(
   const paidRoutes=routes.filter(r=>isPaygRoute(view,r)&&!notSetUp(diags[r]!))
   const on=subRoutes.map(r=>diags[r]!).filter(d=>d.state!=='disabled')
   const mismatch=subRoutes.find(r=>diags[r]!.status?.bindingMismatch)
+  const tooSmall=subRoutes.find(r=>diags[r]!.status?.windowTooSmall)
   const pending=on.some(d=>waitingOnUsage(d,view))
   const retry=pending||on.some(d=>d.code==='chat-denied')
   const noReady=subRoutes.every(r=>hardBlocked(r)||(retry&&['unknown','expired'].includes(diags[r]!.state)))
   if(subRoutes.length>0&&noReady&&paidRoutes.some(r=>diags[r]!.state==='ready')){
+    // A short rate wait has no immediate destination. Keep the warning and the opt-out without predicting a charge.
+    if(view.autoMayBill&&!view.nextAuto&&view.endpoints.some(e=>e.enabled&&e.status?.kind==='rate'&&!isPaygRoute(view,e.route)))return {
+      kind:'unavailable',tone:'warn',summary:t('订阅暂时限流','Subscription temporarily rate limited'),
+      next:t('如果订阅仍不可用，可能从官方余额扣费。','If no subscription is available, your official balance may be charged.'),
+      action:{kind:'official-off',label:t('关掉官方余额','Turn off official balance')},
+    }
     const stopped=(d:RouteMeterDiagnosis)=>d.code==='key'||d.code==='permission'||(d.code==='model'&&d.fix!==undefined)
     const tries=retry||on.some(stopped)&&on.every(d=>stopped(d)||d.code==='model'||d.code==='manual'||d.code==='gone')
+    const address=mismatch&&diags[mismatch]?.status?.addressIssue
+    const repair=isAddressIssue(address)
+      ? t('为避免扣费，请先关掉官方余额。','To avoid charges, turn off official balance first. ')
+        +tr(ADDRESS_ISSUES[address][0])+t('。','. ')+tr(ADDRESS_ISSUES[address][1])+t('。','.')
+      : undefined
     return {
       kind:'payg-fallback',tone:'warn',summary:tries?t('下一条'+PAYS_NEXT.tag,'The next message may charge your official balance'):t('下一条会用官方余额，会扣费','The next message will charge your official balance'),
-      next:(mismatch?tr(BINDING_HELP)+t('。','. ')
+      next:repair??(mismatch?tr(BINDING_HELP)+t('。','. ')
+        :tooSmall?t('有账号的上下文窗口小于 12.8 万 token，不能用来回答。','An account’s context window is below the 128,000-token minimum. ')
         :pending?t('订阅还在等新的用量读数。请先点「刷新用量」再发。','A subscription is on hold until the next usage reading. Click Refresh usage before sending. ')
         :retry?t('上次对话被拒。查到用量也不能确认对话已恢复，订阅仍不可用时可能扣费。','Your last subscription chat was refused. A usage reading does not confirm chat access. ')
         :tries?t('订阅有空位会先试一次；没空位，或者还是不行，才扣费。','We’ll try a subscription first. You’ll only be charged if no slot is free or the attempt fails. ')
@@ -240,6 +269,7 @@ export function activePickIssue(
       action:{kind:'official-off',label:t('关掉官方余额','Turn off official balance')},
     }
   }
+  if(noReady&&tooSmall)return {...routeIssue(tooSmall,diags[tooSmall]!,false,false,now,view)!,route:tooSmall}
   if(mismatch)return {...routeIssue(mismatch,diags[mismatch]!,false,false,now,view)!,route:mismatch}
   return undefined
 }
@@ -371,6 +401,6 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
   const asOf=t(when+' 的用量','Usage as of '+when)
   if(told!==undefined&&!issueText)return {text:asOf,tone:'mute'}
   return issueText
-    ?{text:issueText+' · '+asOf+(onlyAttention?'':t(' · 稍后自动更新',' · Will update automatically')),tone:issueTone}
-    :{text:t('自动更新 · ','Auto-updated · ')+times[times.length-1],tone:'mute'}
+    ?{text:issueText+' · '+asOf+(onlyAttention?'':t(' · 稍后自动刷新用量',' · Usage will refresh automatically')),tone:issueTone}
+    :{text:t('用量已刷新 · ','Usage refreshed · ')+times[times.length-1],tone:'mute'}
 }

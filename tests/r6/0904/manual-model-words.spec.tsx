@@ -133,7 +133,7 @@ describe('A MiMo plan alone', () => {
       expect(p.button).toBe('issue-endpoints')
       expect(p.all).not.toMatch(RENAME)
       expect(p.all).not.toMatch(/线路不可用|Route unavailable/)
-      expect(p.header).not.toMatch(/稍后自动更新|Will update automatically/)
+      expect(p.header).not.toMatch(/稍后自动刷新用量|Usage will refresh automatically|稍后自动更新|Will update automatically/)
     }
     d.ticked.add(MIMO_MODEL)
     expect(await d.says()).toEqual(SAY.choose)
@@ -367,9 +367,9 @@ describe('Beside other accounts', () => {
 describe('Right after adding the account', () => {
   const plan = (route: string) => ({ subscription: route, displayName: '我的账号' }) as unknown as AccountPlan
   const text = (route: string, bound: object, lang: Lang) => { setLocale(lang); const s = checkResult(plan(route), bound); return s.kind === 'idle' ? '' : s.text() }
-  it.each(MIMO)('%s: the key passed, and a model has to be selected', route => {
-    expect(text(route, { verified: true }, 'zh')).toBe('已加上「我的账号」。密钥已通过检查。它不能用 Flash 1214，要手动选模型：到「管理线路和账号」的「模型菜单里放哪些」勾选一个，再到模型菜单的「智能订阅」下面选它。')
-    expect(text(route, { verified: true }, 'en')).toMatch(/Key verified\. It can’t use Flash 1214\. Tick a model .* select it under Smart Subscription/)
+  it.each(MIMO)('%s: usage was checked, and a model has to be selected', route => {
+    expect(text(route, { verified: true }, 'zh')).toBe('已加上「我的账号」。已查到用量。它不能用 Flash 1214，要手动选模型：到「管理线路和账号」的「模型菜单里放哪些」勾选一个，再到模型菜单的「智能订阅」下面选它。')
+    expect(text(route, { verified: true }, 'en')).toMatch(/Usage check passed\. It can’t use Flash 1214\. Tick a model .* select it under Smart Subscription/)
     expect(text(route, { verified: true }, 'en')).not.toMatch(/ready to use/)
     expect(text(route, { verified: true, reason: 'QUOTA_LOW' }, 'zh')).toBe('已加上「我的账号」。额度用完，暂时不会用它。')
     expect(text(route, { verified: false, reason: 'SERVICE_HTTP_401' }, 'zh')).toMatch(/密钥没通过检查/)
@@ -380,9 +380,15 @@ describe('Right after adding the account', () => {
     expect(text(QIANFAN, bound, 'zh')).toBe('「我的账号」已加上，还没开始用。请点输入栏的闪电，到「管理线路和账号」勾上它的确认，再勾选要用的模型，然后到模型菜单的「智能订阅」下面选它。')
     expect(text(QIANFAN, bound, 'en')).toMatch(/confirm it in Manage routes & accounts\. Tick a model there too, then select it under Smart Subscription/)
   })
-  it('plans with Flash 1214 read as before', () => {
-    expect(text('stepfun-step-plan-cn', { verified: true }, 'zh')).toBe('已加上「我的账号」。密钥已通过检查，可以用了。')
-    expect(text(GO, { verified: true }, 'zh')).toBe('已加上「我的账号」。密钥已通过检查，可以用了。用 1214 前先在 Privacy › Regions 选 Global。')
+  it('keeps prepaid confirmation and usage readings distinct', () => {
+    const prepaid = { verified: true }
+    const route = 'stepfun-step-plan-global'
+    expect(text(route, prepaid, 'zh')).toMatch(/已核实为预付费.*不提供用量读数.*勾上它的确认/)
+    expect(text(route, prepaid, 'en')).toMatch(/Prepaid billing confirmed.*does not report usage.*confirm it/)
+  })
+  it('describes usage checks for plans with Flash 1214', () => {
+    expect(text('stepfun-step-plan-cn', { verified: true }, 'zh')).toBe('已加上「我的账号」。已查到用量。')
+    expect(text(GO, { verified: true }, 'zh')).toBe('已加上「我的账号」。已查到用量。用 1214 前先在 Privacy › Regions 选 Global。')
     expect(text(QWEN, { verified: false, reason: 'UNSUPPORTED_QUOTA_KIND' }, 'zh')).toBe('「我的账号」已加上，还没开始用。请点输入栏的闪电，到「管理线路和账号」勾上它的确认。')
   })
 })

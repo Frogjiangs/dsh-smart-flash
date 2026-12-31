@@ -12,7 +12,7 @@ import { pickedNote } from '../../../subscription/client-home.tsx'
 import { resetLocaleForTests, setLocale } from '../../../subscription/client-i18n.ts'
 import { diagnoseRouteMeter, routesOf, statusLine, type LiveViewExt } from '../../../subscription/client-live.tsx'
 import type { LiveBinding } from '../../../subscription/contracts.ts'
-import { Lines } from '../../../subscription/lines.ts'
+import { Lines, offIn } from '../../../subscription/lines.ts'
 import { getCatalogProfile } from '../../../subscription/profiles/catalog-0615.mjs'
 import { cleanups, click, mountDock, fakeDirectory } from '../subscription-ui/fixture.tsx'
 import { served } from '../subscription-ui/served.ts'
@@ -21,7 +21,7 @@ const TENCENT = 'tencent-tokenhub-personal', QWEN = 'qwen-token-plan-individual-
 const COMMAND = 'work-command'
 const QIANFAN = 'baidu-qianfan-token-personal', OLD_FLASH = 'deepseek-v4.1-flash-1214', MANUAL_FLASH = 'deepseek-v4.1-flash-1017'
 const LANGS = ['zh', 'en'] as const, SESSION = 'chat-1', HOUR = 3_600_000
-const WAITING = /会自动再查|稍后自动更新|待更新|Retrying automatically|Will update automatically|Update pending/
+const WAITING = /会自动再查|稍后自动刷新用量|待更新|Retrying automatically|Usage will refresh automatically|Update pending/
 const REFRESH = /刷新用量|Refresh usage/
 const NOT_PREPAID = /未核实为预付费|prepaid billing not verified/i
 
@@ -97,6 +97,7 @@ function deskAt(file: string | undefined, ...added: string[]) {
       const at = (sel: string) => dock.panel()!.querySelector(sel)?.textContent ?? ''
       const shown = {
         note: at('[data-sfl="picked-note"]'), header: at('[data-sfl="status"]'), callout: at('[data-sfl="actionable-issue"]'),
+        officialOn: dock.panel()!.querySelector('[data-sfl="official-row"] [role="switch"]')?.getAttribute('aria-checked'),
         cards: Object.fromEntries([...dock.panel()!.querySelectorAll<HTMLElement>('[data-sfl-line]')].map(el => [el.dataset.sflLine, el.textContent + ' ' + el.getAttribute('aria-label')])) as Record<string, string>,
         details: at('[data-sfl="capacity-section"]'), all: dock.panel()!.textContent ?? '',
       }
@@ -311,6 +312,81 @@ describe('Only claim what this configuration and the selected model can do', () 
     await d.lines.refresh()
     expect(await d.goes()).toBe('go')
   })
+  const repairs = [
+    { issue: 'SUBSCRIPTION_TRAILING_SLASH', reason: { zh: /末尾有多余的斜杠/, en: /extra trailing slashes/i },
+      repair: { zh: /设置 → 模型.*斜杠减到一个.*刷新用量/, en: /Settings → Models.*leave one slash.*refresh usage/i } },
+    { issue: 'SUBSCRIPTION_MODEL_URL', reason: { zh: /模型的单独地址与套餐地址不一致/, en: /model URL differs from the plan URL/i },
+      repair: { zh: /备份.*移除.*baseURL.*保留供应商地址.*刷新用量/, en: /back up.*remove the extra baseURL.*keep the provider URL.*refresh usage/i } },
+  ] as const
+  const paused = /自动使用官方余额已暂停|Auto use of Official Balance is paused/
+  const retired = /千帆|Qianfan|1017|地区|region|SUBSCRIPTION_/
+  it.each(['go', 'ollama'].flatMap(route => repairs.map(repair => ({ route, ...repair }))))(
+    'protects official balance and shows the $issue repair for $route', async ({ route, issue, reason, repair }) => {
+    const d = desk(route, OFFICIAL)
+    await d.lines.refresh()
+    d.errors[route] = issue
+    d.lines.invalidateProviders()
+    expect(d.view().manualPaymentFor).toBe(route)
+    expect(d.view().manualPaymentIssue).toBe(issue)
+    expect(d.view().autoMayBill).toBeUndefined()
+    expect(d.view().nextAuto).toBeUndefined()
+    expect(await d.goes()).toBe('nowhere')
+    for (const lang of LANGS) {
+      setLocale(lang)
+      const screen = await d.panel()
+      expect(screen.cards[route]).toMatch(reason[lang])
+      expect(screen.callout).toMatch(reason[lang])
+      expect(screen.callout).toMatch(repair[lang])
+      expect(screen.callout).toMatch(paused)
+      expect(screen.callout).not.toMatch(retired)
+      expect(screen.callout).not.toMatch(/关掉官方余额|Turn off official balance/i)
+      expect(screen.officialOn).toBe('true')
+    }
+    d.lines.pick(SESSION, OFFICIAL, 'user')
+    expect(await d.goes()).toBe(OFFICIAL)
+    expect((await d.panel()).callout).not.toMatch(paused)
+
+    d.lines.pick(SESSION, 'auto', 'user')
+    d.turn(route, false)
+    expect(d.view().manualPaymentFor).toBeUndefined()
+    expect(d.view().manualPaymentIssue).toBeUndefined()
+    expect(d.view().autoMayBill).toBe(true)
+    expect(await d.goes()).toBe(OFFICIAL)
+    expect((await d.panel()).callout).not.toMatch(paused)
+
+    d.turn(route, true)
+    expect(d.view().manualPaymentIssue).toBe(issue)
+    expect(await d.goes()).toBe('nowhere')
+    d.turn(OFFICIAL, false)
+    expect(d.lines.isOfficialEnabled(), 'ordinary edits preserve the payment switch').toBe(true)
+    d.lines.save(offIn(d.lines.endpointPlan()), true)
+    expect(d.lines.isOfficialEnabled()).toBe(false)
+    expect(d.view().autoMayBill).toBeUndefined()
+    const off = await d.panel()
+    expect(off.officialOn).toBe('false')
+    expect(off.callout).toMatch(repair.en)
+    expect(await d.goes()).toBe('nowhere')
+    delete d.errors[route]
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    expect(d.view().manualPaymentFor).toBeUndefined()
+    expect(d.view().manualPaymentIssue).toBeUndefined()
+    expect(await d.goes()).toBe(route)
+    expect((await d.panel()).callout).not.toMatch(paused)
+  })
+  it('leaves the existing balance fallback and repair for other address formats', async () => {
+    const d = desk('go', OFFICIAL)
+    await d.lines.refresh()
+    d.errors.go = 'SUBSCRIPTION_URL_FORMAT'
+    d.lines.invalidateProviders()
+    expect(d.view().manualPaymentIssue).toBeUndefined()
+    expect(d.view().autoMayBill).toBe(true)
+    expect(await d.goes()).toBe(OFFICIAL)
+    const screen = await d.panel()
+    expect(screen.callout).toMatch(/官方余额.*扣费.*关掉.*地址格式/)
+    expect(screen.callout).not.toMatch(paused)
+    expect(screen.officialOn).toBe('true')
+  })
   it('labels the last subscription reply and hides predictions when another model is selected', async () => {
     const d=desk('go')
     await d.lines.refresh()
@@ -465,7 +541,7 @@ describe('A StepFun account that is not prepaid', () => {
     d.reads.go = () => 'SERVICE_HTTP_503'
     await d.lines.refresh()
     p = await d.panel()
-    expect(p.header).toMatch(/^StepFun 未核实为预付费 · Go 待更新 .*稍后自动更新$/)
+    expect(p.header).toMatch(/^StepFun 未核实为预付费 · Go 待更新 .*稍后自动刷新用量$/)
     expect(p.cards[STEP]).not.toMatch(WAITING)
   })
   it('does not call a check that failed for another reason a verdict', async () => {
@@ -574,7 +650,7 @@ describe('Answered usage checks that need attention', () => {
     d.reads.go = () => 'SERVICE_HTTP_503'
     await d.lines.refresh()
     p = await d.panel()
-    expect(p.header).toMatch(/管理密钥无效.*Go 待更新.*稍后自动更新/)
+    expect(p.header).toMatch(/管理密钥无效.*Go 待更新.*稍后自动刷新用量/)
     expect(p.cards[ZEN]).not.toMatch(WAITING)
     d.reads[ZEN] = READS[ZEN]!
     await d.lines.refresh()
@@ -616,7 +692,7 @@ describe('A plan without any quota lookup', () => {
     expect(header(d.view())).toMatch(/^Go 待更新 · 没读到用量，会自动再查$/)
     d.reads.go = READS.go!
     await d.lines.refresh()
-    expect(header(d.view())).toMatch(/^自动更新 · /)
+    expect(header(d.view())).toMatch(/^用量已刷新 · /)
   })
   it('beside a plan whose lookup is only not set up, says that no reading is available', async () => {
     const d = desk(QWEN, ZEN)

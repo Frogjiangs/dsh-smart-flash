@@ -1,21 +1,28 @@
 /** What people are shown: every line on the panel, what a waiting message waits for, why one left without a seat. */
+import { ADDRESS_CODES, ADDRESS_ISSUES, isAddressIssue } from './address-issues.ts'
 import type { LimitSource } from '../src/endpoints.ts'
-import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isAllowedChannel, isOfficialBalanceRoute } from './channels.ts'
-import { DEFAULT_WEIGHT, backOf, homeOf, leaves, noneOf, placesOf, preview, refused, works, type Decision, type LineNow, type None, type Place, type Preview } from './choose.ts'
+import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isAllowedChannel, isOfficialBalanceRoute, planGuideRef } from './channels.ts'
+import { DEFAULT_WEIGHT, backOf, homeOf, leaves, noneOf, pickedNext, placesOf, preview, refused, works, type Decision, type LineNow, type None, type Place, type Preview } from './choose.ts'
+import { belowMinimum, SMALL_WINDOW } from './compaction.ts'
+import { activeAfterEdits } from './active-requests.ts'
+import { freeInLine, groupStats, totalSeats } from './choose-share.ts'
 import { BINDING_HELP, BINDING_MISMATCH, OFFICIAL_UNSET, PAYMENT_RECOVERY } from './contracts.ts'
 import type {
   LiveAccountMeter, LiveChannelInfo, LiveEndpointStatus, LiveGroupCache, LiveGroupStatus, LiveMeter, LiveSharePolicy, LiveStatus, LiveView, LiveWaitDetail,
 } from './contracts.ts'
-import { doubleNow } from './double-hours.ts'
+import { peakKeyFor } from './double-hours.ts'
 import { CATALOG_UNREADABLE_REASON, CHECK_PLAN, NOT_IN_DSH, OFFICIAL_EMPTY, PAUSED, PAYMENT_SOURCE_UNAVAILABLE, READ_AGAIN, RESTING, type NoLine } from './failures.ts'
 import { READ_REFUSED, isOld, saidBack, nearestStatus, statusOf, mismatchedBinding } from './line-health-helpers.ts'
 export { nearestStatus, statusOf }
-import { CACHE_WINDOW, type Line, type LinesState, type LiveWait, type Waiter, type Want } from './lines-state.ts'
+import { CACHE_WINDOW, type Line, type LinesState, type LiveWait, type Sess, type Waiter, type Want } from './lines-state.ts'
 import { MANUAL_WORDS, manualStep, withoutManual } from './manual-models.ts'
 import { sharePolicy } from './owner-settings.ts'
 import { peakHoursFor } from './profiles/builtin.ts'
 import { readHold } from './quota-adapters/read-hold.mjs'
+import { receiptProjection } from './receipt-binding.ts'
 import { WORK_SESSION_PREFIX, followersOf, peekSess } from './sessions.ts'
+
+export { noteSentAccount } from './receipt-binding.ts'
 
 export type LinesView = LiveView & { groups: LiveGroupStatus[]; sharePolicy: LiveSharePolicy }
 const fmtRemainPct = (pct: number): string => !(pct > 0) ? '0%' : pct < 1 ? '<1%' : pct >= 100 ? '100%' : `${Math.floor(pct)}%`
@@ -40,7 +47,7 @@ function groupCache(own: readonly Line[]): LiveGroupCache | undefined {
 
 /** Custom routes can inherit a quota profile, just as in choose.ts. */
 function peakInfo(route: string, quota: string, now: number, model?: string): Pick<LiveChannelInfo, 'peakMultiplier' | 'peakEndsAt'> {
-  const key = doubleNow(route, now, model) ? route : doubleNow(quota, now, model) ? quota : undefined
+  const key = peakKeyFor(route, quota, now, model)
   if (key === undefined) return {}
   const date = new Date(now), hour = date.getUTCHours()
   const range = peakHoursFor(key)?.find(([from, to]) => from <= hour && hour < to)
@@ -48,11 +55,9 @@ function peakInfo(route: string, quota: string, now: number, model?: string): Pi
 }
 
 function explainIdle(accounts: LiveAccountMeter[], groups: LiveGroupStatus[], channels: LiveChannelInfo[],
-  policy: LiveSharePolicy, preferred: string | undefined, places: readonly Place[]): void {
+  policy: LiveSharePolicy, places: readonly Place[], next: { pick: string; group?: string; kept?: string; peak?: string }): void {
   const subscriptions = new Set(channels.filter(c => c.billing === 'subscription').map(c => c.id))
-  const peak = new Set(channels.filter(c => c.peakMultiplier === 2).map(c => c.id))
   const subs = accounts.filter(a => subscriptions.has(a.route)), usable = subs.filter(a => a.usable)
-  const regular = usable.some(a => !peak.has(a.route))
   const first = policy.order.find(id => usable.some(a => a.group === id)) ?? usable[0]?.group
   for (const a of subs) {
     if (a.inFlight !== 0 || a.status?.confirm || a.status?.billing || a.status?.usagePending || a.status?.bindingMismatch) continue
@@ -62,31 +67,32 @@ function explainIdle(accounts: LiveAccountMeter[], groups: LiveGroupStatus[], ch
     if (kind === 'quota' || kind === 'floor') a.idleReason = 'quota'
     else if (kind === 'rate') a.idleReason = 'rate'
     else if (!a.usable || kind === 'fault' || kind === 'key' || kind === 'permission' || kind === 'signin') a.idleReason = 'fault'
+    else if (a.group === next.group || a.route === next.pick) continue
     else if (policy.mode === 'ratio' && (policy.weights[a.group] ?? DEFAULT_WEIGHT) === 0) a.idleReason = 'weight-0'
     else if (groups.find(g => g.id === a.group)?.speed?.quality === 'degraded') a.idleReason = 'slow'
-    else if (regular && peak.has(a.route)) a.idleReason = 'peak-2x'
+    else if (a.group === next.peak) a.idleReason = 'peak-2x'
     else if (policy.mode === 'order' && first !== a.group) a.idleReason = 'order'
-    else if (preferred !== undefined && preferred !== a.group) a.idleReason = 'sticky'
+    else if (next.kept !== undefined && next.kept !== a.group) a.idleReason = 'sticky'
     else if (places.some(p => p.line.group === a.group && p.seat === 'kept')) a.idleReason = 'reserved'
   }
 }
 
 /** `model`: the conversation's, when it is not Flash 1214. Everything said about a line is about that one. */
-export function view(state: LinesState, sessionId: string, model?: string): LinesView {
+export function view(state: LinesState, sessionId: string, model?: string, earlier?: (id: string) => Sess['account']): LinesView {
   const now = Date.now()
   const s = peekSess(state, sessionId)
   const pick = state.pickOf(sessionId, model)
-  const lines = [...state.lines.values()].map(l => state.as(l, model)), facts = state.facts(model)
-  // Account-level capacity clamp (INV-01): group/account/channel/total caps never double across multi-key groups.
-  const sumCap = (subset: readonly Line[]): number => {
-    const byG = new Map<string, number>()
-    for (const l of subset) byG.set(l.ep.group, (byG.get(l.ep.group) ?? 0) + state.limit(l))
-    let total = 0
-    for (const [gid, sum] of byG) total += Math.min(sum, state.groupCap(gid))
-    return total
-  }
+  const pools = state.sharedLimits(), poolOf = (id: string) => pools.get(id)?.id ?? id
+  const lines = [...state.lines.values()].map(l => state.as(l, model)), facts = state.facts(model, undefined, pools)
+  // Use the same account and per-key bounds as admission. Preserve the per-group controls.
+  const stats = groupStats(facts), byId = new Map(facts.map(l => [l.id, l]))
+  // The same key can be full through a sibling, even when this row has zero requests.
+  const fits = (l: Line) => !belowMinimum(byId.get(l.ep.id)?.window)
+  const atCapacity = (l: Line): boolean => freeInLine(byId.get(l.ep.id)!, stats) === 0
+  const sumCap = (subset: readonly Line[]): number => totalSeats(subset.map(l => byId.get(l.ep.id)!), stats)
   const effGroup = (gid: string): number => sumCap(lines.filter(l => l.ep.group === gid && l.ep.enabled))
-  const source = (l: Line): LimitSource => l.fixed !== undefined ? 'user' : l.limit !== l.ep.limit || state.groupLearned.has(l.ep.group) ? 'learned'
+  const source = (l: Line): LimitSource => l.fixed !== undefined ? 'user' : l.limit !== l.ep.limit || state.groupLearned.has(l.ep.group)
+    || state.groupLearned.has(pools.get(l.ep.group)?.tag ?? '') ? 'learned'
     : l.ep.limitSource ?? (state.d.registry.get(l.ep.route)?.limitSource === 'official' ? 'official' : 'default')
   const resetDays = new Map(state.plan.groups.flatMap(g => g.monthlyResetDay === undefined ? [] : [[g.id, { monthlyResetDay: g.monthlyResetDay }]]))
   const resetDayOf = (group: string): { monthlyResetDay?: number } => resetDays.get(group) ?? {}
@@ -95,7 +101,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     // A deleted custom account has no registered route. Keep it visible even when normalization switched it off.
     if (problem === 'PROVIDER_REMOVED' && !DEFAULT_REGISTRY.get(l.ep.route)) return [l, { kind: 'gone' } as LiveStatus] as const
     return [l, statusOf({
-      ...l, busy: l.slots.busy, limit: state.limit(l), on: state.on(l.ep), problem, manual: manualStep(state, l, model),
+      ...l, busy: l.slots.busy, limit: state.limit(l), atCapacity: atCapacity(l), on: state.on(l.ep), problem, manual: manualStep(state, l, model),
       insufficient: state.paid(l) && state.insufficient !== undefined, confirm: state.needsConsent(l),
       metered: !state.paid(l) && state.d.registry.get(l.ep.route)?.quota !== 'none', ...resetDayOf(l.ep.group),
     }, now)] as const
@@ -103,28 +109,30 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
   const statusFor = (own: readonly Line[]) => nearestStatus(own.map(l => statuses.get(l)!), own.some(l => l.slots.busy > 0))
   const shown = (m: LiveMeter): LiveMeter => isOld(m, now) ? { ...m, stale: true } : { ...m }
   const endpoints: LiveEndpointStatus[] = lines.map(l => {
-    const usable = state.usable(l, model)
+    const usable = fits(l) && state.usable(l, model)
     // On and confirmed, but nothing is sent before its quota is read again. That is a rest, not 「已停用」. A plan with nothing
     // to read or to confirm (Ark) can never be proven and stays off.
     const provable = DEFAULT_REGISTRY.get(l.ep.route)?.catalog?.overageConsent !== undefined || state.d.registry.get(l.ep.route)?.quota !== 'none'
     const held = !usable && provable && state.on(l.ep) && !state.needsConsent(l) && state.needsProof(l) && state.safeTarget(l, model) !== undefined
     const inUse = usable || held
     // Not in DSH yet (「未接入」, the panel's 「去「设置 → 模型」加账号」) and paused lines are a fault to fix, not 「已停用」.
-    const notSetUp = !usable && state.notSetUp(l, model)
+    const notSetUp = !usable && (state.notSetUp(l, model) || (!fits(l) && state.on(l.ep)))
     const paused = inUse ? l.paused : undefined
     const resting = inUse && paused === undefined && (l.restUntil > now || l.spent !== undefined)
     const retryAt = backOf(l, now)
     const offInsuff = state.paid(l) && state.insufficient !== undefined
     const status = statuses.get(l)!
     const reason = status.paymentSourceUnavailable ? PAYMENT_SOURCE_UNAVAILABLE
+      : status.windowTooSmall ? SMALL_WINDOW[0]
+      : status.addressIssue ? ADDRESS_ISSUES[status.addressIssue][0]
       : status.bindingMismatch ? BINDING_MISMATCH
       : offInsuff ? OFFICIAL_EMPTY : notSetUp ? ['gone', 'unset', 'login'].includes(status.kind) ? NOT_IN_DSH : state.problem(l, model) === 'CATALOG_UNREADABLE' ? CATALOG_UNREADABLE_REASON : undefined
       : paused ? PAUSED[paused] : resting && !status.billing && !status.usagePending ? RESTING[l.spent ? 'quota' : l.restKind ?? 'fault'] : undefined
-    const gl = effGroup(l.ep.group), groupInFlight = state.groupBusy(l.ep.group)
+    const gl = effGroup(l.ep.group), groupInFlight = pools.get(l.ep.group)?.busy ?? state.groupBusy(l.ep.group)
     return {
       ...l.ep, limit: state.limit(l), limitMode: state.paid(l) || l.fixed !== undefined ? 'fixed' : 'auto', limitSource: source(l),
       inFlight: l.slots.busy, groupInFlight, groupLimit: gl,
-      state: notSetUp || paused || resting || held ? 'cooldown' : !usable ? 'disabled' : l.slots.busy >= state.limit(l) || (gl > 0 && groupInFlight >= gl) ? 'full' : 'ready',
+      state: notSetUp || paused || resting || held ? 'cooldown' : !usable ? 'disabled' : atCapacity(l) ? 'full' : 'ready',
       ...resting && retryAt !== undefined && retryAt > now ? { retryAtMs: retryAt } : {},
       status,
       checkState: notSetUp || paused ? 'fail' : !inUse ? 'off' : resting || held ? 'cooldown' : 'ok',
@@ -140,6 +148,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     const degraded = sampled !== undefined && ((sampled.qualityUntil !== undefined && now < sampled.qualityUntil) || (sampled.degradedRun ?? 0) >= 3)
     return {
       id: g.id, route: g.route, label: g.label, limit: effGroup(g.id) || state.groupCap(g.id),
+      ...pools.has(g.id) ? { capacityGroup: poolOf(g.id), capacityLimit: pools.get(g.id)!.limit, capacityBusy: pools.get(g.id)!.busy } : {},
       limitSource: own[0] ? source(own[0]) : 'default',
       limitMode: isOfficialBalanceRoute(g.route) || own.some(l => l.fixed !== undefined) ? 'fixed' : 'auto',
       inFlight: state.groupBusy(g.id), ...rest > now ? { retryAtMs: rest } : {}, ...resetDayOf(g.id),
@@ -169,7 +178,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     const ch = state.d.registry.get(route)
     if (!ch || !isAllowedChannel(ch)) return []
     const own = lines.filter(l => l.ep.route === route)
-    const on = own.filter(l => state.usable(l, model))
+    const on = own.filter(l => fits(l) && state.usable(l, model))
     const enabled = own.some(l => state.on(l.ep))
     const pending = ch.catalog?.overageConsent ? own.filter(l => state.consent.pending(l.ep.id)).map(l => l.ep.id) : []
     return [{
@@ -177,7 +186,7 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
       ...(ch.enrollment ? { enrollment: ch.enrollment } : {}), ...(ch.overageWarning ? { overageWarning: ch.overageWarning } : {}),
       ...(ch.catalog?.overageConsent ? { overageConsent: { kind: ch.catalog.overageConsent,
         confirmed: own.filter(l => state.consent.has(l.ep.id)).map(l => l.ep.id), ...pending.length ? { pending } : {} } } : {}),
-      ...peakInfo(route, ch.quota, now, model),
+      ...peakInfo(route, ch.quota, now, model), ...planGuideRef(ch),
       enabled, ...route === OFFICIAL_BALANCE_ROUTE && enabled ? { paidApproved: true } : {},
       limit: sumCap(on) || sumCap(own) || ch.defaultLimit,
       limitSource: own[0] ? source(own[0]) : ch.limitSource,
@@ -186,37 +195,50 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     }]
   })
   const t3View = !sessionId.trim() || state.isSubscriptionOnly(sessionId) || sessionId.startsWith(WORK_SESSION_PREFIX)
-  const manualPaymentFor = state.manualPaymentFor(model)
-  const pays = !t3View && model === undefined && !manualPaymentFor
+  const manual = facts.find(l => l.paymentHold)
+  const pays = !t3View && model === undefined && !manual
   const next = preview(facts, state.rule, now, pays, model)
+  const accountReceipts = receiptProjection(state, s.receipts)
   const accounts: LiveAccountMeter[] = state.plan.groups.flatMap(g => {
     if (!state.allowedRoute(g.route)) return []
     const own = lines.filter(l => l.ep.group === g.id && state.on(l.ep))
     if (!own.length) return []
-    // One key whose reading failed must not hide the numbers another key of the same account read.
-    const meter = own.flatMap(l => l.meter ?? []).sort((a, b) => +!!a.readFailed - +!!b.readFailed || b.checkedAt - a.checkedAt)[0]
+    // Retain each group's identity for warming, routing settings and conversation history.
+    const pool = pools.get(g.id)
+    const peers = pool ? lines.filter(l => pool.groups.has(l.ep.group) && state.on(l.ep)) : own
+    const meter = accountReceipts.accountMeter(own, peers)
     return [{
       route: g.route, group: g.id, label: g.label, endpointIds: own.map(l => l.ep.id), ...meter ? { meter: shown(meter) } : {}, status: statusFor(own), ...resetDayOf(g.id),
       limit: sumCap(own), limitSource: source(own[0]!), inFlight: own.reduce((n, l) => n + l.slots.busy, 0),
-      usable: own.some(l => state.usable(l, model) && works(l, now)),
+      usable: own.some(l => fits(l) && state.usable(l, model) && works(l, now)),
       ...own.some(l => l.ep.id === next?.line.id) ? { autoNext: true as const } : {},
     }]
   })
-  const totalLimit = sumCap(lines.filter(l => state.usable(l, model)))
-  const totalUsableLimit = sumCap(lines.filter(l => state.usable(l, model) && works(l, now)))
-  const totalInFlight = lines.reduce((n, l) => n + l.slots.busy, 0)
+  const totalLimit = sumCap(lines.filter(l => fits(l) && state.usable(l, model)))
+  const totalUsableLimit = sumCap(lines.filter(l => fits(l) && state.usable(l, model) && works(l, now)))
+  const totalInFlight = state.seats.size
   const userTotal = state.modes.totalLimit
   const atTotalCap = userTotal !== undefined && totalInFlight >= userTotal
   const queuedByTotalCap = atTotalCap ? state.queue.filter(w => !w.want.aux).length : 0
-  const home = pick === 'auto' ? homeOf(s.account, facts) : undefined
+  // Mirror acquire's history preference without reviving removed accounts or reserving a slot.
+  const prior = !s.account && !s.sent && sessionId ? earlier?.(sessionId) : undefined
+  const account = s.account ?? (prior && !state.left.has(`${prior.id} ${prior.provider}`) ? prior : undefined)
+  const home = pick === 'auto' ? homeOf(account, facts) : undefined
   const kept = home && works(home, now) ? home : undefined
-  // 停在明显慢的那家：下一条消息会换去哪，首选就写哪。T3 和子任务不自动换；正在答的那一笔还没成功，先不说。
+  // Predict a switch only for an idle foreground conversation. A peak multiplier does not by itself imply a switch.
   const bgView = t3View || s.follow !== undefined
-  const quicker = !bgView && kept && ![...state.seats].some(x => x.sessionId === sessionId && !x.warmEndpoint) ? leaves(s.account, facts, state.rule, now, pays, model) : undefined
-  const preferred = quicker ?? kept
+  const size = account?.inputTokens
+  const change = !bgView && kept && ![...state.seats].some(x => x.sessionId === sessionId && !x.warmEndpoint)
+    ? leaves(account, facts, state.rule, now, pays, model, size, state.declinedRoute(sessionId, model, size)) : undefined
+  const preferred = change ?? kept
+  const pickedTarget = pick !== 'auto' && !bgView
+    ? pickedNext(pick, account, facts, state.rule, now, pays, model, size, state.declinedRoute(sessionId, model, size)) : undefined
   const policy = sharePolicy(state)
   const waiter = state.queue.find(w => !w.want.aux && w.want.sessionId === sessionId && w.want.model === model)
-  explainIdle(accounts, groups, channels, policy, quicker ? undefined : kept?.group, waiter ? state.choose(waiter, now, facts).places : [])
+  explainIdle(accounts, groups, channels, policy, waiter ? state.choose(waiter, now, facts).places : [], {
+    pick, group: pick === 'auto' ? preferred?.group ?? next?.line.group : pickedTarget?.group,
+    kept: change ? undefined : kept?.group, peak: change?.why === 'peak' ? kept?.group : undefined,
+  })
   const picked = s.picked?.by === 'fallback' ? undefined : s.picked
   const followers = followersOf(state, sessionId, model)
   const message = s.picked?.by === 'fallback' ? s.picked.note : undefined
@@ -226,16 +248,19 @@ export function view(state: LinesState, sessionId: string, model?: string): Line
     : modesBad ? '并发设置读不了，已用默认'
     : undefined
   return {
-    revision: state.version, ...manualPaymentFor ? { manualPaymentFor } : {},
+    revision: state.version, ...manual ? { manualPaymentFor: manual.route } : {},
+    ...isAddressIssue(manual?.paymentHold) ? { manualPaymentIssue: manual.paymentHold } : {},
+    ...pays && pick === 'auto' && facts.some(l => l.on && l.at && isOfficialBalanceRoute(l.route)) ? { autoMayBill: true as const } : {},
     endpointPlan: structuredClone(state.plan), endpoints, groups, pick, ...picked ? { picked: { ...picked } } : {},
     ...s.last ? { active: s.last } : {}, meters,
     routeStatus: Object.fromEntries(routes.map(r => [r, statusFor(lines.filter(l => l.ep.route === r))])),
-    ...preferred ? { preferredEndpoint: preferred.id } : {},
+    ...preferred ? { preferredEndpoint: preferred.id } : {}, ...prior ? { earlierSubscription: true as const } : {},
+    ...pickedTarget ? { pickedEndpoint: pickedTarget.id } : {},
     ...followers ? { followers } : {},
-    receipts: s.receipts?.map(r => ({ ...r })) ?? [],
+    receipts: accountReceipts.receipts(),
     channels, accounts,
     capacity: {
-      totalUsableLimit, atTotalCap, queuedByTotalCap,
+      totalUsableLimit, atTotalCap, queuedByTotalCap, ...activeAfterEdits(state, poolOf),
       totalLimit, totalInFlight, totalEffectiveLimit: userTotal === undefined ? totalLimit : Math.min(totalLimit, userTotal),
       ...userTotal === undefined ? {} : { userTotalLimit: userTotal },
     },
@@ -259,6 +284,7 @@ function waitOf(state: LinesState, w: Waiter, facts?: LineNow[]): LiveWait {
     return { reason: first.place.seat === 'checking' ? 'quota_check' : 'capacity', route: first.place.line.route,
       accountWait: true, since, until: seat }
   }
+  if (d.kind === 'wait' && d.keyWait) return { reason: on === 'rest' ? 'rate_limited' : 'capacity', since, until: d.wakeAt }
   const onlyPaid = on === 'seat' && d.places.some(p => p.line.paid && !p.out) && !d.places.some(p => !p.line.paid && !p.out)
   const routes = new Set((onlyPaid ? d.places.filter(p => p.line.paid) : d.places).map(p => p.line.route))
   // Promise a reset time only for a quota known to be exhausted.
@@ -286,6 +312,7 @@ export function waitDetail(state: LinesState, id: string): LiveWaitDetail | unde
   const waitsFor = first && !reserved && d.places.some(p => p !== first.place && !p.line.paid && works(p.line, first.until))
     ? { endpointId: first.place.line.id, until: first.until } : undefined
   // Under the user's cap on all lines the official line may be closed to it as well ('kept').
+  if (d.kind === 'wait' && d.keyWait) return { position: at + 1, ahead: at, keyWait: true, paysFrom: d.wakeAt }
   const pays = first
     ? d.places.some(p => p.line.paid && p.seat !== 'kept' && works(p.line, first.until)) ? first.until : undefined
     : !first && d.places.some(p => p.line.paid && p.seat !== 'kept') ? 0 : undefined
@@ -338,6 +365,7 @@ export const noneWords = (none: None, facts: readonly LineNow[], model: string |
   ? { lines: none.lines.length, full: 0, out: (['auth', 'login', 'permission', 'region', 'model'] as const).filter(k => none.lines.some(l => l.paused === k)) }
   : { say: NONE_WORDS[none.why] }
 const NONE_WORDS = {
+  ...ADDRESS_ISSUES,
   absent: ['现在开着的账号都没有这个模型', '请在「设置 → 模型」给账号加上它，或者在模型菜单换一个'],
   unset: ['还没加订阅账号', '请点输入栏的闪电，加一个 OpenCode Go 或 Ollama Cloud 账号'],
   linkable: ['DSH 里已有可接入的订阅账号', '请点输入栏的闪电 →「加账号」，在「已有账号」里核对密钥并接入'],
@@ -349,7 +377,7 @@ const NONE_WORDS = {
   key: ['订阅账号的密钥无效，暂时不用它', '请到 DSH「设置 → 模型」核对密钥，改好后再发一次'],
   'usage-key': ['查用量的管理密钥无效，暂时不用这个账号', '请点输入栏的闪电，到「管理线路和账号」更换它的管理密钥'],
   refused: ['服务商拒绝了用量查询，暂时不用这个账号', '请到服务商控制台核对账号状态和密钥权限，然后刷新用量'],
-  binding: [BINDING_MISMATCH, BINDING_HELP],
+  binding: [BINDING_MISMATCH, BINDING_HELP], window: SMALL_WINDOW,
   unproven: ['订阅账号还没通过核实，暂时不用它', READ_AGAIN],
   off: ['没有开着的订阅账号', '请点输入栏的闪电，到「管理线路和账号」打开一个'],
   unfit: ['没有线路能接这条消息', '请点输入栏的闪电，到「管理线路和账号」再打开一条订阅线路'], ...MANUAL_WORDS,
@@ -357,7 +385,7 @@ const NONE_WORDS = {
 const NONE: ReadonlySet<string> = new Set()
 
 /** What keeps the subscriptions from taking anything, nearest to working first. */
-const HOLDS = ['confirm', 'postpaid', 'billing', 'terms', 'key', 'usage-key', 'refused', 'binding', 'unproven', 'choose', 'tick', 'consent', 'add', 'absent', 'off'] as const
+const HOLDS = ['confirm', 'postpaid', 'billing', 'terms', 'key', 'usage-key', 'refused', ...ADDRESS_CODES, 'binding', 'window', 'unproven', 'choose', 'tick', 'consent', 'add', 'absent', 'off'] as const
 /** DSH holds no account for the row. Go and Ollama have one from the start, switched on, whether or not the user has a plan. */
 const NO_ACCOUNT: ReadonlySet<string | undefined> = new Set(['PROVIDER_NOT_CONFIGURED', 'PROVIDER_REMOVED', 'SUBSCRIPTION_ONLY'])
 const NO_MODEL: ReadonlySet<string | undefined> = new Set(['MODEL_NOT_CONFIGURED', 'MODEL_ABSENT'])
@@ -365,7 +393,9 @@ function holdOf(state: LinesState, l: Line, model: string | undefined): typeof H
   const problem = state.problem(l, model), manual = manualStep(state, l, model)
   if (state.paid(l) || NO_ACCOUNT.has(problem)) return undefined
   if (!state.on(l.ep)) return 'off'
+  if (isAddressIssue(problem)) return problem
   if (mismatchedBinding(problem)) return 'binding'
+  if (problem === 'WINDOW_TOO_SMALL') return 'window'
   if (NO_MODEL.has(problem) && !manual) return 'absent'
   // Confirming helps neither an account that is not prepaid nor one whose address or key entry in DSH does not fit the plan.
   const why = l.meter?.readFailed ? l.meter.reason : undefined, held = readHold(why, state.d.registry.get(l.ep.route)?.quota)
@@ -385,9 +415,10 @@ function holdWords(state: LinesState, { model, workRoutes }: Want): NoLine {
 export function noLineFacts(
   state: LinesState, who: ReturnType<LinesState['who']>, facts: readonly LineNow[], want: Want, now: number,
 ): NoLine {
-  const retired = state.manualPaymentFor(want.model)
-  if (retired && (who.pick === 'auto' || who.pick === retired) && !want.workRoutes && !want.timedOutOthers?.length
+  const manual = facts.find(l => l.paymentHold)
+  if (manual && (who.pick === 'auto' || who.pick === manual.route) && !want.workRoutes && !want.timedOutOthers?.length
     && !facts.some(f => f.on && !f.paid && f.at)) {
+    if (isAddressIssue(manual.paymentHold)) return { say: NONE_WORDS[manual.paymentHold] }
     return { say: ['千帆个人版尚未核实 Flash 1214，这条消息没有使用官方余额',
       '若套餐包含 Flash 1017，请在 DSH「设置 → 模型」添加 deepseek-v4.1-flash-1017 并手动选择'] }
   }
@@ -415,7 +446,7 @@ const held = (p: Place): boolean => p.out === 'quota' && p.line.spent?.billing =
 const unread = (p: Place): boolean => p.out === 'quota' && p.line.spent?.unread === true
 /** Why a request leaves without a seat (failures.ts words it). */
 export function endFacts(state: LinesState, w: Waiter, { places }: Decision, now: number): NoLine {
-  const who = state.who(w.want), facts = state.facts(w.want.model)
+  const facts = state.facts(w.want.model), who = state.who(w.want, facts)
   if (!places.length) return noLineFacts(state, who, facts, w.want, now)
   // A timed-out subscription can no longer take this step, but still counts when explaining a failed handover.
   const skipped = who.exclude.size ? placesOf({ ...who, exclude: NONE }, facts, state.rule, now)
@@ -437,7 +468,7 @@ function elsewhere(state: LinesState, want: Want, now: number): boolean {
   const pick = state.pickOf(want.sessionId, want.model)
   return pick !== 'auto' && [...state.lines.values()].some(l => l.ep.route !== pick && !state.paid(l)
     && !want.exclude.has(l.ep.route) && !want.exclude.has(l.ep.id) && state.usable(l, want.model)
-    && works(state.as(l, want.model), now)
+    && !belowMinimum(state.d.contextWindow?.(l.ep, want.model)) && works(state.as(l, want.model), now)
     && l.slots.busy < state.limit(l))
 }
 /** When the first of these resting lines is back, as the user is told; Infinity: nobody said for any of them. */

@@ -165,7 +165,7 @@ export function createGatewayEngine(deps: EngineDeps, routes: GatewayRoutes, lea
         await change(homeBy)
         continue
       }
-      const awake = rows.filter(r => !leases.cooling(r.ep.id, r.account, r.target?.model))
+      const awake = rows.filter(r => !leases.cooling(r.ep.id, r.account, r.target?.model, r))
       // Pictures go to an account whose model takes them, as in DSH's own chats. Without one, the others get a sentence instead.
       const seeing = images ? awake.filter(r => r.sees) : []
       const nonCooling = new Set((seeing.length ? seeing : awake).map(r => r.ep.id))

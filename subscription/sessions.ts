@@ -140,6 +140,13 @@ export function detachDisposed(state: LinesState, id: string): void {
   state.reported.delete(id)
 }
 
+export function followPick(s: LinesState, id: string, parent: string): void {
+  if (id === parent || s.sessions.get(id)?.follow === parent) return
+  for (let d = 0, cur: string | undefined = parent; d < 8 && cur !== undefined; d++, cur = s.sessions.get(cur)?.follow) if (cur === id) return
+  sessOf(s, id).follow = parent
+  s.wake()
+}
+
 export function setPick(state: LinesState, id: string, value: LivePick, by?: 't3' | 'user'): void {
   if (isEphemeralAuxSessionId(id)) return
   // T3's work never pays: it may choose 「自动」 or a subscription line, never the official balance.

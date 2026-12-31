@@ -1,6 +1,7 @@
 /** Pure data types, group capacity stats, and share-policy ordering extracted from `choose.ts` (0 behavior change). */
+import type { AddressIssue } from './address-issues.ts'
 import { effectiveAllowanceOf } from './allowance.ts'
-import type { LiveMeter, LiveRouteReason, LiveView, QuotaKind, ShareMode } from './contracts.ts'
+import type { LiveAcquireHandover, LiveMeter, LiveRouteReason, LiveView, QuotaKind, ShareMode } from './contracts.ts'
 import type { Pause, Rest } from './failures.ts'
 
 // ------------------------------------------------------------------ 吃进来的
@@ -19,21 +20,30 @@ export interface LineNow {
   readonly busy: number; readonly limit: number
   /** 所属账号组（同 group 所有 Key）共享的总并发硬上限；未填时仅受单线 limit 约束。 */
   readonly groupLimit?: number
+  /** A shared concurrency budget does not change account order or routing weights. */
+  readonly capacityGroup?: string; readonly capacityPeers?: readonly string[]
+  readonly capacityLimit?: number; readonly capacityAway?: number
+  readonly keyPool?: { readonly id: string; readonly limit: number; readonly away: number }
   /** 同路由多账号间上游是否 100% 共享 KV 缓存（共享池 0s 自由分流，隔离商短等 <=15s + 前台软预留）。 */
   readonly sharedAccountCache?: boolean
   /** 只有人能修的毛病：Key 失效、没权限、模型名不对。 */
   readonly paused?: Pause
   readonly restUntil: number; readonly restKind?: Rest; readonly guess?: boolean; readonly strikes: number
+  /** 自己没出错，只因为同一把密钥在另一行被限流才歇着。 */
+  readonly keyRest?: true
+  readonly retrySource?: 'provider' | 'router'
   readonly silent?: boolean
   readonly spent?: { readonly back?: number; readonly look: number; readonly billing?: true; readonly unread?: true }
   readonly reading: boolean; readonly recheck?: 'due' | 'reading'
   readonly lifted?: number
   readonly score?: number; readonly ttft?: number; readonly speedAt?: number
   readonly meter?: LiveMeter; readonly resetDay?: number; readonly quota?: QuotaKind
-  readonly sees: boolean; readonly window: number
+  readonly sees: boolean; readonly window: number; readonly lastWindow?: number
+  /** Compatibility check shared by every automatic choice in this pass. */
+  readonly paymentHold?: AddressIssue | 'retired'
 }
 
-export interface Account { readonly id: string; readonly provider: string; readonly model: string }
+export interface Account { readonly id: string; readonly provider: string; readonly model: string; readonly selectedModel?: string }
 
 /** 这条消息要什么。 */
 export interface Want {
@@ -46,6 +56,7 @@ export interface Want {
   primary: boolean; compare: boolean
   pay: 'auto' | 'never'
   image: boolean; minContext?: number; inputTokens?: number
+  roomyContext?: LiveAcquireHandover['roomyContext']
   reads: boolean
   writer?: string
   exclude: ReadonlySet<string>; avoid: ReadonlySet<string>
@@ -57,6 +68,7 @@ export interface Who extends Readonly<Want> {
   readonly pick: string
   readonly account?: Account
   readonly declinedRoute?: string
+  readonly overflow?: Account & { window: number; reported?: number }
   readonly sent?: number; readonly receipts?: LiveView['receipts']
   /** 可以拿走最后一个空位：他的对话此刻已经占着座位，用不着再给他留。只有外部工具的请求会带。 */
   readonly last?: boolean
@@ -70,6 +82,10 @@ export interface Limits {
 
 export interface Ask extends Who {
   readonly since: number; readonly asked: number
+  /** 已经为同一把密钥的限流等过一阵。 */
+  readonly keyWait?: boolean
+  /** One short Retry-After deadline for the whole step, even across seat changes. */
+  readonly rateBy?: number
   readonly limit: Limits
 }
 
@@ -102,6 +118,7 @@ export type Decision = {
   readonly kind: 'wait' | 'end'
   readonly on: 'seat' | 'rest' | 'quota'
   readonly first?: { readonly place: Place; readonly until: number }
+  readonly keyWait?: 'shared' | 'brief'
   readonly wakeAt: number
 })
 
@@ -119,45 +136,60 @@ export interface Preview {
 
 export type GroupStats = { readonly busy: Map<string, number>; readonly cap: Map<string, number> }
 
+export const capacityGroup = (l: LineNow): string => l.capacityGroup ?? l.group
+
 export function groupStats(lines: readonly LineNow[]): GroupStats {
   const busy = new Map<string, number>(), cap = new Map<string, number>()
+  const add = (id: string, n: number, limit?: number, away = 0) => {
+    busy.set(id, (busy.get(id) ?? away) + n)
+    if (limit !== undefined) cap.set(id, Math.min(cap.get(id) ?? Infinity, limit))
+  }
   for (const l of lines) {
-    busy.set(l.group, (busy.get(l.group) ?? 0) + l.busy)
-    if (l.groupLimit !== undefined) {
-      const prev = cap.get(l.group)
-      cap.set(l.group, prev === undefined ? l.groupLimit : Math.min(prev, l.groupLimit))
-    }
+    add(l.group, l.busy, l.groupLimit)
+    if (l.capacityGroup) add(l.capacityGroup, l.busy, l.capacityLimit, l.capacityAway)
+    if (l.keyPool) add(l.keyPool.id, l.busy, l.keyPool.limit, l.keyPool.away)
   }
   return { busy, cap }
 }
 
-export const freeInLine = (l: LineNow, stats: GroupStats): number => {
-  const epFree = Math.max(0, l.limit - l.busy)
-  const gCap = stats.cap.get(l.group)
-  return gCap === undefined ? epFree : Math.min(epFree, Math.max(0, gCap - (stats.busy.get(l.group) ?? 0)))
-}
+const available = (stats: GroupStats, id: string, free = true) =>
+  Math.max(0, (stats.cap.get(id) ?? Infinity) - (free ? stats.busy.get(id) ?? 0 : 0))
 
-export function freeSeats(subset: readonly LineNow[], stats: GroupStats): number {
-  const epFree = new Map<string, number>()
-  for (const l of subset) epFree.set(l.group, (epFree.get(l.group) ?? 0) + Math.max(0, l.limit - l.busy))
-  let total = 0
-  for (const [g, n] of epFree) {
-    const gCap = stats.cap.get(g)
-    total += gCap === undefined ? n : Math.min(n, Math.max(0, gCap - (stats.busy.get(g) ?? 0)))
+export const freeInLine = (l: LineNow, stats: GroupStats): number => Math.max(0, Math.min(
+  l.limit - l.busy, available(stats, l.group),
+  l.capacityGroup ? available(stats, l.capacityGroup) : Infinity,
+  l.keyPool ? available(stats, l.keyPool.id) : Infinity,
+))
+
+/** Bound each group before adding its seats to the shared account, and each duplicated key before
+ * counting the account. A second alias must not turn the last foreground seat into a spare. */
+function seatsOf(subset: readonly LineNow[], stats: GroupStats, free: boolean): number {
+  const groups = new Map<string, number>(), owners = new Map<string, string>()
+  const byGroup = new Map<string, number>(), byKey = new Map<string, number>(), keys = new Map<string, number>()
+  for (const l of subset) {
+    const count = free ? freeInLine(l, stats) : l.limit
+    groups.set(l.group, (groups.get(l.group) ?? 0) + count)
+    if (l.capacityGroup) {
+      const id = l.capacityGroup, key = l.keyPool?.id
+      owners.set(l.group, id)
+      const at = key ? keys.get(key) ?? 0 : 0
+      const add = key ? Math.min(count, Math.max(0, available(stats, key, free) - at)) : count
+      if (key) keys.set(key, at + add)
+      byKey.set(id, (byKey.get(id) ?? 0) + add)
+    }
   }
+  let total = 0
+  for (const [g, sum] of groups) {
+    const owner = owners.get(g), n = Math.min(sum, available(stats, g, free))
+    if (owner) byGroup.set(owner, (byGroup.get(owner) ?? 0) + n)
+    else total += n
+  }
+  for (const [g, sum] of byGroup) total += Math.min(sum, byKey.get(g)!, available(stats, g, free))
   return total
 }
 
-export function totalSeats(subset: readonly LineNow[], stats: GroupStats): number {
-  const epTot = new Map<string, number>()
-  for (const l of subset) epTot.set(l.group, (epTot.get(l.group) ?? 0) + l.limit)
-  let total = 0
-  for (const [g, n] of epTot) {
-    const gCap = stats.cap.get(g)
-    total += gCap === undefined ? n : Math.min(n, gCap)
-  }
-  return total
-}
+export const freeSeats = (lines: readonly LineNow[], stats: GroupStats): number => seatsOf(lines, stats, true)
+export const totalSeats = (lines: readonly LineNow[], stats: GroupStats): number => seatsOf(lines, stats, false)
 
 // ------------------------------------------------------------------ 平时怎么分
 
@@ -237,13 +269,17 @@ export function accountsOf(lines: readonly LineNow[], rule: Rule, now: number, i
     const meter = own.flatMap(l => l.meter ?? []).sort((a, b) => b.checkedAt - a.checkedAt)[0], at = rule.order.indexOf(group)
     const allowance = effectiveAllowanceOf(meter, now, own[0]!.resetDay)
     const spreadLoad = !idle
-    const busy = spreadLoad ? (stats.busy.get(group) ?? own.reduce((n, l) => n + l.busy, 0)) : 0
-    const rawLim = own.reduce((n, l) => n + l.limit, 0), gCap = stats.cap.get(group)
+    const id = capacityGroup(own[0]!)
+    const busy = spreadLoad ? (stats.busy.get(id) ?? own.reduce((n, l) => n + l.busy, 0)) : 0
+    const rawLim = own.reduce((n, l) => n + l.limit, 0), gCap = stats.cap.get(id)
     const limit = Math.max(1, gCap === undefined ? rawLim : Math.min(rawLim, gCap))
-    const turn = rule.balanceTurn ? (rule.balanceTurn[group] ?? 0) : undefined
+    // Only balance by allowance treats aliases as one turn. Ordered and weighted policies remain per profile.
+    const peers = rule.mode === 'balance' ? own[0]!.capacityPeers : undefined
+    const turn = rule.balanceTurn ? Math.max(...(peers ?? [group]).map(id => rule.balanceTurn![id] ?? 0)) : undefined
+    const steps = (peers ?? [group]).reduce((n, id) => n + (rule.counts[id] ?? 0), 0)
     return {
       group, ...allowance,
-      steps: rule.counts[group] ?? 0, weight: rule.weights[group] ?? DEFAULT_WEIGHT,
+      steps, weight: rule.weights[group] ?? DEFAULT_WEIGHT,
       busy, limit, ...turn !== undefined ? { turn } : {},
       order: at < 0 ? 1_000 + own[0]!.groupAt : at,
     }

@@ -282,12 +282,12 @@ export function hasSharedAccountCache(route: string): boolean {
   return BY_ID.get(route)?.sharedAccountCache === true
 }
 
-function customHostCap(key: string): number | undefined {
+function customHostRule(key: string): CustomHostRule | undefined {
   const trimmed = key.trim()
   if (!trimmed) return undefined
   const lower = trimmed.toLowerCase()
   const byQuota = CUSTOM_HOST_RULES.find(r => r.quota === lower)
-  if (byQuota) return byQuota.maxOutputCap
+  if (byQuota) return byQuota
   let host = lower
   if (lower.includes('://')) {
     try {
@@ -296,15 +296,15 @@ function customHostCap(key: string): number | undefined {
       return undefined
     }
   }
-  return matchCustomHost(host)?.maxOutputCap
+  return matchCustomHost(host)
 }
 
 export function maxOutputCapOf(route: string, quotaOrBaseURL?: string): number | undefined {
-  const builtin = BY_ID.get(route)?.maxOutputCap
-  if (builtin !== undefined) return builtin
-  const fromRoute = customHostCap(route)
-  if (fromRoute !== undefined) return fromRoute
-  return quotaOrBaseURL ? customHostCap(quotaOrBaseURL) : undefined
+  const builtin = BY_ID.get(route)
+  if (builtin) return builtin.maxOutputCap
+  // A custom account name can also be the name of a different service.
+  const upstream = quotaOrBaseURL ? customHostRule(quotaOrBaseURL) : undefined
+  return (upstream ?? customHostRule(route))?.maxOutputCap
 }
 
 export function minUsdWarnOf(route: string): number | undefined {

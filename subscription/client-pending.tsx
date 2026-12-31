@@ -5,8 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {ConnectionStateSource} from '@deepseek-ai/dsh-client-connection/client'
 import type {ModelDirectory} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {SessionStandardProps} from '@deepseek-ai/dsh-client-ui-slots/client'
-import {useModel,useQuotaWait} from './client-live.tsx'
-import {t,useLocale} from './client-i18n.ts'
+import {accountName,isAuxiliaryReceipt,isUnnamed,recentReceipts,routeName,safeRawText,useModel,useQuotaWait,type DispatchFact,type LiveViewExt} from './client-live.tsx'
+import {isEn,t,trBuiltinName,useLocale} from './client-i18n.ts'
 
 type NoticeProps={
   id:string
@@ -38,6 +38,42 @@ export function PendingDock({id,readOnly,directory,useSession,useProjection,useA
   if(!canSend||state!=='connected')return null
   const props={id,readOnly,directory,useSession,useProjection}
   return supported?<ResumeNotice {...props} useAccess={useAccess}/>:<PendingNotice {...props}/>
+}
+
+/** The line above the composer when DSH's compaction drops the user's own messages without a summary. */
+export function leftOutText(view:LiveViewExt,idle:boolean):string|undefined {
+  const o=view.leftOut
+  if(!o||(o.when==='next'&&!idle))return undefined
+  const size=isEn()?`${o.messages} earlier message${o.messages>1?'s':''} (about ${Math.max(1,Math.round(o.chars/1000))}k characters)`
+    :`前面的 ${o.messages} 条消息（约 ${o.chars>=10_000?Math.round(o.chars/10_000)+' 万':o.chars+' '}字符）`
+  const names=[...new Set((o.small??[]).flatMap(id=>{
+    const e=view.endpoints.find(x=>x.id===id),line=e?routeName(e.route,view):'',{groups}=view.endpointPlan
+    if(!e)return []
+    // The first account of a provider has no name of its own. Beside a second one it is called what the manage page calls it.
+    const first=e.label===line&&groups.some(g=>g.id===e.group&&isUnnamed(g.label,g))&&groups.some(g=>g.route===e.route&&g.id!==e.group)
+    return [accountName(line,e.id,first?t('默认账号','Default account'):trBuiltinName(safeRawText(e.label,48)??''))]
+  }))]
+  const steps=[
+    o.pays?t('关掉面板左下角的「官方余额」以免扣费','turn off Official Balance at the bottom left of the panel to avoid charges'):'',
+    names.length>1?t(`到「管理线路和账号」把 ${names.join('、')} 这 ${names.length} 个小窗口账号都停用，聊完再打开`,
+      `in Manage routes and accounts, disable ${names.length===2?'both':'all '+names.length} accounts with smaller windows (${names.join(', ')}) until you finish this chat`)
+    :names.length?t(`到「管理线路和账号」停用窗口较小的 ${names.join('、')}，这个对话聊完再打开`,`disable ${names.join(', ')} (smaller context window) in Manage routes and accounts until you are done with this chat`):'',
+    o.preset?t('把「自动压缩前文」改成「长文」','set Auto context compaction to Long'):'',
+  ].filter(Boolean).join(t('，再',', then '))
+  if(o.when==='next')return t(`再发一条，DSH 就会先压缩对话，${size}会整条丢掉，模型不再看得到。`,`Your next message makes DSH compact this chat. ${size} will be dropped and the model will no longer see them. `)
+    +(steps?t(`想留住就先${steps}。`,`To keep them, first ${steps}.`):t('想接着问原文，请新开对话，把材料拆成几份发。','To keep asking about them, start a new chat and send the text in parts.'))
+  return t(`DSH 压缩对话时丢掉了${size}，模型看不到原文，只剩后面的回答。`,`DSH dropped ${size} while compacting. The model no longer sees them, only the replies after them. `)
+    +(steps?t(`想接着问就先${steps}，再把原文重发一遍。`,`To go on asking about them, first ${steps}, then send the text again.`):t('想接着问原文，请新开对话，把材料拆成几份发。','To go on asking about them, start a new chat and send the text in parts.'))
+}
+
+/** A one-token reply is only a problem if the provider explicitly stopped at the limit. */
+export function limitedReplyText(view:LiveViewExt,last?:DispatchFact):string|undefined {
+  if(last?.state!=='ok'||last.tokenLimit!=='output'||last.output!==1)return undefined
+  const latest=recentReceipts(view,30).find(r=>!isAuxiliaryReceipt(r))
+  if(latest?.state!=='ok'||latest.tokenLimit!=='output'||latest.output!==1)return undefined
+  if(view.projection.lastDispatch?.admittedAt!==last.at)return undefined
+  return t('上一条回答只生成了 1 个 token 就达到输出上限。请缩短材料，或新开对话分段发送。',
+    'The last reply stopped after 1 token at the output limit. Shorten your message or start a new chat and send it in parts.')
 }
 
 /** Above the composer: this message waits for a quota. Below it there is only room for DSH's own counters. */

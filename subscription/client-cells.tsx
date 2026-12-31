@@ -10,6 +10,7 @@ import {RUN_BUSY,isDefaultEndpoint,type Mutation,type RunResult} from './client-
 
 /** 存一格用的命令：只带改了的那一处。 */
 export type CellCommand=Extract<LiveCommand,{kind:'changePlan'}|{kind:'setMonthlyResetDay'}|{kind:'setLimitMode'}|{kind:'setOverageConsent'}>
+type EditBasis=EditSource&{pendingProviders?:ReadonlyMap<string,string>}
 export interface Save {
   state:'saving'|'saved'|'failed'
   /** 要存的那个值；存着的已经是它，「没存上」就不用再说。 */
@@ -22,6 +23,8 @@ export interface Saves {
   /** 名字以它开头的格子里，有没有哪一格没存上。 */
   failed:(cell:string)=>boolean
   any:(state:Save['state'])=>boolean
+  /** Retain the outcome when discovery drops a card before its failed save returns. */
+  failedJoins?:readonly string[]
   source?:EditSource|undefined
   save:(cell:string,command:CellCommand,want:string,source?:EditSource)=>Promise<RunResult>
   /** 离开管理页：看过的「没存上」收掉，还在路上的留着，下次进来说。 */
@@ -113,6 +116,12 @@ export function useSaves(run:(command:Mutation)=>Promise<RunResult>,source?:Edit
   const applied=useRef<NonNullable<LiveView['editApplied']>[]>([])
   const underway=useRef(new Set<{account:string|undefined;moves:boolean;done:Promise<unknown>}>())
   const {alive,wait}=useWaits()
+  const pendingProviders=new Map<string,string>()
+  for(const {id} of source?.endpointPlan.endpoints??[]){
+    const binding=all['e:'+id+':ref']
+    if(binding?.state==='saving')pendingProviders.set(id,binding.want)
+  }
+  const basis:EditBasis|undefined=source&&pendingProviders.size?{...source,pendingProviders}:source
   const send=async(command:CellCommand):Promise<RunResult>=>{
     for(let tries=0;;tries++){
       const r=await run(command)
@@ -120,7 +129,7 @@ export function useSaves(run:(command:Mutation)=>Promise<RunResult>,source?:Edit
       await wait(BUSY_MS).done
     }
   }
-  const save=(cell:string,command:CellCommand,want:string,shown=source):Promise<RunResult>=>{
+  const save=(cell:string,command:CellCommand,want:string,shown=basis):Promise<RunResult>=>{
     const again=()=>{void save(cell,command,want,shown)}
     const put=(state:Save['state'],why?:string)=>{if(alive())setAll(a=>({...a,[cell]:{state,want,again,...why?{why}:{}}}))}
     const tell=(r:RunResult)=>{
@@ -141,11 +150,18 @@ export function useSaves(run:(command:Mutation)=>Promise<RunResult>,source?:Edit
     const account='groupId' in command?command.groupId:change&&'group' in change?change.group:change&&'addKey' in change?change.addKey
       :shown?.endpointPlan.endpoints.find(e=>e.id===id)?.group??(id?'key:'+id:undefined)
     const moves=change!==undefined&&('addKey' in change||'remove' in change||'key' in change&&!('label' in change.set))
+    const metadata=command.kind==='setLimitMode'||command.kind==='setMonthlyResetDay'||change&&('group' in change||'key' in change&&'label' in change.set)
     const before=[newest.current.get(cell),...[...underway.current].filter(u=>account!==undefined&&u.account===account&&(moves||u.moves)).map(u=>u.done)]
     const mine:Promise<RunResult>=(async()=>{
       // 同一格连着改：前一次有了回音才发后一次，最后存着的一定是最后改的。
       await Promise.all(before)
-      const observed=observedAccount(command,rebase(command,shown,applied.current))
+      const rebased=rebase(command,shown,applied.current),pending=metadata&&shown?.pendingProviders
+      // 字是对着当时显示的提供商打的。换绑没存上，由服务按账号是否还是那一个来决定能不能存。
+      const snapshot=rebased&&pending?{...rebased,endpointPlan:{...rebased.endpointPlan,endpoints:rebased.endpointPlan.endpoints.map(row=>{
+        const providerRef=pending.get(row.id)
+        return providerRef===undefined?row:{...row,providerRef}
+      })}}:rebased
+      const observed=observedAccount(command,snapshot)
       const answer=send(observed?{...command,observed}:command).then(r=>{
         if(r.ok&&r.view.editApplied?.rows)applied.current=[...applied.current,r.view.editApplied].slice(-100)
         return r
@@ -164,7 +180,8 @@ export function useSaves(run:(command:Mutation)=>Promise<RunResult>,source?:Edit
     return mine
   }
   return {
-    of:cell=>all[cell],save,source,
+    of:cell=>all[cell],save,source:basis,
+    failedJoins:Object.entries(all).flatMap(([cell,s])=>s.state==='failed'&&cell.startsWith('join:')?[s.want]:[]),
     failed:cell=>Object.entries(all).some(([k,s])=>s.state==='failed'&&k.startsWith(cell)),
     any:state=>Object.values(all).some(s=>s.state===state),
     leave:()=>setAll(a=>Object.fromEntries(Object.entries(a).filter(([,s])=>s.state!=='failed'))),

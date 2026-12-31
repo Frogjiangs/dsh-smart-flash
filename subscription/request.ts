@@ -46,34 +46,38 @@ function textSize(value: unknown, depth = 0): number {
 }
 export const readingMs = (messages: readonly RequestMessage[]): number => Math.round(textSize(messages) * READ_MS_PER_CHAR)
 
-/** Fast context-size estimate (input + reserved output) used to steer long sessions away from smaller lines. */
-export function estimateRequestTokens(
-  messages: readonly RequestMessage[],
-  tools: readonly ToolSchema[] | undefined,
-  maxTokens: number,
-  system?: string,
-): number {
-  let total = maxTokens
-  if (typeof system === 'string' && system.length > 0) total += estimateTextTokens(system) + 4
-  if (tools !== undefined && tools.length > 0) total += Math.ceil(JSON.stringify(tools).length / 4) + 4
+/** Measure once for two separate decisions. Affinity and peak pricing use our language-aware estimate.
+ * DSH 0.3/0.4 reserve 4,096 tokens, count 3.5 characters per token per message and can clamp the reply to
+ * a single token. Budget images only for models that receive them, including their short text label. */
+export function measureRequest(
+  messages: readonly RequestMessage[], tools: readonly ToolSchema[] | undefined, system: string | undefined, output: number,
+) {
+  const tokens = (chars: number) => Math.ceil(chars / 3.5)
+  const toolChars = tools?.length ? JSON.stringify(tools).length : 0
+  let inputTokens = (system ? estimateTextTokens(system) + 4 : 0) + (toolChars ? Math.ceil(toolChars / 4) + 4 : 0)
+  let text = 4_096 + Math.min(output, 8_192) + tokens(system?.length ?? 0) + tokens(toolChars), pictures = 0
   for (const message of messages) {
-    total += 4
+    inputTokens += 4
+    let chars = 0
     for (const block of message.content) {
       switch (block.type) {
         case 'text':
         case 'reasoning':
-          total += estimateTextTokens(block.text) + 4
+          chars += block.text.length
+          inputTokens += estimateTextTokens(block.text) + 4
           break
         case 'tool-call':
-          total += estimateTextTokens(block.name) + estimateTextTokens(block.arguments) + 4
+          chars += block.name.length + block.arguments.length
+          inputTokens += estimateTextTokens(block.name) + estimateTextTokens(block.arguments) + 4
           break
         default:
-          total += 24
-          break
+          if (block.type === 'image') pictures += tokens(5_000)
+          inputTokens += 24
       }
     }
+    text += tokens(chars)
   }
-  return total
+  return { inputTokens, roomyContext: { text, pictures } }
 }
 
 /** Who opened the round: DSH itself (a goal round, a session resumed after a restart, a schedule) means nobody is

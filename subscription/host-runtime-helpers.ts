@@ -5,15 +5,37 @@
  */
 import { existsSync, lstatSync, readFileSync, rmdirSync, statSync, unwatchFile, watchFile } from 'node:fs'
 import { join } from 'node:path'
+import { isAllowedChannel, isLiveRouteId, isOfficialBalanceRoute, type ChannelRegistry } from './channels.ts'
 import type { LiveRoute } from './contracts.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
 import type { UpstreamPublicCode } from './failures.ts'
 import { readJsonFile, writeJsonFile } from './files.ts'
 import type { RemoteHandlerDeps } from './host-commands.ts'
-import { WORK_SESSION_PREFIX, isChildSession, type Lines } from './lines.ts'
+import { lastSubscription } from './history.ts'
+import type { Sess } from './lines-state.ts'
+import { measureRequest } from './request.ts'
+import { WORK_SESSION_PREFIX, isChildSession, type Lines, type Seat } from './lines.ts'
 import { ensurePrivateDirectory } from './posix-perms.mjs'
 import { CORE_ROUTE_IDS } from './profiles/builtin.ts'
 import { parseV2Config, resolveV2Paths, writeKeepWarm } from './storage/v2-store.ts'
+
+/** Picking, ownership checks and admission must agree on enabled channels and paid consent. */
+export function createRouteChecks(registry: ChannelRegistry, lines: Lines) {
+  const isAllowedRoute = (route: string): boolean => {
+    if (!isLiveRouteId(route)) return false
+    if (isOfficialBalanceRoute(route)) return true
+    const ch = registry.get(route)
+    return ch !== undefined ? isAllowedChannel(ch) : lines.billingOf(route) === 'subscription'
+  }
+  const canPick = (route: string) => isAllowedRoute(route)
+    && (!registry.get(route)?.custom || lines.endpointPlan().endpoints.some(e => e.route === route && e.enabled))
+  const isAllowedLease = (lease: Seat): boolean => {
+    if (!isAllowedRoute(lease.route)) return false
+    if (lease.billing === 'subscription') return true
+    return isOfficialBalanceRoute(lease.route) && lease.paidApproved === true
+  }
+  return { isAllowedRoute, canPick, isAllowedLease }
+}
 
 /** A local caller can narrow T3 work without changing account switches or the owner's pick.
  * Missing means normal operation. An unreadable or invalid restriction grants no routes. */
@@ -151,6 +173,26 @@ export function createSessionTracker(deps: SessionTrackerDeps) {
     const s = getSession(id)
     return s && !disposedSessions.has(s) ? s : undefined
   }
+  const copiedFrom = (id: string) => {
+    const h = sessionOf(id)?.header
+    return h?.isSeeded && h.origin === 'subagent' ? h.parentSession : undefined
+  }
+  // Cache only the routing hint, never the messages. A reopened session may reuse an ID with different history.
+  const earlier = new WeakMap<object, { seq: number; generation: number; account: Sess['account'] }>()
+  const earlierAccount = (id: string): Sess['account'] => {
+    const session = sessionOf(id)
+    if (!session) return
+    try {
+      const previous = earlier.get(session), seq = session.seq, generation = session.surface?.contentGeneration
+      if (previous && previous.seq === seq && previous.generation === generation) return previous.account
+      const messages = session.deriveMessages()
+      const last = lastSubscription(messages, copiedFrom(id))
+      const account = last && { id: last.endpointId, provider: last.provider, model: last.model,
+        inputTokens: measureRequest(messages, undefined, undefined, 0).inputTokens }
+      if (Number.isFinite(seq) && Number.isFinite(generation)) earlier.set(session, { seq, generation, account })
+      return account
+    } catch { return undefined }
+  }
   const syncSession = (id: string) => {
     const live = sessionOf(id)
     if (!live || lastSession.get(id) === live) return
@@ -217,7 +259,7 @@ export function createSessionTracker(deps: SessionTrackerDeps) {
   }
 
   return {
-    sessionOf, syncSession, onSessionDisposed, isT3Session, isSubagentSession, syncSubagentPick,
+    sessionOf, syncSession, earlierAccount, copiedFrom, onSessionDisposed, isT3Session, isSubagentSession, syncSubagentPick,
     isDisposed: (session: object) => disposedSessions.has(session),
     clearLastSessions: () => lastSession.clear(),
     clearDispatchObservers: () => { observers.clear(); failureObservers.clear(); t3Stops.clear() },

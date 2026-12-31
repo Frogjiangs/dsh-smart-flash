@@ -5,6 +5,7 @@
  * `native.mjs`, `scripts/check-subscription.mjs` and the browser client bundle share one definition.
  */
 
+import { addressHelp, type AddressIssue } from './address-issues.ts'
 import {
   ACCOUNT_PROVIDER, BUILTIN_PROFILE_DEFS, DEEPSEEK_CHAT_URL, DEEPSEEK_PROVIDER, DEFAULT_ROUTE_SAFETY,
   GO_CHAT_URL, GO_FLASH_MODEL, GO_ORIGIN, GO_PROVIDER, GO_SNAPSHOT,
@@ -19,17 +20,18 @@ import type { ChannelDescriptor, StoredProviderProfile, DiscoveredChannel } from
 export type { ChannelMatchRule, ChannelDescriptor, StoredProviderProfile, DiscoveryStatus, DiscoveredChannel } from './quota-dto.ts'
 import {
   LIVE_CONTEXT_WINDOW, LIVE_MODEL_ID, SUPPORTED_NEW_APIS, UNSUPPORTED_API_REASON,
-  addressLike, customBaseURL, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelKey,
+  addressLike, chatBaseURL, customBaseURL, modelBaseMatches, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelKey,
   nonEmptyStr, otherModels, providerName, providerNamed, stripTrailingSlashes, unsafeHeaders,
 } from './channels-helpers.ts'
 import { typedKey } from './secret-shape.ts'
+import { addsModels, REFERENCE_IN_USE, repeatedReferences, type ReferenceCheck } from './account-references.ts'
 
 export {
   ACCOUNT_PROVIDER, DEEPSEEK_CHAT_URL, DEEPSEEK_PROVIDER, DEFAULT_ROUTE_SAFETY,
   GO_CHAT_URL, GO_FLASH_MODEL, GO_ORIGIN, GO_PROVIDER, GO_SNAPSHOT,
   OFFICIAL_BALANCE_ROUTE, OLLAMA_CHAT_URL, OLLAMA_FLASH_MODEL, OLLAMA_PROVIDER,
   LIVE_MODEL_ID, SUPPORTED_NEW_APIS, UNSUPPORTED_API_REASON,
-  customBaseURL, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelKey,
+  chatBaseURL, customBaseURL, isSafePublicHttpsUrl, keyNamed, matchFlashModel, modelBaseMatches, modelKey,
   otherModels, providerName, providerNamed, stripTrailingSlashes, unsafeHeaders,
 }
 export type { AccountModel, ModelMatch } from './channels-helpers.ts'
@@ -67,7 +69,7 @@ export function canLinkDiscovered(d: DiscoveredChannel): boolean {
 /** Preserve what the user actually chose, including when another window edits the same DSH provider id. */
 export function linkSelection(d: DiscoveredChannel) {
   const expected = { route: d.route, billing: d.billing, ...d.model ? { model: d.model } : {},
-    ...d.elsewhere ? { elsewhere: true } : {}, ...d.customTarget ? { customTarget: d.customTarget } : {} }
+    ...d.sharedCredential ? { sharedCredential: true } : {}, ...d.elsewhere ? { elsewhere: true } : {}, ...d.customTarget ? { customTarget: d.customTarget } : {} }
   return { addProvider: d.providerId, expected }
 }
 
@@ -76,7 +78,11 @@ export function isReusableDiscovered(d: DiscoveredChannel): boolean {
   if (!d.route || d.elsewhere || !canLinkDiscovered(d)) return false
   if (!providerNamed(d.providerId) || typedKey(d.providerId) || addressLike(d.providerId)) return false
   const plan = getCatalogProfile(d.route)
-  if (plan?.billingBoundary === 'requires-proof') return false
+  // Link only a supported, metered plan. The host must still prove subscription-only billing before each use.
+  if (plan?.billingBoundary === 'requires-proof') {
+    return d.status === 'opt-in-required' && catalogSubscriptionPlanOf(plan.id)?.joinable === true
+      && plan.meterMode === 'http' && d.quota === plan.quota && !!d.model && plan.flash1214Ids.includes(d.model)
+  }
   if (plan && !plan.flash1214Ids.length && (!d.model || !plan.supportedModelIds.includes(d.model))) return false
   return d.billing === 'subscription' || !!plan?.overageConsent
 }
@@ -101,6 +107,14 @@ const freezeChannel = (ch: ChannelDescriptor): ChannelDescriptor => Object.freez
 })
 /** Built-in channel registry projected from declarative `profiles/builtin.ts`. */
 export const BUILTIN_CHANNELS: readonly ChannelDescriptor[] = Object.freeze(BUILTIN_PROFILE_DEFS.map(freezeChannel))
+
+/** A custom route is named after the account. Only an exact catalog address can identify its price sheet. */
+export function planGuideRef(channel?: ChannelDescriptor): { guideId?: string } {
+  if (!channel?.custom) return {}
+  const plan = getCatalogProfileByBase(channel.approvedBaseURLs[0])
+  // An empty ID blocks fallback to a coincidentally matching user label.
+  return { guideId: plan && channel.billing === 'subscription' && plan.quota === channel.quota ? plan.id : '' }
+}
 
 export type CustomPinStore = {
   pins: Map<string, string>
@@ -327,18 +341,34 @@ export const channelDisplayName = (route: string, registry: ChannelRegistry = DE
 export const channelShortName = (route: string, registry: ChannelRegistry = DEFAULT_REGISTRY): string =>
   registry.get(route)?.shortName ?? [...route].slice(0, 10).join('')
 
+const ADDRESS_FORM = '请在「设置 → 模型」核对供应商地址。https 和域名用小写，省略默认端口，末尾最多保留一个斜杠。'
+const knownSubscriptionBase = (url: string | undefined) => !!url && BUILTIN_CHANNELS.some(c =>
+  c.billing === 'subscription' && c.approvedBaseURLs.includes(url))
+
 /** A configured provider held against its channel: single judgment shared by sending and discovery. */
-export function readProfile(id: string, profile: StoredProviderProfile, channel: ChannelDescriptor) {
+export function readProfile(id: string, profile: StoredProviderProfile, channel: ChannelDescriptor, selected?: string) {
   const { api, baseURL, headers } = profile
   const url = channel.custom ? customBaseURL(baseURL)
-    : typeof baseURL === 'string' && baseURL === baseURL.trim() ? stripTrailingSlashes(baseURL) : undefined
+    : typeof baseURL === 'string' && baseURL === baseURL.trim() ? chatBaseURL(baseURL) : undefined
   const bare = channel.match.allowBuiltinBare === true && id === channel.defaultProvider && !api && !baseURL
+  const approved = bare ? channel.approvedBaseURLs[0] : url && channel.approvedBaseURLs.includes(url) ? url : undefined
+  const model = matchFlashModel(profile.models, channel, id)
+  const normalized = !approved && channel.billing === 'subscription' ? customBaseURL(baseURL) : undefined
+  let addressProblem: AddressIssue | undefined
+  if (normalized && channel.approvedBaseURLs.includes(normalized)) {
+    addressProblem = typeof baseURL === 'string' && /\/{2,}$/.test(baseURL) && baseURL.replace(/\/+$/, '') === normalized
+      ? 'SUBSCRIPTION_TRAILING_SLASH' : 'SUBSCRIPTION_URL_FORMAT'
+  } else if (approved && channel.core && channel.billing === 'subscription'
+    && !modelBaseMatches(profile.models, selected ?? (model.kind === 'confirmed' ? model.model : undefined), approved)) {
+    addressProblem = 'SUBSCRIPTION_MODEL_URL'
+  }
+  const addressIssue = addressProblem ? addressHelp(addressProblem) : knownSubscriptionBase(normalized) ? ADDRESS_FORM : undefined
   return {
     ownHeaders: channel.custom ? unsafeHeaders(headers) : !!headers && Object.keys(headers).length > 0,
-    model: matchFlashModel(profile.models, channel, id),
+    model, addressIssue, addressProblem,
     unsupported: channel.core !== true && typeof api === 'string' && !SUPPORTED_NEW_APIS.has(api),
     protocol: bare || (typeof api === 'string' && (channel.match.apis ?? ['openai-completions']).includes(api)),
-    baseURL: bare ? channel.approvedBaseURLs[0] : url && channel.approvedBaseURLs.includes(url) ? url : undefined,
+    baseURL: addressIssue ? undefined : approved,
   }
 }
 
@@ -346,7 +376,7 @@ export function readProfile(id: string, profile: StoredProviderProfile, channel:
 export function discoverChannels(
   providers: Record<string, StoredProviderProfile> | undefined,
   registry: ChannelRegistry = DEFAULT_REGISTRY,
-  options: { boundProviders?: ReadonlyMap<string, { route: string; enabled: boolean }>; customFingerprint?: CustomPinStore['fingerprint'] } = {},
+  options: { references?: ReferenceCheck; boundProviders?: ReadonlyMap<string, { route: string; enabled: boolean }>; customFingerprint?: CustomPinStore['fingerprint'] } = {},
 ): DiscoveredChannel[] {
   if (!providers || typeof providers !== 'object') return []
   const out: DiscoveredChannel[] = []
@@ -371,6 +401,7 @@ export function discoverChannels(
           : drifted ? '供应商地址已变更，旧绑定已失效。请到「设置 → 模型」核对并恢复原地址。'
           : unsupportedUrl
             ?? customProblem(id, profile, url)
+            ?? (!channel && knownSubscriptionBase(url) ? ADDRESS_FORM : undefined)
             ?? (empty ? '还没添加模型，请到「设置 → 模型」添加 Flash' : match.kind !== 'confirmed' ? match.reason
               : !channel ? '请检查供应商地址' : undefined)
         const prefixHint = !reason && channel?.requiredModelPrefixes?.length && match.kind === 'confirmed'
@@ -378,6 +409,7 @@ export function discoverChannels(
           ? channel.modelPrefixHint : undefined
         out.push({
           providerId: id, name: providerName(profile, id), billing: channel?.billing ?? 'payg', quota: channel?.quota ?? 'none',
+          ...planGuideRef(channel),
           limit: channel?.defaultLimit ?? 2, limitSource: 'default', bound: !!bound, enabled: bound?.enabled ?? false,
           ...match.kind !== 'none' ? { model: match.model } : {},
           ...!reason && !bound && channel?.billing === 'subscription' && url && options.customFingerprint
@@ -402,7 +434,7 @@ export function discoverChannels(
     const shape = !providerNamed(id) ? '这个名称用不了，不参与自动选路'
       : !keyNamed(profile.apiKeyEnv) ? '密钥没填或格式不对，不参与自动选路'
       : has.ownHeaders ? '供应商配置包含自定义请求头，不参与自动选路' : undefined
-    const reason = shape ?? (product?.unsupportedModelHint && !plan && has.protocol && has.baseURL ? product.unsupportedModelHint
+    const reason = shape ?? has.addressIssue ?? (product?.unsupportedModelHint && !plan && has.protocol && has.baseURL ? product.unsupportedModelHint
       : product && !plan && (has.model.kind === 'none' || has.model.kind === 'confirmed') ? '请核对此套餐的接口、地址和模型。'
       : !manual && has.model.kind !== 'confirmed' && !(product && plan && has.model.kind === 'none') && product?.flash1214Ids.length !== 0 ? has.model.reason
       : has.unsupported ? UNSUPPORTED_API_REASON
@@ -421,6 +453,19 @@ export function discoverChannels(
             ? '可查套餐积分，此模型不提供 Flash 1214。' : '请手动选择套餐支持的模型，余量请到供应商控制台查看。' } : {} }
         : { status: 'auto-enrolled', route: channel.id, ...(bound ? { bound: true, enabled: bound.enabled } : { bound: false, enabled: true }) }),
     })
+  }
+  if (options.boundProviders?.size) {
+    const check = options.references
+    for (const group of repeatedReferences(out, d => check ? check.ref(d.providerId) : providers[d.providerId]?.apiKeyEnv)) {
+      const active = group.filter(d => d.bound && d.enabled).map(d => d.providerId)
+      if (!active.length) continue
+      for (const d of group) if (!d.bound && d.status !== 'excluded') {
+        if (d.route && addsModels(check, d.route, d.providerId, active)) { d.sharedCredential = true; continue }
+        d.enabled = false
+        d.status = 'excluded'
+        d.reason = REFERENCE_IN_USE
+      }
+    }
   }
   return out
 }

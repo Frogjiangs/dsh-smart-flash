@@ -24,6 +24,14 @@ export const providerNamed = (id: unknown): boolean => typeof id === 'string' &&
 export const keyNamed = (env: unknown): boolean => typeof env === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(env)
 export const stripTrailingSlashes = (url: string): string => url.replace(/\/+$/, '')
 
+/** The chat SDK removes exactly one final slash before appending its request path. */
+export const chatBaseURL = (url: string): string => url.endsWith('/') ? url.slice(0, -1) : url
+
+export function modelBaseMatches(models: unknown, selected: string | undefined, base: string | undefined): boolean {
+  return !selected || !Array.isArray(models) || models.every(m => typeof m?.id !== 'string' || m.id.trim() !== selected
+    || m.baseURL === undefined || (typeof m.baseURL === 'string' && chatBaseURL(m.baseURL) === base))
+}
+
 const ADDR_TLD = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|dev|app|cloud|cn|co|me|xyz|local|internal|lan|home|run|sh|so|top|tech|info|site|online)(?![A-Za-z0-9-])/i
 const ADDR_PORT = /(?:端口|\bport)\s*[:：#]?\s*\d{2,5}|(?:^|\D)(?:11434|8080|8000|8443|8888|3000|5000|9000)(?!\d)/i
 export const addressLike = (text: string): boolean => /[:/\\@]/.test(text) || /^www\./i.test(text)

@@ -40,7 +40,18 @@ describe('Plan allowance expressed as total tokens at the current chat mix',()=>
       [false,Date.parse('2027-01-04T01:00:00Z')],[false,Date.parse('2027-01-04T12:00:00Z')],
     ])
     const last=Date.parse('2026-12-15T00:00:00Z')+90*24*hour-1
-    expect(allowanceCapacity(rows,last).map(p=>p.nextAt)).toEqual([undefined,undefined])
+    expect(allowanceCapacity(rows,last).map(p=>p.nextAt)).toEqual([undefined,Date.parse('2027-03-15T12:00:00Z')])
+    const later=Date.parse('2026-12-28T00:00:00Z')+90*24*hour
+    expect(allowanceCapacity(rows,last+1).map(p=>p.plan)).toEqual(['Ollama Cloud'])
+    expect(allowanceCapacity(rows,later-1).map(p=>p.nextAt)).toEqual([undefined])
+    expect(allowanceCapacity(rows,later)).toEqual([])
+  })
+  it('keeps completed samples at the same verified rate and never predates its first observation',()=>{
+    const at=Date.parse('2026-12-19T07:30:00Z'),sample={...ollama(),at,endedAt:at+1000}
+    const old={...sample,at:Date.parse('2026-12-14T07:30:00Z'),endedAt:Date.parse('2026-12-14T07:30:01Z')}
+    expect(allowanceCapacity([old,sample],time)).toEqual([])
+    expect(allowanceCapacity([sample,sample],at+2000)[0]).toMatchObject({asOf:'2026-12-15',samples:2})
+    expect(allowanceCapacity([old,sample,ollama()],time)[0]).toMatchObject({asOf:'2026-12-28',samples:2,eligible:3})
   })
   it('excludes auxiliary, failed, other models, official payments and unsupported plans',()=>{
     const noise=[

@@ -3,7 +3,7 @@
  * pre-output refusals, while drop-after-usage remains non-replayed. */
 import type { GenerateOptions, LlmCallConfig, LlmFailure, ReasoningEffortId, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { MESSAGES_PROVIDERS } from './account-line.ts'
-import { LIVE_MAX_OUTPUT } from './compaction.ts'
+import { LIVE_MAX_OUTPUT, SMALL_WINDOW } from './compaction.ts'
 import { LIVE_MODEL, type LiveLease, type LiveRequestMetrics } from './contracts.ts'
 import { describeShape } from './differences.ts'
 import { aborted, closedError, failureOf, refusal, terminal } from './endings.ts'
@@ -53,7 +53,8 @@ async function* conclude(
     } else {
       metrics = { stripped }
     }
-    settle(live, attempt, 'ok', usage, undefined, undefined, metrics)
+    settle(live, attempt, 'ok', usage, undefined, undefined, metrics,
+      reason.kind === 'max-tokens' ? { outputLimited: true } : undefined)
     if (!attempt.auxiliary) brokenSteps.delete(attempt.sessionId)
     if (!attempt.auxiliary && attempt.requestMessages && live.hooks?.onRequestSuccess) {
       const u = usage?.usage, inputTokens = u ? (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0) : 0
@@ -78,7 +79,7 @@ async function* conclude(
     const paid = isPaid(lease), tagged = tagRouteFailure(live, attempt, reason.failure, paid)
     const verdict = judge(live, attempt, tagged, outputCommitted, billedUsage, paid)
     noteUpstreamDiff(live, attempt, tagged)
-    settle(live, attempt, verdict.state, usage, verdict.retryMs, verdict.reason, undefined, verdict.ofModel)
+    settle(live, attempt, verdict.state, usage, verdict.retryMs, verdict.reason, undefined, verdict)
     const own = !attempt.approved || tagged.code === 'REQUEST_HEADERS' ? gateFailure(attempt) : undefined
     const spent = paid && verdict.reason === 'billing' ? tell({ ...tagged }, { own: OFFICIAL_SPENT }) : undefined
     const baseSaid = spent ?? (tagged !== reason.failure ? tagged : undefined)
@@ -112,6 +113,10 @@ async function nextChunk(
     box.next = pending
   }
   const result = await waitFor(pending, { ms, signal: record.signal, late: true })
+  // A title can be displaced by a chat. Keep the seat until the adapter has seen the abort.
+  if (result === STOPPED && record.lease.titleSignal?.aborted) {
+    await waitFor(pending.catch(() => {}), { ms: CLOSE_WAIT_MS, signal: record.scope.signal })
+  }
   if (result !== TIMEOUT && result !== STOPPED) box.next = undefined
   return result
 }
@@ -154,7 +159,7 @@ export async function* sendOnce(
   const record: LiveAttempt = {
     lease, sessionId, auxiliary: outer.purpose !== undefined,
     key: gateKey(lease.provider, lease.model, sessionId),
-    scope, stop, signal: AbortSignal.any([scope.signal, stop.signal]),
+    scope, stop, signal: AbortSignal.any([scope.signal, stop.signal, ...lease.titleSignal ? [lease.titleSignal] : []]),
     headerCalls: 0, approved: false, settled: false, step: step.key,
     ...outer.model === LIVE_MODEL ? {} : { logicalModel: outer.model },
   }
@@ -221,7 +226,8 @@ export async function* sendOnce(
       : gateOff()
     if (late !== undefined) { yield unsent(late); return undefined }
     if (problem !== undefined) {
-      const finish = unsent(refusal(LIVE_CODES.CAPABILITY, `${lease.provider}/${lease.model}: ${problem}`))
+      const reason = { code: LIVE_CODES.CAPABILITY, message: `${lease.provider}/${lease.model}: ${problem}` }
+      const finish = unsent(problem.startsWith('context window ') ? terminal(tell(reason, { own: SMALL_WINDOW })) : refusal(reason.code, reason.message))
       if (paid && requested.reasoningEffort === undefined && prepared.config.reasoningEffort !== undefined) {
         yield finish
         return undefined

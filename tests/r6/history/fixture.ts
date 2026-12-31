@@ -171,6 +171,7 @@ export type Plan = (call: AcquireCall, index: number) => Grant | Error
 /** Scripted LiveRouting: records every acquire and every lease's single finish. */
 export class FakeRouter implements LiveRouting {
   readonly calls: AcquireCall[] = []
+  readonly stepKeys: (string | undefined)[] = []
   readonly finished: { endpointId: string; route: LiveRoute; result: LeaseResult }[] = []
   readonly admits: string[] = []
   plan: Plan
@@ -185,8 +186,9 @@ export class FakeRouter implements LiveRouting {
   }
 
   acquire(sessionId: string, _signal: AbortSignal, required?: string, purpose?: string, options?: LiveAcquireHandover): Promise<LiveLease> {
-    // Validate the estimate separately. Record routing intent without the deadline or size metadata.
-    const { until: _until, estimatedInputTokens, ...rest } = options ?? {}
+    // Keep per-message identity separate from routing intent, just like the deadline and estimate.
+    const { until: _until, estimatedInputTokens, stepKey, ...rest } = options ?? {}
+    this.stepKeys.push(stepKey)
     if (!Number.isSafeInteger(estimatedInputTokens) || estimatedInputTokens! < 0) throw Error('Invalid input token estimate')
     options = Object.keys(rest).length ? rest : undefined
     const argc = options !== undefined ? 5 : purpose !== undefined ? 4 : 3

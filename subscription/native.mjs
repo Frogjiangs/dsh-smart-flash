@@ -2,7 +2,7 @@
 // Console, PAYG, an unrelated provider, or the simulator.
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
-  DEFAULT_REGISTRY, customBaseURL, isAllowedChannel, isLiveRouteId, isSafePublicHttpsUrl, isSubscriptionChannel, keyNamed, needsPlanKey, providerNamed, readProfile, stripTrailingSlashes, unsafeHeaders,
+  DEFAULT_REGISTRY, customBaseURL, isAllowedChannel, isLiveRouteId, isSafePublicHttpsUrl, isSubscriptionChannel, keyNamed, needsPlanKey, providerNamed, readProfile, chatBaseURL, unsafeHeaders,
 } from './channels.ts'
 import { isManagementKey } from './quota-adapters/credential-kind.mjs'
 import { readQuotaCredential } from './host-quota-credential.ts'
@@ -27,9 +27,10 @@ export function subscriptionProfile(route, ref, profile, registry = DEFAULT_REGI
       profile.models != null && !Array.isArray(profile.models)) throw Error('INVALID_PROVIDER_BINDING')
   const channel = registry.get(route)
   if (!isLiveRouteId(route) || !isAllowedChannel(channel)) throw Error('UNAPPROVED_PROVIDER_TARGET')
-  const has = readProfile(ref, profile, channel)
+  const has = readProfile(ref, profile, channel, model)
   // readProfile checks custom headers and rejects nonempty built-in headers. Also reject malformed empty ones.
   if (has.ownHeaders || (!channel.custom && unsafeHeaders(profile.headers))) throw Error('INVALID_PROVIDER_BINDING')
+  if (has.addressProblem) throw Error('UNAPPROVED_PROVIDER_TARGET', { cause: has.addressProblem })
   if (registry.boundCustom && registry.matchProvider(ref, profile)?.id !== route) throw Error('UNAPPROVED_PROVIDER_TARGET')
   if (!has.protocol || has.baseURL === undefined) throw Error('UNAPPROVED_PROVIDER_TARGET')
   if (channel.custom && customBaseURL(profile.baseURL) === undefined) throw Error('UNAPPROVED_PROVIDER_TARGET')
@@ -211,7 +212,7 @@ export async function confirmSubscription(ctx, profile, route, provider, report,
         if (String(request.sessionId) !== sessionId) return out
         if (guarded) {
           if (request.provider !== provider || request.model !== target.model || !token ||
-            stripTrailingSlashes(request.baseURL) !== target.baseURL || !bindAuthorization(out, token)) throw Error('INVALID_PROVIDER_BINDING')
+            chatBaseURL(request.baseURL) !== target.baseURL || !bindAuthorization(out, token)) throw Error('INVALID_PROVIDER_BINDING')
           token = undefined
         }
         if (sessionHeader && request.provider === provider && request.model === target.model && !out.has(sessionHeader)) {

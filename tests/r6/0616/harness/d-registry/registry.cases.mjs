@@ -68,7 +68,7 @@ export function registerRegistry(test) {
       const plan = key === 'overagePostpaid' ? '火山方舟 Agent Plan' : key === 'arkCodingUnconfirmed' ? '火山方舟 Coding Plan' : undefined
       if (plan) assert.ok(label.includes(plan), key)
       const text = plan ? label.replace(plan, '') : label
-      assert.doesNotMatch(text.replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance|Flash 1214/g, ''), /[A-Za-z]/)
+      assert.doesNotMatch(text.replace(/MiniMax M Plan|Kimi Code|Extra Usage|Use balance|Flash 1214|Smart Flash|chutes\.ai\/account\/access\//g, ''), /[A-Za-z]/)
     }
     for (const [category, names] of Object.entries(categories)) {
       for (const lang of ['en', 'zh']) {

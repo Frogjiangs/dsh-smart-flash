@@ -170,10 +170,25 @@ export interface AccountRemain {
 const accountRank=({diag:d}:AccountRemain):number=>
   d.tone==='bad'?0:d.tone==='warn'||d.state==='unavailable'?1:d.state==='ready'?3:2
 
+/** Keep individual accounts for their settings but show one reading for each shared quota. */
+export function quotaAccounts(view:LiveViewExt):LiveViewExt['accounts'] {
+  const owners=new Map((view.groups??[]).filter(g=>g.capacityGroup).map(g=>[g.id,g]))
+  if(!owners.size)return view.accounts??[]
+  return (view.accounts??[]).flatMap(a=>{
+    const group=owners.get(a.group)
+    if(!group)return [a]
+    if(group.capacityGroup!==a.group)return []
+    const peers=view.accounts.filter(b=>owners.get(b.group)?.capacityGroup===a.group)
+    const active=peers.find(b=>b.autoNext)??peers.find(b=>b.usable)??a
+    return [{...active,group:a.group,label:a.label,endpointIds:peers.flatMap(b=>b.endpointIds??[]),
+      inFlight:group.capacityBusy??peers.reduce((s,b)=>s+b.inFlight,0),limit:group.capacityLimit??a.limit}]
+  })
+}
+
 /** The accounts of one route: urgent faults / cooldowns first, then least left first. */
 export function accountsOf(view:LiveViewExt,route:LiveRoute,now=Date.now()):AccountRemain[] {
-  return view.accounts.filter(a=>a.route===route).map(a=>{
-    const diag=diagnose(view,route,a.status,a.meter,view.endpoints.filter(e=>e.route===route&&e.group===a.group),now)
+  return quotaAccounts(view).filter(a=>a.route===route).map(a=>{
+    const diag=diagnose(view,route,a.status,a.meter,view.endpoints.filter(e=>e.route===route&&(e.group===a.group||a.endpointIds?.includes(e.id))),now)
     const meters=remainMeters(route,diag,view)
     const tight=tightestWindow(diag)
     const least=leastMeter(meters)
@@ -204,7 +219,7 @@ export const hasRoom=(d:RouteMeterDiagnosis):boolean=>d.state==='ready'&&d.statu
 
 /** Auto counts subscription accounts once there are 2+: 「3 个账号都可用」「4 个里 1 个可用」. */
 export function accountsStatus(view:LiveViewExt|undefined,now=Date.now()):{tag:string;tone:Tone}|undefined {
-  const all=(view?.accounts??[]).filter(a=>view!.endpointPlan.endpoints.some(e=>e.route===a.route&&e.enabled))
+  const all=(view?quotaAccounts(view):[]).filter(a=>view!.endpointPlan.endpoints.some(e=>e.route===a.route&&e.enabled))
     .map(a=>({a,diag:diagnose(view!,a.route,a.status,a.meter,[],now)}))
     .filter(({diag})=>diag.status?.kind!=='unset'&&diag.status?.kind!=='login')
   const works=({a,diag}:(typeof all)[number])=>a.usable===true&&hasRoom(diag)
@@ -274,16 +289,17 @@ const isDeadAccount=(acct:LiveViewExt['accounts'][number]|undefined):boolean=>!a
 export function capacityOf(view:LiveViewExt):CapacitySummary {
   const statusMap=new Map(view.endpoints.map(e=>[e.id,e]))
   const groupStatusMap=new Map(view.groups.map(g=>[g.id,g]))
-  const accountMap=new Map((view.accounts??[]).map(a=>[a.group,a]))
+  const accountMap=new Map(quotaAccounts(view).map(a=>[a.group,a]))
   const routes:Record<LiveRoute,ParentCapSummary>={}
   let usableCombined=0
   const sumLimit=(rows:readonly EndpointCapRow[],cap:number)=>rows.length?Math.min(cap,rows.reduce((s,m)=>s+m.limit,0)):0
 
   for(const route of routesOf(view)){
     const planEps=view.endpointPlan.endpoints.filter(e=>e.route===route)
-    let routeUsable=0
+    const usableByAccount=new Map<string,number>(),configuredByAccount=new Map<string,number>()
     const groups:GroupCapRow[]=view.endpointPlan.groups.filter(g=>g.route===route).map(g=>{
-      const {limit:groupLimit,limitSource,limitMode,inFlight}=groupStatusMap.get(g.id)!
+      const {limit:groupLimit,limitSource,limitMode,inFlight,capacityGroup}=groupStatusMap.get(g.id)!
+      const owner=capacityGroup??g.id
       const memberRows:EndpointCapRow[]=planEps.filter(e=>e.group===g.id).map(e=>{
         const st=statusMap.get(e.id)!,{limit,limitSource,inFlight,status}=st
         const enabled=e.enabled&&st.state!=='disabled'
@@ -293,24 +309,29 @@ export function capacityOf(view:LiveViewExt):CapacitySummary {
         }
       })
       const enabledMembers=memberRows.filter(m=>m.enabled)
-      const usableMembers=isDeadAccount(accountMap.get(g.id))?[]:enabledMembers.filter(m=>{
+      const usableMembers=isDeadAccount(accountMap.get(owner))?[]:enabledMembers.filter(m=>{
         const st=statusMap.get(m.id)!
         return st.state!=='cooldown'&&st.state!=='disabled'&&!DEAD_CAP_CODES.has(statusHealth(m.status).code)
       })
-      routeUsable+=sumLimit(usableMembers,groupLimit)
+      const effectiveLimit=sumLimit(enabledMembers,groupLimit)
+      // Legacy aliases have separate switches, but expose the same account budget.
+      usableByAccount.set(owner,Math.max(usableByAccount.get(owner)??0,sumLimit(usableMembers,groupLimit)))
+      configuredByAccount.set(owner,Math.max(configuredByAccount.get(owner)??0,effectiveLimit))
       return {
         id:g.id,label:displayGroupLabel(g.label||g.id,g),route,limit:groupLimit,limitSource,limitMode,
-        effectiveLimit:sumLimit(enabledMembers,groupLimit),inFlight,enabledCount:enabledMembers.length,
+        effectiveLimit,inFlight,enabledCount:enabledMembers.length,
         shared:enabledMembers.length>1,endpoints:memberRows,
       }
     })
     const endpoints=groups.flatMap(g=>g.endpoints)
-    const configuredLimit=groups.reduce((s,g)=>s+g.effectiveLimit,0)
+    const configuredLimit=[...configuredByAccount.values()].reduce((a,b)=>a+b,0)
+    const routeUsable=[...usableByAccount.values()].reduce((a,b)=>a+b,0)
     const safetyLimit=DEFAULT_REGISTRY.get(route)?.safetyLimit??DEFAULT_ROUTE_SAFETY
     const effectiveLimit=Math.min(configuredLimit,safetyLimit)
     usableCombined+=Math.min(routeUsable,safetyLimit)
     routes[route]={
-      route,inFlight:endpoints.reduce((s,e)=>s+e.inFlight,0),configuredLimit,safetyLimit,effectiveLimit,
+      route,inFlight:view.capacity.inProgress?.reduce((s,r)=>s+(r.route===route?r.count:0),0)??endpoints.reduce((s,e)=>s+e.inFlight,0),
+      configuredLimit,safetyLimit,effectiveLimit,
       cappedBySafety:configuredLimit>safetyLimit&&effectiveLimit<=safetyLimit,
       groups,endpoints,enabledCount:endpoints.filter(e=>e.enabled).length,
     }
@@ -332,6 +353,8 @@ export const isAuxiliaryReceipt=(receipt:Receipt):boolean=>receipt.auxiliary===t
 
 export interface DispatchFact {
   route:LiveRoute;endpointId:string;label?:string;provider?:string;at?:number;state?:string
+  defaultAccount?:true;currentLabel?:string;bindingChanged?:boolean
+  tokenLimit?:Receipt['tokenLimit']
   input?:number;output?:number;cacheRead?:number;refusal?:LiveRefusalReason;routeReason?:RouteReason;effort?:string
 }
 
@@ -343,8 +366,8 @@ const findEndpoint=(view:LiveViewExt|undefined,route:LiveRoute,id:string)=>view?
 const providerOf=(view:LiveViewExt|undefined,ep:Endpoint|undefined,route:LiveRoute)=>
   ep?.providerRef??view?.channels.find(c=>c.id===route)?.defaultProvider
 
-const receiptToFact=({route,endpointId,label,provider,at,state,input,output,cacheRead,refusal,routeReason,effort}:LiveReceiptExt):DispatchFact=>
-  ({route,endpointId,label,provider,at,state,input,output,cacheRead,refusal,routeReason,effort})
+const receiptToFact=({route,endpointId,label,provider,at,state,input,output,cacheRead,refusal,routeReason,effort,bindingChanged}:LiveReceiptExt):DispatchFact=>
+  ({route,endpointId,label,provider,at,state,input,output,cacheRead,refusal,routeReason,effort,...bindingChanged===true?{bindingChanged}:{}})
 
 const isPendingState=(s:unknown):boolean=>s==='pending'||s==='running'
 export const isSettledState=(s:unknown):boolean=>typeof s==='string'&&s!=='unsent'&&!isPendingState(s)
@@ -364,8 +387,12 @@ function findMatchingReceipt(rows:LiveReceiptExt[],d:DispatchFact,model:string):
 function dispatchToFact(d:SubscriptionDispatch,view:LiveViewExt,rows:LiveReceiptExt[],state?:string,input?:number,output?:number):DispatchFact {
   const fact:DispatchFact={route:d.route,endpointId:d.endpointId,provider:d.provider,at:d.admittedAt,state,input,output}
   const match=findMatchingReceipt(rows,fact,d.model)
-  if(match)fact.label=match.label
-  else{
+  if(match){
+    fact.label=match.label
+    if(match.defaultAccount)fact.defaultAccount=true
+    if(match.currentLabel)fact.currentLabel=match.currentLabel
+    if(match.bindingChanged===true)fact.bindingChanged=true
+  }else{
     const ep=findEndpoint(view,d.route,d.endpointId)
     if(ep&&providerOf(view,ep,d.route)===d.provider)fact.label=ep.label
   }
@@ -375,6 +402,7 @@ function dispatchToFact(d:SubscriptionDispatch,view:LiveViewExt,rows:LiveReceipt
     if(rows.filter(r=>isPendingState(r.state)).length===1)fact.routeReason=match.routeReason
   }else{
     fact.refusal=match.refusal
+    if(match.tokenLimit)fact.tokenLimit=match.tokenLimit
     if(match.input===input)fact.cacheRead=match.cacheRead
   }
   return fact
@@ -417,15 +445,16 @@ const REFUSAL:Readonly<Record<LiveRefusalReason,()=>({name:string;next:string})>
   upstream:()=>({name:WORDS.fault.word,next:t('请稍后再发，或换一条线路','Try again later or switch routes')}),
 }
 const loginRefused=(kind:LiveRefusalReason|undefined,provider:string|undefined)=>kind==='auth'&&provider===ACCOUNT_PROVIDER
-export const refusalName=(kind:LiveRefusalReason|undefined,provider:string|undefined):string|undefined=>
-  kind&&(loginRefused(kind,provider)?WORDS.signin.word:REFUSAL[kind]().name)
+export const refusalName=(kind:LiveRefusalReason|undefined,provider:string|undefined,limit?:Receipt['tokenLimit']):string|undefined=>
+  kind==='request'&&limit==='context'?t('超出上下文窗口','Exceeded the context window'):kind&&(loginRefused(kind,provider)?WORDS.signin.word:REFUSAL[kind]().name)
 export const refusalTone=(kind:LiveRefusalReason|undefined):'bad'|'warn'=>kind==='auth'||kind==='permission'||kind==='region'||kind==='model'||kind==='billing'?'bad':'warn'
 
 const ROUTE_REASON:Readonly<Record<RouteReason,()=>string>>={
   first:()=>t('自动分配','Auto-assigned'),retained:()=>t('沿用原账号','Kept current account'),
   manual:()=>t('按指定线路','Selected route'),checkpoint:()=>t('压缩后重选','Re-selected after compaction'),
   'wait-expired':()=>t('等不到空位，换了别的订阅','No free slot in time; switched subscription'),
-  quicker:()=>t('换到答得更快的','Switched to faster account'),peak:()=>t('避开 2× 峰时，换了 1× 订阅','Avoiding 2× peak; switched to 1× subscription'),retry:()=>t('上次没成功，换到这个账号','Previous attempt failed; switched account'),
+  quicker:()=>t('换到答得更快的','Switched to faster account'),peak:()=>t('为避开高峰时段，改用其他订阅','Switched subscriptions to avoid peak hours'),retry:()=>t('上次没成功，换到这个账号','Previous attempt failed; switched account'),
+  context:()=>t('为回答留出空间，换到更大窗口','Switched to a larger context window for the reply'),
   unavailable:()=>t('原账号用不了，换到这个账号','Original account unavailable; switched account'),
 }
 export const routeReasonName=(why:RouteReason|undefined):string|undefined=>why===undefined?undefined:ROUTE_REASON[why]()
@@ -447,6 +476,7 @@ export function receiptHint(fact:DispatchFact|undefined,view?:LiveViewExt):strin
   if(!fact?.state||!isSettledState(fact.state)||fact.state==='ok')return undefined
   if(fact.state==='unknown')return t('请先看对话里有没有回答，没有再重发。','Check if a reply appeared in chat before resending.')
   if(fact.state==='refused'){
+    if(fact.refusal==='request'&&fact.tokenLimit==='context')return t('超出上下文窗口。请缩短材料，或新开对话分段发送。','Exceeded the context window. Shorten your message or start a new chat and send it in parts.')
     const endpoint=findEndpoint(view,fact.route,fact.endpointId)
     const current=providerOf(view,endpoint,fact.route)
     const changed=Boolean(fact.provider&&current&&fact.provider!==current&&fact.provider!==ACCOUNT_PROVIDER)

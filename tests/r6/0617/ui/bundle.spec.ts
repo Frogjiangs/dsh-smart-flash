@@ -31,7 +31,9 @@ it('bundles the card from an exact list of browser-safe files',async()=>{
     'subscription/client-i18n-map.ts','subscription/client-i18n-phrases.ts','subscription/client-i18n-terms.ts','subscription/client-i18n.ts',
     'subscription/client-tool-usage.tsx','subscription/client-ui.tsx','subscription/gateway-contract.ts','subscription/gateway-telemetry.mjs','subscription/harness/error-hints.mjs',
     ...['catalog','cli-agents','community-json','community-next','community-plan','community-toml','community','ide-extensions','ides-and-frameworks','index','launchers','providers','write30-recipes'].map(name=>`subscription/harness/templates/${name}.mjs`),
-    'subscription/probe-format-i18n.mjs','subscription/profiles/glm-kimi-profiles.mjs',
+    'subscription/probe-format-i18n.mjs',
+    // The date of the reference rates (client-tool-usage.tsx) comes with the plan guide and its catalog.
+    ...['bailian-profiles.mjs','catalog-0615.mjs','chutes-profiles.mjs','glm-kimi-profiles.mjs','minimax-profiles.mjs','plan-guide.mjs','savings.ts','stepfun-profiles.mjs','tencent-profiles.mjs','venice-profiles.mjs','zenmux-profiles.mjs'].map(name=>'subscription/profiles/'+name),
   ])
   expect(code).not.toMatch(/require\("node:|createGateway|openPoolStore|bootOwner/)
 })

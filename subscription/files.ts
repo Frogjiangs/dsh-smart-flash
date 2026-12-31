@@ -293,7 +293,7 @@ export function writeBindingState(file: string, value: unknown): boolean {
 export function writeState(file: string, value: unknown, indent?: number, opts?: FileRetryOptions): boolean {
   return writeJsonFileInner(file, value, indent, startBudget(opts), 'v1')
 }
-function stampOf(path: string): string {
+export function stampOf(path: string): string {
   try {
     const s = statSync(path, { bigint: true, throwIfNoEntry: false })
     return s ? `${s.ino}:${s.mtimeNs}:${s.size}` : ''

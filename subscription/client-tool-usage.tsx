@@ -3,6 +3,18 @@ import type { JSX } from 'react'
 import type { ToolUsage, UsageAccount, UsageCount } from './contracts.ts'
 import { isEn, t } from './client-i18n.ts'
 import { getHarness } from './harness/templates/index.mjs'
+import { FLASH_PRICE_ON } from './profiles/savings.ts'
+import { PRICE_DAYS, rateWindow } from './profiles/plan-guide.mjs'
+
+/** The fixed rate for cache and tool comparisons is independent of the user's plan. */
+export function referencePrice() {
+  const { expired, asOf } = rateWindow({ asOf: FLASH_PRICE_ON }, Date.now())
+  const note = expired
+    ? t(`按旧价估算。参考价于 ${asOf} 核验，距今已满 ${PRICE_DAYS} 天。`, ` Based on older rates checked on ${asOf}, at least ${PRICE_DAYS} days ago.`)
+    : t(`参考价于 ${asOf} 核验。`, ` Reference rates checked on ${asOf}.`)
+  return { expired, note }
+}
+
 
 export function tokens(n: number): string {
   const units: [number, string][] = isEn() ? [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] : [[1e8, ' 亿'], [1e4, ' 万']]
@@ -67,7 +79,7 @@ function Row({ row, name, part = false, accountOf }: { row: ToolUsage; name: str
   </details>
 }
 
-export function ToolUsagePart({ rows, accountOf }: { rows: readonly ToolUsage[]; accountOf: AccountName }): JSX.Element | null {
+export function ToolUsagePart({ rows, accountOf, inSavings = false }: { rows: readonly ToolUsage[]; accountOf: AccountName; inSavings?: boolean }): JSX.Element | null {
   if (!usedByTools(rows)) return null
   const add = (when: 'today' | 'month') => rows.reduce((a, r) => {
     const b = r[when]
@@ -78,9 +90,9 @@ export function ToolUsagePart({ rows, accountOf }: { rows: readonly ToolUsage[];
     {rows.map(r => <Row key={r.kind + r.tools[0]} row={r} name={nameOf(r)} accountOf={accountOf}/>)}
     <Row row={{ kind: 'dsh', tools: [], today: add('today'), month: add('month'), accounts: [] }} name={t('合计', 'Total')}
       part={rows.some(r => r.kind === 'before')} accountOf={accountOf}/>
-    <p className="sfl-note">{t('用量按账号配置统计。DSH 关闭时更换密钥，两个账号的用量可能合并。',
-      'Usage is grouped by account settings. Changing a key while DSH is closed can combine usage from two accounts.')}</p>
+    <p className="sfl-note">{t('用量按账号配置统计，只计答完且服务商报了用量的请求。中途停止或断开的不在内，服务商仍可能计入额度。DSH 关闭时更换密钥，两个账号的用量可能合并。',
+      'Usage is grouped by account settings and covers completed answers with reported tokens. Stopped or cut-off requests are left out, but may still count toward your plan. Changing a key while DSH is closed can combine usage from two accounts.')}</p>
     <p className="sfl-note">{t('约合的钱按 DeepSeek Flash 官方非高峰价折算，不是花费。缓存保温另算。',
-      'Estimates use DeepSeek Flash off-peak rates. Check your provider’s bill for actual charges. Keep-warm is counted separately.')}</p>
+      'Estimates use DeepSeek Flash off-peak rates. Check your provider’s bill for actual charges. Keep-warm is counted separately.')}{!inSavings && referencePrice().note}</p>
   </div>
 }

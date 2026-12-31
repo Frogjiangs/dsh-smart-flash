@@ -1,14 +1,15 @@
 /** 小条和主页的账号都按方案顺序排列。窗口线取最紧余量的均值，金额线用剩余合计除以总额合计。 */
 import type {Tone} from './client-ui.tsx'
 import {DEFAULT_REGISTRY} from './channels.ts'
-import {doubleNow} from './double-hours.ts'
+import {peakKeyFor} from './double-hours.ts'
 import {peakIsEstimate} from './plan-time.ts'
+import {planRateWindow} from './profiles/plan-guide.mjs'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import {accountCache,accountSpeed} from './client-metrics.ts'
 import {hasSharedAccountCache,quotaDisplayModeOf} from './profiles/builtin.ts'
 import {WARNING_ORDER,WORDS,backAt,brokenKeys,clock,dayText,healthCounts,healthOf,isBusy,needsUsageCheck,statusHealth,type Health} from './client-health.ts'
 import {
-  QUOTA_UNKNOWN,WINDOW,accountsOf,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,planHealth,usageHold,
+  QUOTA_UNKNOWN,WINDOW,accountsOf,quotaAccounts,diagnoseRouteMeter,finite,formatOfficialBalance,isOfficialBalanceRoute,planHealth,usageHold,
   isPaygRoute,isRecord,notSetUp,pickShort,remainText,remainTone,routeName,routesOf,usd,windowRank,
   type AccountRemain,type CapacitySummary,type LiveViewExt,
 } from './client-live.tsx'
@@ -38,7 +39,7 @@ export interface QuotaAccount {
   left?:number
   kind:CellKind;health:Health;word?:{text:string;tone:Tone};busy:boolean
   /** 此账号正在处理的请求数。只有状态而缺读数时不猜数量。 */
-  inFlight?:number
+  inFlight?:number;finishing?:true
   limit?:number;speed?:ReturnType<typeof accountSpeed>;cache?:ReturnType<typeof accountCache>
   idleReason?:LiveIdleReason;next:boolean;stale:boolean;overageHint?:string
   /** 与 columns 对齐，未读到用量显示 —，失效账号清空旧数据。 */
@@ -67,7 +68,7 @@ export interface QuotaLine {
   /** 这条线上有号在跑，或下一个号在这条线（小条线名加深）。 */
   on:boolean
   pace:boolean;peak?:boolean
-  peakEstimate?:boolean
+  peakEstimate?:boolean;peakExpired?:boolean
   /** 峰时到几点结束（HH:MM）。宿主没报或已经过了就没有。 */
   peakUntil?:string
   shared?:boolean;speech:string
@@ -108,8 +109,10 @@ function notUsed(h:Health,account:LiveViewExt['accounts'][number]|undefined,quot
 /** 一个账号现在怎样，主面板、管理页和读屏同用这一份：服务给的词，小字写恢复时刻和坏掉的其他密钥。
  * 关掉的官方余额还有请求没结束时也说出来：那几条照样扣费。 */
 export function accountStatus(view:LiveViewExt,group:string,now:number):Health {
-  const keys=view.endpoints.filter(e=>isRecord(e)&&e.group===group)
-  const account=view.accounts?.find(a=>a.group===group),status=account?.status??keys[0]?.status
+  const owner=view.groups?.find(g=>g.id===group)?.capacityGroup??group
+  const account=quotaAccounts(view).find(a=>a.group===owner)
+  const keys=view.endpoints.filter(e=>isRecord(e)&&(e.group===group||account?.endpointIds?.includes(e.id)))
+  const status=account?.status??keys[0]?.status
   const h=notUsed(account?planHealth(account.route,status,account.meter,now):statusHealth(status,now),account,view.channels.find(c=>c.id===account?.route)?.quota)
   const flight=keys.reduce((n,e)=>n+(finite(e.inFlight)?e.inFlight:0),0)
   const paying=h.code==='off'&&flight>0&&isOfficialBalanceRoute(keys[0]?.route)
@@ -190,7 +193,7 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,
   const draft=routesOf(view).filter(r=>!isPaygRoute(view,r)).map(route=>{
     const diag=diagnoseRouteMeter(view,route,now)
     const rows=rowsOf(view,route,now).map(a=>{
-      const listed=view.accounts?.find(x=>x.route===route&&x.group===a.group)
+      const listed=quotaAccounts(view).find(x=>x.route===route&&x.group===a.group)
       // 没单列的（整条线一个号，或几个号全停用）说这条线自己的状态。
       const health=listed?accountStatus(view,a.group,now):planHealth(route,a.diag.status,view.meters[route],now)
       // 复用线路详情的账号汇总。每把密钥会重复带同一份 groupInFlight，不再相加。
@@ -198,8 +201,10 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,
       const grp=view.groups?.find(g=>g.id===a.group)
       const planGrp=view.endpointPlan.groups.find(g=>isRecord(g)&&String(g.id)===a.group)
       const intAt=(v:unknown,min:number)=>Number.isSafeInteger(v)&&(v as number)>=min?v as number:undefined
-      const inFlight=intAt(capGrp?.inFlight??listed?.inFlight??grp?.inFlight,0)
-      const limit=intAt(capGrp?.limit??listed?.limit??grp?.limit??planGrp?.limit,1)
+      const actual=view.capacity?.inProgress
+      const inFlight=actual?(actual.find(x=>x.route===route&&x.group===(grp?.capacityGroup??a.group))?.count??0)
+        :intAt((grp?.capacityGroup?listed?.inFlight:undefined)??capGrp?.inFlight??listed?.inFlight??grp?.inFlight,0)
+      const limit=intAt(grp?.capacityLimit??capGrp?.limit??listed?.limit??grp?.limit??planGrp?.limit,1)
       const busy=(inFlight??0)>0||isBusy(health)
       return {a,health,busy,inFlight,limit,grp,idle:listed?.idleReason,resetDay:listed?.monthlyResetDay}
     // 一条线整个都没有这个模型：线名后面说一次，不再一个号一行。
@@ -207,9 +212,13 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,
     return {route,diag,rows}
   })
   const anyBusy=draft.some(l=>l.rows.some(r=>r.busy))
-  // 有自己的账号就标它，没有才标新对话会去的那个。
-  const go=ownAccount(view)??view.nextAuto
-  const nextGroup=selected&&!anyBusy&&view.pick==='auto'?(go?.group??view.accounts?.find(a=>a.autoNext===true)?.group):undefined
+  const manualAccount=view.pick!=='auto'&&view.pickedEndpoint
+    ?view.endpoints.find(e=>e.id===view.pickedEndpoint&&!isPaygRoute(view,e.route)&&['ready','expired','unknown'].includes(statusHealth(e.status).state))
+    :undefined
+  // 有自己的账号就标它，没有才标新对话会去的那个；手选线路时标实际会接单的那一个。
+  const go=view.pick==='auto'?(ownAccount(view)??view.nextAuto):manualAccount
+  const chosen=selected&&!anyBusy?(go?.group??(view.pick==='auto'?view.accounts?.find(a=>a.autoNext===true)?.group:undefined)):undefined
+  const nextGroup=chosen&&(view.groups?.find(g=>g.id===chosen)?.capacityGroup??chosen)
   return draft.map(({route,diag,rows})=>{
     const mode:QuotaLine['mode']=quotaDisplayModeOf(route,diag.windows.length>0)
     // 表头只看还能显示数字的号：已失效、余额不足的号只剩旧窗口时不单独撑出一列。
@@ -281,23 +290,32 @@ export function quotaLines(view:LiveViewExt,now=Date.now(),cap?:CapacitySummary,
     const shared=accounts.length>0&&hasSharedAccountCache(route)
     const ends=ch?.peakEndsAt
     const fresh=ch?.peakMultiplier!==undefined&&(!finite(ends)||ends>now)
-    const peak=accounts.length>0&&(fresh?ch.peakMultiplier===2
-      :doubleNow(route,now,modelId)||ch?.quota!==undefined&&doubleNow(ch.quota,now,modelId))
-    const peakUntil=peak&&finite(ends)&&ends>now?clock(ends):undefined
-    const peakKey=doubleNow(route,now,modelId)?route:ch?.quota!==undefined&&doubleNow(ch.quota,now,modelId)?ch.quota:route
-    const peakEstimate=peak&&peakIsEstimate(peakKey,now,modelId)
+    const scheduled=peakKeyFor(route,ch?.quota,now,modelId)
+    const peak=accounts.length>0&&(fresh?ch.peakMultiplier===2:scheduled!==undefined)
+    const peakKey=ch?.guideId??scheduled??route
+    const validity=peak?planRateWindow(peakKey,now):undefined
+    const peakExpired=validity?.expired
+    const peakEstimate=peak&&(peakExpired||peakIsEstimate(peakKey,now,modelId))
+    const peakUntil=peak&&peakKey&&finite(ends)&&ends>now&&(!validity||ends<validity.expires)?clock(ends):undefined
     const remaining=pool===undefined?note??notRead():isEn()?remainText(pool)+' left'+(old?' ('+old+')':''):'余 '+remainText(pool)+(old?'（'+old+'）':'')
     const speech=name+(count?' '+count:'')+' '+remaining
+    // A row that can only finish existing work is not an account in the quota or slot totals.
+    const ending=view.capacity?.inProgress?.find(x=>x.route===route&&x.group===undefined)?.count
+    if(ending){
+      const speech=t(`原账号还有 ${ending} 条请求正在收尾`,`${ending} ${ending===1?'request is':'requests are'} finishing on a previous account`)
+      accounts.push({route,group:':finishing:'+route,label:speech,kind:'cur',health:healthOf('running'),busy:true,
+        inFlight:ending,finishing:true,next:false,stale:false,windows:[],speech})
+    }
     return {route,name,short:pickShort(route,view),mode,columns,accounts,...scope?{scope}:{},...pool!==undefined?{pool}:{},poolKind,
       ...note!==undefined?{note:{text:note,tone:'mute' as const}}:{},on,pace:accounts.some(x=>x.pace!==undefined),
-      ...peak?{peak:true}:{},...peakEstimate?{peakEstimate:true}:{},...peakUntil?{peakUntil}:{},...shared?{shared:true}:{},speech}
+      ...peak?{peak:true}:{},...peakEstimate?{peakEstimate:true}:{},...peakExpired?{peakExpired:true}:{},...peakUntil?{peakUntil}:{},...shared?{shared:true}:{},speech}
   })
 }
 
 /** 没这个模型的、等你确认的都还用不上，小条上不画。
  * 小条上画哪些线：自动画全部订阅线；选了某条线只画那条；选了官方余额一格也不画（小条另有「官方」字样）。 */
 export const stripLines=(lines:readonly QuotaLine[],pick:LivePick):QuotaLine[]=>
-  lines.map(l=>({...l,accounts:l.accounts.filter(a=>a.health.code!=='absent'&&a.health.code!=='confirm')})).filter(l=>l.accounts.length>0&&(pick==='auto'||l.route===pick))
+  lines.map(l=>({...l,accounts:l.accounts.filter(a=>!a.finishing&&a.health.code!=='absent'&&a.health.code!=='confirm')})).filter(l=>l.accounts.length>0&&(pick==='auto'||l.route===pick))
 
 /** 名字占几个半角宽；超过 8（四个汉字、「Ollama 1」）小条上就写「1 个…」，免得把字挤没（useFold 量到截断会收掉整段字）。 */
 const wide=(s:string):number=>[...s].reduce((n,c)=>n+(c.charCodeAt(0)>255?2:1),0)
@@ -327,6 +345,12 @@ export const quotaSpeech=(lines:readonly QuotaLine[]):string=>
   lines.map(l=>l.speech+t('：','. ')+l.accounts.map(a=>a.speech).join(t('；','. '))).join(t('。','. '))
 
 const officialOn=(e:{enabled?:unknown;paidApproved?:unknown})=>e.enabled===true&&e.paidApproved===true
+
+/** Another conversation can take the last seat between this preview and the actual send. */
+export function autoBalanceWarning(view:LiveViewExt):string|undefined {
+  if(!view.autoMayBill||view.pick!=='auto'||view.manualPaymentFor||view.model)return
+  return t('发送时如果订阅都忙或不可用，可能从官方余额扣费。','If subscriptions are busy or unavailable when you send, Auto may charge your official balance.')
+}
 
 /** 底栏「官方余额」那一格：开关跟方案走，任一行官方开着就是开；开着时后面写余额或出了什么事；方案里没有官方线时不画。
  * 关着就明说不扣费。关掉以前发出去的还没结束时，那几条照样扣，这时只说这件事。 */

@@ -19,7 +19,7 @@ import {
 import { view, waitDetail, waiting, type LinesView } from './panel-view.ts'
 import { wrongPlanKeyMessage } from './plan-consent.ts'
 import { restoreReplay, syncReplay } from './replay-epoch.ts'
-import { detachDisposed, forgetSession, parsePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
+import { detachDisposed, followPick, forgetSession, parsePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
 import { sharedOf } from './shared-settings.ts'
 import { fileOf, flush, restoreSpent, save, type SavedLines } from './state-files.ts'
 import type { Account } from './tool-usage.ts'
@@ -199,7 +199,7 @@ export class Lines {
   /** What every file here works on. */
   readonly #state: LinesState
   readonly #planWatchers = new Set<() => void>()
-  #usageCache?: { plan: EndpointPlan; replay: number; rows: readonly Account[] }
+  #usageCache?: { plan: EndpointPlan; replay: string; rows: readonly Account[] }
 
   constructor(deps: LinesDeps) {
     // State files live together: limit-modes.json sits beside lines.json unless told otherwise.
@@ -256,13 +256,14 @@ export class Lines {
   endpointPlan(): EndpointPlan { return structuredClone(this.#state.plan) }
   /** Current endpoints with their account group's display name and binding identity, for usage attribution. */
   usageAccounts(): readonly Account[] {
-    const { plan, replay } = this.#state
-    if (this.#usageCache?.plan === plan && this.#usageCache.replay === replay.last) return this.#usageCache.rows
+    const { plan, replay: { last, seen } } = this.#state, replay = JSON.stringify([last, ...plan.endpoints.map(e => seen.get(e.id)?.ref)])
+    if (this.#usageCache?.plan === plan && this.#usageCache.replay === replay) return this.#usageCache.rows
     const labels = new Map(plan.groups.map(g => [g.id, g.label]))
+    const pools = this.#state.sharedLimits()
     const rows = plan.endpoints.map(ep => ({
-      id: ep.id, label: labels.get(ep.group) ?? ep.label, ...this.#state.usageBinding(ep),
+      id: ep.id, label: labels.get(ep.group) ?? ep.label, ...this.#state.usageBinding(ep, pools.get(ep.group)?.id),
     }))
-    return (this.#usageCache = { plan, replay: replay.last, rows }).rows
+    return (this.#usageCache = { plan, replay, rows }).rows
   }
   save(plan: EndpointPlan, official?: boolean, fixedGroups?: readonly string[]): EndpointPlan { return savePlan(this.#state, plan, official, fixedGroups) }
   reload(): void { reload(this.#state) }
@@ -393,13 +394,7 @@ export class Lines {
   }
   setLimitMode(groupId: string, mode: LimitMode, fixedLimit?: number): void { setLimitMode(this.#state, groupId, mode, fixedLimit) }
   pick(id: string, value: LivePick, by?: 't3' | 'user'): void { setPick(this.#state, id, value, by) }
-  followPick(id: string, parent: string): void {
-    const s = this.#state
-    if (id === parent || s.sessions.get(id)?.follow === parent) return
-    for (let d = 0, cur: string | undefined = parent; d < 8 && cur !== undefined; d++, cur = s.sessions.get(cur)?.follow) if (cur === id) return
-    sessOf(s, id).follow = parent
-    s.wake()
-  }
+  followPick(id: string, parent: string): void { followPick(this.#state, id, parent) }
   requireSubscription(id: string): () => void { return requireSubscription(this.#state, id) }
   isSubscriptionOnly(id: string): boolean { return this.#state.isSubscriptionOnly(id) }
   hasPending(id: string): boolean { return sessBusy(this.#state, id) }
@@ -407,6 +402,7 @@ export class Lines {
   sweepSession(id: string): void { sweepDisposed(this.#state, id) }
   detachDisposed(id: string): void { detachDisposed(this.#state, id) }
   pickVersion(): number { return this.#state.version }
+  isAuto(id: string, model?: string): boolean { return this.#state.pickOf(id, model) === 'auto' }
 
   acquire(sessionId: string, signal: AbortSignal, required?: string, purpose?: string, options?: AcquireOptions): Promise<Seat> {
     return acquire(this.#state, sessionId, signal, required, purpose, options)
@@ -414,14 +410,16 @@ export class Lines {
   gatewayRows(model?: string) {
     const state = this.#state
     if (state.closed) return []
+    const pools = state.sharedLimits()
     return [...state.lines.values()].filter(l => l.ep.enabled && !l.ep.paidApproved && !state.paid(l)).map(line => {
       const own = state.as(line, model), { ep, meter, restUntil, spent, paused, recheck, silent, readAt } = own
-      return { ep: { ...ep }, bindingRevision: state.bindingRevision, limit: state.limit(line), groupCap: state.groupCap(ep.group),
+      const pool = pools.get(ep.group)
+      return { ep: { ...ep }, bindingRevision: state.bindingRevision, limit: state.limit(line), capacityGroup: pool?.id ?? ep.group, groupCap: pool?.limit ?? state.groupCap(ep.group),
         meter: meter && structuredClone(meter), source: meter && meterSource(meter), restUntil, spent: !!spent, back: saidBack(own), guess: own.guess === true, paused, recheck, silent, readAt,
         reading: !!line.reading || !line.readAt, due: !spent || spent.look <= Date.now(), look: spent?.look,
         sees: state.d.supportsImage?.(ep, model) === true,
         confirmed: !state.needsConsent(line), needsProof: state.needsProof(line), usable: state.usable(line, model),
-        rekeyed: state.replay.seen.get(ep.id)?.rekeyed ?? 0 }
+        rekeyed: state.replay.seen.get(ep.id)?.rekeyed ?? 0, bindingEpoch: state.replay.last, accountRest: line.acct.restUntil }
     })
   }
   tryGatewaySeat(request: GatewaySeatRequest): Seat | undefined { return tryGatewaySeat(this.#state, request) }
@@ -471,7 +469,7 @@ export class Lines {
     }
     return false
   }
-  view(sessionId: string, model?: string): LinesView { this.syncPlan(); return view(this.#state, sessionId, model) }
+  view(sessionId: string, model?: string, earlier?: Parameters<typeof view>[3]): LinesView { this.syncPlan(); return view(this.#state, sessionId, model, earlier) }
 
   dispose(): void {
     this.#planWatchers.clear()

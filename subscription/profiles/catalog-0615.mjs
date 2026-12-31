@@ -55,6 +55,7 @@ const COMMAND_CODE_MODEL_SPECS = Object.freeze({
   'deepseek/deepseek-v4.1-flash-1214': Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
   [FLASH_1214]: Object.freeze({ input: VISION, contextWindow: 1_000_000 }),
 })
+const MIMO_KEY_GUIDE = 'mimo.mi.com/docs/zh-CN/tokenplan/Token%20Plan/quick-access'
 const MIMO_MODELS = Object.freeze(['mimo-v2.6-flash', 'mimo-v2.6-pro', 'mimo-v2.6-pro-ultraspeed'])
 const MIMO_MODEL_SPECS = Object.freeze({
   'mimo-v2.6-flash': Object.freeze({ input: VISION, contextWindow: 1_048_576, maxTokens: 131_072 }),
@@ -138,8 +139,8 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
       zhName: 'Ollama Cloud', enName: 'Ollama Cloud',
       keywords: [],
       planNote: {
-        zh: '团队版（Team）可以开 Auto-reload（自动充值），不想多花钱就先关掉。',
-        en: 'Team plans can turn on Auto-reload, which tops up automatically. Turn it off to avoid extra charges.',
+        zh: '个人版用完套餐额度后会接着扣另购的余额。团队版（Team）如不想自动充值，请关闭 Auto-reload。',
+        en: 'Personal plans use purchased credits after the included allowance runs out. On Team plans, turn off Auto-reload to avoid automatic top-ups.',
       },
       overageSwitch: { // ollama.com/pricing and docs.ollama.com/teams/usage, 2026-12-28
         zh: 'Ollama Cloud：官网没写个人版有单独的开关，套餐额度用完会接着用你另外买的余额。团队版到 ollama.com/dashboard 看 Auto-reload（自动充值）。',
@@ -171,7 +172,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     exactBases: ['https://api.commandcode.ai/provider/v1'],
     supportedModelIds: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1214', FLASH_1214],
     modelSpecs: COMMAND_CODE_MODEL_SPECS, quota: 'command-code', strictMeter: true, planErrorHints: true,
-    billingBoundary: 'mixed', keyPage: 'commandcode.ai', peakRules: PEAK_STD, sessionHeader: 'CommandCode-Session-Id',
+    billingBoundary: 'mixed', keyPage: 'commandcode.ai/docs/provider', peakRules: PEAK_STD, sessionHeader: 'CommandCode-Session-Id',
     intro: {
       zhName: 'Command Code', enName: 'Command Code',
       keywords: ['commandcode', 'cmdcode'],
@@ -192,7 +193,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     flash1214Ids: ['hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 'syn:large:text'],
     modelAliases: SYNTHETIC_MODEL_ALIASES,
     modelSpecs: SYNTHETIC_MODEL_SPECS,
-    quota: 'synthetic', billingBoundary: 'mixed', keyPage: 'synthetic.new', maxOutputCap: 65_536,
+    quota: 'synthetic', billingBoundary: 'mixed', keyPage: 'dev.synthetic.new/docs/api/getting-started', maxOutputCap: 65_536,
     intro: {
       zhName: 'Synthetic', enName: 'Synthetic',
       keywords: ['synthetic.new'],
@@ -226,8 +227,8 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
         en: 'Do not set min_quantization on the key. It forces pay-as-you-go billing.',
       },
       tos: {
-        zh: 'NanoGPT 条款：一人一号，禁止用多账号绕过订阅限制。',
-        en: 'NanoGPT’s terms: one account per person. Using multiple accounts to bypass subscription limits is prohibited.',
+        zh: 'NanoGPT 订阅仅限个人非商用。一人一号，禁止用多个账号绕过订阅限制。',
+        en: 'NanoGPT subscriptions are for personal, non-commercial use only. One account per person. Do not use multiple accounts to bypass limits.',
       },
     },
   }),
@@ -238,7 +239,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     defaultProvider: 'xiaomi-token-plan-cn', providerIds: ['xiaomi-token-plan-cn', 'mimo-cn-personal'],
     credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY,
     modelSpecs: MIMO_MODEL_SPECS, quota: 'mimo', billingBoundary: 'hard-stop',
-    keyPage: 'mimo.mi.com/docs/zh-CN/price/token-plan',
+    keyPage: MIMO_KEY_GUIDE,
     intro: {
       zhName: '小米 MiMo Token Plan（中国区个人版）', enName: 'Xiaomi MiMo Token Plan CN',
       keywords: ['小米', 'xiaomi', '小米mimo', 'token plan'],
@@ -256,7 +257,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     defaultProvider: 'xiaomi-token-plan-sgp', providerIds: ['xiaomi-token-plan-sgp', 'mimo-sgp'],
     credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY,
     modelSpecs: MIMO_MODEL_SPECS, quota: 'mimo', billingBoundary: 'hard-stop',
-    requireFreshWindows: true, keyPage: 'mimo.mi.com/docs/en/price/token-plan',
+    requireFreshWindows: true, keyPage: MIMO_KEY_GUIDE,
     intro: {
       zhName: '小米 MiMo Token Plan（新加坡个人版）', enName: 'Xiaomi MiMo Token Plan SGP',
       keywords: ['小米', 'xiaomi', 'mimo', 'sgp', 'singapore', '新加坡', '海外', 'global', 'token plan'],
@@ -270,7 +271,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     defaultProvider: 'xiaomi-token-plan-ams', providerIds: ['xiaomi-token-plan-ams', 'mimo-ams'],
     credentialKind: 'bearer-tp', supportedModelIds: MIMO_MODELS, flash1214Ids: EMPTY,
     modelSpecs: MIMO_MODEL_SPECS, quota: 'mimo', billingBoundary: 'hard-stop',
-    requireFreshWindows: true, keyPage: 'mimo.mi.com/docs/en/price/token-plan',
+    requireFreshWindows: true, keyPage: MIMO_KEY_GUIDE,
     intro: {
       zhName: '小米 MiMo Token Plan（阿姆斯特丹个人版）', enName: 'Xiaomi MiMo Token Plan AMS',
       keywords: ['小米', 'xiaomi', 'mimo', 'ams', 'amsterdam', '阿姆斯特丹', '欧洲', '海外', 'global', 'token plan'],

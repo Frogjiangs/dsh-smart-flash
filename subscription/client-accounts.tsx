@@ -12,16 +12,19 @@ import {
 } from './account-plan.ts'
 import {newAccountStepOf} from './profiles/builtin.ts'
 import {t,useLocale} from './client-i18n.ts'
-import {CustomFields,EntryChoices,customChoice,emptyDraft,fromPlan,type Entry} from './client-account-entry.tsx'
+import {CustomFields,EntryChoices,customChoice,emptyDraft,fromPlan,presetDestination,suggestedDraft,type Entry} from './client-account-entry.tsx'
 import {SavedAccounts,canReuse,reusableCopy,savedAccounts} from './client-account-saved.tsx'
-import {accountRemoved,addKeyIfOwned,linkFirstAccount,sameAddition} from './account-storage.ts'
-import {additionChanged,additionGone,rememberAddition,takeBackAddition,unboundKeyStamp,type AdditionState} from './client-account-rollback.ts'
+import {WindowImpact} from './client-account-context.tsx'
+import {linkFirstAccount} from './account-storage.ts'
+import {AccountCleanup,forgetCleanup,rememberCleanup} from './client-account-cleanup.tsx'
+import {additionChanged,rememberAddition,resumeBinding,takeBackAddition,unboundKeyStamp,type AdditionState} from './client-account-rollback.ts'
+import {accountSession,type AccountSession,currentKeyMatches,keyFound,profileFound,saveKeyStep,savedKeyRefused,startProfile} from './client-account-saving.ts'
 import {openDshModelSettings} from './client-open-settings.ts'
 import {providerLabel} from './client-providers.ts'
 import {
-  AddAccountFields,AddAccountFooter,checkResult,correctKey,rejectedAccount,type RejectedAccount,type AccountCheck,
+  AddAccountFields,AddAccountFooter,AddAccountHeader,chatSetupNote,checkResult,correctKey,rejectedAccount,type RejectedAccount,type AccountCheck,
   armFocusHandoff,errText,filterAccountSources,focusFallback,handleDialogKeyDown,loadAccounts,
-  linkFailedStep,presetAccount,shorten,trPlan,unfinishedStep,writeAccountConfig,
+  linkFailedStep,presetAccount,savedStep,shorten,trPlan,unfinishedStep,
   type AccountRemotes,type AccountsApi,type FormProps,type InputEnterEvent,type Loaded,type Retry,type Step,
 } from './client-accounts-parts.tsx'
 
@@ -37,29 +40,29 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 let api:AccountsApi|undefined
-/** Routes written whose key or Smart Flash step did not finish, so reopening resumes them. Never holds a key. */
-type Unfinished={plan:AccountPlan;key:boolean;flash:boolean;share:boolean;source:string;custom?:boolean;bound?:string;firstGeneration?:number;verifyOnly?:boolean;unboundStamp?:string}
-const unfinished=new Map<string,Unfinished>()
-// A second chat can mount a new form while the first one is still saving.
-const writing=new WeakMap<AccountsApi,Promise<void>>()
 const hosts:((route?:string)=>boolean)[]=[]
 
 /** Open the form, optionally on one provider. False when no form host is on screen or DSH offers no way to write. */
 export const openAddAccount=(route?:string):boolean=>hosts.at(-1)?.(route)??false
 
 export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element {
+  const session=accountSession(props.api)
+  return <AccountForm key={session.id} {...props} session={session}/>
+}
+function AccountForm(props:FormProps&{onClose:()=>void;session:AccountSession}):JSX.Element {
   useLocale()
-  const {api:a,onClose,onChanged}=props
+  const {api:a,onClose,onChanged,session}=props
+  const {unfinished}=session
   const id=useId()
   const [data,setData]=useState<Loaded|{error:true}>()
   const [route,setRoute]=useState(props.route??'')
-  const [search,setSearch]=useState('')
-  const [entry,setEntry]=useState<Entry>('new'),[custom,setCustom]=useState(emptyDraft)
-  const [linking,setLinking]=useState(false),[picked,setPicked]=useState<string>()
+  const [search,setSearch]=useState(''),[entry,setEntry]=useState<Entry>('new')
+  const [custom,setCustom]=useState(emptyDraft),[picked,setPicked]=useState<string>()
+  const [selection,setSelection]=useState<{base?:string}>(),editedDraft=useRef(false)
+  const [linking,setLinking]=useState(false),[copy,setCopy]=useState<ReturnType<typeof reusableCopy>>()
   const beforeSearch=useRef(''),choices=useRef(new Map<string,{flash:boolean;share:boolean}>())
   const chooseMode=props.subscriptions&&!props.route
-  const [offer,setOffer]=useState<RejectedAccount>()
-  const [missingRequested,setMissingRequested]=useState<string>()
+  const [offer,setOffer]=useState<RejectedAccount>(),[missingRequested,setMissingRequested]=useState<string>()
   const [name,setName]=useState('');const [named,setNamed]=useState(false)
   const [catalog,setCatalog]=useState<{route:string;models:CatalogModel[]|null;taken?:string[];error?:string}>()
   const [flash,setFlash]=useState(true);const [share,setShare]=useState(false)
@@ -77,7 +80,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
   // row this form added, which taking the account back also removes.
   const done=useRef<AdditionState>({})
   // Set in the same tick as the click: a second click lands before React disables the button.
-  const [pending,setPending]=useState(()=>writing.get(a))
+  const [pending,setPending]=useState(()=>session.writing)
 
   useEffect(()=>{
     let live=true
@@ -90,9 +93,9 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       const left=[...unfinished.values()][0]
       if(left){
         if(left.custom){setEntry('custom');setCustom(fromPlan(left.plan))}
-        done.current={plan:left.plan,key:left.key,stored:left.key,bound:left.bound,firstGeneration:left.firstGeneration,verifyOnly:left.verifyOnly,unboundStamp:left.unboundStamp}
+        done.current={plan:left.plan,key:left.key,stored:left.key&&!left.keyWitness,keyWitness:left.keyWitness,bound:left.bound,checkedEndpoint:left.checkedEndpoint,firstGeneration:left.firstGeneration,prepared:left.prepared,verifyOnly:left.verifyOnly,unboundStamp:left.unboundStamp,provisional:left.provisional}
         setRoute(left.source);setName(left.plan.displayName);setNamed(true);setFlash(left.flash);setShare(left.share)
-        setStep(unfinishedStep(left.plan,left.key))
+        setStep(left.keyWitness?keyFound(left.plan):left.provisional?profileFound(left.plan):unfinishedStep(left.plan,left.key))
         return
       }
       if(props.route){
@@ -113,7 +116,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       setRoute(r=>d.sources.some(s=>s.route===r)?r:(props.subscriptions&&d.sources.find(s=>s.subscription&&s.first)||d.sources.find(s=>s.subscription)||d.sources[0])?.route??'')
     },()=>{if(live)setData({error:true})})
     return ()=>{live=false}
-  },[a,props.route,pending])
+  },[a,props.route,pending,unfinished])
   const loaded=data&&'rows' in data?data:undefined
   const saved=loaded&&chooseMode?savedAccounts(loaded,props.view):[]
   const choice=loaded&&entry==='custom'?customChoice(custom,loaded):undefined
@@ -157,14 +160,14 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
   const preset=source&&loaded&&suggestion&&ready
     ?presetAccount(source,name,suggestion.route,loaded,catalog?.route===source.route?catalog:undefined):undefined
   const repair=source&&offer?.plan.route===route&&!done.current.plan?offer:undefined
-  const plan=done.current.plan??(choice?choice.plan:repair?.plan??preset?.plan),planError=preset?.error
+  const plan=done.current.plan??(choice?choice.plan:repair?.plan??presetDestination(preset?.plan,selection?.base)),planError=preset?.error
   const subscription=plan?.subscription,alsoDo=newAccountStepOf(source?.subscription??'')
 
   async function once(run:()=>Promise<void>):Promise<void> {
-    if(writing.has(a))return
+    if(session.writing)return
     const saved=Promise.withResolvers<void>()
-    writing.set(a,saved.promise)
-    try{await run()}finally{writing.delete(a);saved.resolve()}
+    session.writing=saved.promise
+    try{await run()}finally{delete session.writing;saved.resolve()}
   }
   const failure=step.kind==='fail'?step:undefined,retry=failure?.retry
   const partial=retry&&retry!=='all'?retry:undefined
@@ -187,55 +190,53 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     }
     if(!retry||retry==='all'){
       setStep({kind:'busy',text:()=>t('正在保存账号…','Saving account…')})
-      try{await writeAccountConfig(a,p);done.current={plan:p};unfinished.set(p.route,{plan:p,key:false,flash:!!p.subscription&&flash,share,source:route,custom:entry==='custom'})}
-      catch(e){
-        const conflict=(e as {code?:string}).code==='settings/conflict'
-        if(e instanceof Error&&e.message==='ACCOUNT_KEY_IN_USE'){
-          setStep({kind:'fail',text:()=>t('DSH 已有这把密钥。请到「设置 → 模型」核对已有账号，原密钥已保留。','DSH already has a key for this name. Check the account under Settings → Models. The key was left unchanged.')})
-          return
-        }
-        // A conflict leaves nothing written: reload so the next try plans against the new state.
-        if(conflict)loadAccounts(a,{includeCatalog:props.subscriptions===true}).then(d=>setData(d),()=>{})
-        setStep({kind:'fail',retry:'all',text:()=>conflict?t('设置刚被别处改过，没有保存。请重试。','Settings changed elsewhere; nothing was saved. Try again.'):t('没有保存，账号还没加上。请重试；还不行就重启 DSH 再加。','Could not save the account. Try again, or restart DSH and retry.')})
-        return
+      const started=await startProfile(a,p,()=>{
+        loadAccounts(a,{includeCatalog:props.subscriptions===true}).then(d=>setData(d),()=>{})
+      })
+      if(typeof started!=='string'){
+        if(started.kind==='done'&&keyInput)keyInput.value=''
+        setStep(started);return
       }
+      const provisional=started==='profile'
+      if(!provisional)forgetCleanup(a,p.route)
+      done.current={plan:p,provisional}
+      unfinished.set(p.route,{plan:p,key:false,flash:!!p.subscription&&flash,share,source:route,custom:entry==='custom',provisional})
+      if(provisional){setStep(profileFound(p));onChanged?.();return}
     }
     // A verification retry alone cannot claim a key saved by another window.
-    const track=!done.current.key||!!done.current.unboundStamp
+    const track=!done.current.key||!!done.current.unboundStamp||!!done.current.prepared
     if(!done.current.key){
       setStep({kind:'busy',text:()=>t('正在保存密钥…','Saving API key…')})
-      if(done.current.stored&&!await sameAddition(a,p,done.current.verification)){
-        if(keyInput)keyInput.value=''
-        rejectedAccount.forget(a,p);unfinished.delete(p.route)
-        setStep(await accountRemoved(a,p)?additionGone():additionChanged())
-        onChanged?.();return
+      const outcome=await saveKeyStep(a,p,done.current,draft,!!p.subscription&&flash)
+      const left=unfinished.get(p.route)
+      if(left&&done.current.key){
+        left.checkedEndpoint=done.current.checkedEndpoint;left.firstGeneration=done.current.firstGeneration
+        left.key=true;left.prepared=done.current.prepared;left.keyWitness=done.current.keyWitness;delete left.provisional
       }
-      let stored=false
-      try{await addKeyIfOwned(a,p,draft.trim(),!!done.current.stored);stored=true}catch{stored=false}
-      if(!stored&&await accountRemoved(a,p)){
-        unfinished.delete(p.route);rejectedAccount.forget(a,p);if(keyInput)keyInput.value=''
-        setStep({kind:'done',tone:'warn',text:()=>t(`「${p.displayName}」已在别处删除。这次没有保存密钥，请重新添加账号。`,`"${p.displayName}" was deleted elsewhere. The key was not saved. Add the account again.`)})
-        onChanged?.();return
+      if(keyInput&&(done.current.key||outcome?.kind==='done'))keyInput.value=''
+      if(outcome){
+        if(outcome.kind==='done'){rejectedAccount.forget(a,p);unfinished.delete(p.route)}
+        setStep(outcome);onChanged?.();return
       }
-      // Do not expose a credential diagnostic: it could quote input.
-      if(!stored){setStep({kind:'fail',retry:'key',text:()=>t(`「${p.displayName}」已加上，但密钥没存上。请点「只重试密钥」。`,`"${p.displayName}" was added, but the API key could not be saved. Click "Retry key".`)});return}
-      done.current.key=done.current.stored=true
-      const left=unfinished.get(p.route);if(left)left.key=true
-      if(keyInput)keyInput.value=''
     }
     if(p.subscription&&flash){
       setStep({kind:'busy',text:()=>t('正在接入 Smart Flash…','Connecting to Smart Flash…')})
-      let bound:AccountCheck|undefined,attempted=false
+      let bound:AccountCheck|undefined
       // Retrying the bind must not claim another window's newer key.
-      if(done.current.unboundStamp&&await unboundKeyStamp(a,p)!==done.current.unboundStamp){
+      const {keyWitness:witness,prepared}=done.current
+      const resume=retry==='flash'&&prepared?await resumeBinding(a,p,done.current):'ok'
+      if(resume==='unavailable'){setStep(linkFailedStep(p,Error('TIMEOUT')));return}
+      if(resume==='changed'||(witness&&!await currentKeyMatches(a,p,witness))||
+        (done.current.unboundStamp&&await unboundKeyStamp(a,p)!==done.current.unboundStamp)){
         unfinished.delete(p.route);rejectedAccount.forget(a,p)
         setStep(additionChanged());onChanged?.();return
       }
       // After an uncertain write, retry only verification. The other window may have removed the link.
-      let verifyOnly=!!done.current.verifyOnly
+      if(witness?.line)done.current.checkedEndpoint=witness.line.id
+      let verifyOnly=!!done.current.verifyOnly||!!witness?.line
       try{
         if(p.first&&p.optIn&&!done.current.bound&&!done.current.checkedEndpoint&&!verifyOnly){
-          const joined=await linkFirstAccount(a,p)
+          const joined=await linkFirstAccount(a,p,track,prepared)
           verifyOnly=joined.existing
           if(joined.id){
             done.current.bound=joined.id;done.current.firstGeneration=joined.firstGeneration
@@ -244,8 +245,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
           }
         }
         const expectedEndpoint=done.current.checkedEndpoint??done.current.bound
-        attempted=true
-        bound=await a.host({kind:'bindAccount',route:p.subscription,ref:p.route,label:p.displayName,source:route,share,...track?{trackAddition:true}:{},
+        bound=await a.host({kind:'bindAccount',route:p.subscription,ref:p.route,label:p.displayName,source:route,share,...track?{trackAddition:true}:{},...prepared?{prepared}:{},
           ...expectedEndpoint?{expectedEndpoint}:verifyOnly?{preserveDisabled:true}:{}}) as typeof bound
       }
       // Smart Flash uses a first account by itself: without an open conversation only the check of its key is missing.
@@ -262,8 +262,13 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
           done.current.verifyOnly=true
           const left=unfinished.get(p.route);if(left)left.verifyOnly=true
         }
-        if(track&&attempted&&!done.current.bound&&!done.current.checkedEndpoint){
-          const stamp=await unboundKeyStamp(a,p)
+        if(prepared&&!done.current.verifyOnly&&!done.current.bound){
+          delete done.current.prepared
+          const left=unfinished.get(p.route)
+          if(left){delete left.prepared;delete left.verifyOnly}
+        }
+        if(track&&!done.current.prepared&&!done.current.bound&&!done.current.checkedEndpoint){
+          const stamp=prepared??await unboundKeyStamp(a,p)
           done.current.unboundStamp=stamp
           const left=unfinished.get(p.route);if(left)left.unboundStamp=stamp
         }
@@ -272,14 +277,16 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       if(bound?.endpointId)rememberAddition(done.current,p,bound,verifyOnly)
       const result=checkResult(p,bound)
       if(result.kind==='fail'&&result.added){
+        if(witness){setStep(savedKeyRefused());onChanged?.();return}
         done.current.key=false
         if(bound?.endpointId)rejectedAccount.set(a,{plan:p,endpointId:bound.endpointId,source:route,share,addition:done.current.verification})
       }else rejectedAccount.forget(a,p)
       setStep(result)
-    }else{unfinished.delete(p.route);setStep({kind:'done',tone:'ok',text:()=>entry==='custom'?
-      t('已保存到 DSH。未发送对话，未加入 Smart Flash 选路。','Saved in DSH. No chat sent. Smart Flash routing stays off.'):t(`已加上「${p.displayName}」。`,`Added "${p.displayName}".`)
-      +(props.subscriptions&&!p.subscription&&reusableCopy(p)?t('要让 Smart Flash 使用，请重新打开「加账号」，在「已有账号」里接入。',' To use it in Smart Flash, reopen Add account and link it under Saved.')
-      :props.subscriptions&&!p.subscription?t('Smart Flash 不会用它发消息。',' Smart Flash does not send messages with it.'):'')})}
+    }else{
+      unfinished.delete(p.route)
+      if(entry==='new'&&props.subscriptions)setCopy(reusableCopy(p))
+      setStep(savedStep(p,entry==='custom',!!props.subscriptions))
+    }
     onChanged?.()
   }
 
@@ -290,6 +297,7 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     if(keyRef.current)keyRef.current.value=''
     setStep({kind:'busy',text:()=>undo?t('正在撤销…','Undoing…'):t('正在删除…','Deleting…')})
     const result=await takeBackAddition(a,p,done.current,undo,onChanged)
+    rememberCleanup(a,p,done.current,result)
     if(result.kind==='done')done.current={}
     setStep(result)
   }
@@ -298,7 +306,12 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
     if(keyRef.current)keyRef.current.value=''
     setStep({kind:'idle'});setModelsFallback(false)
   }
-  function selectRoute(next:string){
+  function switchEntry(next:Entry){
+    if(next==='custom'&&!editedDraft.current)setCustom(suggestedDraft(source,selection&&!repair?plan:undefined,search))
+    reset();setEntry(next)
+  }
+  function selectRoute(next:string,base?:string){
+    setSelection({base})
     if(route)choices.current.set(route,{flash,share})
     const savedChoice=choices.current.get(next)
     reset();setRoute(next);setMissingRequested(undefined);setNamed(false)
@@ -326,24 +339,21 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
       <div ref={dialogRef} tabIndex={-1} className="sfl-acc-dialog" data-sfl="add-account-dialog" role="dialog" aria-modal="true" aria-labelledby={id+'t'}
         onCompositionStart={()=>{composingRef.current=true}}
         onCompositionEnd={()=>{composingRef.current=false}}>
-        <header className="sfl-acc-head">
-          <h2 id={id+'t'}>{repair?t('更正密钥','Correct key'):source&&!source.first?t('再加一个账号','Add another account'):t('加账号','Add account')}</h2>
-          <button ref={closeBtnRef} type="button" className="sfl-acc-x" data-sfl="acc-close" aria-label={t('关闭','Close')} disabled={busy} onClick={onClose}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
-          </button>
-        </header>
+        <AddAccountHeader titleId={id+'t'} correcting={!!repair} another={!!source&&!source.first}
+          closeBtnRef={closeBtnRef} busy={busy} onClose={onClose}/>
         {!data?<p className="sfl-acc-sub" role="status">{pending?t('上一个窗口还在保存账号，完成后会自动更新。','Another window is still saving the account. This list will update when it finishes.'):t('正在读取提供商…','Loading providers…')}</p>:'error' in data?<p className="sfl-acc-err" data-sfl="acc-error" role="alert">{t('读不到 DSH 里的提供商。请关掉这个窗口再打开；还不行就重启 DSH。','Could not load providers from DSH. Close and reopen this dialog, or restart DSH.')}</p>
           :<>
-          {chooseMode&&<EntryChoices value={entry} saved={saved.length} disabled={locked} onChange={next=>{reset();setEntry(next)}}/>}
-          {entry==='saved'?<SavedAccounts api={a} rows={saved} picked={picked} onSelect={setPicked} busy={busy} readOnly={!!props.view?.endpointsLocked} onBusy={setLinking} onChanged={onChanged} onClose={onClose}/>
+          {!done.current.plan&&!finished&&!copy&&!props.view?.endpointsLocked&&<AccountCleanup api={a} busy={busy} once={once} onBusy={setLinking} onChanged={onChanged}/>}
+          {chooseMode&&!copy&&<EntryChoices value={entry} saved={saved.length} disabled={locked} onChange={switchEntry}/>}
+          {entry==='saved'||copy?<SavedAccounts api={a} view={props.view} savedNow={!!copy} rows={copy?[copy]:saved} picked={copy?.source.route??picked} onSelect={setPicked} busy={busy} readOnly={!!props.view?.endpointsLocked} onBusy={setLinking} onChanged={onChanged} onClose={onClose}/>
           :choice?<CustomFields draft={custom} choice={choice} keyRef={keyRef} locked={locked}
             keyLocked={retry==='remove'||retry==='unset'||busy||finished||!!done.current.key||!plan} keyInvalid={keyInvalid} hasKey={!!done.current.key}
             onInputEnter={onInputEnter} onKeyChange={()=>{if(!done.current.plan)setStep({kind:'idle'})}}
             onDraft={next=>{
               if(next.baseURL!==custom.baseURL||next.api!==custom.api||next.keep!==custom.keep)reset()
-              setCustom(next)
+              editedDraft.current=true;setCustom(next)
             }}
-            onPreset={next=>{selectRoute(next);setSearch('');setEntry('new')}}/>
+            onPreset={(next,base)=>{selectRoute(next,base);setSearch('');setEntry('new')}}/>
           :<AddAccountFields id={id} loaded={loaded!} route={route} search={search} requestedRoute={props.route} subscriptions={props.subscriptions} missingRequested={missingRequested}
             addSeparate={repair?()=>{reset();setOffer(undefined)}:undefined}
             source={source} name={name} nameInvalid={nameInvalid} keyInvalid={keyInvalid} locked={locked} busy={busy} finished={finished}
@@ -352,24 +362,23 @@ export function AddAccountDialog(props:FormProps&{onClose:()=>void}):JSX.Element
             onSearchChange={q=>{
               if(!search.trim())beforeSearch.current=route
               setSearch(q)
+              if(q.trim().toLowerCase()===search.trim().toLowerCase())return
               const matches=filterAccountSources(loaded!.sources,props.subscriptions,route,q)
-              if(!q.trim()&&!route&&loaded!.sources.some(s=>s.route===beforeSearch.current)){
-                selectRoute(beforeSearch.current)
-              }else if(matches.length&&!matches.some(s=>s.route===route)){
-                selectRoute(matches[0]!.route)
-              }else if(!matches.length&&q.trim()){
-                selectRoute('')
-              }
+              // A name can match several billing regions. Only a unique result identifies the destination.
+              const next=q.trim()?(matches.length===1?matches[0]!.route:''):route||beforeSearch.current
+              if(next!==route)selectRoute(next);else if(q.trim()&&next&&!selection)setSelection({})
             }}
-            onRouteChange={selectRoute}
+            onRouteChange={selectRoute} onCustom={()=>switchEntry('custom')}
             onNameChange={next=>{setName(next);setNamed(true)}} onKeyChange={()=>{if(step.kind==='fail'&&!done.current.plan)setStep({kind:'idle'})}}
             onInputEnter={onInputEnter} onFlashChange={setFlash} onShareChange={setShare}
             onOpenModels={props.subscriptions?openModels:undefined} modelsFallback={modelsFallback}/>}</>}
-        {entry!=='saved'&&<><div className="sfa-status sfl-acc-status" data-sfl="acc-status" data-tone={statusTone} role="status" aria-live="polite">
+        {entry!=='saved'&&!copy&&<><div className="sfa-status sfl-acc-status" data-sfl="acc-status" data-tone={statusTone} role="status" aria-live="polite">
           {step.kind==='fail'?<span className="sfl-acc-err" data-sfl="acc-error">{step.text()}</span>:step.kind!=='idle'?step.text():null}
         </div>
-        {finished&&done.current.key&&subscription&&<p className="sfl-acc-note" data-sfl="acc-chat-status">{t('本次添加未发送对话。','No chat was sent during setup.')}</p>}
-        <AddAccountFooter correcting={!!repair} finished={finished} busy={busy} hasPlan={!!done.current.plan} canSubmit={!!plan} doneBtnRef={doneBtnRef}
+        {!finished&&!repair&&flash&&subscription&&plan&&<WindowImpact view={props.view} profile={plan.profile} route={subscription} provider={plan.route}/>}
+        {finished&&subscription&&(done.current.key||repair&&statusTone==='ok')&&
+          <p className="sfl-acc-note" data-sfl="acc-chat-status">{chatSetupNote(statusTone==='ok'&&(flash||!!repair))}</p>}
+        <AddAccountFooter correcting={!!repair} finished={finished} busy={busy} hasPlan={!!done.current.plan&&!done.current.provisional&&!done.current.keyWitness} canSubmit={!!plan} doneBtnRef={doneBtnRef}
           failure={failure} retry={retry} partial={partial} onClose={onClose}
           onDiscard={()=>void once(()=>remove(failure?.added===true))} onSubmit={()=>void submit()}/></>}
       </div>

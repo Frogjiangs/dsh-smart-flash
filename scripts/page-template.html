@@ -2221,9 +2221,9 @@
           </div>
 
           <div class="metric-cell">
-            <span class="metric-kicker" data-i18n="m4.kicker">0.9.4 tests</span>
-            <span class="metric-value num" data-i18n="m4.value">9,559 passed</span>
-            <span class="metric-label" data-i18n="m4.label">642 test files per DSH version</span>
+            <span class="metric-kicker" data-i18n="m4.kicker">0.9.5 tests</span>
+            <span class="metric-value num" data-i18n="m4.value">9,746 passed</span>
+            <span class="metric-label" data-i18n="m4.label">651 test files per DSH version</span>
             <span class="metric-detail" data-i18n="m4.detail">DSH 0.3 and 0.4 each had 13 skipped tests, no failures and both type checks passed.</span>
           </div>
         </div>
@@ -2659,7 +2659,7 @@
             <ul class="feature-list">
               <li>
                 <strong data-i18n="cardG.f1t">Check quota and reset times</strong>
-                <span data-i18n-html="cardG.f1d">A <span class="mono">429</span> can mean a short rate limit or an exhausted plan. Smart Flash respects the retry interval or records when quota resets. A rejected message leaves the account available for other requests.</span>
+                <span data-i18n-html="cardG.f1d">A <span class="mono">429</span> can mean a short rate limit or an exhausted plan. For a brief limit, Auto can wait up to a second before using an enabled balance. If quota runs out, Smart Flash tracks the reset time. A rejected message leaves the account available for other requests.</span>
               </li>
               <li>
                 <strong data-i18n="cardG.f2t">Confirm the account and key</strong>
@@ -2833,8 +2833,8 @@
               <tbody>
                 <tr>
                   <td><strong data-i18n="ver.r1a">Plugin and UI</strong></td>
-                  <td data-i18n="ver.r1b">0.9.4 tests · DSH 0.3 and 0.4, 642 files each</td>
-                  <td class="delta-good num" data-i18n="ver.r1c">9,559 passed, 13 skipped, 0 failed on each</td>
+                  <td data-i18n="ver.r1b">0.9.5 tests · DSH 0.3 and 0.4, 651 files each</td>
+                  <td class="delta-good num" data-i18n="ver.r1c">9,746 passed, 13 skipped, 0 failed on each</td>
                 </tr>
                 <tr>
                   <td><strong data-i18n="ver.r2a">Concurrent requests</strong></td>
@@ -3212,9 +3212,9 @@
           "m3.value": "41 tools",
           "m3.label": "Connect from the panel",
           "m3.detail": "Smart Flash configures 35 tools and creates launchers for 6. A separate SDK template covers your own scripts.",
-          "m4.kicker": "0.9.4 tests",
-          "m4.value": "9,559 passed",
-          "m4.label": "642 test files per DSH version",
+          "m4.kicker": "0.9.5 tests",
+          "m4.value": "9,746 passed",
+          "m4.label": "651 test files per DSH version",
           "m4.detail": "DSH 0.3 and 0.4 each had 13 skipped tests, no failures and both type checks passed.",
           "feat.eyebrow": "Features",
           "feat.title": "Cache reuse and quota sharing",
@@ -3299,7 +3299,7 @@
           "cardG.title": "Which balance will cover a message?",
           "cardG.summary": "Subscription plans and DeepSeek Official Balance have separate controls. Each request needs an eligible account for the selected model.",
           "cardG.f1t": "Check quota and reset times",
-          "cardG.f1d": "A <span class=\"mono\">429</span> can mean a short rate limit or an exhausted plan. Smart Flash respects the retry interval or records when quota resets. A rejected message leaves the account available for other requests.",
+          "cardG.f1d": "A <span class=\"mono\">429</span> can mean a short rate limit or an exhausted plan. For a brief limit, Auto can wait up to a second before using an enabled balance. If quota runs out, Smart Flash tracks the reset time. A rejected message leaves the account available for other requests.",
           "cardG.f2t": "Confirm the account and key",
           "cardG.f2d": "Some providers charge a balance when a plan runs out. Check the provider’s billing settings before confirming an account in the panel. <strong>A change of key or provider requires fresh confirmation.</strong>",
           "cardG.f3t": "Limit external tools to approved plans",
@@ -3355,8 +3355,8 @@
           "ver.th2": "Setup",
           "ver.th3": "Result",
           "ver.r1a": "Plugin and UI",
-          "ver.r1b": "0.9.4 tests · DSH 0.3 and 0.4, 642 files each",
-          "ver.r1c": "9,559 passed, 13 skipped, 0 failed on each",
+          "ver.r1b": "0.9.5 tests · DSH 0.3 and 0.4, 651 files each",
+          "ver.r1c": "9,746 passed, 13 skipped, 0 failed on each",
           "ver.r2a": "Concurrent requests",
           "ver.r2b": "0.9.2 · Simulated responses, two tools sharing two slots",
           "ver.r2c": "8 of 8 completed, no rate-limit errors",
@@ -3425,6 +3425,7 @@
           "tl.latest": "Latest",
           "tl.preview": "Preview",
           "tl.pending": "In development",
+          "tl.v0.9.7": "Remaining tokens at peak and off-peak rates",
           "tl.v0.9.5": "Compare token totals at peak and off-peak rates",
           "tl.v0.9.4": "Use a saved account and see which model answered",
           "tl.v0.9.3": "ZenMux usage and prepaid StepFun Global accounts",
@@ -3538,9 +3539,9 @@
           "m3.value": "41 款工具",
           "m3.label": "在面板里点「接好」",
           "m3.detail": "35 款直接写好配置，6 款生成启动文件。还有通用 SDK 模板可接入自己的程序。",
-          "m4.kicker": "0.9.4 测试",
-          "m4.value": "9,559 项通过",
-          "m4.label": "两个宿主各测 642 个文件",
+          "m4.kicker": "0.9.5 测试",
+          "m4.value": "9,746 项通过",
+          "m4.label": "两个宿主各测 651 个文件",
           "m4.detail": "DSH 0.3 和 0.4 各跳过 13 项，均无失败。插件和界面类型检查均通过。",
           "feat.eyebrow": "核心特性",
           "feat.title": "缓存、并发与多账号调度",
@@ -3625,7 +3626,7 @@
           "cardG.title": "这条消息会用哪份额度",
           "cardG.summary": "订阅账号和 DeepSeek 官方余额分开管理。能调用某个模型，还得看这个账号有没有对应套餐和额度。",
           "cardG.f1t": "先看服务商返回的额度",
-          "cardG.f1d": "同样是 <span class=\"mono\">429</span>，短时限流就等服务商建议的时间，额度用完则记下重置时间。单条消息被拒绝，不会把整个账号停掉。",
+          "cardG.f1d": "同样是 <span class=\"mono\">429</span>，遇到短时限流，自动选路可以先等最多一秒，再考虑已开启的余额。额度用完则记下重置时间。单条消息被拒绝，不会把整个账号停掉。",
           "cardG.f2t": "确认账号和密钥",
           "cardG.f2d": "有些服务商在套餐用完后会扣余额。对需要确认的账号，先在服务商后台核对扣费设置，再回到面板确认。<strong>更换密钥或服务商后要重新确认。</strong>",
           "cardG.f3t": "限制外部工具的使用范围",
@@ -3681,8 +3682,8 @@
           "ver.th2": "环境与方法",
           "ver.th3": "结果",
           "ver.r1a": "插件和界面",
-          "ver.r1b": "0.9.4 · DSH 0.3 和 0.4 各 642 个测试文件",
-          "ver.r1c": "各 9,559 通过，13 跳过，0 失败",
+          "ver.r1b": "0.9.5 · DSH 0.3 和 0.4 各 651 个测试文件",
+          "ver.r1c": "各 9,746 通过，13 跳过，0 失败",
           "ver.r2a": "同时发起请求",
           "ver.r2b": "0.9.2 · 模拟响应，两个工具共用一个可并发两条的账号",
           "ver.r2c": "8 条全部完成，0 次限流错误",
@@ -3751,6 +3752,7 @@
           "tl.latest": "最新",
           "tl.preview": "预览",
           "tl.pending": "开发中",
+          "tl.v0.9.7": "本期额度在闲时和高峰能用多少 token",
           "tl.v0.9.5": "试算闲时和高峰能用多少 token",
           "tl.v0.9.4": "复用已有账号，查看实际使用的模型",
           "tl.v0.9.3": "ZenMux 用量和阶跃国际区预付费账号",

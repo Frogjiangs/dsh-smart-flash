@@ -25,7 +25,7 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
   // 只在真的有设置正在存时锁；刷新用量不挡着人改。
   const locked=props.busy!==null
   const groups=view.groups?.length?view.groups:undefined
-  const routeMeta=Object.fromEntries(view.channels.map(c=>[c.id,{name:c.name,defaultProvider:c.defaultProvider,...view.model?.id?{model:view.model.id}:{},
+  const routeMeta=Object.fromEntries(view.channels.map(c=>[c.id,{name:c.name,defaultProvider:c.defaultProvider,guideId:c.guideId??(DEFAULT_REGISTRY.get(c.id)?c.id:''),...view.model?.id?{model:view.model.id}:{},
     subscription:c.billing==='subscription'||c.enrollment==='opt-in',...c.overageWarning?{overageWarning:planNoticeKey(c.overageWarning)}:{},
     ...c.overageConsent?{overageConsent:c.overageConsent}:{}}]))
   // 同址多个号共用一条线路。换址后发现结果可能没有线路，仍要按原提供商找到停用的绑定。
@@ -34,7 +34,7 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
     if(row.enabled||!row.providerRef||!isLiveRouteId(row.route)||DEFAULT_REGISTRY.get(row.route)||routeMeta[row.route]?.subscription)continue
     const item=view.discovered?.find(d=>d.providerId===row.providerRef)
     if(!item?.bound||item.billing!=='payg'||item.status!=='excluded'||item.route!==undefined&&item.route!==row.route)continue
-    routeMeta[row.route]??={name:item.name,defaultProvider:undefined,subscription:false}
+    routeMeta[row.route]??={name:item.name,defaultProvider:undefined,subscription:false,guideId:''}
     removals.set(row.providerRef,<RemoveBinding key={row.id} row={row} saves={props.saves} onRemoved={id=>setUnbound({id})}/>)
   }
   // 官方余额开关的失败是外壳给的：点 × 连外壳那句一起清掉，状态行和主页才跟着恢复。这里也记看过哪一句；换了一句或者重新拨过，照样再说。
@@ -58,6 +58,12 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
         <BackgroundCount list={background}/><ChevronIcon/></button>}
     </div>
     {settingsNotice&&<p className="sfl-warn-text" role="status" data-sfl="settings-notice">{settingsNotice}</p>}
+    {groups?.filter(g=>g.capacityGroup===g.id&&groups.some(other=>other.id!==g.id&&other.capacityGroup===g.id)).map(g=>
+      <p key={g.id} className="sfl-warn-text" role="status" data-sfl="shared-key-limit">
+        {pickShort(g.route,view)} · {t(
+          '多个账号配置共用一把密钥。余量只算一次，共享并发上限为 '+(g.capacityLimit??g.limit)+' 条。各配置的上限仍有效。',
+          'Multiple profiles share a key. Quota is counted once. The shared concurrency limit is '+(g.capacityLimit??g.limit)+'. Each profile also keeps its own limit.')}
+      </p>)}
     {/* 面板头上只有一行，说不下的在这里说全；那边点了 ×，这里也收起。 */}
     {said.filter(s=>s.text.length>headFits/said.length).map(s=>
       <p key={s.id} className={s.tone==='error'?'sfl-field-error':'sfl-note'} data-sfl="save-note-full">{s.text}</p>)}
@@ -80,7 +86,7 @@ export function Manage(props:PanelProps&{view:LiveViewExt;diags:Diags;now:number
       onFocus={e=>{e.currentTarget.tabIndex=0}} onBlur={e=>{e.currentTarget.tabIndex=-1}}>{t('后台选项','Background options')}</h3>}
     {background.map(s=><Setting key={s['data-sfl']} {...s} busy={locked}/>)}
     {view.compaction&&<CompactionSetting compaction={view.compaction} busy={locked} onChange={props.onSetCompactionPreset}/>}
-    {view.discovered&&<DiscoveredChannels items={view.discovered} removals={removals} unbound={unbound} saves={props.saves} locked={view.endpointsLocked===true}/>}
+    {(view.discovered||!!props.saves.failedJoins?.length)&&<DiscoveredChannels items={view.discovered??[]} removals={removals} unbound={unbound} saves={props.saves} locked={view.endpointsLocked===true}/>}
     {view.models&&<ModelsSection view={view} models={view.models} busy={locked} onChange={props.onSetModel}/>}
     {groups&&<LimitsExplained/>}
     {/* 钉在面板头上：滚到哪儿都看得见。两句各关各的。 */}
@@ -140,6 +146,9 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
       ?{text:t('剩余 ','Left ')+usd(d.includedUsd),tone:d.expired?'mute' as const:d.tone}
       :accountRemain(low,d.expired,!d.quotaUnknown&&isBusy(statusHealth(d.status)))
     for(const a of accounts)put(a.group,cell(a.low,a.diag))
+    for(const g of view.groups??[])if(g.route===route&&g.capacityGroup&&g.capacityGroup!==g.id){
+      put(g.id,{text:t('共用额度','Shared quota'),tone:'mute'})
+    }
     // 只有一个账号的线，宿主可能不单列 accounts：用整条线的读数
     if(accounts.length===0&&groupsOfRoute.length===1&&diags[route]){
       const meters=remainMeters(route,diags[route]!,view)
@@ -151,18 +160,20 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.5',notes:[
-  '展开「订阅对话」，按最近的用量试算 OpenCode Go 和 Ollama Cloud 的闲时、高峰总 token。',
-  '填入套餐可用额度，可选择把同套餐、同型号的标题和摘要也算进去。',
-  '缺少缓存读数时按未命中估算，并标出有多少条用了这个假设。',
-  'Zed 开启图片输入时保留注释。断开工具后可核对保留的设置。',
+export const RELEASE={version:'0.9.7',notes:[
+  '展开「最近的请求」里的「订阅对话」，按 Ollama Cloud 本期剩余额度试算闲时和高峰能用多少 token。',
+  'Go 或 Ollama 地址末尾有多余斜杠，或模型地址冲突时，「自动」不会用余额。请到 DSH 核对地址并刷新用量。',
+  '加账号时可选套餐和地区，添加中断后可核对进度。查到用量后，模型能否回复仍待验证。',
+  '长消息优先找能留出回答空间的订阅。DSH 0.4 压缩前会提醒哪些消息可能被省略。',
+  '「最近的请求」会标明换绑前的记录、回答中断或使用官方余额的原因。',
   '更新完成后请完全退出所有 DSH 再重开。回退前请先断开工具。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'Expand Subscription chat for off-peak and peak token estimates on OpenCode Go and Ollama Cloud.',
-  'Enter a plan allowance. You can include titles and summaries on the same plan and model.',
-  'Missing cache counts are treated as misses. The estimate shows how often this assumption was used.',
-  'Enabling images keeps Zed comments. See which settings remain after disconnecting a tool.',
+  'Open Subscription chat under Recent requests to estimate how many tokens your remaining Ollama Cloud allowance covers at peak and off-peak rates.',
+  'Auto avoids Official Balance for Go or Ollama accounts with extra trailing slashes or a conflicting model URL. Check the URL in DSH and refresh usage.',
+  'Choose a plan and region in Add account or resume an interrupted setup. Checking usage leaves chat replies untested.',
+  'Long messages favor a subscription with room for the reply. On DSH 0.4, check for warnings before compaction.',
+  'Recent requests flags earlier account bindings and explains why a reply stopped or used Official Balance.',
   'Quit and reopen all instances of DSH after updating. Disconnect tools before rolling back.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {

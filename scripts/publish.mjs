@@ -6,7 +6,7 @@
 // address of the repository gets main.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { parseArgs } from 'node:util'
@@ -17,7 +17,36 @@ import { runHygiene } from './ci-hygiene.mjs'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 })
 const git = (cwd, ...args) => run(cwd, ...args).trim()
-export const allowed = /^(?:\.github\/|docs\/|locale\/|icon\.svg$|scripts\/|src\/|subscription\/|tests\/(?:release\/|r6\/(?:(?:061[5-9]|09\d\d)\/|(?:clock|stopwatch|warm-cadence|lite-router)\.ts$|(?:service\/(?:host-fixture|legacy-ark)|history\/fixture|native-usage\/fixture|channels\/owner-rpc|routing\/harness)\.ts$|subscription-ui\/(?:fixture\.tsx|served\.ts)$))|(?:\.gitattributes|\.gitignore|package\.json|cordis\.patch\.yml|pnpm-workspace\.yaml|vitest\.config\.ts|tsconfig(?:\.live(?:-client)?)?\.json|LICENSE|(?:SECURITY|CONTRIBUTING|README(?:\.zh-CN)?|CHANGELOG(?:-\d+)?|RELEASE_NOTES-\d+)\.md)$)/
+export const allowed = /^(?:\.github\/|docs\/|locale\/|icon\.svg$|scripts\/|src\/|subscription\/|tests\/(?:release\/|r6\/(?:(?:061[5-9]|09\d\d)\/|(?:clock|stopwatch|warm-cadence|lite-router|off-peak)\.ts$|(?:service\/(?:host-fixture|legacy-ark|home-account-rig|seat-decision-rig)|history\/fixture|native-usage\/fixture|channels\/owner-rpc|routing\/harness)\.ts$|subscription-ui\/(?:fixture\.tsx|served\.ts)$))|(?:\.gitattributes|\.gitignore|package\.json|cordis\.patch\.yml|pnpm-workspace\.yaml|vitest\.config\.ts|tsconfig(?:\.live(?:-client)?)?\.json|LICENSE|(?:SECURITY|CONTRIBUTING|README(?:\.zh-CN)?|CHANGELOG(?:-\d+)?|RELEASE_NOTES-\d+)\.md)$)/
+
+// With Git, include new files during development. The isolated release gate has only the archived files.
+function candidatePaths(dir) {
+  if (existsSync(join(dir, '.git'))) {
+    return run(dir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean)
+  }
+  const paths = []
+  function collect(relativeDir) {
+    for (const item of readdirSync(join(dir, relativeDir), {withFileTypes:true})) {
+      if (['node_modules', '.git', '_verify'].includes(item.name)) continue
+      const path = posix.join(relativeDir, item.name)
+      if (item.isDirectory()) collect(path)
+      else paths.push(path)
+    }
+  }
+  collect('')
+  return paths
+}
+
+export function checkExport(dir, paths = candidatePaths(dir)) {
+  const files = paths.filter(path => allowed.test(path))
+  for (const file of files) {
+    const from = join(dir, file)
+    assert(lstatSync(from).isFile(), 'Expected a regular file in the export: ' + file)
+    checkPublic(file, readFileSync(from))
+  }
+  checkTestFiles(dir, files)
+  return files.length
+}
 
 // Check the planned export before creating its repository. Relative imports in tests
 // must resolve there even if the developer has additional files next to the originals.
@@ -74,8 +103,8 @@ export function exportRelease({ gate, lib, out, remote, merged, keepReadmes = fa
   const report = JSON.parse(readFileSync(gate, 'utf8'))
   const { head, tree, version } = report
   // A quick local run or a repeat of single suites is not enough to publish.
-  assert(report.ok && ['l2', 'l3'].includes(report.mode) && report.dryRun === false && report.l1?.hygiene && report.l1.offline?.fail === 0 &&
-    report.l1.probes?.passed === 5 && report.l1.links?.broken === 0, 'Expected a passing gate')
+  assert(report.ok && ['l2+', 'l3'].includes(report.mode) && report.dryRun === false && report.l1?.hygiene && report.l1.offline?.fail === 0 &&
+    report.l1.probes?.passed === 6 && report.l1.probes?.failed === 0 && report.l1.links?.broken === 0, 'Expected a passing gate')
   assert.equal(git(root, 'rev-parse', 'HEAD'), head, 'Gate must match HEAD')
   assert.equal(git(root, 'rev-parse', 'HEAD^{tree}'), tree, 'Gate tree mismatch')
   assert(!git(root, 'status', '--porcelain'), 'Commit pending changes before preparing a release')
@@ -88,7 +117,7 @@ export function exportRelease({ gate, lib, out, remote, merged, keepReadmes = fa
     assert(m, 'Only regular files can be exported')
     return m[1]
   }).filter(f => allowed.test(f))
-  checkTestFiles(root, names)
+  checkExport(root, names)
   // An empty index prevents private commits and excluded files from entering public history.
   git(dest, 'init', '-q', '-b', 'main')
   for (let start = 0; start < names.length; start += 100) {

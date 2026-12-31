@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CATALOG_SUBSCRIPTION_PLANS, peakHoursFor } from '../../../subscription/profiles/builtin.ts'
 import { CATALOG_PROFILES_0615, getCatalogProfile } from '../../../subscription/profiles/catalog-0615.mjs'
+import { formatQuotaProbeResult } from '../../../subscription/probe-format-i18n.mjs'
 import { guideFor } from '../../../subscription/profiles/plan-guide.mjs'
 
 const ROUTES = CATALOG_SUBSCRIPTION_PLANS.map(p => p.route)
@@ -61,6 +62,17 @@ test('a management key is listed only where a separate key reads usage', () => {
   })
 })
 
+test('Chutes gives a local eligibility threshold, not an offer to buy or top up', () => {
+  for (const lang of ['zh','en']) {
+    const words = detailReason => formatQuotaProbeResult({ adapterId: 'chutes-subscription', ok: false, detailReason }, lang).text
+    const both = words('CHUTES_NO_SUBSCRIPTION') + ' ' + words('CHUTES_TIER_TOO_LOW')
+    assert.doesNotMatch(both, /请.{0,8}(开通|升级)|\$(?:3|5|20)\b|subscribe to|upgrade to|plus \(/i)
+    assert.match(both, lang === 'zh' ? /本版|本插件|Smart Flash/ : /Smart Flash/)
+    assert.match(both, lang === 'zh' ? /不要.*充值/ : /do not (?:add|top up|buy)/i)
+    assert.match(words('CHUTES_ME_FORBIDDEN'), /chutes\.ai\/account\/access\//)
+  }
+})
+
 test('fees are full prices in the currency, period and unit the provider uses', () => {
   each(({ asOf, fees }, route) => {
     assert.equal(new Set(fees.map(f => f.tier + f.period)).size, fees.length, route)
@@ -96,8 +108,8 @@ test('an unconfirmed price stays empty', () => {
   assert.deepEqual(guideFor('zenmux').fees.map(f => f.tier), ['Max', 'Ultra'])
 })
 
-test('allowance rates cover only the three plans that publish one for their own Flash model', () => {
-  assert.deepEqual(ROUTES.filter(route => guideFor(route).rate).sort(), ['command-code', 'go', 'ollama'])
+test('allowance rates list only the four plans with archived prices for the exact Flash model', () => {
+  assert.deepEqual(ROUTES.filter(route => guideFor(route).rate).sort(), ['command-code', 'go', 'ollama', 'tencent-tokenhub-personal'])
   for (const route of ['go', 'ollama', 'command-code']) {
     const { asOf, rate } = guideFor(route)
     assert.equal(rate.model, CATALOG_SUBSCRIPTION_PLANS.find(p => p.route === route).model)
@@ -110,6 +122,47 @@ test('allowance rates cover only the three plans that publish one for their own 
     assert.equal(rate.regular.cacheRead, route === 'command-code' ? undefined : 0.003)
   }
   assert.equal('cacheRead' in guideFor('command-code').rate.regular, false)
+})
+
+test('Tencent shows list prices in yuan, with credit use and usage rules kept distinct from a subscription fee', () => {
+  const id = 'tencent-tokenhub-personal', guide = guideFor(id), rate = guide.rate
+  assert.equal(rate.currency, 'CNY')
+  assert.equal(rate.model, 'deepseek-v4.1-flash-1214')
+  assert.equal(rate.model, CATALOG_SUBSCRIPTION_PLANS.find(p => p.route === id).model)
+  assert.equal(rate.source, 'https://cloud.tencent.com/document/product/1823/133811')
+  assert.equal(rate.asOf, '2026-12-28')
+  assert.equal(rate.creditsPerYuan, 20)
+  assert.deepEqual(rate.regular, { input: 1, output: 4, cacheRead: 0.02 })
+  assert.deepEqual(rate.peak, { input: 2, output: 8, cacheRead: 0.04 })
+  assert.equal(link(id, 'usage').href, 'https://cloud.tencent.com/document/product/1823/130119')
+  assert.equal(link(id, 'pricing').also, 'terms')
+  assert.equal(link(id, 'pricing').href, 'https://cloud.tencent.com/document/product/1823/130060')
+  assert.equal(link('zenmux', 'key').also, 'usage')
+  assert.deepEqual(guide.fees.map(f => f.amount), [39, 99, 299, 599])
+})
+
+test('the newer Ollama archive dates only the pages that were checked', () => {
+  const guide = guideFor('ollama')
+  assert.equal(guide.asOf, '2026-12-15')
+  assert.equal(guide.rate.asOf, '2026-12-28')
+  assert.equal(guide.rate.previousAsOf, '2026-12-15')
+  each(({ rate }) => {
+    if (rate?.previousAsOf) {
+      const gap = Date.parse(rate.asOf) - Date.parse(rate.previousAsOf)
+      assert(gap > 0 && gap < 90 * 86400_000, 'price verifications must overlap')
+    }
+  })
+  assert(guide.fees.length && guide.fees.every(f => f.asOf === '2026-12-28'))
+  assert.equal(guideFor('go').rate.asOf, '2026-12-15')
+})
+
+test('stored reference links distinguish instructions from the key console', () => {
+  for (const [id, href] of [['command-code', 'https://commandcode.ai/docs/provider'],
+    ['synthetic', 'https://dev.synthetic.new/docs/api/getting-started']]) {
+    assert.equal(link(id, 'key').href, href)
+    assert.equal(link(id, 'key').direct, false)
+    assert.equal('https://' + CATALOG_SUBSCRIPTION_PLANS.find(p => p.route === id).keyPage, href)
+  }
 })
 
 test('guides are frozen all the way down', () => {

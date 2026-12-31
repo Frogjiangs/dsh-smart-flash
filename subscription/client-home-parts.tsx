@@ -64,15 +64,17 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
     :hasSingle?{...SPEED,gridTemplateColumns:'0 6.6em',columnGap:0}
     :{...SPEED,gridTemplateColumns:'4.6em 0',columnGap:0}
   const [why,setWhy]=useState<string>()
-  const peak=line.peak&&(line.peakEstimate?t('预估 2×','Est. 2×'):t('2× 峰时','2× Peak'))+(line.peakUntil?t(' · 到 ',' · until ')+line.peakUntil:'')
-  const estimated=t('实际倍率待核实，避峰按 2 倍计算','Actual rate unconfirmed. Peak avoidance assumes 2×')
+  const peak=line.peakExpired?t('资料过期','Rates outdated')
+    :line.peak&&(line.peakEstimate?t('预估 2×','Est. 2×'):t('2× 峰时','2× Peak'))+(line.peakUntil?t(' · 到 ',' · until ')+line.peakUntil:'')
+  const estimated=line.peakExpired?t('时段资料已过期，自动避峰仍按 2 倍处理','Rate data expired. Peak avoidance still assumes 2×')
+    :t('实际倍率待核实，避峰按 2 倍计算','Actual rate unconfirmed. Peak avoidance assumes 2×')
   const peakTip=line.peak?(line.peakEstimate?estimated:t('2× 峰时：现在用量按 2 倍算','2× Peak: usage currently counts at 2×'))+(line.peakUntil?t('，到 ',', until ')+line.peakUntil:''):undefined
   const sharedTip=line.shared?t('共享池：同线账号共用缓存，满了直接换另一个','Shared pool: accounts on this route share cache and fail over when full'):undefined
   return <div className="sfl-qline" role="group" aria-label={[line.speech,peakTip,sharedTip].filter(Boolean).join(t('；','; '))} data-sfl-line={line.route} data-sfl-mode={line.mode} data-sfl-pace={line.pace?'true':undefined}>
     <div className="sfl-qhead" data-sfl-base="">
       <b aria-hidden="true">{line.name}</b>
       {line.scope&&<span aria-hidden="true" style={{...truncate,flex:'0 2 auto'}}>{tr(line.scope)}</span>}
-      {peak&&<span className="sfl-peak" tabIndex={0} role="note" aria-label={peakTip} data-tone="warn" data-sfl="peak-badge" data-sfl-peak="2" data-sfl-tip={peakTip}>{peak}</span>}
+      {peak&&<span className="sfl-peak" tabIndex={0} role="note" aria-label={peakTip} data-tone="warn" data-sfl="peak-badge" data-sfl-peak={line.peakExpired?'expired':'2'} data-sfl-tip={peakTip}>{peak}</span>}
       {line.shared&&<span className="sfl-shared" tabIndex={0} role="note" aria-label={sharedTip} data-sfl="shared-pool" data-sfl-tip={sharedTip}>{t('共享池','Shared pool')}</span>}
       <span className="sfl-qpool" aria-hidden="true" data-sfl="pool" data-kind={line.poolKind}>
         {line.pool!==undefined?<>{t('余 ','Left ')}<b>{remainText(line.pool)}</b></>:line.note?tr(line.note.text):t(NOT_READ,'No usage data yet')}</span>
@@ -81,6 +83,7 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
     {line.accounts.length>0&&<ul className="sfl-qrows" style={cols} aria-label={line.accounts.some(a=>a.speed?.single)?t('各账号的单路速度按一条请求计算','Per-account single-stream speed is measured per request'):undefined}>
       {(line.columns.length>0||line.pace)&&<li className="sfl-qrow sfl-qcols" data-sfl-base="" aria-hidden="true"><span/>{line.columns.map(c=><span key={c} data-sfl-column={c}>{shortWindow(c)}</span>)}{line.pace&&line.mode==='money'&&<span/>}{line.pace&&<span data-sfl="pace-head">{t('预计','Est.')}</span>}</li>}
       {line.accounts.map(a=>{
+        if(a.finishing)return <li key={a.group} data-sfl="finishing" className="sfl-note" style={{gridColumn:'1 / -1'}}>{a.speech}</li>
         const fix=credentialProblem(a.health)?repair:undefined,ask=a.health.code==='confirm',review=a.health.code==='billing'
         const {inFlight:flightNum,limit,speed,cache,idleReason}=a
         const over=flightNum!==undefined&&limit!==undefined&&flightNum>limit

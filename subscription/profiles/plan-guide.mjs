@@ -58,11 +58,11 @@ const GUIDES = freeze({
       page('terms', 'https://ollama.com/terms'),
       page('setup', 'https://docs.ollama.com/api/openai-compatibility'),
     ],
-    fees: fees('USD', DAY_15, 'https://ollama.com/pricing', [
+    fees: fees('USD', DAY_28, 'https://ollama.com/pricing', [
       ['Pro', 20], ['Pro', 200, 'year'], ['Max', 100], ['Team', 500, 'month', 'team'],
     ]),
     rate: {
-      model: 'deepseek-v4.1-flash:1214', currency: 'USD', asOf: DAY_15, source: 'https://ollama.com/pricing',
+      model: 'deepseek-v4.1-flash:1214', currency: 'USD', previousAsOf: DAY_15, asOf: DAY_28, source: 'https://ollama.com/pricing',
       regular: { input: 0.15, output: 0.6, cacheRead: 0.003 }, peak: { input: 0.3, output: 1.2, cacheRead: 0.006 },
     },
   },
@@ -149,7 +149,7 @@ const GUIDES = freeze({
   'stepfun-step-plan-global': {
     asOf: DAY_28,
     links: [
-      page('key', 'https://platform.stepfun.ai/step-plan'),
+      { ...page('key', 'https://platform.stepfun.ai/step-plan'), destination: 'plan' },
       page('pricing', `${STEP_GLOBAL}step-plan/overview`),
       page('terms', `${STEP_GLOBAL}step-plan/paid-service-agreement`),
       page('setup', `${STEP_GLOBAL}guides/developer/integrations/deepseek-harness`),
@@ -164,7 +164,7 @@ const GUIDES = freeze({
     links: [
       app('key', 'https://chutes.ai/account/access/'),
       app('usage', 'https://chutes.ai/account/usage/'),
-      page('pricing', 'https://chutes.ai/pricing/'),
+      { ...page('pricing', 'https://chutes.ai/pricing/'), destination: 'prepaid' },
       page('terms', 'https://chutes.ai/terms/'),
       page('setup', 'https://chutes.ai/docs/getting-started/first-api-request/'),
     ],
@@ -206,10 +206,17 @@ const GUIDES = freeze({
     asOf: DAY_28,
     links: [
       app('key', 'https://console.cloud.tencent.com/tokenhub/tokenplan/common'),
-      page('pricing', `${TENCENT}130060`), // also holds the plan's usage rules; there is no separate terms page
+      page('usage', `${TENCENT}130119`),
+      { ...page('pricing', `${TENCENT}130060`), also: 'terms' },
       page('setup', `${TENCENT}136046`),
     ],
     fees: fees('CNY', DAY_28, `${TENCENT}130060`, [['Lite', 39], ['Standard', 99], ['Pro', 299], ['Max', 599]]),
+    // Archived list prices only. No verified end date for the temporary discount.
+    rate: {
+      model: 'deepseek-v4.1-flash-1214', currency: 'CNY', creditsPerYuan: 20, asOf: DAY_28,
+      source: `${TENCENT}133811`,
+      regular: { input: 1, output: 4, cacheRead: 0.02 }, peak: { input: 2, output: 8, cacheRead: 0.04 },
+    },
   },
   'baidu-qianfan-token-personal': {
     asOf: DAY_28,
@@ -225,7 +232,7 @@ const GUIDES = freeze({
   'zenmux-builder': {
     asOf: DAY_28,
     links: [
-      app('key', 'https://zenmux.ai/platform/subscription'),
+      { ...app('key', 'https://zenmux.ai/platform/subscription'), also: 'usage' },
       app('management', 'https://zenmux.ai/platform/management'),
       page('pricing', 'https://zenmux.ai/pricing/subscription'),
       page('terms', 'https://zenmux.ai/docs/guide/subscription.html'),
@@ -236,7 +243,7 @@ const GUIDES = freeze({
   'kimi-code-plan-cn': {
     asOf: DAY_15,
     links: [
-      page('key', 'https://www.kimi.com/code/console'),
+      { ...page('key', 'https://www.kimi.com/code/console'), destination: 'console' },
       page('pricing', 'https://www.kimi.com/code/docs/kimi-code/membership.html'),
       page('terms', `${KIMI_DOCS}community-guidelines.html`),
     ],
@@ -245,7 +252,7 @@ const GUIDES = freeze({
   'kimi-code-plan-global': {
     asOf: DAY_27,
     links: [
-      page('key', 'https://www.kimi.ai/code/console'),
+      { ...page('key', 'https://www.kimi.ai/code/console'), destination: 'console' },
       page('pricing', `${KIMI_DOCS}membership.html`),
       page('terms', `${KIMI_DOCS}community-guidelines.html`),
     ],
@@ -254,7 +261,7 @@ const GUIDES = freeze({
   'volcengine-ark-coding': {
     asOf: DAY_28,
     links: [
-      page('key', 'https://console.volcengine.com/ark'),
+      { ...page('key', 'https://console.volcengine.com/ark'), destination: 'console' },
       page('usage', `${ARK}coding-plan-personal-faq?lang=zh`),
       page('pricing', `${ARK}coding-plan-personal-plan-overview?lang=zh`),
       page('terms', `${ARK}subscription-package-service-terms-conditions?lang=zh`),
@@ -265,7 +272,7 @@ const GUIDES = freeze({
   'volcengine-ark-agent': {
     asOf: DAY_28,
     links: [
-      page('key', 'https://console.volcengine.com/ark'),
+      { ...page('key', 'https://console.volcengine.com/ark'), destination: 'console' },
       page('usage', `${ARK}get-afp-usage-api?lang=zh`),
       page('pricing', `${ARK}agent-plan-personal-plan-overview?lang=zh`),
       page('terms', `${ARK}subscription-package-service-terms-conditions?lang=zh`),
@@ -286,4 +293,17 @@ function freeze(value) {
 export function guideFor(route) {
   const id = getCatalogProfile(route)?.id
   return id && Object.hasOwn(GUIDES, id) ? GUIDES[id] : undefined
+}
+
+/** Ages the rates, not the list of links. Rechecked, unchanged rates still cover earlier requests. */
+export const PRICE_DAYS = 90
+export function rateWindow(sheet, at) {
+  const asOf = sheet.previousAsOf && at < Date.parse(sheet.asOf) ? sheet.previousAsOf : sheet.asOf
+  const since = Date.parse(asOf), expires = since + PRICE_DAYS * 86_400_000
+  return { asOf, since, expires, expired: at >= expires }
+}
+
+export function planRateWindow(route, at) {
+  const plan = guideFor(route)
+  return plan && rateWindow(plan.rate ?? plan, at)
 }

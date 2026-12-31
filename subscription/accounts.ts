@@ -22,17 +22,20 @@ export type {AccountPlan,AccountSource,CatalogModel,DirectoryRow,Unavailable}
 
 // ---- Smart Flash binding (Host side) ----
 
-export type BindAccount={kind:'bindAccount';route:AccountRoute;ref:string;label:string;source:string;share:boolean;expectedEndpoint?:string;preserveDisabled?:true;trackAddition?:true}
-export type AccountCatalog={kind:'accountCatalog';provider:string;inspectAddition?:true}
+export type BindAccount={kind:'bindAccount';route:AccountRoute;ref:string;label:string;source:string;share:boolean;expectedEndpoint?:string;preserveDisabled?:true;trackAddition?:true;prepared?:string}
+export type AccountCatalog={kind:'accountCatalog';provider:string;inspectAddition?:true;watchKey?:true;prepareKey?:true}
 export type AccountCommand=BindAccount|AccountCatalog
 
 export function isAccountCommand(v:unknown):v is AccountCommand {
   if(!record(v))return false
-  if(v.kind==='accountCatalog')return (v.inspectAddition===undefined||v.inspectAddition===true)&&typeof v.provider==='string'&&/^[a-z0-9._-]{1,64}$/i.test(v.provider)
+  if(v.kind==='accountCatalog')return (v.inspectAddition===undefined||v.inspectAddition===true)&&
+    (v.prepareKey===undefined||v.prepareKey===true&&v.inspectAddition===true&&v.watchKey===undefined)&&
+    (v.watchKey===undefined||v.watchKey===true&&v.inspectAddition===true)&&typeof v.provider==='string'&&/^[a-z0-9._-]{1,64}$/i.test(v.provider)
   // A second account is a subscription: the official balance is turned on only by its own switch.
   return v.kind==='bindAccount'&&isLiveRouteId(v.route)&&!isOfficialBalanceRoute(v.route)&&typeof v.ref==='string'&&
     typeof v.label==='string'&&typeof v.source==='string'&&typeof v.share==='boolean'&&
     (v.expectedEndpoint===undefined||typeof v.expectedEndpoint==='string'&&v.expectedEndpoint.length>0)&&
+    (v.prepared===undefined||v.trackAddition===true&&typeof v.prepared==='string'&&v.prepared.length===36)&&
     (v.trackAddition===undefined||v.trackAddition===true)&&(v.preserveDisabled===undefined||v.preserveDisabled===true)
 }
 
@@ -66,6 +69,9 @@ export type AccountHost={
   read():EndpointPlan;check(ep:EndpointConfig):void;save(plan:EndpointPlan):void
   stamp?(endpoint:string):PlanStamp|undefined
   keyStamp?(provider:string):string|undefined
+  prepare?(provider:string,revision:number,retained?:{id:string;generation:number}):string|undefined
+  currentWrite?(provider:string,stamp:string,expected?:string):boolean
+  created?(provider:string,stamp:string,link:{id:string;generation:number}):void
   /** One quota read with the stored key, so the form reports what the key does rather than promises. */
   verify?(ep:EndpointConfig):Promise<{eligible?:boolean;quotaUnknown?:boolean;transientError?:boolean;reason?:string}|unknown>
 }
@@ -373,12 +379,24 @@ export async function runAccountCommand(cmd:AccountCommand,host:AccountHost):Pro
     if(!cmd.inspectAddition)return {models:await catalogOf(cmd.provider)??null,taken:boundRefs(host)}
     const plan=host.read(),ep=plan.endpoints.find(row=>refOf(row)===cmd.provider.toLowerCase())
     if(ep){
+      // The two built-in lines already exist. Record their identity without claiming the line itself.
+      if(cmd.prepareKey&&ep.enabled&&coreSubscriptionOf(ep.route)&&ROUTE_DEFAULT_PROVIDERS[ep.route]===cmd.provider){
+        const mark=host.stamp?.(ep.id)
+        if(mark?.revision===plan.revision){
+          const prepared=host.prepare?.(cmd.provider,plan.revision,{id:ep.id,generation:mark.generation})
+          if(prepared)return {prepared,retained:{id:ep.id,generation:mark.generation}}
+        }
+      }
       const addition=additionReceipt(host,ep,plan.revision)
-      return addition?{addition}:{}
+      return addition?{addition,...host.currentWrite?.(cmd.provider,addition.keyStamp,addition.id)?{original:true}:{}}:{}
     }
     if(host.stamp?.('')?.revision!==plan.revision)return {}
+    if(cmd.prepareKey){
+      const prepared=host.prepare?.(cmd.provider,plan.revision)
+      return prepared?{absent:true,prepared}:{absent:true}
+    }
     const keyStamp=host.keyStamp?.(cmd.provider)
-    return keyStamp?{absent:true,keyStamp}:{absent:true}
+    return keyStamp?{absent:true,keyStamp,...host.currentWrite?.(cmd.provider,keyStamp)?{original:true}:{}}:{absent:true}
   }
   const inForce=host.read(),used=inForce.endpoints.find(e=>e.route===cmd.route&&refOf(e)===cmd.ref.toLowerCase())
   // A retry verifies an existing link. It cannot recreate a removed link or override a later switch-off.
@@ -395,6 +413,7 @@ export async function runAccountCommand(cmd:AccountCommand,host:AccountHost):Pro
   const before=host.stamp?.(ep.id)
   if(host.stamp&&(!before||before.revision!==host.read().revision))throw Error('ACCOUNT_LINK_CHANGED')
   const addition=cmd.trackAddition?additionReceipt(host,ep,inForce.revision+Number(plan!==inForce),before):undefined
+  if(cmd.prepared&&!used&&addition)host.created?.(cmd.ref,cmd.prepared,addition)
   const result=await verifySaved(ep,host.verify)
   if(before&&host.stamp?.(ep.id)?.generation!==before.generation)throw Error('ACCOUNT_LINK_CHANGED')
   if(addition&&host.keyStamp?.(refOf(ep))!==addition.keyStamp)throw Error('ACCOUNT_LINK_CHANGED')

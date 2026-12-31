@@ -107,23 +107,30 @@ function same(a:unknown,b:unknown):boolean{
   return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]))
 }
 
-/** A settings read can fail or lag behind the other window. Only a confirmed absence ends a retry. */
-export async function accountRemoved(a:AccountsApi,p:AccountPlan):Promise<boolean>{
-  try{
-    const {providers,user}=await snapshot(a)
-    return !Object.hasOwn(providers,p.route)&&!Object.hasOwn(user,p.route)
-  }catch{return false}
+/** Distinguish a confirmed absence from a failed read when retrying cleanup. */
+export async function absentProfile(a:AccountsApi,p:Pick<AccountPlan,'route'>){
+  const {providers,user}=await snapshot(a)
+  return !Object.hasOwn(providers,p.route)&&!Object.hasOwn(user,p.route)
+}
+export function accountRemoved(a:AccountsApi,p:AccountPlan):Promise<boolean>{
+  return absentProfile(a,p).catch(()=>false)
 }
 
 /** Re-adding a deleted DSH profile may leave the Smart Flash row intact. Never turn an old one back on.
  * A lost reply does not tell us who created it, so only an acknowledged addition can be undone here. */
-export async function linkFirstAccount(a:AccountsApi,p:AccountPlan){
+export async function linkFirstAccount(a:AccountsApi,p:AccountPlan,track=false,prepared?:string){
   try{
-    const view=await a.host({kind:'changePlan',change:{addProvider:p.route}}) as
+    const view=await a.host({kind:'changePlan',change:{addProvider:p.route},...track?{trackAddition:true}:{},...prepared?{prepared}:{}}) as
       {linkedAccount?:{id:string;generation:number};endpointPlan?:{endpoints?:{id:string;route:string;providerRef?:string}[]}}|undefined
     const joined=view?.endpointPlan?.endpoints?.find(e=>e.route===p.subscription&&e.providerRef===p.route)
     return {existing:false,id:joined?.id,firstGeneration:joined&&view?.linkedAccount?.id===joined.id?view.linkedAccount.generation:undefined}
   }catch(error){
+    if(prepared){
+      const current=await inspectAddition(a,p),line=current?.addition
+      if(current?.original&&line?.keyStamp===prepared)
+        return {existing:false,id:line.id,firstGeneration:line.generation}
+      throw error
+    }
     // The same directory lookup also works on the Models page with no open chat.
     const saved=await a.host({kind:'accountCatalog',provider:p.route}).catch(()=>undefined) as {taken?:string[]}|undefined
     if(!saved?.taken?.includes(p.route))throw error
@@ -131,9 +138,9 @@ export async function linkFirstAccount(a:AccountsApi,p:AccountPlan){
   }
 }
 
-export async function inspectAddition(a:AccountsApi,p:AccountPlan){
-  return await a.host({kind:'accountCatalog',provider:p.route,inspectAddition:true}).catch(()=>undefined) as
-    {addition?:AdditionReceipt;absent?:boolean;keyStamp?:string}|undefined
+export async function inspectAddition(a:AccountsApi,p:Pick<AccountPlan,'route'>,watchKey=false){
+  return await a.host({kind:'accountCatalog',provider:p.route,inspectAddition:true,...watchKey?{watchKey:true}:{}}).catch(()=>undefined) as
+    {addition?:AdditionReceipt;absent?:boolean;keyStamp?:string;original?:true}|undefined
 }
 
 /** Check both the binding and its credential-change marker. No key material is returned. */
@@ -156,12 +163,13 @@ export async function checkAddedProfile(a:AccountsApi,p:AccountPlan,correcting=f
   return revision
 }
 
-export async function addKeyIfOwned(a:AccountsApi,p:AccountPlan,draft:string,replaceRefused=false):Promise<void>{
+export async function addKeyIfOwned(a:AccountsApi,p:AccountPlan,draft:string,replaceRefused=false,onWrite?:()=>void):Promise<void>{
   if(a.remotes.credentials.describe){
     const state=(await readKeyStates(a,[p.ref])).get(p.ref)
     if(state===undefined||state&&!replaceRefused)throw conflict()
   }
   await checkAddedProfile(a,p,replaceRefused)
+  onWrite?.()
   unwrap(await a.remotes.credentials.set(p.ref,draft))
 }
 
@@ -174,16 +182,31 @@ export async function removeAddedProfile(a:AccountsApi,p:AccountPlan,onLostReply
   unwrap(reply)
 }
 
-export async function clearUnusedKey(a:AccountsApi,p:AccountPlan):Promise<void>{
+export async function clearUnusedKey(a:AccountsApi,p:Pick<AccountPlan,'route'|'ref'>,guard?:{stamp:string;retained?:string}):Promise<void>{
   if(!a.remotes.credentials.unset)throw Error('DSH_REFUSED')
   const {providers,user}=await snapshot(a)
   if([providers,user].some(layer=>Object.hasOwn(layer,p.route)||otherRef(layer,p.ref)))throw conflict()
+  if(guard){
+    const now=await inspectAddition(a,p)
+    if(!now||!now.addition&&!now.absent)throw Error('KEY_CHECK_PENDING')
+    const matches=guard.retained
+      ?now.addition?.observed===guard.retained&&now.addition.keyStamp===guard.stamp
+      :now.absent&&now.keyStamp===guard.stamp
+    if(!guard.stamp||!matches)throw conflict()
+  }
   unwrap(await a.remotes.credentials.unset(p.ref))
 }
 
-export async function stillConfigured(a:AccountsApi,s:AccountSource):Promise<boolean>{
+export async function stillConfigured(a:AccountsApi,s:AccountSource,copy?:AccountPlan):Promise<boolean>{
   const ref=s.profile.apiKeyEnv
   if(typeof ref!=='string'||!(await readKeyStates(a,[ref])).get(ref))return false
+  if(copy){
+    // A just-saved copy is a user-layer edit. Recheck ownership and the effective endpoint,
+    // without comparing the draft to DSH's expanded defaults for headers and model limits.
+    if(copy.route!==s.route||copy.ref!==ref)return false
+    try{await checkAddedProfile(a,copy);return true}
+    catch(error){if(error instanceof Error&&error.message==='CONFLICT')return false;throw error}
+  }
   const {providers}=await snapshot(a)
   return Object.hasOwn(providers,s.route)&&same(providers[s.route],s.profile)
 }

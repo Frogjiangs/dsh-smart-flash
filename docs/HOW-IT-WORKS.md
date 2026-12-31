@@ -12,7 +12,7 @@ flowchart LR
     R --> S["Subscription account"]
     S -->|"answer starts"| D["DSH"]
     S -.->|"fails before that"| R
-    R -->|"you turned it on and no subscription can answer"| P["DeepSeek balance<br/>recorded before sending"]
+    R -->|"enabled, no subscription can answer and billing checks pass"| P["DeepSeek balance<br/>recorded before sending"]
     P --> D
 ```
 
@@ -35,8 +35,9 @@ Caches are never shared between providers, so moving to another provider is the 
 
 - **The route is too slow.** It takes more than 1.5 times as long as the fastest one, and the fastest one has measured results, a free seat and quota left.
 - **Usage counts double right now.** If the context is 150,000 tokens or less, the chat can move from a subscription in peak hours to one at the normal rate.
+- **Little room for an answer.** Auto estimates how much space the history, images and new message need. If the current subscription has too little room for a reply, Auto favors an available subscription with a larger window.
 
-Both happen only when you send a new message, never in the middle of a task.
+These changes apply when you send a new message. If the provider rejects a request because the context is too long, Smart Flash does not immediately resend it. For your next long message in the same chat with the same model, Auto checks for a larger window again. A manual choice stays in effect.
 
 ### New chats: quota and speed
 
@@ -82,10 +83,14 @@ When a long chat (4,000 tokens of context or more) goes idle, its context is sen
 | --- | --- | --- |
 | 1 | The chat you are in, and any compaction it is waiting for | First, and may use the reserved seat |
 | 2 | Automatic follow-ups with nobody watching | Next |
-| 3 | Background subtasks and tasks sent in by other apps, such as T3 Code | Never take the last free seat |
-| 4 | Small jobs such as titles and timelines | Skipped when no seat is free |
+| 3 | Background subtasks and tasks sent in by other apps, such as T3 Code | Leave any reserved seat for chats |
+| 4 | Small jobs such as titles and timelines | Use unreserved seats only, without waiting |
 
 Within a level, first come, first served. A request that waits for one account does not block work on another.
+
+**Why did the chat get a reply but no title?** When your available subscriptions can handle two or more requests at once, Smart Flash reserves the last slot for foreground chats. Suppose your only subscription is a Go account with a limit of two. While one slot is producing the reply, Smart Flash keeps the other free for you and skips the title. It won't queue the title or charge your official balance for it. When you send a new message in Auto, Smart Flash can stop a title in progress if that frees a subscription slot and avoids a charge. Tool continuations, automatic resumes and retries keep their usual routing. They leave titles running.
+
+Two entries configured with the same API key share one concurrency and rate-limit pool instead of doubling capacity.
 
 **How many run at once** is learned from real requests. No extra ones are sent to test it:
 
@@ -108,6 +113,8 @@ It comes down to one question: has the answer started?
 | This message was refused | Counts for this message only. The account is not paused |
 | Key, permission or region problem | Pauses the account and shows where to fix it |
 
+If Auto is about to use an enabled Official Balance, a foreground chat may wait once. This applies when only one subscription is rate-limited, its first explicit retry time is within a second, and a seat and enough time remain. Auto checks again when the wait ends. Another rate limit may still lead to a charge. To prevent charges, turn off Official Balance before sending.
+
 It waits about 45 seconds for the first token, longer when the context is very long.
 
 **Already started.** It does not switch, so two accounts are never mixed in one reply and tools are not run twice. If nothing new arrives for 90 seconds, the attempt ends and DSH decides whether to redo it, at most twice.
@@ -118,7 +125,7 @@ DeepSeek Official Balance is a separate path. All of these must be true:
 
 1. You turned on Official Balance and chose whether the login wallet or an API key pays.
 2. It is a normal DSH chat or one of its subtasks. Warming, titles, tasks sent in by other apps and external tools are excluded.
-3. With **Auto**, no subscription can answer.
+3. With **Auto**, no subscription can answer and no upgrade issue blocks payment. If an enabled Go or Ollama Cloud account has extra trailing slashes or a conflicting model URL, Auto can still use other subscriptions. It cannot charge Official Balance until you fix or disable the affected accounts. Choosing Official Balance manually may still incur charges.
 
 Before sending, the step is recorded in `paid-steps.jsonl` on your computer and flushed to disk. If that fails, nothing is sent. After a crash or power cut, the record stops the same step from being paid for again. This may block one retry too many, but it will not pay twice.
 
@@ -130,7 +137,11 @@ DSH summarises the context when it gets too long. Smart Flash lets you choose wh
 | --- | ---: | ---: |
 | Balanced `512k` (recommended) | about 461,000 tokens | about 381,000 tokens |
 
-`256k` compacts earlier and suits tight quota or frequent moves. The default, **Long**, follows the smallest window among your routes and suits reading many files at once.
+`256k` compacts earlier and suits tight quota or frequent moves. The default, **Long**, follows the smallest window among your enabled routes, including Official Balance while it is on: it suits reading many files when only large-window accounts (such as 1M) are enabled, but enabling a smaller account (such as 128k) makes DSH compact earlier. Accounts with a context window below 128,000 tokens are kept out of DSH Smart Subscription (external tools still follow their own model limits).
+
+On DSH 0.4, when a chat no longer fits in the summary request, compaction drops the oldest messages whole, including short ones. They remain in the local session log. Smart Flash warns above the composer before and after compaction.
+
+To keep more of the history, turn off Official Balance first, then temporarily disable all the smaller accounts listed in the warning. Switch from `256k` to **Long** if needed. Picking a large account by hand leaves the compaction window unchanged. Supply any material that was already omitted again.
 
 ## The local gateway
 

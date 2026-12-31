@@ -1,10 +1,13 @@
 import type {JSX,KeyboardEventHandler,RefObject} from 'react'
-import type {AccountPlan} from './account-plan.ts'
+import type {AccountPlan,AccountSource} from './account-plan.ts'
+import {catalogSubscriptionPlanOf,type CatalogAddPlan} from './profiles/builtin.ts'
+import {getCatalogProfile,normalizeExactBase} from './profiles/catalog-0615.mjs'
 import type {Loaded} from './account-storage.ts'
 import {CUSTOM_ACCOUNT_APIS,planCustomAccount,type CustomAccountDraft} from './custom-account.ts'
 import {inspectAddress,type SharedEdition} from './setup-address.ts'
 import {PlanGuideDetails,PlanSummary} from './client-plan-guide.tsx'
 import {isEn,t} from './client-i18n.ts'
+import {labelProblem} from './client-providers.ts'
 
 export type Entry='saved'|'new'|'custom'
 export type CustomDraft=CustomAccountDraft&{keep?:boolean}
@@ -26,17 +29,49 @@ const protocol=(api:string)=>({
   'anthropic-messages':'Anthropic Messages','google-generative-ai':'Google Generative AI',
 }as Record<string,string>)[api]??api
 
+/** Match the copy itself before offering links. An account alias alone says nothing about its destination. */
+export function planReference(source:AccountSource,plan:AccountPlan){
+  const profile=getCatalogProfile(plan.keyPlan??plan.subscription??source.route)
+  const preset=catalogSubscriptionPlanOf(plan.subscription)??catalogSubscriptionPlanOf(profile?.id)
+  const base=normalizeExactBase(plan.baseURL)
+  if(!profile||!preset||getCatalogProfile(preset.route)!==profile||plan.api!==preset.api)return
+  if(!base||!profile.exactBases.some(b=>b===base))return
+  const models=plan.profile.models.filter(m=>typeof m.id==='string'&&profile.supportedModelIds.includes(m.id)
+    &&(m.api===undefined||m.api===plan.api)&&(m.baseURL===undefined||normalizeExactBase(m.baseURL)===base))
+  const model=models.find(m=>m.id===preset.model)?.id??models[0]?.id
+  if(typeof model==='string')return {preset,model}
+}
+
+/** Copy public, catalog-backed fields only. A shared endpoint still needs an explicit edition choice. */
+export function suggestedDraft(source:AccountSource|undefined,plan:AccountPlan|undefined,search:string):CustomDraft{
+  const info=source&&plan&&planReference(source,plan)
+  if(info&&plan){
+    const name=labelProblem(plan.displayName)?getCatalogProfile(info.preset.route)?.shortName??'':plan.displayName
+    return {name,baseURL:plan.baseURL,api:plan.api,model:info.model}
+  }
+  const name=search.trim()
+  return {...emptyDraft(),name:!source&&!labelProblem(name)?name:''}
+}
+
+/** Preserve a supported alternate URL on the user's first add. No transfer to a different region or plan. */
+export function presetDestination(plan:AccountPlan|undefined,base?:string){
+  if(!plan?.first||!base||base===plan.baseURL)return plan
+  const profile=getCatalogProfile(plan.subscription??plan.route)
+  const exact=profile?.exactBases.find(b=>b===base)
+  if(!exact)return plan
+  return {...plan,baseURL:exact,profile:{...plan.profile,baseURL:exact}}
+}
+
 /** Show the exact endpoint and protocol the preset will write. No remote lookup. */
-export function PlanDetails({plan,keyPage}:{plan:AccountPlan;keyPage?:string}):JSX.Element{
-  const model=String(plan.profile.models[0]?.id??'')
-  const route=plan.subscription??plan.route
+export function PlanDetails({plan,preset,model,keyPage}:{plan:AccountPlan;preset:CatalogAddPlan;model:string;keyPage?:string}):JSX.Element{
+  const route=preset.route
   return <><PlanSummary route={route} model={model}/>
   <details className="sfl-acc-detail" data-sfl="acc-details">
     <summary>{t('查看推荐配置、价格和条款','Settings, pricing and terms')}</summary>
     <dl><dt>{t('接口地址','Base URL')}</dt><dd className="sfl-mono">{plan.baseURL}</dd>
       <dt>{t('协议','Protocol')}</dt><dd>{protocol(plan.api)}</dd>
       <dt>{t('推荐模型','Suggested model')}</dt><dd className="sfl-mono">{model}</dd></dl>
-    {!plan.subscription&&<p>{t('仅保存到 DSH，这个套餐暂不能用 Smart Flash 对话。','Saved in DSH only. This plan is unavailable for Smart Flash chat.')}</p>}
+    {!preset.joinable&&<p>{t('仅保存到 DSH，这个套餐暂不能用 Smart Flash 对话。','Saved in DSH only. This plan is unavailable for Smart Flash chat.')}</p>}
     <PlanGuideDetails route={route} model={model} embedded hideLink={keyPage?'https://'+keyPage:undefined}/>
   </details></>
 }
@@ -66,9 +101,10 @@ export function EditionNotice({edition}:{edition:SharedEdition|undefined}){
 export function CustomFields(p:{
   draft:CustomDraft;choice:Choice;locked:boolean;keyLocked:boolean;hasKey:boolean;keyInvalid:boolean
   keyRef:RefObject<HTMLInputElement|null>;onInputEnter:KeyboardEventHandler<HTMLInputElement>;onKeyChange:()=>void
-  onDraft:(draft:CustomDraft)=>void;onPreset:(route:string)=>void
+  onDraft:(draft:CustomDraft)=>void;onPreset:(route:string,base?:string)=>void
 }):JSX.Element{
   const {draft:d,choice:{error,shared,edition,recommended,payg,different}}=p
+  const base=normalizeExactBase(d.baseURL.trim())
   const hint=error&&({
     name:d.name?t('请填写简短的账号名称，最多 40 个字。','Use a short account name, up to 40 characters.'):undefined,
     duplicate:t('已有同名账号，请换个名称。','That account name is taken. Choose a different name.'),
@@ -92,8 +128,14 @@ export function CustomFields(p:{
       {payg?<p>{t('这个地址按量计费。若要使用订阅，请先核对套餐地址。','This URL is for pay-as-you-go billing. Check your plan URL before using a subscription.')}</p>
         :different?<p>{t('这个域名有已收录的套餐，但接口路径不同。','The provider is listed, but the path differs from its plan URLs.')}</p>:null}
       <EditionNotice edition={edition}/>
-      {recommended.map(profile=><button type="button" key={profile.id} data-sfl="acc-use-preset" className="sfl-acc-link" disabled={p.locked}
-        onClick={()=>p.onPreset(profile.defaultProvider)}>{t('使用推荐配置','Use preset')} · {profile.intro?(isEn()?profile.intro.enName:profile.intro.zhName):profile.name}</button>)}
+      {recommended.map(profile=>{
+        const exact=profile.exactBases.find(b=>b===base)
+        return <button type="button" key={profile.id} data-sfl="acc-use-preset" className="sfl-acc-link" disabled={p.locked}
+          onClick={()=>p.onPreset(profile.defaultProvider,exact)}>
+          {t('使用推荐配置','Use preset')} · {profile.intro?(isEn()?profile.intro.enName:profile.intro.zhName):profile.name}
+          {!exact&&<span className="sfl-mono" style={{display:'block',overflowWrap:'anywhere'}}>{profile.exactBases[0]}</span>}
+        </button>
+      })}
       {shared&&<button type="button" className="sfl-acc-link" data-sfl="acc-custom-keep" disabled={p.locked} aria-pressed={!!d.keep}
         onClick={()=>update({keep:!d.keep})}>{d.keep?'✓ ':''}{t('保留自填配置，仅存到 DSH','Keep my settings in DSH only')}</button>}
     </div>}

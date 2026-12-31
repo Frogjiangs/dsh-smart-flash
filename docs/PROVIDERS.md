@@ -165,6 +165,8 @@ Official Balance and the local gateway are separate switches. Turning one off do
 
 ## Several accounts from one provider
 
+Two names for the same key do not give you extra slots. If a saved DSH account uses the same key reference and model, open the existing entry. Routes for different models can share a key. Once Smart Flash identifies a shared key, the routes share a cooldown and use the lower concurrency limit. Each account keeps its own settings.
+
 Smart Flash is mainly for combining plans from **different providers**. Before you use several accounts from one provider, read its terms. This is what they said on December 28, 2026. The provider's current page always wins:
 
 | Provider | What the terms say |
@@ -188,6 +190,8 @@ Synthetic shows its terms only after signing in, and the MiniMax user agreement 
 
 The panel uses the system clock and the schedule bundled for each plan. It shows the next change in local time. New tasks try to avoid double rates. The table covers common DeepSeek models. Check the plan card when changing models or regions.
 
+Each release includes plan details and their individual verification dates. The panel does not fetch prices on demand. It can show a verified multiplier even when a unit price is missing or out of date. In that case it skips the conversion. A monthly fee, plan allowance and usage charge are separate amounts. Unavailable usage does not mean zero. Check the provider’s bill for actual charges.
+
 | Plan | Peak hours (UTC, Monday to Friday) |
 | --- | --- |
 | OpenCode Go, Command Code, StepFun, MiniMax, Tencent Cloud, Bailian Personal, DeepSeek official | 01:00–04:00 and 06:00–10:00 |
@@ -195,7 +199,7 @@ The panel uses the system clock and the schedule bundled for each plan. It shows
 
 Chinese public holiday exceptions apply to DeepSeek’s own service and the documented DeepSeek models on StepFun, MiniMax Global and eligible Bailian or Qwen plans. Step 5 has separate rules, and older StepFun China plans may differ. The panel identifies estimates or missing information for uncertain holiday and regional exceptions.
 
-**Estimate your own usage.** Expand **Subscription chat** under **Recent requests** and enter a plan allowance. Smart Flash computes separate results for OpenCode Go’s `deepseek-v4.1-flash` and Ollama Cloud’s `deepseek-v4.1-flash:1214`. The bundled rates below were checked on December 15, 2026. Each amount is in US dollars of allowance per million tokens.
+**Estimate your own usage.** Expand **Subscription chat** under **Recent requests** and enter a plan allowance. Smart Flash computes separate results for OpenCode Go’s `deepseek-v4.1-flash` and Ollama Cloud’s `deepseek-v4.1-flash:1214`. The rates below were checked on December 15, 2026 for Go and December 28, 2026 for Ollama Cloud. Amounts are in US dollars of allowance per million tokens.
 
 | Period | Uncached input | Cache read | Output |
 | --- | ---: | ---: | ---: |

@@ -112,9 +112,13 @@ Going back to an older version must never lose settings. That is why new data go
 | Limits per tool | `gateway/client-caps.v1.json` in the state folder | `{ "schemaVersion": 1, "clients": { "<id>": { "maxConcurrent"?, "maxPerWindow"? } } }`, at most 64 tools. Unknown keys are kept. A damaged file counts as "no limits" and is not overwritten |
 | Access for tools | `gateway/clients.json` in the state folder | Fingerprints and short prefixes only, never whole tokens |
 | Cache totals | `savings.v1.json` in the state folder | Daily totals per provider. No chats, models or account names |
+| Cache writer coordination | `savings.v1.json.lock` beside the totals | Empty SQLite lock file shared by windows. Never contains totals or account details |
+| First unsaved totals | Empty `savings-pending-<start>-<pid>-<suffix>` directory beside the totals | The name carries a start timestamp, process ID and six random characters. A live writer can bound the first history import in another window. The writer removes its own empty marker on save or close |
 | Accounts and routing | SQLite table `endpoint_config_v2` | Never gets new fields. Older versions reject a row with fields they do not know |
 
 JSON settings are private to your user account and are replaced in one step. The paid-step journal uses a separate append protocol.
+
+The panel keeps `tokenLimit` (`output` or `context`) in memory for the current request history. It does not change the usage ledger, the Bridge receipt or CLI output.
 
 The file `paid-steps.jsonl` records a session, a step identifier, an operation (add or delete), and a timestamp in milliseconds. An add is flushed before an official request is sent. A confirmed rejection can cancel it. The reader accepts earlier records without timestamps and the older del spelling. Unrecognized complete records block further paid attempts. Writers take the SQLite write lock on paid-steps.jsonl.lock before reading, appending or compacting the journal. Restart all DSH instances after upgrading so they use the same locking protocol.
 

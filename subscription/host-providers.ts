@@ -24,7 +24,7 @@ import { asObject, readUnversioned, writeUnversioned } from './files.ts'
 import { lineLevels } from './flash-model.ts'
 import { localeFromSections, type HostLocale } from './host-locale.ts'
 import {
-  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, consentIdentity, effectiveProfileMatches, readLiveSnapshot, resolveDirectoryProfiles, routeProfile, standaloneProviderIds, withTimeoutSignal,
+  DEFAULT_MODEL_NS, PROVIDERS_NS, actualRef, consentIdentity, effectiveProfileMatches, readLiveSnapshot, referenceCheck, resolveDirectoryProfiles, routeProfile, standaloneProviderIds, withTimeoutSignal,
   type DefaultModel, type EffectiveProfiles, type ImageLine, type Providers, type Windows,
 } from './host-providers-helpers.ts'
 import { watchQuotaCredentials } from './host-quota-credential.ts'
@@ -249,14 +249,14 @@ export function createHostProviders(deps: HostProvidersDeps) {
     return [...rows.values()].filter(r => r.on || r.groups.length)
   }
 
-  let windowSeq = 0
+  let windowSeq = 0, planSeq = 0, offPlan: (() => void) | undefined
   ctx.on('llm/adapters-updated', () => { windowSeq++; discoveryDirty = true; linesRef?.invalidateQuotaProofs('adapters') })
   ctx.on('loader/volatile-update' as never, (() => linesRef?.invalidateQuotaProofs()) as never, { global: true })
   const cachedWindows = new Map<string, Windows>()
   let discoveryDirty = true
   let providerSeq = 0
   let cachedDiscovery: { rows: Record<string, StoredProviderProfile> | undefined; discovered: DiscoveredChannel[] } | undefined
-  const currentWindowKey = () => `${providerSeq}:${windowSeq}:${linesRef?.pickVersion() ?? 0}`
+  const windowsOf = () => `${providerSeq}:${windowSeq}:${planSeq}:`, currentWindowKey = () => `${windowsOf()}${linesRef?.pickVersion() ?? 0}`
   const invalidateDiscovery = () => {
     discoveryDirty = true
     providerSeq++
@@ -318,6 +318,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
     return read
   }
 
+  const references = (fresh = false) => referenceCheck(providers, effectiveProfiles?.(fresh), othersIn, profileOf)
   const syncDiscovery = (force = false): DiscoveredChannel[] => {
     linesRef?.syncPlan()
     const rows = providers() as Record<string, StoredProviderProfile> | undefined
@@ -335,7 +336,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
       if (ref) boundProviders.set(ref.toLowerCase(), { route: ep.route, enabled: ep.enabled })
     }
     const elsewhere = standaloneProviderIds(ctx as { llm?: { listConfigurableProviders?: () => unknown } })
-    const discovered = discoverChannels(rows, registry, { boundProviders, customFingerprint: pins?.fingerprint })
+    const discovered = discoverChannels(rows, registry, { boundProviders, references: references(), customFingerprint: pins?.fingerprint })
       .map(d => elsewhere.has(d.providerId) ? { ...d, elsewhere: true } : d)
     const officialRef = (rows && OFFICIAL_PROVIDER_IDS.find(id => Object.hasOwn(rows, id))) ?? DEEPSEEK_PROVIDER
     linesRef?.syncOfficialDefault(officialRef)
@@ -439,7 +440,7 @@ export function createHostProviders(deps: HostProvidersDeps) {
 
   return {
     attachLines(lines: Lines) {
-      linesRef = lines
+      linesRef = lines; offPlan?.(); offPlan = lines.onPlanChanged?.(() => { planSeq++ })
       attachWarmLines(ctx, lines)
       if (!ctx.credentials?.readRecord) return
       const quota = watchQuotaCredentials(ctx.credentials, lines, () => {
@@ -463,14 +464,16 @@ export function createHostProviders(deps: HostProvidersDeps) {
     },
     check, keyStamp, credentialCheck, identifyCredential: (v: string) => reader.identify(v), canRestoreDefault, verifyRestoreDefault,
     hasLinkable: (workRoutes?: ReadonlySet<string>) => syncDiscovery().some(d => isReusableDiscovered(d) && (!workRoutes || workRoutes.has(d.route!))),
-    profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, invalidateDiscovery, completeProfiles, completeQuietly,
+    profileOf, readGoModels, askOllama, modelRows, ensureWindows, syncDiscovery, references, invalidateDiscovery, completeProfiles, completeQuietly,
     resetModelsCache() { modelsIn = new WeakMap() },
-    getProviderSeq: () => providerSeq,
-    isDiscoveryDirty: () => discoveryDirty,
-    hasProfilesRead: () => profilesRead,
-    getAskFill: () => askFill as ReadonlySet<string>,
+    getProviderSeq: () => providerSeq, isDiscoveryDirty: () => discoveryDirty, hasProfilesRead: () => profilesRead, getAskFill: () => askFill as ReadonlySet<string>,
     needsWindows: (model: string | undefined) => cachedWindows.get(model ?? LIVE_MODEL)?.key !== currentWindowKey(),
-    contextWindow: (ep: EndpointConfig, model = LIVE_MODEL) => cachedWindows.get(model)?.map.get(ep.id),
+    contextWindow: (ep: EndpointConfig, model = LIVE_MODEL) => cachedWindows.get(model)?.key === currentWindowKey() ? cachedWindows.get(model)?.map.get(ep.id) : undefined,
+    lastWindow: (ep: EndpointConfig, model = LIVE_MODEL) => cachedWindows.get(model)?.key.startsWith(windowsOf()) ? cachedWindows.get(model)?.map.get(ep.id) : undefined,
+    subWindows: (model = LIVE_MODEL): ReadonlyMap<string, number> | undefined => {
+      const hit = cachedWindows.get(model); if (!hit?.key.startsWith(windowsOf())) return undefined
+      return new Map([...hit.map].filter(([id]) => linesRef?.enabledEndpoints().some(ep => ep.id === id && linesRef?.billingOf(ep.route) === 'subscription')))
+    },
     supportsImage: (ep: EndpointConfig, model = LIVE_MODEL) => cachedWindows.get(model)?.images.has(ep.id) === true,
     windowValues: (model = LIVE_MODEL) => cachedWindows.get(model)?.map.values(),
     outputCap: (model = LIVE_MODEL) => cachedWindows.get(model)?.output ?? Infinity,
@@ -492,6 +495,6 @@ export function createHostProviders(deps: HostProvidersDeps) {
     },
     loginPays: () => Boolean(linesRef?.isOfficialEnabled() && linesRef.endpointPlan().endpoints.some(e =>
       e.enabled && isOfficialBalanceRoute(e.route) && officialLocks.get(e.id) === ACCOUNT_PROVIDER)),
-    dispose() { cachedWindows.clear(); cachedDiscovery = undefined },
+    dispose() { offPlan?.(); offPlan = undefined; cachedWindows.clear(); cachedDiscovery = undefined },
   }
 }

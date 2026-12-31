@@ -17,7 +17,7 @@ import {AddAccountRow,GlobalBar,QuotaBlock,ShareMode} from './client-home-parts.
 import {TopologyView,revealDetails} from './client-line-details.tsx'
 import {BackgroundCount,backgroundSpend,type BackgroundSwitch} from './client-manage.tsx'
 import {openDshModelSettings,type SettingsPage} from './client-open-settings.ts'
-import {officialRow,ownAccount,quotaLines} from './client-quota.ts'
+import {autoBalanceWarning,officialRow,ownAccount,quotaLines} from './client-quota.ts'
 import {SessionAccount,ReceiptList,SentFacts,type IssueJump,type ReceiptSets} from './client-receipts.tsx'
 import {shareModeLabel} from './client-share.tsx'
 import {ChevronIcon,SrOnly} from './client-ui.tsx'
@@ -147,6 +147,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const callout=view.endpointsLocked?calloutIssue(issue)
     :(needsModel&&issue?.kind==='payg-fallback')||(noneSetUp&&!(issue?.route&&isPaygRoute(view,issue.route)))||(wait?.resting&&issue?.route&&diags[issue.route]!.tone==='warn')?undefined:calloutIssue(issue)
   const calloutRoute=callout&&callout.kind!=='all-disabled'?(callout.route??(view.pick!=='auto'?view.pick:undefined)):undefined
+  const costHint=view.nextAuto&&!isPaygRoute(view,view.nextAuto.route)?autoBalanceWarning(view):undefined
   const nextLine=!needsModel&&!sessionOnly&&view.nextAuto&&diags[view.nextAuto.route]?.state==='ready'&&callout?.kind!=='payg-fallback'?nextAutoText(view.nextAuto,view):undefined
   const hostNote=view.message===view.keepWarm?.offUnsaved?undefined:safeText(view.message,240)
   const settingsNotice=safeText(view.settingsNotice,240)
@@ -261,7 +262,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
         {wait
           ?<p className="sfl-note sfl-auto-next" data-sfl="waiting"><span className="sfl-warn-text">{wait.text}</span></p>
           :<SessionAccount {...session} preferred={preferred}/>}
-        {!wait&&!preferred&&view.pick==='auto'&&nextLine&&<p className="sfl-note sfl-auto-next" data-sfl="auto-next">{nextLine}</p>}
+        {!wait&&!preferred&&view.pick==='auto'&&nextLine&&<p className="sfl-note sfl-auto-next" data-sfl="auto-next">{nextLine}{costHint&&<span className="sfl-warn-text">{t('。','. ')}{costHint}</span>}</p>}
         {wait?.canAdd&&<button type="button" className="sfl-btn" data-sfl="wait-add-account" onClick={e=>addAccount(e.currentTarget.ownerDocument)}>{t('加账号','Add account')}</button>}
         {!sessionOnly&&!noneSetUp&&<ShareMode view={view} openManage={openManage}/>}
       </div>

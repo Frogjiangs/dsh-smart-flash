@@ -1,8 +1,10 @@
 import {useEffect,useState,type JSX} from 'react'
 import {getCatalogProfile} from './profiles/catalog-0615.mjs'
-import {guideFor,type PlanGuide,type UnitPrice} from './profiles/plan-guide.mjs'
+import {guideFor,PRICE_DAYS,rateWindow,planRateWindow,type PlanGuide,type UnitPrice} from './profiles/plan-guide.mjs'
 import {peakIsEstimate,planHours,planTime,type PlanTime} from './plan-time.ts'
 import {t,useLocale} from './client-i18n.ts'
+import {modelKey} from './channels-helpers.ts'
+import {knownModelId} from './profiles/builtin.ts'
 
 type GuideLink=PlanGuide['links'][number]
 type Props={route:string;model?:string;hideLink?:string}
@@ -13,7 +15,19 @@ export function keyPageFor(route:string,legacy?:string):string|undefined{
   return key?.direct?key.href.slice(8):legacy??key?.href.slice(8)
 }
 
-function linkText(link:GuideLink){
+export function keyPageLabel(route:string,url:string){
+  const key=guideFor(route)?.links.find(l=>l.kind==='key')
+  if(!key||key.href!=='https://'+url)return t('控制台','Console')
+  return linkText(key,true)
+}
+
+function linkText(link:GuideLink,primary=false){
+  if(link.also==='usage')return t('密钥与用量','Keys and usage')
+  if(link.also==='terms')return t('价格与使用须知','Pricing and usage rules')
+  if(link.destination==='console')return t('控制台','Console')
+  if(link.destination==='plan')return t('套餐页','Plan page')
+  if(link.destination==='prepaid')return t('预充价格','Prepaid pricing')
+  if(primary&&link.kind==='key'&&link.direct)return t('获取密钥','Get a key')
   return ({
     key:link.direct?t('对话密钥','Chat keys'):t('密钥说明','Key guide'),
     usage:link.direct?t('查用量','View usage'):t('用量说明','Usage guide'),
@@ -39,8 +53,9 @@ function feesOf(guide:PlanGuide){
     const tier=[fee.tier,who].filter(Boolean).join(' · ')
     rows.set(tier,[...rows.get(tier)??[],displayMoney(fee.currency,fee.amount)+period])
   }
+  const checked=guide.fees[0]?.asOf
   return <section data-sfl="plan-fees">
-    <b>{t('套餐标价','Plan prices')}</b>
+    <b>{t('套餐标价','Plan prices')}</b>{checked&&checked!==guide.asOf&&<span className="sfl-acc-note"> · {checked}</span>}
     {!rows.size?<p>{t('这版没有核实到订阅价格。','No verified subscription price in this release.')}</p>:
       <ul className="sfl-rows">
         {[...rows].map(([tier,rates])=><li className="sfl-probe-summary" key={tier}>
@@ -51,7 +66,10 @@ function feesOf(guide:PlanGuide){
 }
 
 function ratesOf(rate:NonNullable<PlanGuide['rate']>){
-  const price=(v?:number)=>v===undefined?t('未核实','Unknown'):displayMoney(rate.currency,v)
+  const credits=rate.creditsPerYuan
+  const price=(v?:number)=>v===undefined?t('未核实','Unknown'):credits
+    ?<>{v*credits}{t(' 积分',' credits')}<small style={{display:'block'}}>{displayMoney(rate.currency,v)}</small></>
+    :displayMoney(rate.currency,v)
   const values=(v:UnitPrice)=>[v.input,v.output,v.cacheRead,v.cacheWrite]
   const regular=values(rate.regular),peak=rate.peak&&values(rate.peak)
   return <section data-sfl="plan-rates">
@@ -62,6 +80,9 @@ function ratesOf(rate:NonNullable<PlanGuide['rate']>){
       <tbody>{[t('输入','Input'),t('输出','Output'),t('缓存读取','Cache read'),t('缓存写入','Cache write')].map((name,i)=>
         <tr key={name}><th scope="row" style={{fontWeight:400,textAlign:'start'}}>{name}</th><td>{price(regular[i])}</td>{peak&&<td>{price(peak[i])}</td>}</tr>)}</tbody>
     </table>
+    {credits&&<p className="sfl-acc-note">{t(
+      '按原价折算，'+credits+' 积分约合 ¥1。限时优惠的截止日期未核实，表中未计折扣。时段按腾讯云收到请求的时间判断。',
+      'List prices assume '+credits+' credits per ¥1. The table excludes a limited-time discount whose end date is unconfirmed. Tencent uses the time it receives the request.')}</p>}
     <p className="sfl-acc-note"><a className="sfl-acc-link" href={rate.source} target="_blank" rel="noopener noreferrer">{t('单价依据','Rate source')}</a> · {rate.asOf}</p>
   </section>
 }
@@ -77,12 +98,12 @@ export function localBoundary(time:number,en:boolean):string{
   }catch{return date.toISOString().slice(0,16).replace('T',' ')+' UTC'}
 }
 
-function describeTime(p:PlanTime,en:boolean,discount:boolean,estimate:boolean):string{
+function describeTime(p:PlanTime,en:boolean,discount:boolean,estimate:boolean,expires=Infinity):string{
   const state=discount?(p.busy?t('日间','Daytime'):t('夜间','Nighttime'))
     :p.busy?t('高峰','Peak'):t('平时','Standard')
   const change=discount?t('时段变化','period changes'):p.nextBusy?t('进入高峰','peak starts'):t('恢复平时','peak ends')
   const now=discount?t('存档参考 ','Archived estimate '):estimate?t('预估扣额 ','Estimated quota '):t('额度 ','Quota ')
-  const next=p.nextAt===undefined?'':en?' · '+change+' '+localBoundary(p.nextAt,true):' · 本地 '+localBoundary(p.nextAt,false)+' '+change
+  const next=p.nextAt===undefined||p.nextAt>=expires?'':en?' · '+change+' '+localBoundary(p.nextAt,true):' · 本地 '+localBoundary(p.nextAt,false)+' '+change
   return state+' · '+now+'×'+p.multiplier+next
 }
 
@@ -94,6 +115,9 @@ function hasSummary(route:string){
 function Schedule({route,model,embedded}:Props&{embedded:boolean}){
   const timing=planHours(route,model)
   const id=getCatalogProfile(route)?.id
+  if(!timing&&id==='nanogpt-subscription')return <p data-sfl="plan-hours">{t(
+    'NanoGPT 只确认 v4-flash-latest 的六种写法全天按 1 倍扣额。带日期的 1214 是否分时扣额尚未核实。',
+    'NanoGPT confirms 1× all day for the six v4-flash-latest variants. Peak pricing for the dated 1214 model is unconfirmed.')}</p>
   if(!timing?.windows.length)return embedded&&!hasSummary(route)?<p data-sfl="plan-hours">
     {timing?t('全天扣额','All-day quota rate')+' ×'+timing.calm:
       t('尚未核实该模型是否分时扣额。','No verified time-based quota rules for this model.')}
@@ -120,9 +144,10 @@ function Schedule({route,model,embedded}:Props&{embedded:boolean}){
 }
 
 /** Re-read the local clock and time zone after sleep, a tab change or a clock correction. No network or model calls. */
-export function usePlanNow():number{
+export function usePlanNow(active=true):number{
   const [,tick]=useState(0)
   useEffect(()=>{
+    if(!active)return
     let timer:ReturnType<typeof setTimeout>
     const schedule=()=>{
       clearTimeout(timer)
@@ -139,20 +164,24 @@ export function usePlanNow():number{
       window.removeEventListener('focus',refresh)
       window.removeEventListener('pageshow',refresh)
     }
-  },[])
+  },[active])
   return Date.now()
 }
 
-function PlanClock({route,model}:Props):JSX.Element|null{
+function PlanClock({route,model,now}:Props&{now:number}):JSX.Element|null{
   const en=useLocale()==='en'
-  const now=usePlanNow(),p=planTime(route,now,model)
+  const validity=planRateWindow(route,now)
+  if(validity?.expired)return <div data-sfl="plan-time">{t('时段资料已过期，请查看供应商价格。','Schedule expired. Check the provider’s rates.')}</div>
+  const p=planTime(route,now,model)
   const product=getCatalogProfile(route)
   if(!product)return null
   const mimo=product.id.startsWith('mimo-')
   const boundary=product.id==='stepfun-step-plan-cn'&&model?.toLowerCase()==='step-5'
-  const uncertain=p?.nextAt===undefined&&planHours(route,model)?.holidays
+  const hours=planHours(route,model)
+  if(p&&hours&&!hours.windows.length)return <div data-sfl="plan-time">{t('全天扣额','All-day quota rate')} ×{p.multiplier}</div>
+  const uncertain=p?.nextAt===undefined&&hours?.holidays
   return <div data-sfl="plan-time">
-    <span>{p?describeTime(p,en,mimo,peakIsEstimate(route,now,model)):t('未核实当前时段的扣额倍率。','No confirmed multiplier for this period.')}</span>
+    <span>{p?describeTime(p,en,mimo,peakIsEstimate(route,now,model),validity?.expires):t('未核实当前时段的扣额倍率。','No confirmed multiplier for this period.')}</span>
     {uncertain&&<p className="sfl-acc-note">{p
       ?t('下次变化待核实，具体时间取决于节假日规则。','Next change unconfirmed. It depends on the holiday schedule.')
       :t('节假日优惠待核实，自动避峰按 ×2 计算。','Holiday discount unconfirmed. Peak avoidance assumes ×2.')}</p>}
@@ -161,28 +190,82 @@ function PlanClock({route,model}:Props):JSX.Element|null{
   </div>
 }
 
+/** The menu may supply the logical model key. Only a known catalog ID can label a rate. */
+function listedModel(route:string,model:string){
+  const profile=getCatalogProfile(route),id=model.toLowerCase()
+  if(!profile)return
+  const exact=profile.supportedModelIds.find(m=>m.toLowerCase()===id)
+  if(exact)return exact
+  if(id==='flash-1214'||id==='deepseek-v4.1-flash-1214')return profile.flash1214Ids[0]
+  const matches=profile.supportedModelIds.filter(m=>modelKey(m)===id)
+  if(matches.length===1)return matches[0]
+}
+
+function PlanExample({route,model,now,rate}:{route:string;model:string;now:number;rate?:PlanGuide['rate']}){
+  const [open,setOpen]=useState(false)
+  return <details className="sfl-acc-detail" data-sfl="plan-example" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary>{t('查看参考型号','View example')} · <span className="sfl-mono">{model}</span></summary>
+    {open&&<>
+      <PlanClock route={route} model={model} now={now}/>
+      <Schedule route={route} model={model} embedded={false}/>
+      {rate?.model===model&&ratesOf(rate)}
+    </>}
+  </details>
+}
+
 /** This is the bundled price sheet, never a projection of the account's actual bill. */
-export function PlanGuideDetails({route,model,hideLink,embedded=false}:Props&{embedded?:boolean}):JSX.Element|null{
+export function PlanGuideDetails({route,model:requested,hideLink,embedded=false,offerExample=false}:Props&{embedded?:boolean;offerExample?:boolean}):JSX.Element|null{
   useLocale()
   const guide=guideFor(route)
   const [open,setOpen]=useState(false)
+  const now=usePlanNow(!!guide&&(open||embedded))
   if(!guide)return null
   const rate=guide.rate
+  const {expired,asOf}=rateWindow(rate??guide,now)
+  const selected=requested?listedModel(route,requested):undefined
+  const model=selected??requested
+  const noHours=offerExample&&requested&&!expired&&!planHours(route,model)
+  const label=noHours?(selected??knownModelId(requested)):undefined
+  const product=getCatalogProfile(route)
+  const reference=noHours?rate?.model??product?.supportedModelIds.find(id=>planHours(route,id)):undefined
+  const missing=[
+    !rate&&t('每百万 token 扣额','allowance use per million tokens'),
+    !guide.links.some(l=>l.kind==='usage'||l.also==='usage')&&t('用量查询入口','usage link'),
+    !guide.links.some(l=>l.kind==='terms'||l.also==='terms')&&t('条款链接','terms link'),
+  ].filter(Boolean)
   const body=<div className="sfl-acc-summary" style={{gap:10}} data-sfl="plan-reference">
-    <Schedule route={route} model={model} embedded={embedded}/>
-    {feesOf(guide)}
-    {rate&&ratesOf(rate)}
+    {expired?<p className="sfl-acc-note" data-sfl="plan-expired">
+      {t(`价格与时段资料已过期（核于 ${asOf}，有效期 ${PRICE_DAYS} 天）。请查看供应商官网确认最新价格。`,
+        `Rate and schedule data expired. Last checked ${asOf}, valid for ${PRICE_DAYS} days. Check the provider’s site for current prices.`)}
+    </p>:<><Schedule route={route} model={model} embedded={embedded}/>{feesOf(guide)}</>}
+    {getCatalogProfile(route)?.id==='mimo-ams'&&<p className="sfl-acc-note">{t(
+      '国际站以美元标价，阿姆斯特丹是否用欧元结算尚未核实。',
+      'The international price list uses USD. Billing in euros for Amsterdam is unconfirmed.')}</p>}
+    {!expired&&rate&&(model===undefined||selected===rate.model?ratesOf(rate):
+      <p className="sfl-acc-note" data-sfl="plan-rate-missing">
+        {selected&&<span className="sfl-mono">{selected} · </span>}{t('该型号的单价尚未核实。','No verified unit rate for this model.')}
+      </p>)}
+    {reference&&<PlanExample key={route+'-'+requested} route={route} model={reference} now={now} rate={rate}/>}
     {linksOf(guide,hideLink)}
-    <p className="sfl-acc-note">{t('随版资料','Bundled data')} · {guide.asOf} · {t('实际收费以供应商账单为准。','Check your provider’s bill for actual charges.')}</p>
+    {asOf!==guide.asOf&&<p className="sfl-acc-note" data-sfl="plan-links-date">{t('链接核于','Links checked')} · {guide.asOf}</p>}
+    {missing.length>0&&<p className="sfl-acc-note" data-sfl="plan-missing">
+      {t('本版未收录'+missing.join('、')+'。','Not included in this release · '+missing.join(', '))}
+    </p>}
+    <p className="sfl-acc-note" data-sfl="plan-data-date">{rate||guide.fees.length?t('价格资料核于','Pricing checked'):t('随版资料','Bundled data')} · {asOf} · {t('实际收费以供应商账单为准。','Check your provider’s bill for actual charges.')}</p>
   </div>
   if(embedded)return <>{body}</>
   return <details className="sfl-acc-detail" data-sfl="plan-details" onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary>{t('套餐价格与时段','Plan pricing and hours')}</summary>
-    {open&&<><PlanClock route={route} model={model}/>{body}</>}
+    {open&&<>
+      {label&&<p className="sfl-acc-note" data-sfl="plan-model">{t('当前会话','Current chat')} · <span className="sfl-mono">{label}</span></p>}
+      {!expired&&<PlanClock route={route} model={model} now={now}/>}
+      {body}
+    </>}
   </details>
 }
 
 export function PlanSummary({route,model}:Props):JSX.Element|null{
-  if(!hasSummary(route))return null
-  return <div className="sfl-acc-sub"><PlanClock route={route} model={model}/></div>
+  const visible=hasSummary(route),now=usePlanNow(visible)
+  if(!visible)return null
+  return <div className="sfl-acc-sub"><PlanClock route={route} model={model} now={now}/></div>
 }

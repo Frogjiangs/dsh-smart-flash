@@ -125,6 +125,41 @@ it('distinguishes estimated peak avoidance on the home page and drops an expired
   expect(official.peakEstimate).toBeFalsy()
   expect(quotaLines(view,go.peakEndsAt).find(l=>l.route==='go')?.peak).toBeFalsy()
 })
+for(const lang of ['zh','en'] as const){
+  it(lang+' · lists confirmed prices, sources and usage for the selected account without duplicates',()=>{
+    setLocale(lang)
+    const en=lang==='en'
+    const detail=(route:string,model?:string)=>act(()=>root.render(<PlanGuideDetails route={route} model={model} embedded/>))
+    detail('tencent-tokenhub-personal')
+    expect(sel('plan-missing')).toBeNull()
+    const rates=sel('plan-rates')!
+    expect(rates.textContent).toMatch(en?/20 credits/i:/20 积分/)
+    expect(rates.textContent).toMatch(en?/promotion|discount/i:/优惠/)
+    expect([...rates.querySelectorAll('td')].map(c=>c.textContent?.match(/¥[.\d]+/)?.[0])).toEqual(
+      ['¥1','¥2','¥4','¥8','¥0.02','¥0.04',undefined,undefined])
+    expect(el.querySelector('a[href$="/1823/130119"]')?.textContent).toBe(en?'Usage guide':'用量说明')
+    expect(el.querySelector('a[href$="/1823/130060"]')?.textContent).toBe(en?'Pricing and usage rules':'价格与使用须知')
+    expect(el.querySelectorAll('a[href$="/1823/130060"]')).toHaveLength(1)
+    detail('zenmux-builder')
+    expect(el.querySelector('a[href$="/platform/subscription"]')?.textContent).toBe(en?'Keys and usage':'密钥与用量')
+    expect(sel('plan-missing')?.textContent).not.toMatch(/usage link|用量查询入口/)
+    expect(sel('plan-missing')?.textContent).toMatch(/per million|每百万/)
+    detail('nanogpt-subscription','deepseek-v4.1-flash-1214')
+    expect(sel('plan-hours')?.textContent).toMatch(/v4-flash-latest/)
+    expect(sel('plan-hours')?.textContent).toMatch(en?/1214.*unconfirmed/i:/1214.*未核实/)
+    detail('nanogpt-subscription','deepseek/deepseek-v4-flash-latest:thinking')
+    expect(sel('plan-hours')?.textContent).toContain('×1')
+    expect(sel('plan-hours')?.textContent).not.toContain('1214')
+    detail('mimo-ams')
+    expect(sel('plan-reference')?.textContent).toMatch(en?/euro|EUR/i:/欧元/)
+    detail('mimo-sgp')
+    expect(sel('plan-reference')?.textContent).not.toMatch(/euro|EUR|欧元/i)
+    detail('ollama')
+    expect(sel('plan-fees')?.textContent).toContain('2026-12-28')
+    expect(sel('plan-rates')?.textContent).toContain('2026-12-28')
+  })
+}
+
 it('has one source for the current key page, keeps management keys separate and never builds links from input',()=>{
   for(const plan of CATALOG_SUBSCRIPTION_PLANS){
     const guide=guideFor(plan.route)!

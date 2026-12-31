@@ -197,3 +197,30 @@ it('another model: an open account without it, no open account, no account', asy
   expect(await desk({ go: true, off: ['go'] }).says({ model })).toBe(OFF)
   expect(await desk().says({ model })).toBe(UNSET)
 })
+
+describe('Why an existing subscription is unavailable after an address change', () => {
+  it.each([
+    ['extra slash', { baseURL: GO.baseURL + '//' }, /地址.*斜杠.*设置.*模型/, /URL.*slash.*Settings.*Models/i],
+    ['address format', { baseURL: GO.baseURL.replace('https', 'HTTPS') }, /地址.*小写/, /URL.*lowercase/i],
+    ['model override', { models: [{ ...GO.models[0], baseURL: 'https://unrelated.invalid/private' }] }, /模型.*地址.*备份.*baseURL/, /model.*URL.*back up.*baseURL/i],
+  ] as const)('explains %s without exposing the configured address and recovers in place', async (_name, change, zh, en) => {
+    const d = desk({ go: true })
+    d.providers['opencode-go'] = { ...GO, ...change }
+    d.lines.invalidateProviders()
+    const words = await d.says()
+    const english = await d.english()
+    expect(words).toMatch(zh)
+    expect(english).toMatch(en)
+    expect(words! + english).not.toMatch(/opencode\.|\.invalid|private|GO_KEY|UNAPPROVED|reconnect|重新接入/)
+    const status = d.lines.view('chat').endpoints.find(e => e.route === 'go')
+    expect(status?.status?.bindingMismatch).toBe(true)
+    expect(status?.reason).toMatch(/地址/)
+    expect(status?.reason).not.toMatch(/密钥|\.invalid/)
+    d.providers['opencode-go'] = GO
+    d.lines.invalidateProviders()
+    await d.lines.refresh()
+    const seat = await d.send()
+    expect(seat.route).toBe('go')
+    seat.finish({ state: 'unsent' })
+  })
+})

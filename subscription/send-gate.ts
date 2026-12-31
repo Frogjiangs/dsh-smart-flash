@@ -9,7 +9,7 @@ import type { LlmFailure } from '@deepseek-ai/dsh-llm'
 import {
   ACCOUNT_HOST, GATE_REFUSED_VALUE, GATE_STOP, MESSAGES_PROVIDERS, type MessagesHeaderRequest, type MessagesPrepareRequest,
 } from './account-line.ts'
-import { customBaseURL, isAllowedChannel, isOfficialBalanceRoute, needsPlanKey, type ChannelDescriptor } from './channels.ts'
+import { chatBaseURL, customBaseURL, isAllowedChannel, isOfficialBalanceRoute, needsPlanKey, type ChannelDescriptor } from './channels.ts'
 import type { LiveLease, SendAuthorization } from './contracts.ts'
 import { LIVE_CODES, tell } from './failures.ts'
 import type { FinishChunk } from './history.ts'
@@ -18,9 +18,7 @@ import { DEFAULT_SESSION_HEADER } from './profiles/builtin.ts'
 
 export const SESSION_HEADER = DEFAULT_SESSION_HEADER
 
-export function normalizeBaseURL(url: string): string {
-  return url.trim().replace(/\/+$/, '')
-}
+export const normalizeBaseURL = chatBaseURL
 
 /** Stable, opaque per-session value of `x-opencode-session`; the local session id never leaves the host. */
 export function sessionToken(sessionId: string): string {

@@ -3,6 +3,7 @@ import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {DiscoveredChannels} from '../../../subscription/client-channels.tsx'
+import {useSaves} from '../../../subscription/client-cells.tsx'
 import {discoverChannels,type DiscoveredChannel} from '../../../subscription/channels.ts'
 import {changePlan,type PlanChange} from '../../../subscription/plan-change.ts'
 import {CATALOG_SUBSCRIPTION_PLANS as plans} from '../../../subscription/profiles/builtin.ts'
@@ -75,3 +76,43 @@ it('keeps the previous command form for eligible accounts and refuses pay-as-you
   expect(button()).toBeNull()
   expect(()=>changePlan(empty(),{addProvider:id},[current])).toThrow()
 })
+
+// A stale management click can fail after the account has left the list.
+// The outcome must survive its card without offering to replay the old action.
+for(const lang of ['zh','en'] as const)for(const outcome of ['removed','linked','changed'] as const){
+  it(lang+' · keeps the result of a stale management click visible: '+outcome,async()=>{
+    setLocale(lang)
+    const seen=row('nanogpt-subscription')
+    const run=vi.fn(async()=>({ok:false as const,error:outcome==='linked'?'这个提供商已经在用，请换一个。'
+      :outcome==='removed'?'加入失败，请到「设置 → 模型」检查这个提供商。':'这个账号刚被另一个窗口改过。'}))
+    let leave!:()=>void
+    function Panel({items}:{items:DiscoveredChannel[]}){
+      const saves=useSaves(run)
+      leave=saves.leave
+      return <DiscoveredChannels items={items} locked={false} unbound={undefined} removals={new Map()} saves={saves}/>
+    }
+    const render=(items:DiscoveredChannel[])=>act(()=>root.render(<Panel items={items}/>))
+    render([seen])
+    await act(async()=>button()!.click())
+    expect(run).toHaveBeenCalledTimes(1)
+    const current:DiscoveredChannel[]=outcome==='linked'?[{...seen,bound:true}]:outcome==='removed'?[]:[row('chutes-subscription')]
+    render(current)
+    const result=()=>el.querySelector<HTMLElement>('[data-sfl="join-result"]')
+    if(outcome==='changed'){
+      expect(result()).toBeNull()
+      expect(el.querySelector('[data-sfl="not-saved"]')?.textContent).toMatch(lang==='zh'?/另一个窗口/:/Another window/)
+    }else{
+      expect(result()?.textContent).toContain(id)
+      expect(result()?.textContent).toMatch(outcome==='linked'?(lang==='zh'?/已接入/:/already linked/):(lang==='zh'?/设置 → 模型/:/Settings → Models/))
+      expect(result()?.getAttribute('role')).toBe(outcome==='linked'?'status':'alert')
+      render([...current,{...seen,providerId:'unrelated'}])
+      expect(el.querySelectorAll('[data-sfl="join-result"]')).toHaveLength(1)
+      expect(button()).toBeTruthy()
+    }
+    expect(el.querySelector('[data-sfl="save-again"]')).toBeNull()
+    act(()=>leave())
+    expect(result()).toBeNull()
+    expect(el.querySelector('[data-sfl="not-saved"]')).toBeNull()
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+}

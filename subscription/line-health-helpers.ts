@@ -1,5 +1,6 @@
 /** Pure helpers for subscription/line-health.ts: quota/spent calculations, backoff jitter,
  * speed/degradation telemetry, and concurrency tightening (0 node:* imports, erasable TS). */
+import { isAddressIssue } from './address-issues.ts'
 import { isOld, periodEnd } from './lines-types.ts'
 import type { Pause, Rest } from './failures.ts'
 export { isOld }
@@ -25,16 +26,16 @@ export function holdRecover(line: Line, now: number, bounce = false): void {
 
 /** Tighten concurrency by 1 (group-level for multi-key auto groups, per-line for single-key groups; P2-12, INV-03d). */
 export function tightenConcurrency(state: LinesState, line: Line, now: number, bounce: boolean): boolean {
-  const gid = line.ep.group
-  if (state.paid(line) || line.fixed !== undefined || state.modes.groups[gid] === 'fixed') return false
+  const pool = state.readBindings && state.sharedLimits().get(line.ep.group), gid = pool?.tag ?? line.ep.group
+  if (state.paid(line) || line.fixed !== undefined || pool?.fixed || state.modes.groups[line.ep.group] === 'fixed') return false
   if (now - Math.max(line.decAt, state.groupDecAt.get(gid) ?? 0) < DEC_GAP_MS) return false
-  const siblings = [...state.lines.values()].filter(l => l.ep.group === gid && state.on(l.ep))
-  if (siblings.length > 1) {
-    const curG = state.groupCap(gid)
+  const grouped = pool || [...state.lines.values()].filter(l => l.ep.group === gid && state.on(l.ep)).length > 1
+  if (grouped) {
+    const curG = pool?.limit ?? state.groupCap(gid)
     if (curG <= 1) return false
     const nextG = Math.max(1, curG - 1)
     state.groupLearned.set(gid, nextG); state.groupDecAt.set(gid, now)
-    line.limit = Math.min(line.limit, nextG)
+    if (!pool) line.limit = Math.min(line.limit, nextG)
   } else {
     if (line.limit <= 1) return false
     line.limit = Math.max(1, line.limit - 1)
@@ -209,7 +210,7 @@ export function spentOf(m: LiveMeter, now: number, was?: Line['spent'], route?: 
 
 export type LineFacts = Partial<Pick<Line, 'paused' | 'chatDenied' | 'spent' | 'restUntil' | 'restKind' | 'guess' | 'retrySource' | 'recheck' | 'meter' | 'reading' | 'answered'>> & {
   ep?: Pick<Line['ep'], 'route'>; route?: LiveRoute
-  busy: number; limit: number; on: boolean; metered: boolean; insufficient?: boolean; confirm?: boolean; problem?: string | undefined; monthlyResetDay?: number
+  busy: number; limit: number; atCapacity?: boolean; on: boolean; metered: boolean; insufficient?: boolean; confirm?: boolean; problem?: string | undefined; monthlyResetDay?: number
   manual?: LiveStatus['manual'] | 'fault' | 'consent'
 }
 
@@ -238,6 +239,8 @@ export function statusOf(l: LineFacts, now: number): LiveStatus {
   if (l.insufficient) return { kind: 'balance' }
   const missing = l.problem === undefined ? undefined : PROBLEM_KIND[l.problem] ?? 'unset'
   if (!l.on) return { kind: missing === 'login' || l.problem === 'PROVIDER_NOT_CONFIGURED' ? missing! : 'off' }
+  if (l.problem === 'WINDOW_TOO_SMALL') return { kind: 'model', windowTooSmall: true }
+  if (isAddressIssue(l.problem)) return { kind: 'fault', bindingMismatch: true, addressIssue: l.problem }
   if (mismatchedBinding(l.problem)) return { kind: 'fault', bindingMismatch: true }
   if (missing && l.manual !== 'fault' && l.manual !== 'consent') return { kind: missing, ...l.manual ? { manual: l.manual } : {} }
   if (l.paused !== undefined) return { kind: PAUSE_KIND[l.paused] }
@@ -266,7 +269,8 @@ export function statusOf(l: LineFacts, now: number): LiveStatus {
   const refused = m?.readFailed ? READ_REFUSED[m.reason ?? ''] : undefined
   if (refused && (l.metered || refused === 'key') && !l.answered) return { kind: refused }
   if (l.recheck === 'reading') return { kind: 'rate' }
-  if (l.busy > 0) return { kind: l.busy >= l.limit ? 'full' : 'running' }
+  if (l.atCapacity || (l.busy > 0 && l.busy >= l.limit)) return { kind: 'full' }
+  if (l.busy > 0) return { kind: 'running' }
   const warning = l.chatDenied ? { chatDenied: true as const } : {}
   if (!l.metered || m?.quotaUnknown) return { kind: 'ok', ...warning }
   if (!m) return { kind: 'stale', ...l.reading && { reading: true as const }, ...warning }

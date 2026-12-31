@@ -18,6 +18,7 @@ const ids = new Map(providers.flatMap(([, ...routes], id) => routes.map(route =>
 export const providerId = (route: string, quota?: string) => ids.get(route) ?? ids.get(quota ?? '') ?? 0
 export const providerName = (id: number) => providers[id]?.[0]
 
-// DeepSeek Flash, USD per million tokens, off-peak only. Checked 2026-12-28.
+// DeepSeek Flash, USD per million tokens, off-peak only.
 // https://api-docs.deepseek.com/quick_start/pricing/
+export const FLASH_PRICE_ON = '2026-12-28'
 export const FLASH_PRICE = { hit: 0.003, miss: 0.15, output: 0.60 } as const

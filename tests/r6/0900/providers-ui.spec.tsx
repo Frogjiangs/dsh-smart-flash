@@ -70,6 +70,14 @@ describe('0900 UI: Add Account search, key pages, ToS one-liners & Go Teams warn
     ] as const) {
       await setInput(search, q)
       const select = el.querySelector<HTMLSelectElement>('[data-sfl="acc-provider"]')!
+      if (select.options.length > 1) {
+        expect(select.value, q).toBe('')
+        expect(el.querySelector<HTMLInputElement>('[data-sfl="acc-key"]')!.disabled, q).toBe(true)
+        await act(async () => {
+          select.value = wantRoute
+          select.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+      }
       expect(select.value, q).toBe(wantRoute)
       expect(el.querySelector('[data-sfl="acc-key-page"]')?.textContent, q).toContain(wantKeyPage)
       expect(el.querySelector('[data-sfl="acc-tos"]')?.textContent, q).toMatch(wantTos)

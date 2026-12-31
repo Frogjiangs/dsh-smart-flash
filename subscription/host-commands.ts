@@ -7,9 +7,11 @@
  * subscription-only custom accounts, and read-only `setModel` (INV-09a).
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { addressHelp, addressIssueOf } from './address-issues.ts'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { accountWrites } from './host-account-writes.ts'
+import { addsModels, REFERENCE_IN_USE, repeatedReferences, type ReferenceCheck } from './account-references.ts'
 import { validateEndpoints, type EndpointPlan, type EndpointStore } from '../src/endpoints.ts'
 import { officialProvider, type AccountLine } from './account-line.ts'
 import { isAccountCommand, runAccountCommand, type AccountCommand } from './accounts.ts'
@@ -51,6 +53,7 @@ export interface RemoteHandlerDeps {
   record: (phase: string) => void; sessionOf: (id: string) => Session | undefined; isSubagentSession: (id: string) => boolean
   syncSubagentPick: (id: string) => void; isAllowedRoute: (route: string) => boolean; canPick: (route: LiveRoute) => boolean
   modelOf: (id: string) => string | undefined; fullView: (id: string, model: string | undefined) => LiveView
+  references?: (fresh?: boolean) => ReferenceCheck
   syncDiscovery: (force?: boolean) => DiscoveredChannel[]; invalidateDiscovery: () => void; readGoModels: () => Promise<void>; askOllama: () => Promise<void>
   modelRows: () => LiveModelRow[]; setModelTicked: (id: string, name: string, on: boolean) => void; needsWindows: (model: string | undefined) => boolean
   ensureWindows: (signal?: AbortSignal, model?: string) => Promise<Windows>
@@ -107,25 +110,26 @@ function continuableChild(ctx: Context, session: Session): boolean {
 
 export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnType<typeof createCompactionStore>) {
   const preview = createQuotaPreview(deps.ctx, deps.endSignal, deps.quotaFetch)
-  // A line can disappear without its DSH key changing, or keep the same ID when its key changes.
-  // Watch only forms in this host. The random marker contains no credential material and is never saved.
-  const pending = new Map<string, { ref: string; stamp: string }>()
-  const keyStamp = (provider: string) => pending.get(provider.toLowerCase())?.stamp
-  let watching = false
-  function rememberWrite(provider: string) {
-    const id = provider.toLowerCase(), ref = deps.providers()?.[provider]?.apiKeyEnv
-    pending.delete(id)
-    if (typeof ref !== 'string' || !ref) return
-    if (!watching) {
-      deps.ctx.on('credentials/reference-updated', changed => {
-        for (const [id, entry] of pending) if (entry.ref === String(changed).toUpperCase()) pending.delete(id)
-      })
-      watching = true
+  const writes=accountWrites(deps)
+  const {keyStamp,rememberWrite}=writes
+  // Reopen an unchanged legacy row under the shared limit. New bindings must add actual model coverage.
+  const checkReferences = (next: EndpointPlan, before: EndpointPlan) => {
+    const enabled = next.endpoints.filter(ep => ep.enabled && ep.route !== 'official' && !isOfficialBalanceRoute(ep.route))
+    if (enabled.length < 2) return
+    const prior = new Map(before.endpoints.map(ep => [ep.id, ep]))
+    const changed = (ep: EndpointPlan['endpoints'][number]) => {
+      const prev = prior.get(ep.id)
+      return !prev || prev.route !== ep.route || actualRef(prev, deps.registry) !== actualRef(ep, deps.registry)
     }
-    pending.set(id, { ref: ref.toUpperCase(), stamp: randomUUID() })
-    if (pending.size > 256) pending.delete(pending.keys().next().value!)
+    if (!enabled.some(changed)) return
+    const check = deps.references?.(true), rows = deps.providers()
+    const provider = (ep: EndpointPlan['endpoints'][number]) => actualRef(ep, deps.registry) ?? ''
+    const conflicts = repeatedReferences(enabled, ep => check ? check.ref(provider(ep)) : rows?.[provider(ep)]?.apiKeyEnv)
+    for (const group of conflicts) for (const ep of group) {
+      if (changed(ep) && !addsModels(check, ep.route, provider(ep), group.filter(e => e !== ep).map(provider))) throw Error(REFERENCE_IN_USE)
+    }
   }
-  // Saving a model-specific or non-Flash-only subscription verifies an actual supported model, never a synthetic Flash target.
+  // Non-Flash-only plans must verify a supported model.
   const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
     const ch = deps.registry.get(ep.route)
     const firstOther = ch ? (row: Parameters<typeof otherModels>[0], ref: string) => otherModels(row, ch, ref, LIVE_CONTEXT_WINDOW).values().next().value : undefined
@@ -172,7 +176,9 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     // Account commands work with or without an open session (used by the settings form).
     if (isAccountCommand(value)) {
       if (value.kind === 'bindAccount' || value.inspectAddition) deps.syncDiscovery(true)
-      if (value.kind === 'bindAccount' && value.trackAddition) rememberWrite(value.ref)
+      if (value.kind === 'bindAccount' && value.trackAddition) writes.track(value.ref,value.prepared,value.expectedEndpoint)
+      // Observing an uncertain write must not invalidate another form's valid receipt.
+      if (value.kind === 'accountCatalog' && value.watchKey && !keyStamp(value.provider)) rememberWrite(value.provider)
       return runAccountCommand(resolveCustomBindRoute(value, deps), {
         read: () => deps.lines.endpointPlan(),
         check: ep => {
@@ -185,13 +191,14 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
             isOfficialBalanceRoute(ep.route) ? deps.officialLocks.get(ep.id) : undefined)
         },
         save: plan => {
+          checkReferences(plan, deps.lines.endpointPlan())
           const saved = deps.lines.save(plan)
           deps.invalidateDiscovery()
           deps.syncDiscovery(true)
           return saved
         },
         stamp: deps.store?.planStamp?.bind(deps.store),
-        keyStamp,
+        keyStamp, prepare: writes.prepare, currentWrite: writes.valid, created: writes.created,
         verify: ep => deps.lines.verify(ep.id),
       })
     }
@@ -253,11 +260,14 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
             if (!officialRow && (code === 'MODEL_NOT_CONFIGURED' || code === 'MODEL_ABSENT')) throw Error('找不到模型：请到 DSH「设置 → 模型」核对模型名，改好后再打开。')
             if (!officialRow && (code === 'PROVIDER_NOT_CONFIGURED' || code === 'PROVIDER_REMOVED')) throw Error('DSH 里找不到这个提供商：请到「设置 → 模型」核对后再打开。')
             if (!officialRow && code === 'CATALOG_UNREADABLE') throw Error(CATALOG_UNREADABLE_REASON + '。')
+            const addressProblem = addressIssueOf(err)
+            if (!officialRow && addressProblem) throw Error(addressHelp(addressProblem))
             if (!officialRow && (code === 'UNAPPROVED_PROVIDER_TARGET' || code === 'INVALID_PROVIDER_BINDING')) throw Error('这个账号的地址、接口或密钥配置不对：请到 DSH「设置 → 模型」核对后再打开。')
             throw err
           }
         }
       }
+      checkReferences(plan, inForce)
       const officialWas = deps.lines.isOfficialEnabled()
       // Persist consent before the plan can go live or wake a waiting request.
       if (pending) {
@@ -346,6 +356,9 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       case 'changePlan': {
         const c = cmd as Extract<LiveCommand, { kind: 'changePlan' }>
         if (!c.change || typeof c.change !== 'object') throw Error('不支持的订阅操作')
+        // An opt-in can be refused before bindAccount. Track only the form's fresh credential write.
+        if (c.trackAddition === true && 'addProvider' in c.change && typeof c.change.addProvider === 'string')
+          writes.track(c.change.addProvider,c.prepared)
         if ('remove' in c.change && c.change.keyStamp !== undefined) {
           const change = c.change
           if (change.remove.length !== 1 || !change.seen?.[0] || keyStamp(change.seen[0]) !== change.keyStamp)
@@ -358,7 +371,10 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
           // The returned view can include a later edit. Only the generation we just wrote can be undone.
           const added = next.endpoints.at(-1)!
           const stamp = deps.store.planStamp?.(added.id)
-          if (stamp?.revision === next.revision + 1) linkedAccount = { id: added.id, generation: stamp.generation }
+          if (stamp?.revision === next.revision + 1) {
+            linkedAccount = { id: added.id, generation: stamp.generation }
+            if(c.trackAddition&&c.prepared)writes.created(c.change.addProvider,c.prepared,linkedAccount)
+          }
         }
         break
       }

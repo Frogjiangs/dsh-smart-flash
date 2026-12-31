@@ -127,8 +127,20 @@ export function registerCiHygiene(test) {
     assert.equal(status, 0, JSON.stringify(data.errors))
   }))
 
+  for (const n of [499, 500, 501, 600]) {
+    test('module of ' + n + ' lines passes with the expected size advice', () => withFixture({
+      'src/big.ts': '// single comment\n'.repeat(n),
+    }, dir => {
+      const {status, data} = runCli(dir)
+      assert.equal(status, 0, JSON.stringify(data.errors))
+      const check = data.checks['line-cap']
+      assert.deepEqual([check.warnAt, check.limit], [500, 600])
+      assert.deepEqual(check.warnings, n < 500 ? [] : [{file: 'src/big.ts', lines: n}])
+    }))
+  }
+
   const badCases = [
-    ['over-500-line file', { 'src/big.ts': 'export const a = 1\n'.repeat(501) }, 'line-cap'],
+    ['over-600-line file', { 'src/big.ts': 'export const a = 1\n'.repeat(601) }, 'line-cap'],
     ['over-600-line queue', { 'subscription/lines-queue.ts': 'export const a = 1\n'.repeat(601) }, 'line-cap'],
     ['planted host value leak in pure core', { 'subscription/pure-core.ts': "import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'\nexport const x = APP_IDENTITY\n" }, 'host-boundary'],
     ['planted host dynamic import leak in pure core', { 'subscription/pure-dyn.ts': "export const load = () => import('@deepseek-ai/cordis')\n" }, 'host-boundary'],

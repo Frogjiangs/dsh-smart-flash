@@ -134,6 +134,30 @@ it('updates the current window across an idle boundary and on wake without reset
   act(()=>{window.dispatchEvent(new Event('pageshow'))})
   expect(box()).toBeNull()
 })
+for(const lang of ['zh','en'] as const)it(lang+' · names expired plans and keeps the draft while suppressing stale totals',async()=>{
+  const second={route:'ollama',model:'deepseek-v4.1-flash:1214',endpointId:'ollama',provider:'ollama-cloud'}
+  await show([row(1),row(2),row(3,second),row(4,second)],lang)
+  type('60')
+  const notice=()=>el.querySelector('[data-sfl="allowance-expired"]')?.textContent??''
+  expect(notice()).toBe('')
+  vi.setSystemTime('2027-03-15T00:00:00Z')
+  act(()=>{window.dispatchEvent(new Event('focus'))})
+  expect(notice()).toContain('OpenCode Go')
+  expect(notice()).not.toContain('Ollama')
+  expect(box()?.querySelector('output')?.textContent).not.toContain('OpenCode Go')
+  expect(box()?.querySelector('output')?.textContent).toContain('Ollama Cloud')
+  vi.setSystemTime('2027-03-28T00:00:00Z')
+  act(()=>{window.dispatchEvent(new Event('pageshow'))})
+  expect(box()).toBeNull()
+  expect(notice()).toMatch(lang==='zh'?/过期/:/outdated|expired/i)
+  expect(notice()).toContain('OpenCode Go')
+  expect(notice()).toContain('Ollama Cloud')
+  vi.setSystemTime('2026-12-30T00:00:00Z')
+  act(()=>{window.dispatchEvent(new Event('focus'))})
+  expect(notice()).toBe('')
+  expect(box()?.querySelector('input')?.value).toBe('60')
+})
+
 it('suppresses the previous result while the allowance is invalid and accepts exact cents',async()=>{
   await show([row(1),row(2)],'en')
   for(const text of ['', '-1','0','0.001','1e2','NaN','Infinity','9x','4..2']){
@@ -224,5 +248,10 @@ it.each(['zh','en'] as const)('shows the next local rate change for each plan in
   vi.setSystemTime(Date.parse('2026-12-15T00:00:00Z')+90*86_400_000-1)
   act(()=>{window.dispatchEvent(new Event('focus'))})
   expect(box()?.querySelector('output')).toBeTruthy()
+  expect(summary()).toEqual(['2027-03-15T12:00:00.000Z'])
+  vi.setSystemTime(Date.parse('2026-12-28T00:00:00Z')+90*86_400_000-1)
+  act(()=>{window.dispatchEvent(new Event('focus'))})
+  expect(box()?.querySelector('output')).toBeTruthy()
+  expect(box()?.querySelector('time[datetime="2026-12-28"]')).toBeTruthy()
   expect(changes()).toHaveLength(0)
 })

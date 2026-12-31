@@ -1,16 +1,17 @@
 /** 主页的「本会话」：现在用哪个账号、上次答得怎样、最近的请求和它的筛选。头部的「没成功 N」数的也是这里的记录。 */
-import {useId,useLayoutEffect,useRef,useState,type JSX,type KeyboardEvent} from 'react'
+import {useEffect,useId,useLayoutEffect,useRef,useState,type JSX,type KeyboardEvent} from 'react'
 import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
 import type {HomePosition,ReceiptFilter} from './client-panel-types.ts'
 import type {LiveRoute} from './contracts.ts'
 import {
-  accountName,clock,isAuxiliaryReceipt,isOfficialBalanceRoute,isPaygRoute,isSettledState,nonnegative,receiptHint,recentReceipts,
+  accountName,clock,isAuxiliaryReceipt,isOfficialBalanceRoute,isPaygRoute,isSettledState,isUnnamed,nonnegative,receiptHint,recentReceipts,
   refusalName,refusalStands,refusalTone,retryAfterText,routeName,routeReasonName,stateText,stateTone,tokenLine,tokens,
   type DispatchFact,type LiveReceiptExt,type LiveViewExt,type SessionFacts,
 } from './client-live.tsx'
 import {endpointLabel} from './client-cells.tsx'
 import {hasSharedAccountCache,knownModelId} from './profiles/builtin.ts'
-import {allowanceCapacity,allowanceEstimate} from './receipt-allowance.ts'
+import {allowanceReport,allowanceEstimate} from './receipt-allowance.ts'
+import {balanceCapacity,type BalanceCapacity} from './receipt-balance.ts'
 import {localBoundary,usePlanNow} from './client-plan-guide.tsx'
 import {summarizeRequests} from './client-metrics.ts'
 import {SrOnly,Tag,type Tone} from './client-ui.tsx'
@@ -20,8 +21,13 @@ function receiptDisplay(fact:DispatchFact,view:LiveViewExt) {
   const {route,endpointId,label,provider,state}=fact
   const official=isOfficialBalanceRoute(route)
   const name=official?'DeepSeek':routeName(route,view)
+  const original=fact.defaultAccount?t('默认账号','Default account'):label&&endpointLabel(label,{route,id:endpointId})
+  const current=!official&&state!=='unsent'&&fact.currentLabel&&fact.currentLabel!==label?fact.currentLabel:undefined
+  const binding=fact.bindingChanged===true&&state!=='unsent'?t('（换绑前）',' (Previous binding)')
+    :current?t(`（现名 ${current}）`,` (now ${current})`):''
+  const account=official&&(label==='DeepSeek 官方余额'||label==='官方余额')?name:accountName(name,endpointId,original)
   return {
-    name:official&&(label==='DeepSeek 官方余额'||label==='官方余额')?name:accountName(name,endpointId,label&&endpointLabel(label,{route,id:endpointId})),
+    name:account+binding,
     tip:[endpointId,provider].filter(Boolean).join(' · ')||undefined,
     showBadge:official&&state!=='unsent',
   }
@@ -38,8 +44,12 @@ export function SessionAccount({view,facts,preferred}:SessionProps&{preferred:Li
   useLocale()
   const {inFlight:run,lastUsed}=facts
   const last=lastUsed&&isSettledState(lastUsed.state)?lastUsed:undefined
+  const line=preferred?routeName(preferred.route,view):''
+  const showDefault=preferred&&preferred.id===preferred.route+'-1'&&preferred.label===line
+    &&view.endpointPlan.groups.some(g=>g.id===preferred.group&&isUnnamed(g.label,g))
+    &&view.endpointPlan.groups.some(g=>g.route===preferred.route&&g.id!==preferred.group)
   const isPreferred=(f:DispatchFact)=>preferred!==undefined&&f.endpointId===preferred.id&&f.route===preferred.route
-    &&(!f.provider||!preferred.providerRef||f.provider===preferred.providerRef)
+    &&f.bindingChanged!==true&&(!f.provider||!preferred.providerRef||f.provider===preferred.providerRef)
   const why=trOpt(routeReasonName(run?.routeReason))
   const same=run!==undefined&&isPreferred(run)
   const follows=run!==undefined&&!isPaygRoute(view,run.route)
@@ -51,7 +61,7 @@ export function SessionAccount({view,facts,preferred}:SessionProps&{preferred:Li
       {t('本会话正在用 ','This session is using ')}<span className="sfl-session-name"><FactName fact={run} view={view}/>{why?'':end}</span>{why?t(`（${why}）${end}`,` (${why})${end}`):''}{space}{same?t('也是首选账号。','also the preferred account.'):''}</p>}
     {preferred&&!same&&<p className="sfl-note sfl-auto-next" data-sfl="session-account">
       {run?t('首选账号还是 ','The preferred account is still '):t('本会话首选 ','This session prefers ')}
-      <span className="sfl-session-name">{accountName(routeName(preferred.route,view),preferred.id,endpointLabel(preferred.label,preferred))}{follows?t('，','.'):t('。','.')}</span>{space}
+      <span className="sfl-session-name">{accountName(line,preferred.id,showDefault?t('默认账号','Default account'):endpointLabel(preferred.label,preferred))}{follows?t('，','.'):t('。','.')}</span>{space}
       {run?follows&&t('这次成功后才换。','The preference changes only if this request succeeds.')
         :<>{last&&!isPreferred(last)&&<>{t('上次请求用的是 ','The last request used ')}<span className="sfl-session-name"><FactName fact={last} view={view}/>{t('。','.')}</span>{space}</>}
           {preferred.state==='full'?full:t('空闲时不占名额。','An idle session uses no slots.')}</>}</p>}
@@ -80,20 +90,42 @@ function effortNote(effort?:string):JSX.Element|null {
 }
 
 /** 这一步自己会接着来的几种；密钥、权限、地区、模型名、欠费要人动手，照旧写去哪儿处理。 */
+/** A receipt refers to the send, even when the slot was reserved before midnight. */
+function RequestTime({at,inline=false}:{at?:number;inline?:boolean}):JSX.Element{
+  const d=new Date(at??NaN)
+  const stamp=Number.isFinite(d.getTime())?clock(at,true):undefined
+  if(!stamp)return <span className="sfl-mute">—</span>
+  const day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')
+  const now=new Date(Date.now()),today=d.toDateString()===now.toDateString()
+  const label=today?'':d.getFullYear()!==now.getFullYear()?day
+    :isEn()?d.toLocaleDateString('en-US',{month:'short',day:'numeric'}):`${d.getMonth()+1}月${d.getDate()}日`
+  return <time className={inline?'sfl-mute':'sfl-mute sfl-receipt-time'} dateTime={d.toISOString()} title={day+' '+stamp}>
+    {label&&<>{label} {inline?null:<br/>}</>}{stamp}</time>
+}
+
+function ResultTag({fact}:{fact:DispatchFact}):JSX.Element {
+  if(fact.state==='ok'&&fact.tokenLimit==='output')return <Tag tone="warn">{t('输出上限','Output limit')}</Tag>
+  const tone=fact.state==='refused'?refusalTone(fact.refusal):stateTone(fact.state)
+  return <Tag tone={tone}>{tr(stateText(fact.state))}</Tag>
+}
+
 const GOES_ON:ReadonlySet<string|undefined>=new Set(['rate','quota','upstream','connect','request'])
 /** 等待原因在选路区显示，这里只读本会话实际请求。 */
 export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiting:boolean;told:LiveRoute|undefined;inactive?:boolean}):JSX.Element {
   useLocale()
   const run=facts.inFlight,last=facts.lastUsed,nextDiffers=run!==undefined&&facts.nextPick!=='auto'&&facts.nextPick!==run.route
+  const observed=view.projection?.lastReceipt
+  const lastModel=last&&observed?.model&&last.endpointId===observed.endpointId&&last.provider===observed.provider
+    &&last.at===observed.admittedAt?(knownModelId(observed.model)??t('未收录模型','Unlisted model')):undefined
   // Do not tell the user to submit again while the router is already trying the next subscription.
-  const refusal=last?.state==='refused'?trOpt(refusalName(last.refusal,last.provider)):undefined
+  const refusal=last?.state==='refused'?trOpt(refusalName(last.refusal,last.provider,last.tokenLimit)):undefined
   const unanswered=last?.state==='refused'||last?.state==='unknown'
   const goesOn=last?.state==='unknown'||last?.state==='refused'&&GOES_ON.has(last.refusal)
   const doing=unanswered&&run?.routeReason==='retry'?t('正在换一条线路重试','Retrying on another route')
     :!goesOn?undefined:run?t('正在答','Answering'):waiting?t('正在排队','Queued'):undefined
   const hint=doing?(refusal?t(`上次被拒绝（${refusal}）。`,`Last request rejected (${refusal}). `):'')+doing+t('，不用重发。','. No need to resend.')
     :last&&last.route===told&&refusalStands(last,view)?undefined:trOpt(receiptHint(last,view))
-  const started=run?clock(run.at,true):undefined,lastTone:Tone=last?.state==='refused'?refusalTone(last.refusal):stateTone(last?.state)
+  const started=run?clock(run.at,true):undefined
   const hintTone:Tone=doing?'busy':last?.state==='refused'?refusalTone(last.refusal):'warn'
   const lastMissing=last!==undefined&&!nonnegative(last.input)&&!nonnegative(last.output)
   // The host can omit the main dispatch even when receipts or auxiliary requests are visible below.
@@ -106,10 +138,11 @@ export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiti
       :<span className="sfl-mute">{t('现在没有进行中的消息','No messages in progress')}</span>}</p>}
     {(last||showEmpty)&&<p data-sfl="last-used">{last
       ?<><span className="sfl-fact-head"><span className="sfl-fact-main"><span className="sfl-fact-label">{inactive?t('上次智能订阅回复','Last Smart Subscription reply'):t('上次回答','Last reply')}</span> <FactName fact={last} view={view}/></span>
-        {last.state&&<>{' '}<Tag tone={lastTone}>{tr(stateText(last.state))}</Tag></>}</span>{' '}
+        {last.state&&<>{' '}<ResultTag fact={last}/></>}</span>{' '}
         <span className="sfl-fact-meta"><span className={lastMissing?'sfl-mute':undefined}>{tr(tokenLine(last.input,last.output,last.cacheRead))}</span>
-          {last.effort&&<>{' '}{effortNote(last.effort)}</>}</span></>
-      :<span className="sfl-mute">{t('还没有请求记录','No requests yet')}</span>}
+          {last.effort&&<>{' '}{effortNote(last.effort)}</>}
+          {lastModel&&<span className="sfl-mute" data-sfl="last-sent"> · <RequestTime at={last.at} inline/> · <bdi>{lastModel}</bdi></span>}</span></>
+      :<span className="sfl-mute">{view.earlierSubscription?t('这里仅列出本次打开对话后发出的请求。','This list only shows requests sent since you reopened this chat.'):t('还没有请求记录','No requests yet')}</span>}
       {hint&&<>{' '}<span className="sfl-fact-hint" data-tone={hintTone}>{hint}</span></>}</p>}
   </div>
 }
@@ -131,11 +164,20 @@ export function receiptSets(view:LiveViewExt):ReceiptSets {
 type Source='jump-issues'|'jump-receipts'
 export type IssueJump={current:((source:Source)=>void)|null}
 
+function balanceChoice(r:LiveReceiptExt):string|undefined {
+  if(!isOfficialBalanceRoute(r.route)||isAuxiliaryReceipt(r)||r.state==='unsent'||!Number.isFinite(r.sentAt))return undefined
+  if(r.balancePick==='unavailable')return t('无可用订阅，自动选用余额','No eligible subscription. The balance was selected automatically.')
+  if(r.balancePick==='full')return t('订阅没有可用空位，自动选用余额','No subscription slot was available. The balance was selected automatically.')
+  if(r.balancePick==='specified')return t('按指定线路使用余额','The selected route uses this balance.')
+  return undefined
+}
+
 /** 按本笔记录说明拒绝原因、等待时间、用量和选路原因。 */
 function ReceiptDetail({receipt:r}:{receipt:LiveReceiptExt}):JSX.Element|null {
   const missing=!nonnegative(r.input)&&!nonnegative(r.output),showUsage=!missing||isSettledState(r.state)
-  const refusal=trOpt(refusalName(r.refusal,r.provider)),reason=refusal?t('原因：','Reason: ')+refusal:r.state==='refused'?t('没记下原因','No reason recorded'):undefined
-  const causeTone=r.state==='refused'?refusalTone(r.refusal):'warn',wait=trOpt(retryAfterText(r)),why=trOpt(routeReasonName(r.routeReason))
+  const refusal=trOpt(refusalName(r.refusal,r.provider,r.tokenLimit)),reason=refusal?t('原因：','Reason: ')+refusal:r.state==='refused'?t('没记下原因','No reason recorded'):undefined
+  const causeTone=r.state==='refused'?refusalTone(r.refusal):'warn',wait=trOpt(retryAfterText(r)),choice=balanceChoice(r)
+  const why=choice??trOpt(routeReasonName(r.routeReason))
   const model=r.state==='unsent'?undefined:knownModelId(r.model)
   const estimate=allowanceEstimate(r,isEn()?'en':'zh')
   if(!showUsage&&!reason&&!wait&&!why&&!model)return null
@@ -147,7 +189,7 @@ function ReceiptDetail({receipt:r}:{receipt:LiveReceiptExt}):JSX.Element|null {
     {(reason||wait)&&(showUsage||why)?' ':null}
     {(showUsage||why)&&<span className="sfl-receipt-meta">
       {showUsage&&<span className={missing?'sfl-mute':undefined}>{tr(tokenLine(r.input,r.output,r.cacheRead))}</span>}
-      {showUsage&&why?' ':null}{why&&<span className="sfl-receipt-why" data-sfl="route-reason">{why}</span>}</span>}
+      {showUsage&&why?' ':null}{why&&<span className="sfl-receipt-why" data-sfl={choice?'balance-pick':'route-reason'}>{why}</span>}</span>}
     {estimate&&<details className="sfl-topo-details" data-sfl={estimate.detail?'receipt-estimate':'receipt-unpriced'}>
       <summary>{estimate.summary}</summary>
       <span>{estimate.basis}</span>
@@ -175,30 +217,64 @@ function revealReceipts(list:HTMLElement|null,title:HTMLElement|null):void {
   })
 }
 
-type SummaryProps={rows:LiveReceiptExt[];position:HomePosition}
+type SummaryProps={rows:LiveReceiptExt[];position:HomePosition;view:LiveViewExt}
+
+/** Use only the matching account's latest measured allowance. Never replace the typed amount. */
+function Reading({value,fmt,en}:{value:BalanceCapacity;fmt:Intl.NumberFormat;en:boolean}):JSX.Element {
+  const {label,checkedAt,remaining,allowance,plan:p}=value
+  const money=(n:number)=>n>0&&n<0.01?'<US$0.01':'US$'+n.toFixed(2).replace(/\.00$/,'')
+  return <div data-sfl="allowance-reading" className="sfl-rows" style={{overflowWrap:'anywhere',minWidth:0}}>
+    <b>{p.plan} · {label}</b>
+    <span>{t('本期剩余 ','Remaining ')}<b>{money(remaining)}</b>
+      {allowance!==undefined&&t('，本期总额 '+money(allowance),' of '+money(allowance)+' this period')}
+      {' · '}<time className="sfl-note" dateTime={new Date(checkedAt).toISOString()}>{t('查于 ','Checked ')}{clock(checkedAt,true)}</time>
+    </span>
+    {remaining===0?<span>{t('本期套餐额度已用完。','This period’s included allowance is used up.')}</span>:
+      <span>{t('闲时约 ','Off-peak ≈ ')}<b>{fmt.format(remaining*p.standard)}</b>
+        {t('，高峰约 ',' · Peak ≈ ')}<b>{fmt.format(remaining*p.peak)}</b>{en?' tokens':' token'}</span>}
+    <small className="sfl-note">
+      {t(`仅按本会话该账号的 ${p.samples} 条请求试算，未计入加购额度。`,
+        `Based on ${p.samples} requests to this account in this chat. Excludes purchased credit.`)}
+      {p.assumedMisses>0&&t('缺少缓存读数时按未命中估算。',' Missing cache counts are treated as misses.')}
+    </small>
+  </div>
+}
 
 function rateDate(date:string):JSX.Element {
   return <time dateTime={date} style={{whiteSpace:'nowrap'}}>{date}</time>
 }
 
 /** The clock stops on collapse. The draft lives only while this chat's panel stays open. */
-function Capacity({rows,position}:SummaryProps):JSX.Element|null {
+function Capacity({rows,position,view}:SummaryProps):JSX.Element|null {
   const en=useLocale()==='en',now=usePlanNow(),inputId=useId()
   const [amount,setAmount]=useState(position.allowance?.amount??'1')
   const [includeAux,setIncludeAux]=useState(position.allowance?.includeAux??false)
   useLayoutEffect(()=>{position.allowance={amount,includeAux}},[position,amount,includeAux])
-  const combined=rows.some(isAuxiliaryReceipt)?allowanceCapacity(rows,now,'with-auxiliary'):[]
-  const canInclude=combined.some(p=>p.auxiliarySamples>0)
-  const plans=includeAux&&canInclude?combined:allowanceCapacity(rows,now)
-  if(!plans.length)return null
+  const combined=rows.some(isAuxiliaryReceipt)?allowanceReport(rows,now,'with-auxiliary'):undefined
+  const canInclude=combined?.plans.some(p=>p.auxiliarySamples>0)
+  const {plans,expired}=includeAux&&canInclude&&combined?combined:allowanceReport(rows,now)
+  const readings=balanceCapacity(view,rows,now,!!(includeAux&&canInclude))
+  // A reading can expire between the minute ticks used by the rate schedule.
+  const nextExpiry=Math.min(...readings.map(r=>r.expiresAt))
+  const [,refresh]=useState(0)
+  useEffect(()=>{
+    if(!Number.isFinite(nextExpiry))return
+    const timer=setTimeout(()=>refresh(i=>i+1),Math.max(0,nextExpiry-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[nextExpiry])
+  const outdated=expired.length?<p className="sfl-note" role="status" data-sfl="allowance-expired">
+    {expired.join(en?', ':'、')} · {t('单价资料已过期，暂停试算。请更新插件或查看供应商价格。','Rate data expired. Estimates are paused. Update the plugin or check the provider’s rates.')}
+  </p>:null
+  if(!plans.length)return outdated
   const value=amount.trim(),valid=/^(?:[0-9]{1,9}(?:\.[0-9]{0,2})?|\.[0-9]{1,2})$/.test(value)&&Number(value)>0
   const fmt=new Intl.NumberFormat(en?'en-US':'zh-CN',{notation:'compact',maximumSignificantDigits:3})
   const total=(unit:number)=>fmt.format(unit*Number(value))
   const asOf=plans.every(p=>p.asOf===plans[0]!.asOf)?plans[0]!.asOf:undefined
   const partial=plans.some(p=>p.samples<p.eligible)
   return <div data-sfl="allowance-capacity" className="sfl-rows" style={{marginTop:8}}>
+    {readings.map(value=><Reading key={value.group} value={value} fmt={fmt} en={en}/>)}
     <label className="sfl-topo-ep">
-      <b>{t('试算套餐额度（US$）','Plan allowance (US$)')}</b>
+      <b>{readings.length?t('自填额度试算（US$）','Manual estimate (US$)'):t('试算套餐额度（US$）','Plan allowance (US$)')}</b>
       <input className="sfl-input" style={{width:96}} id={inputId} value={amount} inputMode="decimal" autoComplete="off"
         onChange={e=>setAmount(e.currentTarget.value)} aria-invalid={!valid} aria-describedby={inputId+'-note'}
         onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation()}}}/>
@@ -226,6 +302,7 @@ function Capacity({rows,position}:SummaryProps):JSX.Element|null {
         </span>
       </span>)}
     </output>:<p role="status" className="sfl-bad-text">{t('请填正数，最多两位小数。','Enter a positive amount with up to two decimal places.')}</p>}
+    {outdated}
     <p className="sfl-note" id={inputId+'-note'}>
       {includeAux&&canInclude?t('按本会话的输入、缓存命中和输出比例估算。','Based on this chat’s input, cache hits and output. ')
         :t('按本会话的输入、缓存命中和输出比例估算，未计入标题和摘要。','Based on this chat’s input, cache hits and output, excluding titles and summaries. ')}
@@ -236,12 +313,12 @@ function Capacity({rows,position}:SummaryProps):JSX.Element|null {
   </div>
 }
 
-function SessionMetrics({rows,view,position}:SummaryProps&{view:LiveViewExt}):JSX.Element|null {
+function SessionMetrics({rows,view,position}:SummaryProps):JSX.Element|null {
   const m=summarizeRequests(rows,view.channels)
-  return m.completed<2&&!m.limited?null:<SessionSummary rows={rows} metrics={m} position={position}/>
+  return m.completed<2&&!m.limited?null:<SessionSummary view={view} rows={rows} metrics={m} position={position}/>
 }
 
-function SessionSummary({rows,metrics:m,position}:SummaryProps&{metrics:ReturnType<typeof summarizeRequests>}):JSX.Element {
+function SessionSummary({rows,metrics:m,position,view}:SummaryProps&{metrics:ReturnType<typeof summarizeRequests>}):JSX.Element {
   const [open,setOpen]=useState(false)
   const partial=m.reported<m.measured
   const cache=m.percent===undefined?t('没有缓存数据','No cache data')
@@ -251,18 +328,20 @@ function SessionSummary({rows,metrics:m,position}:SummaryProps&{metrics:ReturnTy
     <summary>{t('订阅对话','Subscription chat')} · {cache}{m.limited>0?t(` · 限流 ${m.limited} 次`,` · Rate limited ${m.limited} ${m.limited===1?'time':'times'}`):''}</summary>
     <p className="sfl-note">
       {isEn()?<>
-        Subscriptions completed {m.completed} of the last 30 requests, excluding titles and summaries.
+        {m.capped?<>In the last 30 requests, subscriptions returned {m.completed} replies excluding titles and summaries. {m.capped} reached the output limit.</>
+          :<>Subscriptions completed {m.completed} of the last 30 requests, excluding titles and summaries.</>}
         {m.measured>0&&<>{' '}Input tokens across {m.measured} {m.measured===1?'request':'requests'}: {tokens(m.input)}. Cache data was available for {m.reported}{m.reported>0?', with '+tokens(m.hits)+' tokens read from cache':''}.</>}
         {partial&&<> Cache use is unknown for requests without cache data.</>}
         {m.limited>0&&<> Only provider rejections count toward rate limits. Queued requests are excluded.</>}
       </>:<>
-      最近 30 条记录里，订阅答完了 {m.completed} 条，不算标题和摘要。
+      {m.capped?<>最近 30 条记录里，订阅返回了 {m.completed} 条回答，其中 {m.capped} 条达到输出上限，不算标题和摘要。</>
+        :<>最近 30 条记录里，订阅答完了 {m.completed} 条，不算标题和摘要。</>}
       {m.measured>0&&<>其中 {m.measured} 条共输入 {tokens(m.input)} 个 token，{m.reported} 条有缓存数据{m.reported>0?'，从缓存读了 '+tokens(m.hits)+' 个':''}。</>}
       {partial&&<>没有缓存数据的，不知道用没用上缓存。</>}
       {m.limited>0&&<>限流只算被服务商拒绝的，排队不算。</>}
       </>}
     </p>
-    {open&&<Capacity rows={rows} position={position}/>}
+    {open&&<Capacity rows={rows} view={view} position={position}/>}
   </details>
 }
 
@@ -345,9 +424,11 @@ export function ReceiptList({view,facts,sets,jump,position}:SessionProps&{sets:R
     {rows.length>0&&<ol id={listId}>{rows.map(r=>{
       const isAux=isAuxiliaryReceipt(r),{name,tip,showBadge}=receiptDisplay(r,view)
       return <li key={`${r.at}:${r.endpointId}:${r.route}:${r.localSequence??view.receipts.indexOf(r)}`} data-sfl="receipt-row" data-sfl-aux={isAux?'true':undefined}>
-        <span className="sfl-mute sfl-receipt-time">{clock(r.at,true)??'—'}</span>
-        <span className="sfl-receipt-head" title={tip}>{isAux&&<span className="sfl-mute">{t('标题、摘要等 · ','Titles, summaries and more · ')}</span>}{name}</span>
-        <span className="sfl-receipt-tags">{showBadge&&<> <Tag tone="warn" data-sfl="receipt-official">{t('官方余额','Official Balance')}</Tag></>}<Tag tone={r.state==='refused'?refusalTone(r.refusal):stateTone(r.state)}>{tr(stateText(r.state))}</Tag></span>
+        <RequestTime at={r.sentAt??r.at}/>
+        <span className="sfl-receipt-summary">
+          <span className="sfl-receipt-head" title={tip}>{isAux&&<span className="sfl-mute">{t('标题、摘要等 · ','Titles, summaries and more · ')}</span>}{name}</span>
+          <span className="sfl-receipt-tags">{showBadge&&<> <Tag tone="warn" data-sfl="receipt-official">{t('官方余额','Official Balance')}</Tag></>}<ResultTag fact={r}/></span>
+        </span>
         <ReceiptDetail receipt={r}/>
       </li>
     })}</ol>}

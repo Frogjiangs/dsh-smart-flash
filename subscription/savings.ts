@@ -1,14 +1,15 @@
-import { createReadStream } from 'node:fs'
+import { createReadStream, lstatSync, mkdtempSync, readdirSync, rmdirSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate as idle } from 'node:timers/promises'
 import type { LiveSavings, SavingsRow } from './contracts.ts'
-import { asObject, readState, writeState } from './files.ts'
+import { asObject, follower, readState, withJournalLock, writeState } from './files.ts'
+import { isPidAlive } from './harness/pool-lock.mjs'
 import { savedTools } from './gateway-grants.ts'
 import type { Result } from './lines-types.ts'
 import { FLASH_PRICE, providerId, providerName } from './profiles/savings.ts'
 import { LOG_DIR, LOG_KEEP_DAYS, LOG_MAX_LINE_BYTES, localDay, logFileOf } from './run-log.ts'
-import { DSH, UNNAMED, accountTag, isTransientLedgerError, pastRequests, tag, usageByTool, type Account, type UsageBinding, type UsageRow } from './tool-usage.ts'
+import { DSH, UNNAMED, accountTag, isTransientLedgerError, pastRequests, sameAccount, tag, usageByTool, type Account, type UsageBinding, type UsageRow } from './tool-usage.ts'
 
 const KEEP = 62
 const valid = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
@@ -39,11 +40,25 @@ function add(totals: Totals, row: Bucket) {
   return prior
 }
 
-function restore(rows: unknown, day: number) {
+const copy = (totals: Totals): Totals => new Map([...totals].map(([key, row]) => [key, { ...row }]))
+const counts = ['read', 'rescued', 'warmRead', 'warmMiss', 'warmOutput', 'miss', 'output'] as const
+/** Puts what changed in `totals` since `base` on top of `onto`. */
+function carry(totals: Totals, base: Totals, onto: Totals) {
+  for (const [key, row] of new Map([...base, ...totals])) {
+    const now = totals.get(key), was = base.get(key), more = { ...row }
+    for (const part of counts) if (row[part] !== undefined) more[part] = (now?.[part] ?? 0) - (was?.[part] ?? 0)
+    if (counts.every(part => !more[part])) continue
+    const sum = add(onto, more)
+    if (counts.every(part => !sum[part])) onto.delete(key)
+  }
+}
+
+/** `ahead`: days after `day` to keep, which a clock set back or a flight west leaves behind. */
+function restore(rows: unknown, day: number, ahead = 0) {
   const totals: Totals = new Map(), unrecognized: { day: number }[] = []
   if (Array.isArray(rows)) for (const raw of rows) {
     const { day: d, provider, read, rescued, warmRead, warmMiss, warmOutput, miss, output, who, acct } = asObject(raw) ?? {}
-    if (valid(d) && d <= day && d > day - KEEP && valid(provider) &&
+    if (valid(d) && d <= day + ahead && d > day - KEEP && valid(provider) &&
       valid(read) && valid(rescued) && valid(warmRead) && valid(warmMiss) && valid(warmOutput)) {
       // A newer catalog may own this row. Keep its numeric counters out of v1 totals and tool folding.
       if (!providerName(provider)) {
@@ -101,16 +116,37 @@ function split(totals: Totals, found: Totals, first: number) {
   }
 }
 
+/** If the first answer cannot be saved, its log may reach another window first.
+ * An empty temporary directory advertises the live writer's cut-off even when
+ * the state or lock path is occupied. No request IDs or usage go into the name. */
+function pendingStart(root: string, until: number): number {
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      const match = /^savings-pending-(\d{1,15})-(\d{1,10})-[\da-zA-Z]{6}$/.exec(entry.name)
+      if (!match || !entry.isDirectory()) continue
+      const at = Number(match[1]), pid = Number(match[2])
+      if (at > 0 && at < until && pid <= 0x7fffffff && isPidAlive(pid)) until = at
+    }
+  } catch { /* The state folder itself may be unavailable. */ }
+  return until
+}
+
 export function createSavings(root: string, quota?: (route: string) => string | undefined,
   bindings: () => readonly Account[] = () => [], readLedger: typeof pastRequests = pastRequests) {
   const file = join(root, 'savings.v1.json'), started = Date.now()
   const { ours } = readState(file, { maxWaitMs: 0 })
-  const { totals, unrecognized } = restore(ours?.rows, dayOf(started))
+  let { totals, unrecognized } = restore(ours?.rows, dayOf(started))
+  /** What of `totals` the file holds. Another DSH on this folder writes it too, so only the rest is ours to add. */
+  let base = copy(totals)
+  const replaced = follower(file)
   // Persist the original cut-off even on a quick exit. Only merge a completed import.
   let before = valid(ours?.before) ? ours.before : started
   /** Rows without a tool end here. 0: they have been looked into. An older version leaves this out, and then it is done again. */
   let told = valid(ours?.told) ? ours.told : ours ? started : 0
-  const firstFailure = new WeakMap<object, string>()
+  let checkpointed = !!ours && valid(ours.before) && valid(ours.told)
+  let pendingDir: string | undefined
+  let unsaved: LiveSavings['unsaved']
+  const firstFailure = new WeakMap<object, UsageBinding>()
   let closed = false, dirty = false, timer: ReturnType<typeof setTimeout> | undefined
   let retryTimer: ReturnType<typeof setTimeout> | undefined, retryDelay = 5_000, retries = 0
   let cached: { day: number; tools: string; accounts: readonly Account[]; value: { savings?: LiveSavings } } | undefined
@@ -121,14 +157,80 @@ export function createSavings(root: string, quota?: (route: string) => string | 
     return account && (!account.rekeyed || at >= account.rekeyed) ? accountTag(account) : tag('')
   }
 
-  function flush() {
+  /** Takes over what the file holds now and keeps what this DSH has counted since. */
+  function adopt(saved: Record<string, unknown>) {
+    const next = restore(saved.rows, dayOf(Date.now()), 1), kept = copy(next.totals)
+    carry(totals, base, kept)
+    base = next.totals
+    totals = kept
+    unrecognized = next.unrecognized
+    // Share the first durable cut-off, including while a peer is still scanning.
+    if (valid(saved.before) && valid(saved.told)) {
+      before = saved.before
+      told = saved.told
+      checkpointed = true
+      if (!dirty && !before && !told) unsaved = undefined
+    }
+    cached = undefined
+  }
+
+  function refreshLocked() {
+    const saved = readState(file, { backup: false, maxWaitMs: 0 }).ours
+    if (saved) adopt(saved)
+    else if (before && !checkpointed) before = pendingStart(root, before)
+  }
+
+  function releasePending() {
+    if (!pendingDir) return
+    try { rmdirSync(pendingDir) } catch { /* Only our empty marker can be removed. */ }
+    pendingDir = undefined
+  }
+
+  function persist(update: () => boolean, noWait = false) {
+    // The lock is a zero-byte SQLite file. Never claim or chmod another file in its place.
+    let reason: LiveSavings['unsaved'] = 'write'
+    try {
+      const lock = lstatSync(file + '.lock', { throwIfNoEntry: false })
+      if (lock && (!lock.isFile() || lock.nlink !== 1 || lock.size !== 0)) reason = 'lock'
+      else if (withJournalLock(file, update, noWait)) return true
+    } catch { /* Usage must never break or retry a chat. */ }
+    if (!checkpointed && dirty && !pendingDir && !closed) {
+      try { pendingDir = mkdtempSync(join(root, `savings-pending-${started}-${process.pid}-`)) } catch { /* Warn below. */ }
+    }
+    unsaved = reason
+    cached = undefined
+    return false
+  }
+
+  function saveLocked(next = copy(totals), imported = false): boolean {
+    const now = Date.now(), today = dayOf(now)
+    for (const [key, row] of next) if (row.day <= today - KEEP) next.delete(key)
+    fold(next, monthStart(now))
+    const rows = [...next.values(), ...unrecognized.filter(r => r.day > today - KEEP)]
+    const checkpoint = { version: 1, before: imported ? 0 : before, told: imported ? 0 : told, rows }
+    if (!writeState(file, checkpoint, undefined, { maxWaitMs: 0 })) return false
+    before = checkpoint.before
+    told = checkpoint.told
+    totals = next
+    base = copy(next)
+    checkpointed = true
+    dirty = false
+    releasePending()
+    unsaved = undefined
+    cached = undefined
+    clearTimeout(timer)
+    timer = undefined
+    return true
+  }
+  function flush(noWait = false) {
+    clearTimeout(timer)
     timer = undefined
     if (!dirty) return
-    const now = Date.now(), today = dayOf(now)
-    for (const [key, row] of totals) if (row.day <= today - KEEP) totals.delete(key)
-    fold(totals, monthStart(now))
-    const rows = [...totals.values(), ...unrecognized.filter(r => r.day > today - KEEP)]
-    if (writeState(file, { version: 1, before, told, rows }, undefined, { maxWaitMs: 0 })) dirty = false
+    const wrote = persist(() => {
+      refreshLocked()
+      return saveLocked()
+    }, noWait)
+    if (!wrote && !closed && dirty) { timer = setTimeout(flush, 60_000); timer.unref?.() }
   }
   function changed() {
     dirty = true
@@ -151,7 +253,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
   function settle(route: string, group: string, result: Result, warm: boolean, step?: object, sentWith?: UsageBinding) {
     if (closed) return
     if (step && !firstFailure.has(step) && (result.state === 'refused' || result.state === 'unknown')) {
-      firstFailure.set(step, group)
+      firstFailure.set(step, sentWith ?? { route, group })
     }
     if ((result.state !== 'ok' && !(warm && result.state !== 'unsent')) || !result.usage) return
     // DSH leaves a cache counter out when it is 0.
@@ -159,11 +261,15 @@ export function createSavings(root: string, quota?: (route: string) => string | 
     if (!valid(inputTokens) || !valid(outputTokens) || !valid(cacheReadTokens) || !valid(cacheWriteTokens)) return
     const first = step && firstFailure.get(step)
     const account = sentWith ?? bindings().find(ep => ep.group === group)
-    record(totals, Date.now(), route, warm, !warm && first !== undefined && first !== group,
+    record(totals, Date.now(), route, warm, !warm && first !== undefined && !sameAccount(first, sentWith ?? { route, group }),
       cacheReadTokens, inputTokens + cacheWriteTokens, outputTokens,
       result.client === undefined ? DSH : result.client ? tag(result.client) : UNNAMED,
       account ? accountTag(account) : tag(group))
+    // Settlement precedes the log entry. Publish the first answer and cut-off together
+    // so a later DSH cannot see the answer as both history and an unflushed increment.
+    const firstWrite = !checkpointed && !dirty
     changed()
+    if (firstWrite) flush(true)
   }
 
   function scheduleRetry() {
@@ -174,7 +280,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
     retryTimer.unref?.()
   }
 
-  async function backfill() {
+  async function backfill(refreshed = false): Promise<void> {
     const first = monthStart(started), fresh = before > 0, until = before || told
     if (!before && !told) return
     await idle()
@@ -195,8 +301,12 @@ export function createSavings(root: string, quota?: (route: string) => string | 
       const [failed, ok] = next.answer ? [other, next] : [next, other]
       if (failed && !failed.answer && ok?.answer && failed.at <= ok.at) {
         pending.delete(s)
-        const a = bound(failed.ep)?.group, b = bound(ok.ep)?.group
-        if (failed.ep !== ok.ep && (failed.route !== ok.route || (a && b && a !== b))) ok.answer.rescued++
+        const a = bound(failed.ep), b = bound(ok.ep)
+        // A current binding cannot prove a past switch across an intervening account change, nor before DSH has told us
+        // which key each row uses: two rows may share one.
+        const known = a && b && a.route === failed.route && b.route === ok.route && a.key !== undefined && b.key !== undefined
+          && failed.at >= (a.rekeyed ?? 0) && ok.at >= (b.rekeyed ?? 0)
+        if (failed.ep !== ok.ep && (failed.route !== ok.route || (known && !sameAccount(a, b)))) ok.answer.rescued++
       } else {
         pending.set(s, next)
         if (pending.size > 512) pending.delete(pending.keys().next().value!)
@@ -249,13 +359,27 @@ export function createSavings(root: string, quota?: (route: string) => string | 
       if (isTransientLedgerError(error)) { scheduleRetry(); return }
     }
     if (closed) return
-    if (fresh) for (const row of imported.values()) add(totals, row)
-    else {
-      split(totals, imported, first)
-      for (const row of cold.values()) add(totals, row)
-    }
-    before = told = 0
-    if (files.length || imported.size || cold.size || ours) changed()
+    const latest = replaced()
+    if (latest) adopt(latest)
+    if (!before && !told) return
+    if (!files.length && !imported.size && !cold.size && !ours && !checkpointed) { before = told = 0; return }
+    // A peer may publish an earlier cut-off while we read. Discard that scan, never the live delta.
+    let rescan = false
+    const merged = persist(() => {
+      refreshLocked()
+      if (!before && !told) return true
+      if (fresh !== (before > 0) || until !== (before || told)) { rescan = true; return true }
+      const next = copy(totals)
+      if (fresh) for (const row of imported.values()) add(next, row)
+      else {
+        split(next, imported, first)
+        for (const row of cold.values()) add(next, row)
+      }
+      // Commit the imported rows and the completed marker together, or keep both pending.
+      return saveLocked(next, true)
+    })
+    if (rescan && !refreshed && !closed) return backfill(true)
+    if ((!merged || rescan) && !closed) scheduleRetry()
   }
   const ready = backfill().catch(() => {})
   if (ours && Array.isArray(ours.rows) && totals.size + unrecognized.length !== ours.rows.length) changed()
@@ -263,11 +387,13 @@ export function createSavings(root: string, quota?: (route: string) => string | 
     settle, ready,
     /** `connected`: the tools that hold a token now. */
     view(connected: readonly string[] = []): { savings?: LiveSavings } {
+      const saved = replaced()
+      if (saved) adopt(saved)
       const now = Date.now(), day = dayOf(now), tools = connected.join(), accounts = bindings()
       if (cached?.day === day && cached.tools === tools && cached.accounts === accounts) return cached.value
       const first = monthStart(now), month = period(totals, first, day), week = period(totals, day - 6, day)
-      const value = month.length || week.length
-        ? { savings: { month, week, tools: usageByTool(totals.values(), first, day, connected, accounts) } } : {}
+      const value = month.length || week.length || unsaved
+        ? { savings: { month, week, tools: usageByTool(totals.values(), first, day, connected, accounts), ...unsaved && { unsaved } } } : {}
       cached = { day, tools, accounts, value }
       return value
     },
@@ -276,6 +402,7 @@ export function createSavings(root: string, quota?: (route: string) => string | 
       clearTimeout(timer)
       clearTimeout(retryTimer)
       flush()
+      releasePending()
     },
   }
 }

@@ -69,7 +69,7 @@ export function RouteBillingNotices({ route, notice, consent, model }: {
   return <>
     {text && <div className="sfl-warn-text" data-sfl={notice === 'paidPack' ? 'paid-pack-warning' : 'plan-warning'}>{text}</div>}
     {isGoRoute(route) && <div className="sfl-note" data-sfl="go-teams-warning">{PROBE_I18N[lang].goTeamsBalance}</div>}
-    <PlanGuideDetails route={route} model={model}/>
+    <PlanGuideDetails route={route} model={model} offerExample/>
   </>
 }
 

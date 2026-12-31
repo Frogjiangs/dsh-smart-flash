@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { LiveKeepWarm, ToolUsage } from './contracts.ts'
 import type { GatewayErrorCode, GatewayPhase, GatewayStatus } from './gateway-contract.ts'
 import { openClientCapsStore, type ClientCapsStore } from './gateway-client-caps-store.mjs'
+import { stampOf } from './files.ts'
 import { createGatewayEngine, homeTtlMs, type EngineDeps } from './gateway-engine.ts'
 import { createConnections, type ConnectionOptions } from './gateway-connect.ts'
 import { openGrants, parseGatewayCommand, savedTools, type GatewayGrants } from './gateway-grants.ts'
@@ -60,7 +61,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
   let leases: GatewayLeases | undefined, engine: ReturnType<typeof createGatewayEngine> | undefined
   let unwatch: (() => void) | undefined
   let capStore: ClientCapsStore | undefined, rejectedCaps = 0
-  let telemetry: GatewayTelemetry | undefined, filed: readonly string[] | undefined
+  let telemetry: GatewayTelemetry | undefined, filed: { stamp: string; tools: readonly string[] } | undefined
   const warmth = noWarmth()
   let cleanupVerified: (() => boolean) | undefined
   /** Immediate and late drain share one rule: unsaved writes or store faults keep the error phase. */
@@ -81,7 +82,7 @@ export function createSmartFlashOwner(d: SmartFlashOwnerDeps): SmartFlashOwner {
     usedAt = Date.now()
     if (refresh && running()) routes!.refresh(generation!.signal)
   }
-  const tools = () => grants?.list().map(c => c.harnessId) ?? (filed ??= [...savedTools(dir).values()])
+  const tools = () => grants?.list().map(c => c.harnessId) ?? ((s => (filed?.stamp === s ? filed : filed = { stamp: s, tools: [...savedTools(dir).values()] }).tools)(stampOf(join(dir, 'clients.json'))))
   function status(): GatewayStatus {
     let held = 0, active = 0, uncertain = 0
     const usage = d.usage?.(tools())

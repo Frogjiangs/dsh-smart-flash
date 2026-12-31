@@ -16,7 +16,7 @@ From download to first message takes about 3 minutes.
 2. Paste this address into the box and click **Install**. When it says **Installed**, click **Enable now**.
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.5/dsh-smart-flash-0.9.5.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.7/dsh-smart-flash-0.9.7.tgz
 ```
 
 3. Start a new chat. A ⚡ button next to the model menu means it worked. If you do not see it, choose **App → Quit** and open DSH again. Closing the window with × does not quit DSH.
@@ -72,12 +72,14 @@ It finds your DSH folder, compares the package with the checksums and installs o
 > [!TIP]
 > On a new OpenCode Go account, select `Global` under `Settings › Privacy › Regions` in the OpenCode console before you add it. Flash 1214 does not work without it. If the account is already added, click **Refresh usage** at the top right of the panel afterwards.
 
-1. Open ⚡ → **Add account**. To reuse an account in DSH, choose **Saved**, check the account and region, then click **Add to routing** or **Link account**. You do not need to paste the key again. For a new account, open **Presets**, choose your plan and region, paste the API key and click **Add**. Expand **Settings, pricing and terms** to see the URL, protocol, recommended model and plan terms.
+1. Open ⚡ → **Add account**. For a compatible DSH account, choose **Saved**, check the account and region, then click **Add to routing** or **Link account**. The key stays in DSH. For a new account, search for the provider under **Presets**. If several plans or regions appear, choose the one you bought. Paste your chat API key and click **Add**. Expand **Settings, pricing and terms** to see the URL, protocol, recommended model, prices and terms.
    - Fourteen providers are listed under **Presets**: OpenCode Go, Ollama Cloud, Command Code, Synthetic, NanoGPT Subscription, Xiaomi MiMo Personal, StepFun Step Plan (CN and Global), Chutes, Venice.ai, MiniMax M Plan, Tencent Cloud Personal, Bailian / Qwen Personal, Baidu Qianfan Personal and ZenMux Builder.
    - Create keys on the provider's site: `opencode.ai/console` for OpenCode Go, `ollama.com/settings/keys` for Ollama Cloud.
 2. Confirm the billing terms if prompted. For accounts that support Flash 1214, click **Select** to make **Flash 1214 · Smart Subscription** the default for new chats. If asked to pick a model, use the model menu. Choose MiMo V2.6 for Xiaomi Personal or Flash 1017 for Qianfan Personal if your plan includes it. Pick a supported model for Bailian accounts without 1214.
 3. Check the bottom left of the panel. **Official Balance** should say **Off, no charges**.
-4. Send a short message, click ⚡ again and scroll to **This chat** to see which account answered.
+4. Send a short message, then open ⚡ → **This chat**. Check the actual account and model under **Last reply** and **Recent requests**. A successful usage check alone does not confirm that the key can send chat requests.
+
+If the panel warns that linking will reduce the context window, check whether you still need the original text in a long chat. A smaller window can make DSH compact an existing chat earlier. **Undo link** keeps the original DSH account and key. It cannot restore text already compacted.
 
 ### Plans that need confirmation
 
@@ -103,7 +105,9 @@ Before you use several accounts from one provider, read [its terms](./PROVIDERS.
 
 ### Plans that are not in the list
 
-Switch to the **Custom** tab at the top of **Add account** to save a name, base URL, protocol, model and key directly to DSH; automatic routing stays off until you enable it under ⚡ → **Manage routes and accounts**. You can also set the account up in DSH under **Settings → Models** and link it from ⚡ → **Manage routes and accounts → Other providers in DSH**.
+Start from a similar preset to bring its URL and model into **Custom**. Check the destination, protocol and model before pasting a key. Changing the provider or address clears the unsaved key.
+
+You can also open **Add account → Custom** and save a name, base URL, protocol, model and key directly to DSH. Automatic routing stays off by default for unlisted endpoints. To link an existing configuration, open ⚡ → **Manage routes and accounts → Other providers in DSH**.
 
 Every saved card under **Settings → Models** has a **Test Quota Read** button. It tells you whether the key can read its quota, without sending a chat.
 
@@ -112,8 +116,9 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 | You see | What to do |
 | --- | --- |
 | The key did not pass the check | Paste it again in the same form and click **Retry key**. No duplicate account is created. If you close and reopen **Add account**, it also offers to correct that key or add another account |
-| The account was saved but not connected | Click **Retry connect** |
-| You changed your mind | Click **Undo add** |
+| The account was saved but not connected | Reopen **Add account** and check the original account. If DSH has the correct key, click **Retry connect** |
+| You changed your mind | For a new account, click **Undo add**. For a saved account, **Undo link** keeps the DSH settings and key |
+| Removal was interrupted | Check the account and follow the prompt for **Retry removal** or **Retry delete key**. If another window changed the account, check the current DSH settings first |
 
 ## Reading the panel
 
@@ -124,7 +129,10 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 | Per stream 190 tok/s | Each reply writes about 190 tokens per second |
 | Cache 98% | 98% of the context came from cache. Higher means less quota used |
 | 120M cached tokens this month | Once other tools are connected, open this line. **Used this month, by tool** shows the tokens each one used today and this month. Dollar amounts are estimates, not charges |
-| Yellow **Official Balance** | This step used DeepSeek balance and costs money |
+| **Official Balance** under **Recent requests** | This request went to DeepSeek. The detail shows whether you selected the balance, all subscription slots were taken, or no subscription was available. Check the bill for actual charges |
+| Output limit | Generation reached its limit. The reply may be incomplete. Reported usage still counts |
+| Exceeded the context window | Shorten your message or start a new chat and send the material in parts |
+| Usage not saved | Expand the warning to check the local state folder. Totals may be incomplete if you restart while the warning is present |
 | Refused | The provider did not accept the request. The reason is shown below it |
 | Unknown result | Check what the chat and its tools already did before you try again |
 
@@ -134,7 +142,10 @@ Every saved card under **Settings → Models** has a **Test Quota Read** button.
 
 ### Estimate tokens for a plan allowance
 
-Open **Subscription chat** under **Recent requests**. The calculator appears after two eligible Flash chat requests on the same OpenCode Go or Ollama Cloud plan and model. Enter the allowance your provider gives you in US dollars. Your subscription fee, balance and available allowance can differ.
+Open **Subscription chat** under **Recent requests**. Two eligible Flash chat requests on the same plan and model let you compare token estimates at peak and off-peak rates.
+
+- **Use this period’s remaining allowance.** For Ollama Cloud, the panel shows the amount, check time and estimated tokens when the reading is at most two minutes old, the period hasn’t reset and at least two requests in this chat match the current account. Shared allowances appear once. The estimate excludes purchased credit and requests from a previous binding. Click **Refresh usage** if the reading expires.
+- **Enter a dollar amount.** This works for both OpenCode Go and Ollama Cloud. Go reports percentages, so Smart Flash leaves the dollar amount to you. Enter your plan allowance. Your subscription fee, balance and available allowance can differ.
 
 - Compare the current rate with the other time period. If the next change falls within the published rate schedule, the panel shows it in local time. Select the checkbox to include titles, summaries and other background requests for the same plan and model.
 - Calculations run locally. Your amount and selection survive collapsing the section and changing filters. Closing the panel or switching chats resets them.
@@ -153,7 +164,7 @@ All of these are under ⚡ → **Manage routes and accounts → Background optio
 
 ## Will it cost money?
 
-- **DeepSeek Official Balance** is off by default. Once on, it has no spending limit, and it turns itself off when the balance runs out. With **Auto**, subscriptions go first and the balance is used only when none of them can answer. With **Official**, the balance is charged directly.
+- **DeepSeek Official Balance** is off by default. Once on, it has no spending limit, and it turns itself off when the balance runs out. With **Auto**, subscriptions go first. If none can answer, Auto may use an enabled balance, subject to the URL checks below. Selecting **Official** can charge the balance directly.
 - **Subscriptions** use your plan quota. Whether going over costs extra is up to the provider, and the plugin cannot see it. If you want plan quota only, turn off overage and auto top-up on the provider's site.
 - **DSH's own helper models** for titles, timelines and translation can be set separately on DSH 0.4. If you chose something else under **Settings → Models → Auxiliary model**, check how that model is billed.
 
@@ -161,8 +172,10 @@ The provider's bill is always the final word. For each provider's rules, see [su
 
 ## Update
 
-Open the ⚡ panel and choose **What's new** to read the release notes. **When upgrading from 0.9.0–0.9.3, save the `.tgz` for your current version from [Releases](https://github.com/Frogjiangs/dsh-smart-flash/releases) and close terminals and editors using the plugin folder before you click Update.** Those versions cannot check for locked files. Upgrades across 0.9.4 require a click even when auto-update is on.
+Click **What's new** in the ⚡ panel for release notes. **When moving from 0.9.0–0.9.5 to 0.9.7 or later, click Update once even if auto-update is on.**
 
+- **Check OpenCode Go and Ollama Cloud URLs before updating.** Starting with 0.9.7, two or more trailing slashes or a conflicting model URL pause an enabled subscription. Auto can use other available subscriptions. It blocks fallback to Official Balance as long as any affected line stays enabled. [Fix each URL](./TROUBLESHOOTING.md#accounts) and refresh usage, or turn off the affected lines. Auto then follows your current balance setting. Selecting **Official** yourself can still charge the balance. You can turn off **Official Balance** before updating.
+- **If you are upgrading from 0.9.0–0.9.3**, keep the `.tgz` for your current version from [Releases](https://github.com/Frogjiangs/dsh-smart-flash/releases). Those versions cannot check for locked files. Close terminals and editors using the plugin folder.
 - **Let current work finish.** Smart Flash waits for chats, external tool requests and other DSH instances to go idle. The ⚡ icon temporarily disappears. If a message was held back, send it again when the update is complete.
 - **Keep DSH open.** Starting with 0.9.4, updates through the ⚡ panel verify both packages and save copies under `state/smart-flash-subscriptions/recovery` in your DSH data folder. DSH may contact the previous install source again. Keep the active local package, which DSH still references.
 - If the new version fails to start, Smart Flash tries to restore the local copy. After a power loss, a locked file or a version mismatch, [check and repair the installation](./TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update) before changing other plugins.

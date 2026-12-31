@@ -16,6 +16,8 @@ export type PlanGuide = {
     readonly href: string
     /** True only for a confirmed console page where the user can act. Instructions and front doors are false. */
     readonly direct: boolean
+    readonly also?: 'usage' | 'terms'
+    readonly destination?: 'console' | 'plan' | 'prepaid'
   }[]
   /** Full prices, before gifts, new-user offers and add-ons. Empty when none could be confirmed; may cover only some tiers. */
   readonly fees: readonly {
@@ -31,6 +33,10 @@ export type PlanGuide = {
   readonly rate?: {
     readonly model: string
     readonly currency: 'USD' | 'CNY'
+    /** List prices converted from allowance credits, without temporary discounts. */
+    readonly creditsPerYuan?: number
+    /** An earlier verification of these identical prices and hours, retained for older receipts. */
+    readonly previousAsOf?: string
     readonly regular: UnitPrice
     readonly peak?: UnitPrice
     readonly asOf: string
@@ -39,3 +45,8 @@ export type PlanGuide = {
 }
 
 export declare function guideFor(route: string): PlanGuide | undefined
+
+export declare const PRICE_DAYS: number
+export declare function rateWindow(sheet: { asOf: string; previousAsOf?: string }, at: number):
+  { asOf: string; since: number; expires: number; expired: boolean }
+export declare function planRateWindow(route: string, at: number): ReturnType<typeof rateWindow> | undefined

@@ -46,14 +46,14 @@ jobs:
           node --check scripts/tar-mode-fix.mjs
           node --check scripts/verify-release-tgz.mjs
 
+      - name: Install test and build dependencies
+        run: npx --yes pnpm@11.21.0 install --ignore-scripts --no-frozen-lockfile
+
       - name: Run L1 micro-probes
         run: node scripts/l1-micro-probes.mjs --repo .
 
       - name: Run repository hygiene gate
         run: node scripts/ci-hygiene.mjs --json
-
-      - name: Install test and build dependencies
-        run: npx --yes pnpm@11.21.0 install --ignore-scripts --no-frozen-lockfile
 
       - name: Typecheck host and client
         run: npm run check

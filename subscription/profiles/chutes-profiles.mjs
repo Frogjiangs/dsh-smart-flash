@@ -44,8 +44,8 @@ export const CHUTES_SUBSCRIPTION = Object.freeze({
     zhName: 'Chutes 订阅', enName: 'Chutes Subscription',
     keywords: ['chutes ai', 'chutesai', '降落伞', 'jiangluosan'],
     planNote: {
-      zh: '月费满 10 美元、预充余额为 0、没开后付费账单，而且密钥能读账户信息，才会用它。缺一样就拦住并说明原因。',
-      en: 'Used only when the plan is $10/month or more, the prepaid balance is $0, invoice billing is off and the key can read the account. Otherwise it is blocked and the reason is shown.',
+      zh: '仅适用于已有订阅。Smart Flash 要求账户显示月费至少 10 美元、预充余额为 0、未开后付费，且密钥能读账户信息。新订阅是否开放尚未核实。不要为接入充值。',
+      en: 'Existing subscriptions only. Smart Flash requires a reported monthly fee of at least $10, a $0 prepaid balance, no invoice billing and account-read access. Availability of new subscriptions is unconfirmed. Do not top up to connect.',
     },
     tos: {
       zh: 'Chutes 条款：订阅只供直接交互和少量 API 调用。禁止用多账号或多订阅绕过限制，也不得共享账号或密钥。',

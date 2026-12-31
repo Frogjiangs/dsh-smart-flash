@@ -9,13 +9,13 @@
  *   三、它自己的账号呢？（homeOf）    有空位就用；明显慢的，他发新消息时换去快的；2×峰时<=150k可切1×免费订阅；共享池满载0s分流同路由兄弟；隔离商短等<=15s
  *   四、几个都空着，谁先？（rank）    订阅在前，按量/官方最后；长 aux 粘主会话热端点；有人在等的新对话先用快的
  *   五、一个都没有，等多久？          等到期限；没有一个会在期限内回来就当场说 */
-import type { LiveRouteReason } from './contracts.ts'
+import type { LivePick, LiveRouteReason } from './contracts.ts'
 import {
-  DEFAULT_WEIGHT, accountsOf, freeInLine, freeSeats, groupStats, share, totalSeats,
+  DEFAULT_WEIGHT, accountsOf, capacityGroup, freeInLine, freeSeats, groupStats, share, totalSeats,
   type Account, type Ask, type Decision, type GroupStats, type LineNow, type None, type Place, type Preview, type Ranked,
   type Rule, type ShareAccount, type Who,
 } from './choose-share.ts'
-import { doubleNow } from './double-hours.ts'
+import { peakKeyFor } from './double-hours.ts'
 import { hasSharedAccountCache } from './profiles/builtin.ts'
 
 export {
@@ -26,23 +26,44 @@ export {
 
 /** 隔离商同路由存在空闲兄弟账号时的有界粘性短等上限（保本地 KV 且拒 120s 死等）。 */
 const ISOLATED_SIBLING_WAIT_MS = 15_000
+const BRIEF_RATE_MS = 1_000
 /** 2× 峰时破粘性切 1× 时的护热阈值：超过 150k 上下文不再冷迁移。 */
 const PEAK_BREAK_MAX_CONTEXT = 150_000
 /** 周期长 aux（如大上下文摘要）保持主会话热端点粘性的上下文阈值（与 step.ts 入口 8k 统一）。 */
 const LONG_AUX_CONTEXT = 8_000
 
 const dearOf = (l: LineNow, now: number, model?: string): boolean =>
-  doubleNow(l.route, now, model) || (l.quota !== undefined && doubleNow(l.quota, now, model))
+  peakKeyFor(l.route, l.quota, now, model) !== undefined
+
+/** Taking or returning a seat marks every window unread until the next request reads them again. A queued request is
+ * decided in that moment, so accounts are compared by the last reading. The payment check keeps the strict one. */
+const windowOf = (l: LineNow): number => l.window || l.lastWindow || 0
+const fitsAnswer = (l: LineNow, room: NonNullable<Who['roomyContext']>): boolean =>
+  windowOf(l) >= room.text + (l.sees ? room.pictures : 0)
+/** Honor a current reading when even the largest known window falls short of the estimate.
+ * able() already narrowed the live choices if a usable subscription meets the input limit. */
+const hasRoom = (l: LineNow, ask: Who): boolean =>
+  (l.window > 0 || windowOf(l) >= (ask.minContext ?? 0)) && (!ask.roomyContext || fitsAnswer(l, ask.roomyContext))
+
+/** A better fit can start a handoff only when the destination is also safe to use now. */
+function canReceive({ line, seat }: Place, ask: Who): boolean {
+  return seat === 'free' && !line.paid && line.strikes < 2
+    && line.route !== ask.declinedRoute && !ask.avoid.has(line.id) && !ask.avoid.has(line.route)
+    && (!ask.image || line.sees)
+}
 
 const isShared = (l: LineNow): boolean => l.sharedAccountCache ?? hasSharedAccountCache(l.route)
 
 // ------------------------------------------------------------------ 从头问一遍
 
-/** `idle`：假装都空着（面板的“空出后优先走它”）。 */
-export function choose(ask: Ask, lines: readonly LineNow[], rule: Rule, now: number, idle = false): Decision {
+/** `idle`：假装都空着（面板的“空出后优先走它”）。`roomy`：先看给回答留得下空间的。 */
+export function choose(ask: Ask, lines: readonly LineNow[], rule: Rule, now: number, idle = false, roomy = true): Decision {
   const auto = ask.pick === 'auto', { limit } = ask
   const stats = groupStats(lines)
-  const all = placesOf(ask, lines, rule, now, idle)
+  const every = placesOf(ask, lines, rule, now, idle)
+  // Prefer room for the answer only when another eligible subscription can take this request right now.
+  const canMove = roomy && (ask.roomyContext || ask.minContext) && every.some(p => canReceive(p, ask) && hasRoom(p.line, ask))
+  const all = canMove ? every.filter(p => !windowOf(p.line) || hasRoom(p.line, ask)) : every
 
   // 自己的账号：上次答上这个对话的订阅。这一步刚在它那家失败过、它看不了这条的图：当作没有，不等。
   const own = ask.aux ? undefined : homeOf(ask.account, lines)
@@ -76,16 +97,69 @@ export function choose(ask: Ask, lines: readonly LineNow[], rule: Rule, now: num
   const homeBy = siblingBy
   const waits = well && !sharedPool && !siblingSpill && !peakBreak.length && now < homeBy
 
-  const [from, moved]: readonly [readonly Place[], LiveRouteReason | undefined] = quicker.length ? [quicker, 'quicker']
+  let [from, moved]: readonly [readonly Place[], LiveRouteReason | undefined] = quicker.length ? [quicker, 'quicker']
     : peakBreak.length ? [peakBreak, 'peak']
     : sharedPool ? [sameRouteFree, undefined]
     : siblingSpill ? [sameRouteFree, 'wait-expired']
     : well && home.seat === 'free' ? [[home], undefined]
     : waits ? [[], undefined]
     : [free, well ? 'wait-expired' : undefined]
+  // Leaving out the small accounts must not add a wait. If one of them would take this now, an account with room does.
+  if (canMove && all.length < every.length) {
+    const plain = choose(ask, lines, rule, now, idle, false)
+    if (!from.length) {
+      if (plain.kind !== 'take' || !alternatives.length) return plain
+      from = alternatives
+      moved = 'wait-expired'
+    }
+    // For a voluntary handoff from a known small window, require a real improvement.
+    // Keep the original decision if foreground reservations took the last suitable seat.
+    const fits = (line: LineNow) => windowOf(line) >= (ask.minContext ?? 0) && hasRoom(line, ask)
+    if (plain.kind === 'take' && !plain.line.paid && windowOf(plain.line) && !fits(plain.line)) {
+      const target = (p: Place) => canReceive(p, ask) && fits(p.line)
+      const preferred = from.filter(target)
+      // A same-provider fallback with no reading must not hide a known fit elsewhere.
+      from = preferred.length ? preferred : free.filter(target)
+      if (!from.length) return plain
+      if (!preferred.length) moved = undefined
+    }
+  }
   if (from.length) {
-    if (auto && ask.rest && now < ask.rest.until && from.every(p => p.line.paid)) return choose({ ...ask, rest: undefined }, lines, rule, now, idle)
+    if (auto && ask.rest && now < ask.rest.until && from.every(p => p.line.paid)) return choose({ ...ask, rest: undefined }, lines, rule, now, idle, roomy)
+    // 同一把密钥在另一行刚被限流，而这一行这一步还没轮到：到点再发给它，不当场重撞，也不为这点时间改扣余额。
+    // 只有等过同密钥其他账号的请求，在到点时位子被先占了才继续等到排队上限。
+    const by = Math.min(limit.seat, ask.asked + rule.attendedMs)
+    if (auto && now < by && from.every(p => p.line.paid)) {
+      const mine = places.filter(p => !p.line.paid && !ask.avoid.has(p.line.id))
+      const rests = mine.filter(p => p.line.keyRest && p.out === 'rate' && p.back > now && p.back <= by && freeInLine(p.line, stats) > 0)
+      if (rests.length) return { kind: 'wait', on: 'rest', keyWait: 'shared', wakeAt: Math.min(...rests.map(p => p.back)), places, home }
+      if (ask.keyWait && mine.some(p => !p.out)) return { kind: 'wait', on: 'seat', keyWait: 'shared', wakeAt: by, places, home }
+      // A foreground message can wait up to one second for the provider's first explicit retry.
+      // The failed account is in avoid, so check it too. Never extend this into a wait for capacity.
+      if (ask.primary && ask.rank === 0 && !ask.aux) {
+        const deadline = Math.min(by, ask.rateBy ?? ask.since + BRIEF_RATE_MS)
+        const [only, other] = places.filter(p => !p.line.paid && p.out === 'rate')
+        if (only && !other && !only.line.keyRest && only.line.retrySource === 'provider' && only.line.strikes === 1
+          && only.back > now && only.back <= deadline && freeInLine(only.line, stats) > 0) {
+          return { kind: 'wait', on: 'rest', keyWait: 'brief', wakeAt: only.back, places, home }
+        }
+      }
+    }
     const ranked = rank(ask, from.map(p => p.line), lines, rule, now, idle, stats), { line } = ranked[0]!
+    // An explicit overflow on the last message beats our estimate, never a manual choice or a retry.
+    const old = ask.overflow
+    if (old && auto && ask.primary && !ask.aux && ask.rank === 0 && !ask.writer && !ask.avoid.size && !ask.exclude.size
+      && line === homeOf(old, lines) && line.route === ask.declinedRoute && windowOf(line) === old.window) {
+      // Keep the answer budget when the last measured input was larger than our estimate.
+      const reply = ask.minContext && ask.inputTokens ? Math.max(1, ask.minContext - ask.inputTokens) : 8_192
+      const need = Math.max(ask.minContext ?? 0, (old.reported ?? 0) + reply)
+      const larger = free.filter(p => canReceive(p, ask) && hasRoom(p.line, ask)
+        && windowOf(p.line) >= need && windowOf(p.line) > old.window)
+      if (larger.length) {
+        const better = rank(ask, larger.map(p => p.line), lines, rule, now, idle, stats)
+        return { kind: 'take', line: better[0]!.line, why: 'context', ranked: better, places, home }
+      }
+    }
     return { kind: 'take', line, why: whyOf(ask, line, moved, places, lines, now), ranked, places, home }
   }
 
@@ -159,22 +233,25 @@ export function placesOf(ask: Who, lines: readonly LineNow[], rule: Rule, now: n
   const may = ask.rank < 2 || ask.last ? 'any' : lastSeat(freeSeats(subs, stats), Math.min(cap, totalSeats(subs, stats)), room)
   const checking = mine.some(l => (l.spent && (l.reading || l.spent.look <= now)) || l.recheck === 'reading')
   const activeGroups = rule.activeUserHomes?.size
-    ? new Set(lines.filter(l => rule.activeUserHomes!.has(l.id)).map(l => l.group))
+    ? new Set(lines.filter(l => rule.activeUserHomes!.has(l.id)).flatMap(l => [l.group, capacityGroup(l), l.keyPool?.id]))
     : undefined
   const raw = mine.map((line): Place => {
     const rest = ask.rest?.endpoints.has(line.id) ? Math.max(line.restUntil, ask.rest.until) : line.restUntil
     const out = line.spent ? 'quota' : rest > now && !(line.silent && line.recheck === 'reading') ? line.restKind ?? 'fault' : undefined
-    const gBusy = stats.busy.get(line.group) ?? line.busy, gCap = stats.cap.get(line.group) ?? Infinity
+    const lastActive = (id?: string) => {
+      if (!id || !activeGroups?.has(id)) return false
+      const cap = stats.cap.get(id)
+      return cap !== undefined && cap >= 2 && (stats.busy.get(id) ?? 0) >= cap - 1
+    }
     // INV-08d: 隔离商活跃前台 home 对 bg/t3（rank>=2）在单 Key 与多 Key 组级均软预留 1 槽，绝不锁共享缓存池。
     const homeHere = rule.activeUserHomes?.has(line.id) === true
-    const groupHome = activeGroups?.has(line.group) === true
     const softReserved = ask.rank >= 2 && !line.paid && !isShared(line) && (
       (homeHere && line.limit >= 2 && line.busy >= line.limit - 1)
-      || (groupHome && gCap < Infinity && gCap >= 2 && gBusy >= gCap - 1)
+      || lastActive(line.group) || lastActive(line.capacityGroup) || lastActive(line.keyPool?.id)
     )
     const seat = out ? 'none'
       : line.recheck === 'reading' ? 'checking'
-      : !idle && (room <= 0 || line.busy >= line.limit || gBusy >= gCap) ? 'none'
+      : !idle && (room <= 0 || freeInLine(line, stats) === 0) ? 'none'
       : may === 'none' || (may === 'paid' && !line.paid) || (!idle && softReserved) ? 'kept'
       : line.paid && checking ? 'checking' : 'free'
     const undated = !line.spent && out === 'quota' && line.guess === true && line.strikes > 6
@@ -188,8 +265,12 @@ export function placesOf(ask: Who, lines: readonly LineNow[], rule: Rule, now: n
   return raw
 }
 
-export const subscriptionFree = (ask: Who, lines: readonly LineNow[], rule: Rule, now: number): boolean =>
-  placesOf({ ...ask, rest: undefined }, lines, rule, now, false, 1).some(p => p.seat === 'free' && !p.line.paid)
+/** Check once, giving back the reserved balance seat. Only a healthy, occupied subscription counts as full. */
+export function subscriptionRoom(ask: Who, lines: readonly LineNow[], rule: Rule, now: number): 'free' | 'full' | 'unavailable' {
+  const places = placesOf({ ...ask, rest: undefined }, lines, rule, now, false, 1)
+  if (places.some(p => p.seat === 'free' && !p.line.paid)) return 'free'
+  return places.some(p => !p.line.paid && !p.out && p.seat === 'none') ? 'full' : 'unavailable'
+}
 
 /** INV-04.2a：有健康空闲订阅（free >= 1）时，末席留位必须闭合在订阅集内（'any' 或 'none'），绝不返回 'paid' 把后台挤入付费。 */
 export const lastSeat = (free: number, total: number, room: number): 'any' | 'paid' | 'none' =>
@@ -290,7 +371,15 @@ function whyOf(ask: Who, line: LineNow, moved: LiveRouteReason | undefined, plac
   if (byPick(lines.find(l => l.id === ask.account!.id)?.route)) return 'manual'
   if (moved) return moved
   const own = homeOf(ask.account, lines)
-  if (!own || !works(own, now) || !places.some(p => p.line === own) || (ask.image && !own.sees && line.sees)) return 'unavailable'
+  // This same account still offers the newly selected model. The old model's affinity no longer applies.
+  if (!own && ask.account.selectedModel !== ask.model && places.some(({ line: l, out }) => l.id === ask.account!.id && l.at?.provider === ask.account!.provider
+    && !out && !l.paid && (!ask.image || l.sees))) return picked ? 'manual' : undefined
+  if (!own || !works(own, now) || (ask.image && !own.sees && line.sees)) return 'unavailable'
+  if (!places.some(p => p.line === own)) {
+    const room = ask.roomyContext
+    return room && windowOf(own) > 0 && !fitsAnswer(own, room) && fitsAnswer(line, room) && windowOf(line) > windowOf(own)
+      && !refused(ask, own) ? 'context' : 'unavailable'
+  }
   return picked ? 'manual' : undefined
 }
 
@@ -303,15 +392,27 @@ const said = (now: number, pays: boolean, model?: string): Ask => ({
   rank: 0, quick: true, aux: false, primary: pays && model === undefined, compare: false, pay: pays && model === undefined ? 'auto' : 'never', image: false, reads: false, exclude: NONE, avoid: NONE,
   pick: 'auto', since: now, asked: now, limit: { seat: now, quota: 0, undated: false },
 })
-/** 这个对话此刻来一条新消息，会不会离开原账号去更快的；不会就没有。 */
-export function leaves(account: Account | undefined, lines: readonly LineNow[], rule: Rule, now: number, pays: boolean, model?: string): LineNow | undefined {
-  const d = account && choose({ ...said(now, pays, model), account }, lines, rule, now)
-  return d?.kind === 'take' && d.why === 'quicker' ? d.line : undefined
+/** Preview a voluntary switch using the same rules as the router and the last answered request's size. */
+export function leaves(account: Account | undefined, lines: readonly LineNow[], rule: Rule, now: number, pays: boolean,
+  model?: string, inputTokens?: number, declinedRoute?: string): (LineNow & { why: 'peak' | 'quicker' }) | undefined {
+  const d = account && choose({ ...said(now, pays, model), account, inputTokens, declinedRoute }, lines, rule, now)
+  return d?.kind === 'take' && (d.why === 'quicker' || d.why === 'peak') ? { ...d.line, why: d.why } : undefined
+}
+/** Preview which subscription account this session will use next when the user picked a route manually. */
+export function pickedNext(pick: LivePick, account: Account | undefined, lines: readonly LineNow[], rule: Rule, now: number,
+  pays: boolean, model?: string, inputTokens?: number, declinedRoute?: string): LineNow | undefined {
+  if (pick === 'auto') return undefined
+  const d = choose({ ...said(now, pays, model), pick, account, inputTokens, declinedRoute }, lines, rule, now)
+  return d.kind === 'take' && !d.line.paid ? d.line : undefined
 }
 export function preview(lines: readonly LineNow[], rule: Rule, now: number, pays: boolean, model?: string): Preview | undefined {
   const ask = said(now, pays, model)
-  const ranked = (idle: boolean) => { const c = choose(ask, lines, rule, now, idle); return c.kind === 'take' ? c.ranked : [] }
-  const open = ranked(true), here = ranked(false), rows = here.length ? here : open, won = rows[0]
+  // A fresh message can wait for an explicit rate limit. Don't promise a paid destination while it waits.
+  const current = choose({ ...ask, limit: { ...ask.limit, seat: now + rule.attendedMs } }, lines, rule, now)
+  if (current.kind === 'wait' && current.keyWait) return undefined
+  const idle = choose(ask, lines, rule, now, true)
+  const open = idle.kind === 'take' ? idle.ranked : [], here = current.kind === 'take' ? current.ranked : []
+  const rows = here.length ? here : open, won = rows[0]
   if (!won) return undefined
   const { line } = won, say = (why: Preview['why'], more: { pct?: number; nth?: number } = {}): Preview => ({ line, why, ...more })
   if (line.paid) return say('paid')

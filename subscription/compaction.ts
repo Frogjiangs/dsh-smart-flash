@@ -4,6 +4,11 @@ import { COMPACTION_PRESET_CAPS, DEFAULT_COMPACTION_PRESET, LIVE_MODEL, LIVE_PRO
 import { LIVE_CONTEXT_WINDOW } from './channels-helpers.ts'
 
 export { LIVE_CONTEXT_WINDOW }
+/** A missing reading is not evidence of an undersized model. The prepared call is still checked. */
+export const belowMinimum = (size: unknown): boolean =>
+  typeof size === 'number' && Number.isFinite(size) && size > 0 && size < LIVE_CONTEXT_WINDOW
+export const SMALL_WINDOW = ['这个型号的上下文窗口小于 12.8 万 token，智能订阅无法使用',
+  '请到 DSH「设置 → 模型」核对窗口大小，或换一个支持该型号的账号'] as const
 /** Flash 1214 rejects larger requests before generation. The progress reminder belongs to the host. */
 export const LIVE_MAX_OUTPUT = 393_216
 /** Baseline for smaller contexts and callers without a resolved model window. */
@@ -46,14 +51,25 @@ export function compactionTriggerTokens(window: number, dshVersion: string, outp
     : Math.min(safe * ratio, safe - (headroom < safe ? headroom : 32_768)))
 }
 
-type PressurePolicy = { thresholdRatio?: number; headroomTokens?: number }
+/** `keeps`: DSH drops nothing under these settings, or what it drops depends on another model's window. */
+type PressurePolicy = { thresholdRatio?: number; headroomTokens?: number; minSummaryTokens?: number; keeps?: boolean }
 function pressurePolicy(value: unknown): PressurePolicy {
   if (!value || typeof value !== 'object') return {}
-  const { thresholdRatio, headroomTokens } = value as PressurePolicy
+  const { thresholdRatio, headroomTokens, minSummaryTokens } = value as PressurePolicy
+  const { auto, retainTail, maxTokens, maxSummaryOmissions, maxPressureFailures, summarizationProvider } = value as Record<string, unknown>
   return {
+    ...typeof minSummaryTokens === 'number' && Number.isSafeInteger(minSummaryTokens) && minSummaryTokens > 0 ? { minSummaryTokens } : {},
+    ...auto === false || retainTail === true || maxTokens !== undefined || maxSummaryOmissions === 0 || maxPressureFailures !== undefined || summarizationProvider ? { keeps: true } : {},
     ...typeof thresholdRatio === 'number' && thresholdRatio > 0 && thresholdRatio <= 1 ? { thresholdRatio } : {},
     ...typeof headroomTokens === 'number' && Number.isSafeInteger(headroomTokens) && headroomTokens >= 0 ? { headroomTokens } : {},
   }
+}
+
+/** What a summary request can hold: the window without the room DSH wants for the summary (16,384 tokens and a quarter of the
+ * room as margin, output-cap.ts inputBudget) and without its instruction. */
+export function summaryInputTokens(window: number, policy?: PressurePolicy): number | undefined {
+  const min = policy?.minSummaryTokens ?? 16_384
+  return policy?.keeps ? undefined : window - (min <= 98_304 ? Math.ceil(min * 4 / 3) : min + 32_768) - 175
 }
 
 type Sections = readonly { ns: unknown; value?: unknown }[]
@@ -90,7 +106,8 @@ export function createCompactionProjection(ctx: CompactionHost, version: string)
       // A compaction-only change may invalidate this map without invalidating the providers.
       const current = policies ?? capture(ctx.settings.describe({ redactSecrets: true }))
       const policy = current.get(model) ?? current.get('')
-      return { ...status, triggerTokens: compactionTriggerTokens(status.declaredWindow, version, undefined, policy) }
+      const summaryTokens = summaryInputTokens(status.declaredWindow, policy)
+      return { ...status, triggerTokens: compactionTriggerTokens(status.declaredWindow, version, undefined, policy), ...summaryTokens === undefined ? {} : { summaryTokens } }
     } catch { return status }
   }
   return Object.assign(project, { capture: enabled ? capture : undefined })

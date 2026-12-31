@@ -4,7 +4,7 @@
  * back when the plugin goes, and makes room for Smart Flash again when the plugin returns.
  * Only a known subscription is put back by itself. Anything that may charge is the user's own choice (INV-05). */
 import {
-  isSafePublicHttpsUrl, keyNamed, providerNamed, readProfile, stripTrailingSlashes, unsafeHeaders,
+  isSafePublicHttpsUrl, keyNamed, providerNamed, readProfile, chatBaseURL, unsafeHeaders,
   type ChannelRegistry, type StoredProviderProfile,
 } from './channels.ts'
 import type { ModelChoice, WhenOff } from './contracts.ts'
@@ -41,7 +41,7 @@ export function isRestorableSubscription(choice: ModelChoice, d: SubscriptionChe
   if (ch.catalog?.requirePrepaid || ch.catalog?.billingBoundary === 'requires-proof' || ch.catalog?.overageConsent) return false
   if (!keyNamed(row.apiKeyEnv)) return false
   if (row.models != null && !Array.isArray(row.models)) return false
-  const has = readProfile(id, row, ch)
+  const has = readProfile(id, row, ch, model)
   if (has.ownHeaders || unsafeHeaders(row.headers) || has.unsupported || !has.protocol || has.baseURL === undefined) return false
   if (!isSafePublicHttpsUrl(has.baseURL)) return false
   try {
@@ -55,7 +55,7 @@ export function isRestorableSubscription(choice: ModelChoice, d: SubscriptionChe
     if (!entry) return false
     if (entry.api !== undefined && (typeof entry.api !== 'string' || !apis.includes(entry.api))) return false
     if (entry.baseURL !== undefined) {
-      const mUrl = typeof entry.baseURL === 'string' && entry.baseURL === entry.baseURL.trim() ? stripTrailingSlashes(entry.baseURL) : undefined
+      const mUrl = typeof entry.baseURL === 'string' && entry.baseURL === entry.baseURL.trim() ? chatBaseURL(entry.baseURL) : undefined
       if (!mUrl || mUrl !== has.baseURL || !ch.approvedBaseURLs.includes(mUrl)) return false
     }
   } else if (!bare) {

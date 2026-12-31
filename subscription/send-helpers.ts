@@ -134,7 +134,7 @@ export function tagRouteFailure(live: Pick<Live, 'registry'>, attempt: Pick<Live
 }
 
 export function judge(live: Live, attempt: LiveAttempt, rawFailure: LlmFailure, outputCommitted: boolean, billedUsage: boolean, paid: boolean): {
-  state: LeaseState; reason?: LiveRefusalReason; retryMs?: number; again: boolean; exclude?: boolean; elsewhere?: boolean; paused?: boolean; silent?: boolean; ofModel?: true
+  state: LeaseState; reason?: LiveRefusalReason; retryMs?: number; again: boolean; exclude?: boolean; elsewhere?: boolean; paused?: boolean; silent?: boolean; ofModel?: true; contextOverflow?: true
 } {
   const failure = tagRouteFailure(live, attempt, rawFailure, paid)
   const { code, status } = failure, retryMs = positive(failure.providerRetryAfterMs), wait = retryMs === undefined ? {} : { retryMs }
@@ -151,7 +151,8 @@ export function judge(live: Live, attempt: LiveAttempt, rawFailure: LlmFailure, 
   }
   if (attempt.headerCalls > 1) return { state: endedState(attempt, code), again: false }
   if (code === 'REQUEST_HEADERS') return { state: 'unsent', again: false }
-  if (code === 'CONTEXT_WINDOW_EXCEEDED' || code === 'INVALID_TOOL_ARGUMENTS' || code === 'CONTENT_REFUSED') return { state: 'refused', reason: 'request', again: false }
+  if (code === 'CONTEXT_WINDOW_EXCEEDED') return { state: 'refused', reason: 'request', again: false, contextOverflow: true }
+  if (code === 'INVALID_TOOL_ARGUMENTS' || code === 'CONTENT_REFUSED') return { state: 'refused', reason: 'request', again: false }
   if (paid && !(attempt.scope.signal.aborted && status === undefined) && (code === 'QUOTA' || code === 'ACCOUNT_QUOTA' || mustPay(failure))) {
     return outputCommitted ? { state: 'refused', reason: 'billing', again: false } : { state: 'refused', reason: 'billing', again: true, paused: true }
   }
@@ -188,13 +189,15 @@ export function judge(live: Live, attempt: LiveAttempt, rawFailure: LlmFailure, 
 /** Return one lease exactly once; a router failure never escapes into the stream. */
 export function settle(
   live: Live, attempt: LiveAttempt, state: LeaseState, usage?: UsageChunk,
-  retryMs?: number, reason?: LiveRefusalReason, metrics?: LiveRequestMetrics, ofModel?: true,
+  retryMs?: number, reason?: LiveRefusalReason, metrics?: LiveRequestMetrics, detail?: Pick<LeaseResult, 'ofModel' | 'contextOverflow' | 'outputLimited'>,
 ): void {
   if (attempt.settled) return
   attempt.settled = true
   const result: LeaseResult = {
     state, ...usage === undefined ? {} : { usage: { ...usage.usage } }, ...retryMs === undefined ? {} : { retryMs },
-    ...reason === undefined ? {} : { reason }, ...metrics === undefined ? {} : { metrics }, ...ofModel && { ofModel },
+    ...reason === undefined ? {} : { reason }, ...metrics === undefined ? {} : { metrics },
+    ...detail?.ofModel && { ofModel: true }, ...detail?.contextOverflow && { contextOverflow: true },
+    ...detail?.outputLimited && { outputLimited: true },
   }
   try { attempt.lease.finish(result) } catch (error: unknown) {
     live.ctx.logger.warn(`smart-flash-live: failed to return lease to router (code=${safeReasonCode(error)}, state=${state})`)

@@ -99,7 +99,13 @@ export type Own = {
   cacheCursor?: number
 }
 /** Account-level health shared across every model on the same key/account (auth/login/rate/quota/billing). */
-export type AccountHealth = Pick<Own, 'restUntil' | 'backoffMs' | 'strikes' | 'restKind' | 'paused' | 'retrySource' | 'guess'>
+export type AccountHealth = Pick<Own, 'restUntil' | 'backoffMs' | 'strikes' | 'restKind' | 'paused' | 'retrySource' | 'guess'> & {
+  /** `paused` came from a chat this key was refused for, not from a usage page: it holds for every row with the key. */
+  keyDenied?: true
+}
+
+/** Shared only for the lifetime of this route, reference and address. Nothing here is displayed or saved. */
+export type KeyHealth = { id: string; rest?: AccountHealth; denied?: AccountHealth }
 
 /** A clock step backwards can make more than the original delay remain. Repair the stored deadline once. */
 export function adjustBackoff(health: AccountHealth, now: number): void {
@@ -110,6 +116,8 @@ export function adjustBackoff(health: AccountHealth, now: number): void {
 
 export type Line = Own & {
   ep: EndpointConfig
+  /** Only on what LinesState.as gives: it rests for no reason of its own, another row with its key was refused. */
+  keyRest?: true
   /** Account-level health (401/429/quota/billing); kept separate from Flash 1214's per-model 5xx/silence (P1-06). */
   acct: AccountHealth
   /** Every other model than Flash 1214: what it alone went through here. */
@@ -160,9 +168,12 @@ export type Sess = {
   /** The line it used last, for the panel, and for which other model than Flash 1214. */
   last?: string; model?: string
   /** The subscription that last answered a main request, in this run or by the conversation's own history. */
-  account?: Account
+  account?: Account & { inputTokens?: number }
   /** Last subscription route to reject this conversation's input. Only a hint for voluntary moves. */
-  declined?: { route: string; model?: string; inputTokens: number }
+  declined?: {
+    route: string; model?: string; inputTokens: number
+    overflow?: Account & { step: string; epoch: number; window: number; reported?: number }
+  }
   /** Main requests sent, the official line's too: with none, an automatic choice is the first (choose.ts) */
   sent?: number
   /** Only requests made here. Follows the lifetime of this session, including deferred disposal. */
@@ -172,7 +183,7 @@ export type Sess = {
   t3: number; follow?: string; disposed?: boolean
   /** The step it asks for now, told by its deadline (the same on every try), and when that step first asked. `seat`,
    * `noQuota`: its limits since lines.ts extend moved them. */
-  step?: { until: number; at: number; seat?: number; noQuota?: boolean }
+  step?: { until: number; at: number; seat?: number; noQuota?: boolean; rateBy?: number }
   /** Endpoint whose tryStopped probe just hit a transient 5xx/connect failure on this session (allows same-step reprobe without clearing paused). */
   reprobe?: string
   /** Deferred T3 stop callbacks released once a busy-disposed session becomes idle (CORE-09). */
@@ -181,6 +192,7 @@ export type Sess = {
 /** What a session was told to use, and by whom: all that picks.json keeps of it. */
 export type Choice = Pick<Sess, 'pick' | 'picked'>
 export type Want = Wanted & LiveNoLineTimedOut & {
+  title?: boolean; stepKey?: string
   sessionId: string; cacheWarm: boolean; paidOnce?: boolean; workRoutes?: ReadonlySet<string>; reprobe?: string
 }
 
@@ -243,6 +255,8 @@ export const workFacts = (want: Want, facts: LineNow[], canVerify?: (endpointId:
 export type Waiter = {
   want: Want; /** When this try asked, and when its step first did. */ since: number; asked: number; limit: Limits
   beforeRecovery?: number
+  /** It waited for its key's rate limit rather than pay, and goes on waiting for a seat (choose.ts). */
+  keyWait?: boolean
   wakeAt: number
   step?: Sess['step']
   resolve: (seat: Seat) => void; reject: (error: Error) => void; cleanup: () => void
@@ -273,6 +287,8 @@ export type LinesDeps = {
   /** Optional list of other configured subscription model IDs so quota probing works for non-Flash-only accounts (P2-16). */
   models?(): readonly string[]
   contextWindow?(ep: EndpointConfig, model?: string): number | undefined
+  /** The same number while only seats or the queue moved since it was read. For comparing accounts, never for a payment. */
+  readonly lastWindow?: (ep: EndpointConfig, model?: string) => number | undefined
   supportsImage?(ep: EndpointConfig, model?: string): boolean
   /** Cancel background warming. Its normal settlement gives the seat back and wakes the queue. */
   yieldWarm?(): void

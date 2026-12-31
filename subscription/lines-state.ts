@@ -1,13 +1,16 @@
 /** What the files of the lines share, one object per plugin, handed over as the first argument: each line as it stands, what
  * each conversation remembers, who waits, what the owner set. And the questions all of them ask, which change nothing. */
 import { dirname, join } from 'node:path'
+import { addressIssueOf } from './address-issues.ts'
+import { belowMinimum } from './compaction.ts'
+import { bindingId, sharedCapacity, sharedFacts, type SeatBinding } from './account-references.ts'
 import { LIMIT_GUARD, type EndpointConfig, type EndpointPlan } from '../src/endpoints.ts'
 import { DEFAULT_REGISTRY, DEFAULT_ROUTE_SAFETY, isAllowedChannel, isOfficialBalanceRoute, modelKey, type BillingKind } from './channels.ts'
 import { choose, type Decision, type LineNow, type Rule, type Who } from './choose.ts'
 import type { LivePick, LiveRoute } from './contracts.ts'
 import {
   ACTIVE_HOME_MS, WAIT, adjustBackoff, freshWindows, isOld, liveProof, silent, workFacts, workMeterVerified,
-  type AccountBinding, type Choice, type Line, type LinesDeps, type LiveWait, type ModesSnapshot,
+  type AccountBinding, type AccountHealth, type KeyHealth, type Choice, type Line, type LinesDeps, type LiveWait, type ModesSnapshot,
   type OfficialOffBy, type Own, type Result, type SavedLines, type Sess, type SharePolicySnapshot,
   type StateFile, type Target, type Waiter, type Want,
 } from './lines-types.ts'
@@ -27,9 +30,10 @@ export {
 export type GatewayOccupant = { readonly committed: boolean; preempt(): void }
 type NextSetting = () => Record<string, unknown> | undefined
 export type SharedSettings = { modes: ModesSnapshot; share: SharePolicySnapshot; newModes: NextSetting; newShare: NextSetting }
-type ActiveSeat = { sessionId: string; warmEndpoint?: string; release: (r: Result) => void
+type ActiveSeat = SeatBinding & { route: string; sessionId: string; warmEndpoint?: string; release: (r: Result) => void
   /** The line, when someone at the desktop waits for this answer. */
   desk?: string
+  title?: AbortController
   external?: { id: string; occupant: GatewayOccupant } }
 /** Taking a seat does not wake the queue. Releasing one already calls wake() after learning. */
 class ActiveSeats extends Set<ActiveSeat> {
@@ -63,7 +67,7 @@ export class LinesState {
    * before, and stays so when the row is bound back. */
   readonly left = new Set<string>()
   /** 换密钥前后的思考怎么分（replay-epoch.ts）：每个账号上次看到的绑定和它换密钥的时刻（0：没换过），以及其中最近的一次。 */
-  readonly replay = { last: 0, seen: new Map<string, { ref?: string; sig?: string; rekeyed: number }>() }
+  readonly replay = { last: 0, seen: new Map<string, { ref?: string; key?: KeyHealth; sig?: string; rekeyed: number }>() }
   readBindings?: (endpoints: readonly EndpointConfig[]) => readonly AccountBinding[]
   readonly queue: Waiter[] = []
   readonly seats = new ActiveSeats(() => this.changed())
@@ -227,9 +231,10 @@ export class LinesState {
     return out
   }
   /** The snapshot is taken before sending. Later edits must not move this request to a new account. */
-  usageBinding(ep: EndpointConfig) {
+  usageBinding(ep: EndpointConfig, pool?: string) {
+    const seen = this.replay.seen.get(ep.id)
     return { route: ep.route, group: ep.group, providerRef: ep.providerRef ?? this.d.registry.get(ep.route)?.defaultProvider,
-      rekeyed: this.replay.seen.get(ep.id)?.rekeyed ?? 0 }
+      rekeyed: seen?.rekeyed ?? 0, key: bindingId(ep.route, seen?.ref), pool }
   }
   current(line: Line): boolean { return !this.closed && this.lines.get(line.ep.id) === line }
   isSubscriptionOnly(id: string): boolean { return (this.sessions.get(id)?.t3 ?? 0) > 0 }
@@ -281,6 +286,7 @@ export class LinesState {
     if (!line.others.has(model)) line.others.set(model, { restUntil: 0, strikes: 0, samples: 0, speedAt: 0 })
     return line.others.get(model)!
   }
+  keyOf(line: Line): KeyHealth | undefined { return this.replay.seen.get(line.ep.id)?.key }
   /** The line as this model finds it: its own per-model trouble/cache/speed plus account-level auth/rate/quota/billing (P1-06/P2-15). */
   as(line: Line, model?: string): Line {
     const own = this.own(line, model)
@@ -288,8 +294,11 @@ export class LinesState {
     const now = Date.now()
     adjustBackoff(own, now)
     adjustBackoff(acct, now)
-    const rest = own.restUntil >= acct.restUntil ? own : acct
-    const paused = acct.paused ?? own.paused
+    const key = this.keyOf(line), other = key?.rest
+    if (other) adjustBackoff(other, now)
+    const local: AccountHealth = own.restUntil >= acct.restUntil ? own : acct
+    const rest = other && other.restUntil > local.restUntil ? other : local
+    const paused = acct.paused ?? own.paused ?? (key?.denied?.keyDenied ? key.denied.paused : undefined)
     return {
       ...line,
       score: undefined, ttft: undefined, tps: undefined, baseTps: undefined, baseTtft: undefined,
@@ -297,7 +306,7 @@ export class LinesState {
       cacheSamples: undefined, cacheCursor: undefined,
       ...own,
       restUntil: rest.restUntil, restKind: rest.restKind, guess: rest.guess, retrySource: rest.retrySource,
-      paused,
+      paused, ...local.restUntil <= now && rest.restUntil > now ? { keyRest: true as const } : {},
       strikes: Math.max(own.strikes, acct.strikes),
       silent: own.silent, chatDenied: own.chatDenied,
     }
@@ -306,10 +315,12 @@ export class LinesState {
   /** Enabled and allowed, but DSH has no such provider (yet): the panel says 「未接入」, never 「已停用」. */
   notSetUp(line: Line, model?: string): boolean { return this.on(line.ep) && this.safeTarget(line, model) === undefined }
 
-  /** Why DSH's settings cannot serve this line, its switch aside (index.ts routeProfile's code). For the view only. */
+  /** Why DSH's settings cannot serve this line, independent of its switch. */
   problem(l: Line, model?: string): string | undefined {
-    try { this.d.target({ ...l.ep, enabled: true }, model) } catch (e) { return e instanceof Error ? e.message : 'PROVIDER_NOT_CONFIGURED' }
-    return undefined
+    try { this.d.target({ ...l.ep, enabled: true }, model) } catch (e) {
+      return addressIssueOf(e) ?? (e instanceof Error ? e.message : 'PROVIDER_NOT_CONFIGURED')
+    }
+    return belowMinimum(this.d.contextWindow?.(l.ep, model)) ? 'WINDOW_TOO_SMALL' : undefined
   }
 
   /** The usable lines, each with where it goes. A pass over the queue asks DSH's settings once a model (factsBy): each
@@ -370,22 +381,33 @@ export class LinesState {
     return model !== undefined && isOfficialBalanceRoute(pick) ? 'auto' : pick
   }
 
+  /** Re-evaluate current DSH bindings after edits, including immediately before admission. */
+  sharedLimits() {
+    return sharedCapacity(this.lines, this.readBindings?.(this.plan.endpoints) ?? [], this.seats, {
+      group: id => this.groupLimit(id), line: line => this.limit(line), learned: this.groupLearned,
+    })
+  }
+
   /** Every line as it stands now for one model. */
-  facts(model?: string, ready = this.ready(model)): LineNow[] {
+  facts(model?: string, ready = this.ready(model), pools = this.sharedLimits(), via: 'dsh' | 'gateway' = 'dsh'): LineNow[] {
     const { groups } = this.plan, d = this.d
     return [...this.lines.values()].map(line => {
-      const l = this.as(line, model), groupAt = groups.findIndex(g => g.id === l.ep.group)
+      const window = d.contextWindow?.(line.ep, model) ?? 0
+      const l = this.as(line, model), groupAt = groups.findIndex(g => g.id === l.ep.group), pool = pools.get(l.ep.group)
+      const problem = !ready.has(line) && this.on(l.ep) ? this.problem(l, model) : undefined
       return {
         id: l.ep.id, route: l.ep.route, group: l.ep.group, groupAt, resetDay: groups[groupAt]?.monthlyResetDay,
         quota: d.registry.get(l.ep.route)?.quota,
+        paymentHold: model === undefined && l.ep.enabled ? this.paymentHold(l.ep, problem) : undefined,
         sharedAccountCache: hasSharedAccountCache(l.ep.route),
-        paid: this.paid(l), on: this.on(l.ep) && !this.needsConsent(l), at: ready.get(line), busy: l.slots.busy, limit: this.limit(l),
-        groupLimit: this.groupCap(l.ep.group),
+        paid: this.paid(l), on: this.on(l.ep) && !this.needsConsent(l), at: via === 'dsh' && belowMinimum(window) ? undefined : ready.get(line), busy: l.slots.busy, limit: this.limit(l),
+        groupLimit: this.groupCap(l.ep.group), ...pool ? sharedFacts(pool, l.ep.id) : {},
         // 账号在，只是模型名没写或写错：和发出去才发现“找不到模型”的一样说。
-        paused: l.paused ?? (this.notSetUp(l, model) && this.problem(l, model) === 'MODEL_NOT_CONFIGURED' ? 'model' : undefined), restUntil: l.restUntil, restKind: l.restKind, guess: l.guess, strikes: l.strikes, lifted: l.lifted,
+        paused: l.paused ?? (problem === 'MODEL_NOT_CONFIGURED' ? 'model' : undefined), restUntil: l.restUntil, restKind: l.restKind, guess: l.guess,
+        keyRest: l.keyRest, retrySource: l.retrySource, strikes: l.strikes, lifted: l.lifted,
         silent: l.silent, spent: l.spent, reading: l.reading !== undefined, recheck: (l.reading || silent(l)) && this.needsProof(l) ? 'reading' : l.recheck, meter: l.meter,
         score: l.score, ttft: l.ttft, ...l.score !== undefined ? { speedAt: l.speedAt } : {},
-        sees: d.supportsImage?.(l.ep, model) === true, window: d.contextWindow?.(l.ep, model) ?? 0,
+        sees: d.supportsImage?.(l.ep, model) === true, window, lastWindow: d.lastWindow?.(l.ep, model),
       }
     })
   }
@@ -402,42 +424,51 @@ export class LinesState {
     }
   }
 
-  /** An upgrade must not replace a retired automatic subscription with a charge. A user may still explicitly
-   * pick the balance. While DSH settings load, an incomplete model list is no proof the old entry was removed. */
-  manualPaymentFor(model?: string): LiveRoute | undefined {
-    if (model !== undefined) return
-    for (const { ep } of this.lines.values()) {
-      if (!ep.enabled) continue
-      const retired = DEFAULT_REGISTRY.get(ep.route)?.catalog?.retiredFlashIds
-      if (!retired?.length) continue
-      let models
-      try { models = this.d.configuredModels?.(ep) } catch { return ep.route }
-      if (!Array.isArray(models) || !models.length || models.some(m => typeof m?.id !== 'string' || retired.includes(m.id.trim()))) return ep.route
-    }
-    return
+  /** An upgrade must not substitute a charge for a previously working subscription.
+   * While DSH is loading, an incomplete model list may still contain a retired model. */
+  private paymentHold(ep: EndpointConfig, problem?: string): LineNow['paymentHold'] {
+    const channel = DEFAULT_REGISTRY.get(ep.route)
+    if (channel?.core && channel.billing === 'subscription'
+      && (problem === 'SUBSCRIPTION_TRAILING_SLASH' || problem === 'SUBSCRIPTION_MODEL_URL')) return problem
+    const retired = channel?.catalog?.retiredFlashIds
+    if (!retired?.length) return
+    let models
+    try { models = this.d.configuredModels?.(ep) } catch { return 'retired' }
+    if (!Array.isArray(models) || !models.length || models.some(m => typeof m?.id !== 'string' || retired.includes(m.id.trim()))) return 'retired'
   }
 
+  declinedRoute(sessionId: string, model?: string, inputTokens?: number) {
+    const prior = this.sessions.get(sessionId)?.declined
+    return prior && prior.model === model && inputTokens !== undefined && inputTokens >= prior.inputTokens ? prior.route : undefined
+  }
   /** What a request wants, and what its conversation remembers now. */
-  who(want: Want): Who {
+  who(want: Want, facts: readonly LineNow[]): Who {
     const { account, sent, receipts, declined }: Partial<Sess> = this.sessions.get(want.sessionId) ?? {}
-    const declinedRoute = declined && declined.model === want.model && want.inputTokens !== undefined && want.inputTokens >= declined.inputTokens
-      ? declined.route : undefined
+    const declinedRoute = this.declinedRoute(want.sessionId, want.model, want.inputTokens)
     const pick = this.pickOf(want.sessionId, want.model)
-    const pay = want.pay !== 'never' && pick === 'auto' && this.manualPaymentFor(want.model) ? 'never' : want.pay
-    return { ...want, pick, pay, account, sent, receipts, declinedRoute }
+    const pay = want.pay !== 'never' && pick === 'auto' && facts.some(f => f.paymentHold) ? 'never' : want.pay
+    const old = declined?.overflow
+    const overflow = old && declinedRoute && want.stepKey && old.step !== want.stepKey
+      && (this.replay.seen.get(old.id)?.rekeyed ?? 0) <= old.epoch ? old : undefined
+    return { ...want, pick, pay, account, sent, receipts, declinedRoute, overflow }
   }
 
   get rule(): Rule {
     const activeUserHomes = this.activeHomes()
+    let cap = this.modes.totalLimit
+    if (cap !== undefined) for (const seat of this.seats) {
+      if (seat.slots !== this.lines.get(seat.endpointId)?.slots) cap = Math.max(0, cap - 1)
+    }
     return {
-      ...this.share, balanceTurn: this.balanceTurn, cap: this.modes.totalLimit, attendedMs: WAIT.attendedMs,
+      ...this.share, balanceTurn: this.balanceTurn, cap, attendedMs: WAIT.attendedMs,
       ...activeUserHomes.size ? { activeUserHomes } : {},
     }
   }
 
   /** What this request does now. Read only: the panel asks it too, so what it says is what happens. */
   choose(w: Waiter, now: number, facts = this.facts(w.want.model)): Decision {
-    return choose({ ...this.who(w.want), since: w.since, asked: w.asked, limit: w.limit }, workFacts(w.want, facts, id => this.canWorkVerify(id, now)), this.rule, now)
+    return choose({ ...this.who(w.want, facts), since: w.since, asked: w.asked, keyWait: w.keyWait, rateBy: w.step?.rateBy, limit: w.limit },
+      workFacts(w.want, facts, id => this.canWorkVerify(id, now)), this.rule, now)
   }
 
   /** Enqueue and cancellation may not touch a seat. Publish their revision before synchronous wait listeners run. */

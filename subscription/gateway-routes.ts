@@ -82,7 +82,9 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
           && (!product.requirePrepaid || !row.meter || (row.meter.prepaid === true && !row.meter.readFailed))
         // Only the user's word is missing: with it, the account answers now or as soon as it is read.
         const ready = !confirmed && (renews || eligibleIf(true))
-        return [{ ...found, account, key, eligible, soon, ready }]
+        // Rows with one key on one plan are one account at the provider. The name stays in memory.
+        const credential = JSON.stringify([target.route, ref])
+        return [{ ...found, account, credential, key, eligible, soon, ready }]
       } catch { return [] }
     }))
     readable = true
@@ -217,14 +219,14 @@ export function createGatewayRoutes(d: RouteDeps, grants: GatewayGrants, withdra
   /** Why this client gets no answer now: the earliest time an account can give one, or what the user has to do first.
    * `restOf` holds the refusals that only the gateway saw. `key` is the one account that knows an earlier answer.
    * An account that does not `fit` the request is no answer to it. */
-  function outlook(clientId: string, restOf: (id: string, account: string, model?: string) => Rest | undefined, key?: string,
+  function outlook(clientId: string, restOf: (id: string, account: string, model?: string, row?: Route) => Rest | undefined, key?: string,
     fits?: (row: Route) => boolean): Outlook {
     const grant = grants.get(clientId), now = Date.now()
     const all = rows().filter(r => r.id === grant?.model && (!key || grant.generation + ':' + r.key === key) && (!fits || fits(r)))
     const known = (r: Route) => granted(r) || waiting.has(digest(r.ep.id))
     const times = all.flatMap((r): Rest[] => {
       if (!granted(r)) return []
-      const rest = restOf(r.ep.id, r.account, r.target.model)
+      const rest = restOf(r.ep.id, r.account, r.target.model, r)
       if (r.eligible || r.soon) return [rest ?? { at: now, guess: false }]
       if (r.paused || (!r.spent && r.restUntil <= now)) return []
       // Both limits must have lifted. A reset already past is no promise of a usable account.

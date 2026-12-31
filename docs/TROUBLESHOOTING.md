@@ -59,6 +59,16 @@ The provider can allow usage checks while refusing chat requests. Check the plan
 **No usage data yet after saving a key**<br />
 Saving a key clears the old quota and reset time. If the plan had run out, click **Refresh usage** to get a new reading. The account stays on hold until then. Auto can still use an enabled **Official Balance**.
 
+**Go or Ollama is paused because the URL does not match**<br />
+Two or more trailing slashes or a conflicting model URL pause the affected subscription. Auto can use other available subscriptions. It blocks fallback to Official Balance while the affected line is still enabled. Selecting **Official** yourself can still charge the balance. You can turn off **Official Balance** at the bottom left of the ⚡ panel before making changes. In DSH **Settings → Models**, check the provider and plan against the [endpoint list](./PROVIDERS.md#reference-endpoints-and-key-formats).
+
+- If the URL ends in two or more slashes, leave one. Use lowercase `https` and host name. Omit the default port `:443`. Keep the region and API path.
+- If a model has a conflicting URL, back up the DSH configuration first. Remove an extra `baseURL` from that model only if it should use the provider URL. This field may appear only in a hand-edited configuration.
+
+Save the corrected URL and click **Refresh usage**, or turn off the affected line in **Manage routes and accounts**. Once you fix or turn off every affected line, Auto follows your current balance setting. To verify a repair, leave Official Balance off, send a short message, and check **Recent requests** for the original subscription.
+
+External coding tools receive HTTP `503` immediately if the URL mismatch leaves the gateway with no available subscription, and if the account still shows as pending after the fix, click **Overage is off, allow it** for that account in [**Connect other coding tools**](./CLIENTS.md) before sending a new request.
+
 **Configuration mismatch**<br />
 Check the URL, API and key settings under **Settings → Models** in DSH. If you changed regions, unlink the old entry in **Manage routes and accounts**, then reconnect it under **Add account → Saved**. Review the payment terms for the new region.
 
@@ -95,10 +105,19 @@ Check file permissions, quit DSH and reopen it. If the warning remains, open the
 **Official Balance is on but the payment source is unavailable**<br />
 Check file permissions and restart DSH. If the saved approval is missing or damaged, turn off **Official Balance**. Check the payment source and turn it back on only if you want to use that balance. If you run multiple DSH instances, quit and restart all of them after updating so they share the billing lock.
 
+**Usage not saved**<br />
+Expand the warning and check write access to `state/smart-flash-subscriptions` in the DSH data folder. If another item occupies `savings.v1.json.lock`, keep it and check what created it. Smart Flash retries the save. Totals may be incomplete after a restart. There is no need to resend a message to fix the counters.
+
 ## Chats
 
 **Stuck in the queue**<br />
 Requests wait while every account is full or rate limited, for up to 6 hours. You can stop at any time. Adding an account or stopping background tasks speeds things up.
+
+**Only one token came back or the reply says “Output limit”**<br />
+Check ⚡ → **Recent requests**. Generation stopped at the output limit and reported usage still counts. Check what the chat and its tools already completed, then shorten the material or start a new chat and send it in parts. A normal one-token reply does not trigger the warning. If the composer warns of dropped messages, take care of the original text first.
+
+**Exceeded the context window**<br />
+The provider reported that the request was too long. Keep a copy of the original material. In **Auto**, your next long message on the same model may use a free slot on a subscription with a larger window. If none is available, split the material. A change of account cannot restore text lost during compaction.
 
 **The answer stopped halfway**<br />
 Check what its tools already did before you try again. ▶ at the bottom right of the composer continues the answer. A started answer never moves to another account, so nothing is done twice.
@@ -110,7 +129,13 @@ The original one was probably full, used up or slow for a while. **This chat** s
 Usually the chat moved to another provider or sat idle for a long time. The cache also starts over when the context itself changes, for example after compaction or a change to system settings or tools.
 
 **The composer shows "Official"**<br />
-The next message will use DeepSeek balance. To avoid that, turn off **Official Balance** at the bottom left of the panel, or choose a specific subscription.
+The badge can refer to the last reply, the active request or a preview of the next route. Check **This chat**. A recent request that used the balance can show why. To avoid using it, turn off **Official Balance** at the bottom left of the panel.
+
+**The composer warns that earlier messages will be (or were) dropped on DSH 0.4**<br />
+If a long chat does not fit in the DSH 0.4 summary request, DSH can drop entire earlier messages. The original text stays in the local chat log. Turn off **Official Balance** first if it is on. Temporarily disable all smaller-window accounts listed in the warning. Set compaction to **Long** if prompted. Simply choosing a larger account may still leave the smaller compaction window in effect. If text was already dropped, adjust the window first, then branch from that turn or resend the material you need in parts. Restore your settings when the chat is done.
+
+**An account says its context window is below 128,000 tokens**<br />
+DSH Smart Subscription requires at least a 128,000-token context window, so smaller accounts are excluded from DSH routing. External coding tools are unaffected and follow their own model limits.
 
 ## Another coding tool cannot connect
 

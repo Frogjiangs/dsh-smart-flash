@@ -58,6 +58,8 @@ export function nextWake(state: LinesState, seen: number): number {
   let at = Infinity
   for (const w of state.queue) at = Math.min(at, w.wakeAt, w.want.rest && w.want.rest.until > seen ? w.want.rest.until : Infinity)
   for (const l of state.lines.values()) {
+    const shared = state.keyOf(l)?.rest?.restUntil
+    if (shared && shared > seen) at = Math.min(at, shared)
     if (l.acct.restUntil > seen) at = Math.min(at, l.acct.restUntil)
     for (const { restUntil } of owns(l)) if (restUntil > seen) at = Math.min(at, restUntil)
     if (l.spent && !l.reading && wanted(state, l)) at = Math.min(at, l.spent.look)

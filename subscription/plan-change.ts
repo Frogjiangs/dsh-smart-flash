@@ -5,7 +5,7 @@ import {ROUTES} from '../src/contracts.ts'
 import type {EndpointPlan} from '../src/endpoints.ts'
 
 export type PlanChange=
-  |{addProvider:string;expected?:Pick<DiscoveredChannel,'route'|'model'|'billing'|'elsewhere'|'customTarget'>}
+  |{addProvider:string;expected?:Pick<DiscoveredChannel,'route'|'model'|'billing'|'elsewhere'|'customTarget'|'sharedCredential'>}
   |{group:string;set:{label:string}|{limit:number}}
   /** providerRef 空着：用这条线默认的提供商。 */
   |{key:string;set:{label:string}|{providerRef:string}|{enabled:boolean}}
@@ -32,7 +32,7 @@ export function changePlan(plan:EndpointPlan,change:PlanChange,discovered:readon
     if(d?.bound&&d.status!=='excluded')throw Error('这个提供商已经在用，请换一个。')
     if(!d?.route||!canLinkDiscovered(d))throw Error(d?.reason??'加入失败，请到「设置 → 模型」检查这个提供商。')
     const seen=change.expected
-    if(seen&&(seen.route!==d.route||seen.model!==d.model||seen.billing!==d.billing||!!seen.elsewhere!==!!d.elsewhere
+    if(seen&&(seen.route!==d.route||seen.model!==d.model||seen.billing!==d.billing||!!seen.elsewhere!==!!d.elsewhere||!!seen.sharedCredential!==!!d.sharedCredential
       ||(seen.customTarget!==undefined&&seen.customTarget!==d.customTarget)))throw Error('这个账号刚被另一个窗口改过。')
     const {route,providerId,limit,limitSource}=d
     const names=new Set([...groups,...endpoints].filter(r=>r.route===route).map(r=>r.label.toLowerCase()))

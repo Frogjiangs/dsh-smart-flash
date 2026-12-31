@@ -30,7 +30,7 @@ export function accountSpeed(speed: LiveGroupStatus['speed']) {
 
 /** 本会话按输入量加权。缺少缓存读数的请求仍计入分母，因此部分读数只能给出下限。 */
 export function summarizeRequests(rows: readonly LiveReceiptExt[], channels?: LiveViewExt['channels']) {
-  let completed=0, measured=0, reported=0, input=0, hits=0, limited=0
+  let completed=0, capped=0, measured=0, reported=0, input=0, hits=0, limited=0
   for(const r of rows){
     const ch=DEFAULT_REGISTRY.get(r.route)??channels?.find(c=>c.id===r.route)
     // A built-in plan that has to prove itself first (NanoGPT, MiniMax) is `unknown` here. What it answered was on the plan.
@@ -38,6 +38,7 @@ export function summarizeRequests(rows: readonly LiveReceiptExt[], channels?: Li
     if(r.refusal==='rate')limited++
     if(r.state!=='ok')continue
     completed++
+    if(r.tokenLimit==='output')capped++
     const size=r.input, cached=r.cacheRead
     if(size===undefined||!Number.isSafeInteger(size)||size<=0)continue
     if(cached!==undefined){
@@ -49,5 +50,5 @@ export function summarizeRequests(rows: readonly LiveReceiptExt[], channels?: Li
     measured++
   }
   const percent=reported&&(hits>0||measured===reported)?Math.floor(1000*hits/input)/10:undefined
-  return {completed,measured,reported,input,hits,percent,limited}
+  return {completed,measured,reported,input,hits,percent,limited,...capped?{capped}:{}}
 }
