@@ -406,7 +406,7 @@ function holdOf(state: LinesState, l: Line, model: string | undefined): typeof H
   const problem = state.problem(l, model), manual = manualStep(state, l, model)
   if (state.paid(l) || NO_ACCOUNT.has(problem)) return undefined
   if (!state.on(l.ep)) return isUnverifiablePlan(l.ep.route) ? 'unsupported' : 'off'
-  if (isAddressIssue(problem)) return problem
+  if (isAddressIssue(problem)) return isUnverifiablePlan(l.ep.route) ? 'unsupportedBinding' : problem
   if (mismatchedBinding(problem)) return isUnverifiablePlan(l.ep.route) ? 'unsupportedBinding' : 'binding'
   if (isUnverifiablePlan(l.ep.route)) return 'unsupported'
   if (problem === 'WINDOW_TOO_SMALL') return 'window'

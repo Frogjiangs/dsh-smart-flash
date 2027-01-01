@@ -22,7 +22,7 @@ const ERRORS = {
   INVALID_CLIENT: ['Invalid client ID. Use a known harness name, short alias, or grant UUID.', '无效的客户端标识。请使用已知客户端名、短别名或授权 UUID。'],
   INVALID_BOUNDS: ['Invalid cap bounds. Provide integer max-concurrent (1..32) and/or max-per-window (1..600).', '限流参数超出范围。请提供整数 max-concurrent（1..32）和/或 max-per-window（1..600）。'],
   INVALID_ARGS: ['Invalid caps arguments. See smart-flash caps --help.', 'caps 参数无效，请查看 smart-flash caps --help。'],
-  CONFIG_UNSAFE: ['Unsafe cap store path. Keep the store inside $HOME without symlinks or links.', '限流存储路径不安全。请将其保留在 $HOME 内，且不使用符号链接或硬链接。'],
+  CONFIG_UNSAFE: ['Unsafe cap store path. For safety, smart-flash caps only reads and writes inside $HOME without symlinks or hard links, even when DSH_HOME points outside $HOME.', '限流存储路径不安全。出于安全限制，即使 DSH_HOME 指向主目录外，smart-flash caps 也只读写 $HOME 内的路径，且不允许符号链接或硬链接。'],
   STORE_UNSUPPORTED: [`This version cannot read the format or number of entries in ${STORE_DISPLAY}. The file is unchanged. Use the version that saved it or upgrade Smart Flash.`,
     `当前版本不支持 ${STORE_DISPLAY} 的格式或条目数。原文件已保留。请使用保存它的版本，或升级 Smart Flash。`],
   STORE_CORRUPT: [STORE_DISPLAY + ' is damaged. Repair it or run smart-flash caps clear --all to back it up and reset all limits.', STORE_DISPLAY + ' 格式损坏。请手动修复，或运行 smart-flash caps clear --all 备份原件并重置全部限流。'],

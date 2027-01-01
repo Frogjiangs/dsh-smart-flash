@@ -1,6 +1,6 @@
 {
   "name": "dsh-smart-flash",
-  "version": "0.9.15",
+  "version": "0.9.18",
   "description": "Pool monthly coding subscriptions in DeepSeek Harness, keep chat caches warm and queue requests across accounts.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",

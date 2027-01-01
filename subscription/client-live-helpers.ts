@@ -250,7 +250,7 @@ export function quotaWaitText(waiting:SubscriptionWait|undefined,view:LiveViewEx
 /** What is said about a queued wait, for the panel and the trigger's accessible name. The Host sends facts only. */
 export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWaitDetail|undefined,view:LiveViewExt,now:number,sessionOnly=false):string {
   if(detail?.keyWait&&detail.paysFrom!==undefined){
-    const at=clock(detail.paysFrom,true),rate=waiting.reason==='rate_limited'
+    const at=clock(detail.paysFrom,true,now),rate=waiting.reason==='rate_limited'
     const why=rate?t(`订阅被限流，预计 ${at} 重试`,`Subscription rate limit reached. We’ll retry around ${at}`):t(`正在等订阅空位，最迟等到 ${at}`,`Waiting until ${at} for a subscription slot`)
     return t(`正在排队，不用重发。${why}。如果订阅仍不可用，可能改用官方余额扣费。不想等可点「停止生成」。`,`Queued. No need to resend. ${why}. If no subscription is available, this may charge your official balance. To cancel, click “Stop generating”.`)
   }
@@ -263,13 +263,13 @@ export function formatWaitingText(waiting:SubscriptionWait,detail:SubscriptionWa
   const until=first?.until??(pays&&pays>0?pays:undefined)
   const cost=isEn()
     ?until!==undefined&&until>now
-      ?(pays===undefined?'':'Charges may apply. ')+`If no slot opens by ${clock(until,true)}, `
+      ?(pays===undefined?'':'Charges may apply. ')+`If no slot opens by ${clock(until,true,now)}, `
         +(!first?'your official balance will be used':'another available subscription will be used'+(pays===undefined?'':', or your official balance if all are busy'))
       :paygRoute&&paysNow?'Your official balance will be charged when the request is sent'
       :paysNow?'Charges may apply. Your official balance will be used '+(waiting.reason==='rate_limited'?'if it recovers first'
         :waiting.reason==='quota_check'?'if the quota check finds no available subscription slots':'if a slot opens there first'):undefined
     :until!==undefined&&until>now
-      ?(pays===undefined?'':'可能扣费：')+`到 ${clock(until,true)} 还没空位，就`
+      ?(pays===undefined?'':'可能扣费：')+`到 ${clock(until,true,now)} 还没空位，就`
         +(!first?'用官方余额':'换有空位的订阅'+(pays===undefined?'':'，都没有就用官方余额'))
       :paygRoute&&paysNow?'会扣费：发出后从官方余额扣'
       :paysNow?'可能扣费：'+(waiting.reason==='rate_limited'?'官方余额先恢复就用它'
@@ -411,7 +411,7 @@ export function resetTime(untilMs:unknown,now=Date.now()):string|undefined {
   const diff=untilMs-now
   if(diff<=0)return t('已到重置时间','Reset time reached')
   const displayMs=diff<60_000&&clock(untilMs)===clock(now)?Math.ceil(untilMs/60_000)*60_000:untilMs
-  const at=diff<=24*3_600_000?clock(displayMs):dayClock(displayMs,now)
+  const at=diff<=24*3_600_000?clock(displayMs,false,now):dayClock(displayMs,now)
   return at&&t(at+' 重置',(diff<=24*3_600_000?'Resets at ':'Resets on ')+at)
 }
 

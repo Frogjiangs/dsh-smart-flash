@@ -108,13 +108,33 @@ class Flow extends Component<FlowProps,{},Reading[]|null> {
 }
 
 const headerButton={minHeight:32,minWidth:32}
+const FOOT_CTRL='button,a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])'
+type FootFocus={marker?:string;host?:string;role?:string;index:number;to:boolean}
+function revealFootControl(body:HTMLElement|null,el:HTMLElement){
+  el.scrollIntoView?.({block:'nearest',inline:'nearest'})
+  if(!body)return
+  const r=el.getBoundingClientRect(),b=body.getBoundingClientRect()
+  if(r.height<=0||b.height<=0)return
+  // 留出 4px 余量，避免子像素取整裁边或切掉 focus-visible 外框。
+  if(r.bottom>b.bottom-4){
+    const pad=Math.min(Math.ceil(r.bottom-b.bottom+4),Math.max(0,Math.floor(r.top-b.top)))
+    if(pad>0)body.scrollTop+=pad
+  }else if(r.top<b.top+4){
+    const pad=Math.min(Math.ceil(b.top+4-r.top),Math.max(0,Math.floor(b.bottom-r.bottom)))
+    if(pad>0)body.scrollTop-=pad
+  }
+}
 type JumpClick={x:number;y:number;at:number}
-export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean}):JSX.Element {
+export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean;nextPreviewStale?:boolean}):JSX.Element {
   const locale=useLocale()
   const {view,error,refreshing,model,page,setPage,onClose,sessionOnly}=props
   const headingId=useId(),bodyRef=useRef<HTMLDivElement>(null)
   const homePosition=useRef<HomePosition>({top:0,details:[],filter:'all',more:false}).current
   const [moreBelow,setMoreBelow]=useState(false)
+  const [footScroll,setFootScroll]=useState(false)
+  const footScrollRef=useRef(footScroll)
+  footScrollRef.current=footScroll
+  const footFocus=useRef<FootFocus|null>(null)
   const [editorFooter,setEditorFooter]=useState<HTMLElement|null>(null)
   const editing=!sessionOnly&&page==='endpoints'&&view!==undefined
   // 换页后挡住同一位置的第二次点击，避免误触开关。
@@ -167,6 +187,64 @@ export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean}):JSX.E
     ;(button??root?.querySelector<HTMLElement>('[data-sfl="endpoints"]'))?.focus({preventScroll:true})
   },[editing,homePosition])
   const background=view?backgroundSwitches(view,props):[]
+  useLayoutEffect(()=>{
+    const body=bodyRef.current,panel=body?.closest<HTMLElement>('.sfl-panel'),win=body?.ownerDocument.defaultView
+    if(!body||!win)return
+    let lastSize=''
+    const read=()=>{
+      const attr=panel?.dataset.sflFootScroll
+      const next=attr!==undefined?attr==='true':(()=>{
+        const vh=win.visualViewport?.height??(win.document.documentElement.clientHeight||win.innerHeight)
+        return vh>0&&vh<=360
+      })()
+      const sizeKey=attr!==undefined&&panel
+        ?`${panel.style.width}|${panel.style.maxHeight}|${panel.style.getPropertyValue('--canvas')}`
+        :`${win.visualViewport?.width??win.innerWidth}|${win.visualViewport?.height??win.innerHeight}`
+      const resized=lastSize!==''&&sizeKey!==lastSize
+      lastSize=sizeKey
+      const foot=body.parentElement?.querySelector<HTMLElement>('[data-sfl="panel-foot"]')
+      const active=body.ownerDocument.activeElement,El=win.HTMLElement??HTMLElement
+      const footActive=foot&&active instanceof El&&foot.contains(active)?active:null
+      if(next===footScrollRef.current){
+        footFocus.current=null
+        if(next&&resized&&footActive)revealFootControl(body,footActive)
+        setFootScroll(next)
+        return
+      }
+      if(foot&&footActive){
+        const controls=[...foot.querySelectorAll<HTMLElement>(FOOT_CTRL)]
+        footFocus.current={
+          marker:footActive.dataset.sfl,
+          host:footActive.closest<HTMLElement>('[data-sfl]')?.dataset.sfl,
+          role:footActive.getAttribute('role')??undefined,
+          index:controls.indexOf(footActive),
+          to:next,
+        }
+      }else footFocus.current=null
+      setFootScroll(next)
+    }
+    read()
+    const mo=panel&&win.MutationObserver?new win.MutationObserver(read):undefined
+    mo?.observe(panel!,{attributes:true,attributeFilter:['data-sfl-foot-scroll','style']})
+    win.addEventListener('resize',read)
+    win.visualViewport?.addEventListener('resize',read)
+    return ()=>{mo?.disconnect();win.removeEventListener('resize',read);win.visualViewport?.removeEventListener('resize',read)}
+  },[])
+  useLayoutEffect(()=>{
+    const saved=footFocus.current
+    footFocus.current=null
+    if(!saved||saved.to!==footScroll)return
+    const foot=bodyRef.current?.parentElement?.querySelector<HTMLElement>('[data-sfl="panel-foot"]')
+    if(!foot)return
+    const controls=[...foot.querySelectorAll<HTMLElement>(FOOT_CTRL)]
+    const target=(saved.marker?controls.find(c=>c.dataset.sfl===saved.marker):undefined)
+      ??(saved.host&&saved.host!=='panel-foot'?controls.find(c=>c.closest<HTMLElement>('[data-sfl]')?.dataset.sfl===saved.host&&(!saved.role||c.getAttribute('role')===saved.role)):undefined)
+      ??(saved.role?controls.find(c=>c.getAttribute('role')===saved.role):undefined)
+      ??controls[saved.index]
+    if(!target)return
+    target.focus({preventScroll:true})
+    if(footScroll)revealFootControl(bodyRef.current,target)
+  },[footScroll])
   useEffect(()=>{
     const el=bodyRef.current
     if(!el)return
@@ -188,20 +266,26 @@ export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean}):JSX.E
       el.removeEventListener('toggle',check,true)
       ro?.disconnect()
     }
-  },[page])
+  },[page,footScroll])
   const now=Date.now()
   const routes=view?routesOf(view):[]
   const diags:Diags|undefined=view?Object.fromEntries(routes.map(r=>[r,diagnoseRouteMeter(view,r,now)])):undefined
   const cap=view?capacityOf(view):undefined
   const issue=view&&diags&&cap?activePickIssue(view,diags,cap,now,props.waitingSuppressed||!model.selected):undefined
   const told=toldRoute(issue)
-  const status=props.peakPreviewStale
+  const previewStale=props.peakPreviewStale||props.nextPreviewStale
+  const status=previewStale&&!refreshing&&props.failure?.kind!=='refresh'
     ?error?{text:t('暂时查不到下一条线路','Cannot read the next route'),tone:'warn'}
-      :{text:t('正在更新下一条线路…','Updating the next route…'),tone:'busy'}
+      :props.peakPreviewStale?{text:t('正在更新下一条线路…','Updating the next route…'),tone:'busy'}
+      :{text:t('用量已过期，正在更新…','Usage expired, updating…'),tone:'busy'}
     :statusLine({view,diags,error,viewAt:props.viewAt,refreshing,failure:props.failure,switching:model.switching,now,told})
   const statusText=status.text
-  const fullStatus=(editing?t('所有会话共用 · ','Shared across chats · '):'')+statusText
+  const fullStatus=!editing?statusText
+    :status.tone==='warn'||status.tone==='bad'?statusText+t(' · 所有会话共用',' · Shared across chats')
+    :t('所有会话共用 · ','Shared across chats · ')+statusText
   const statusRef=useOverflowTitle<HTMLElement>(fullStatus)
+  const titleText=editing?t('管理线路和账号','Manage routes and accounts'):tr(view?.model?.name??'Flash 1214')
+  const titleRef=useOverflowTitle<HTMLElement>(titleText)
   const refreshBlocked=!view||refreshing
   const refreshLabel=refreshing?t('刷新中…','Refreshing…'):props.failure?.kind==='refresh'?t('重试','Retry'):t('刷新用量','Refresh usage')
   const receipts=view?receiptSets(view):{all:[],mainRows:[],issueRows:[]}
@@ -217,12 +301,13 @@ export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean}):JSX.E
   },[showJump])
   const wait=view&&!editing?waitLine(view,now,props):undefined
   const savingNote=editing&&!!(props.note||props.officialError)
+  const foot=!sessionOnly&&!editing?<PanelFoot props={props} openManage={openManage} tools={!!view&&!!diags&&!noneAdded(diags,view)} inBody={footScroll}/>:null
   return <div className="sfl-panel-inner" data-sfl-locale={locale}>
     <header className="sfl-head" data-sfl="header">
       <div className="sfl-head-main sfl-head-row">
         {editing&&<button type="button" className="sfl-icon-btn" data-sfl="back" style={headerButton} aria-label={t('返回线路','Back to routes')} title={t('返回线路（Esc）','Back to routes (Esc)')}
           onClick={()=>setPage('main')}><ChevronIcon back/></button>}
-        <div className="sfl-title"><b id={headingId}>{editing?(locale==='en'?<>Manage routes<span className="sfl-manage-more"> and accounts</span></>:'管理线路和账号'):tr(view?.model?.name??'Flash 1214')}</b></div>
+        <div className="sfl-title"><b id={headingId} ref={titleRef}>{editing?(locale==='en'?<>Manage routes<span className="sfl-manage-more"> and accounts</span></>:'管理线路和账号'):tr(view?.model?.name??'Flash 1214')}</b></div>
         <button type="button" className="sfl-icon-btn sfl-locale-btn" data-sfl="locale-toggle" aria-label={t('切换到英文界面','Switch to Chinese UI')} title={t('Switch to English','切换到中文')} onClick={()=>toggleLocale()}>{locale==='en'?'中文':'EN'}</button>
         <div className="sfl-head-actions" style={{gap:6}}>
           {!sessionOnly&&<button ref={refreshRef} type="button" className="sfl-icon-btn sfl-refresh" data-sfl="refresh" style={headerButton}
@@ -237,7 +322,7 @@ export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean}):JSX.E
         {editing&&<footer ref={setEditorFooter} data-sfl="editor-footer" className="sfl-editor-footer"
           style={{minWidth:0,flex:savingNote?1:undefined}}/>}
         <span className="sfl-sr" role="status" data-sfl="status-live">
-          {props.peakPreviewStale||status.tone==='warn'||status.tone==='bad'?statusText:''}</span>
+          {previewStale||status.tone==='warn'||status.tone==='bad'?statusText:''}</span>
         {showJump&&<button type="button" className="sfl-btn sfl-issue-jump" data-sfl="jump-issues"
           aria-label={t(`没成功 ${issueCount} 条，查看本会话最近没成功的请求`,`${issueCount} failed, view recent failed requests in this chat`)}
           onFocus={()=>{jumpFocused.current=true}}
@@ -272,9 +357,10 @@ export function PanelContent(props:PanelProps&{peakPreviewStale?:boolean}):JSX.E
           props.onRetry()
           return 'waiting'
         }}/>}
+        {footScroll&&foot}
       </Flow>
     </div>
-    {!sessionOnly&&!editing&&<PanelFoot props={props} openManage={openManage} tools={!!view&&!!diags&&!noneAdded(diags,view)}/>}
+    {!footScroll&&foot}
   </div>
 }
 
@@ -282,10 +368,10 @@ const FOOT_LINE={flex:'1 0 100%'} as const
 /** 主页的固定底栏：左边官方余额，右边管理入口，不跟着账号表滚动。它的提示和报错也写在这里，账号表不会被顶下去。
  * 会扣费的开关放在管理入口前面：在顶栏第一个按钮上按 Shift+Tab 绕回来，先落在管理入口，碰不到它。
  * 开关在最左，字变长它也不动。官方关闭可排队，不因别的设置在保存而锁住。 */
-function PanelFoot({props,openManage,tools}:{props:PanelProps;openManage:OpenManage;tools:boolean}):JSX.Element {
+function PanelFoot({props,openManage,tools,inBody}:{props:PanelProps;openManage:OpenManage;tools:boolean;inBody:boolean}):JSX.Element {
   const {view,officialPending:pending,officialError:error,onSetOfficial,onClearOfficialError}=props
   const row=view&&officialRow(view),still=pending===undefined
-  return <footer data-sfl="panel-foot" style={{minHeight:41,padding:'5px 10px 5px 14px'}}>
+  return <footer data-sfl="panel-foot" style={{minHeight:41,padding:inBody?'6px 6px 2px':'5px 10px 5px 14px'}}>
     {error&&<p className="sfl-field-error" role="alert" data-sfl="official-error" style={FOOT_LINE}>{tr(error)}
       {onClearOfficialError&&<button type="button" className="sfl-btn" onClick={onClearOfficialError}>{t('关闭提示','Dismiss')}</button>}</p>}
     {tools&&props.gateway&&<ToolsEntry call={props.gateway} onOpened={props.onSettingsOpened??props.onClose}/>}

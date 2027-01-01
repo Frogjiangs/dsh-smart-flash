@@ -161,23 +161,23 @@ function remainByGroup(view:LiveViewExt,diags:Diags,now:number):Map<string,Remai
 }
 
 /** What this build changed. */
-export const RELEASE={version:'0.9.15',notes:[
-  '在「加账号」粘贴服务商网页或 API 地址查套餐。复制配置时，填密钥前就能看到新账号是否只能存到 DSH。',
-  '百炼仅支持个人版 Token Plan。旧团队版配置的副本需自行核对套餐。保存后若仍显示旧账号，等列表刷新再点「重新核对」。',
-  '新对话预计用掉双倍套餐额度时，「自动」会提前提示。休眠后会重新核对本地时间。',
-  '回执显示实际应答的账号。同一毫秒里的请求分开列出，刷新后明细仍对应原请求。',
-  '订阅用完后，若已允许使用官方余额，会短暂等待其他窗口写完付款记录。等待时可以停止生成。记录无法核实时只用可用订阅。',
-  '限流命令保护新版文件，重置损坏文件前先备份。单独安装的命令行也请同步升级。',
-  '从 0.9.5 或更早版本升级时，请核对订阅地址和官方余额设置。更新完成后退出所有 DSH 再重开。',
+export const RELEASE={version:'0.9.18',notes:[
+  '多窗口手选订阅线路持锁按会话合并、上限扩至 2,000 个并优先淘汰已删会话；账号库单事务快照读且读不全不清除手选。',
+  '付款账本改增量索引与尾同步（兼容旧版回退）；明确 HTTP 拒绝撤销标记遇锁忙时短暂退避补撤并校验令牌防误删，无状态码传输错仍保守拦防重复扣费。',
+  '百炼个人版每分钟限流短冷却重试，不支持的旧团队版直接提示；按模型区分高峰提示并区分 MiMo 地区、拦下公司根域名误存。',
+  '休眠静默唤醒即撤旧预告；同毫秒回执滑窗不收起明细；6 天及以上、夏令时回拨（含排队倒计时）与跨年手选时刻显示更清晰。',
+  '280px 窄窗故障词优先、300%–400% 缩放底栏随滚动且焦点滚入可视区、交互目标 ≥24px 与唯一读屏标签；Shift+Tab 经过链接，DSH 0.4 设置跳转全入口确认。',
+  '网关 401 先排空大请求体、支持 /v1/models 只读分页与精确提示；命令行 scan/diag/status 兼容大配置、UTF-16 BOM 及合法混写/路径长模型名。',
+  '从 0.9.5 或更早版本升级时，请核对订阅地址和官方余额设置。单独安装的命令行也请同步升级。',
 ]}
 const RELEASE_EN:readonly string[]=[
-  'Paste a provider page or API URL in Add account. When copying settings, check before entering the key if the account can only be used in DSH.',
-  'Only Bailian Personal Token Plan keys are supported. Check the plan before using a Team copy. If an older account still appears, click Check again after the list refreshes.',
-  'Auto warns when a new chat is likely to use double quota. Schedules catch up on local time after sleep.',
-  'Receipts identify the account that answered. Requests in the same millisecond stay separate, and open details stay with the request after a refresh.',
-  'When your subscription runs out and you have allowed Official Balance, Smart Flash briefly waits for other windows to finish writing payment records. You can stop while it waits. Only subscriptions remain available if the record cannot be verified.',
-  'Limit commands protect newer files and back up damaged files before a reset. Update any separately installed CLI too.',
-  'Coming from 0.9.5 or earlier? Check your subscription URLs and Official Balance settings. Quit and reopen all DSH instances after updating.',
+  'Concurrent windows merge manual route picks per session up to 2,000 sessions with deleted-first eviction, and incomplete account reads keep custom picks.',
+  'The paid-step ledger uses an O(1) incremental index (byte-compatible on rollback); outright HTTP refusal cancels retry safely on lock contention with per-mark tokens while statusless errors stay fail-closed.',
+  'Bailian Personal per-minute limits use short retries and unsupported legacy Team plans say so directly; peak notices are model-aware, MiMo regions are distinguished, and company root domains are blocked.',
+  'Stale (>2 min) forecasts hide immediately on silent wake, 30-item receipt evictions keep open details intact, and 6-day, DST (including queued countdowns), and cross-year timestamps are disambiguated.',
+  '280 px fault lines lead with the fault, 300%–400% zoom scrolls the footer and keeps focused controls in view, interactive targets meet 24 px with unique labels, Shift+Tab walks links, and DSH 0.4 Settings navigation confirms opening.',
+  'Gateway drains large unauthorized bodies before 401, supports read-only /v1/models pagination and exact hints; CLI scan/diag/status handle large configs, UTF-16 BOMs, and mixed-case or slash-path custom model IDs.',
+  'Coming from 0.9.5 or earlier? Check your subscription URLs and Official Balance settings. Update any separately installed CLI too.',
 ]
 function RuntimeInfo({version}:{version:string|undefined}):JSX.Element|null {
   const [open,setOpen]=useState(false)

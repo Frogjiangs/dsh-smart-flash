@@ -141,7 +141,10 @@ async function local(row, settings, required, deps, clients, check) {
               (opts.tokenEnvVar && opts.tokenEnvVar !== DEFAULT_TOKEN_ENV ? ' --token-env ' + opts.tokenEnvVar : '') +
               (opts.images ? ' --images' : '') +
               (opts.contextWindow ? ' --context-window ' + opts.contextWindow : '') + (opts.maxOutputTokens ? ' --max-output-tokens ' + opts.maxOutputTokens : '')
-            const action = row.id === 'codex-cli' ? undefined
+            const action = row.id === 'codex-cli'
+              ? (settings.lang === 'zh'
+                ? '这份配置是旧版写的，遇到繁忙 Codex 会直接报错。运行 ' + command + ' 即可更新。'
+                : 'Written by an older version, where Codex gives up at the first busy answer. Update it with ' + command + '.')
               : (settings.lang === 'zh'
                 ? '这份配置是旧版写的。运行 ' + command + ' 即可更新。'
                 : 'Written by an older version. Update it with ' + command + '.')

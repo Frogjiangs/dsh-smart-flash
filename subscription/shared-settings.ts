@@ -1,12 +1,20 @@
-/** limit-modes.json and share-policy.json: what the owner set, in files without a revision that every DSH on this folder
- * writes. How they are read and checked, how another window's change is followed, and how one is written without putting
- * back what another window changed. */
+/** limit-modes.json, share-policy.json and picks.json: what the owner set, in files without a revision that every DSH on
+ * this folder writes. How they are read and checked, how another window's change is followed, and how one is written
+ * without putting back what another window changed. */
+import { dirname, join } from 'node:path'
 import { LIMIT_GUARD, type LimitMode } from '../src/endpoints.ts'
+import { isLivePickValue } from './channels.ts'
 import { stepWeight } from './choose.ts'
 import type { ShareEdit, ShareMode } from './contracts.ts'
 import { asObject, follower, layOver, updateState, type FileRetryOptions } from './files.ts'
 import type { LinesState, SharedSettings } from './lines-state.ts'
-import { finite, type ModesSnapshot, type SharePolicySnapshot } from './lines-types.ts'
+import { finite, type Choice, type ModesSnapshot, type PicksSnapshot, type SharePolicySnapshot } from './lines-types.ts'
+import { sessionTag } from './run-log.ts'
+
+/** Conversations whose pick is kept for the next start. */
+export const MAX_PICKS = 2_000
+/** Auto-revocation tombstones kept alongside picks so another window cannot revive a cleared pick. */
+export const MAX_CLEARED_PICKS = 1_000
 
 /** Accounts a state file may name: the technical bound only, never a cap on how many accounts are stacked. */
 const MAX_SHARE_ENTRIES = LIMIT_GUARD
@@ -85,9 +93,12 @@ export function applyShareEdit(state: LinesState, input: SharePolicyInput) {
   return { mode, weights: { ...weights, ...Object.fromEntries(patch) }, order }
 }
 
-/** The two files as last read or written here. What differs in the state now still waits for the disk. */
+/** The shared files as last read or written here. What differs in the state now still waits for the disk. */
+const picksFileOf = (state: LinesState) => state.d.file && join(dirname(state.d.file), 'picks.json')
 export const sharedOf = (state: LinesState): SharedSettings => state.shared ??= {
-  modes: state.modes, share: state.share, newModes: follower(state.d.modesFile), newShare: follower(state.d.sharePolicyFile),
+  modes: state.modes, share: state.share,
+  picks: clonePicksSnap({ picks: state.picks, cleared: state.clearedPicks }),
+  newModes: follower(state.d.modesFile), newShare: follower(state.d.sharePolicyFile), newPicks: follower(picksFileOf(state)),
 }
 /** Every version writes `groups`, empty too: a file without it is damaged, not another window's "all back to 自动". */
 const theirModes = (raw: unknown) => asObject(asObject(raw)?.groups) && parseModes(raw)
@@ -142,5 +153,260 @@ export function writeSetting(state: LinesState, what: 'modes' | 'share', file: s
   }, 2, opts)) return false
   if (what === 'share') state.share = accepted
   if (shared) Object.assign(shared, what === 'modes' ? { modes } : { share: accepted })
+  return true
+}
+
+type PickEntry = { kind: 'pick'; choice: Choice; at?: number } | { kind: 'cleared'; at: number } | undefined
+
+const clonePicked = (p: Choice['picked']): Choice['picked'] => p ? { ...p } : undefined
+const cloneChoice = (c: Choice): Choice => ({ pick: c.pick, ...c.picked ? { picked: clonePicked(c.picked) } : {} })
+const clonePicksSnap = (snap: { picks?: ReadonlyMap<string, Choice>; cleared?: ReadonlyMap<string, number> }): PicksSnapshot => ({
+  picks: new Map(snap.picks ? [...snap.picks].map(([k, v]) => [k, cloneChoice(v)]) : []),
+  cleared: new Map(snap.cleared ?? []),
+})
+export function trimMap<K, V>(map: Map<K, V>, max: number): void {
+  while (map.size > max) map.delete(map.keys().next().value!)
+}
+
+/** Collect session tags for currently open (non-disposed) sessions in this window. */
+export function openPickTags(state: LinesState): Set<string> {
+  const tags = new Set<string>()
+  for (const [id, s] of state.sessions ?? []) {
+    if (!s.disposed && !id.includes('\0')) tags.add(sessionTag(id))
+  }
+  for (const id of state.memPicks?.keys() ?? []) {
+    if (!id.includes('\0')) tags.add(sessionTag(id))
+  }
+  return tags
+}
+
+/** Evict over-cap picks oldest-first in 3 tiers: confirmed-deleted sessions (only when `liveTags` is reliably known),
+ * then sessions not currently open in this window, then hard-cap FIFO fallback. Never runs or queries under cap. */
+export function trimPicks(
+  picks: Map<string, Choice>,
+  max: number,
+  openTags?: ReadonlySet<string> | (() => ReadonlySet<string>),
+  liveTags?: ReadonlySet<string> | (() => ReadonlySet<string> | undefined),
+): void {
+  if (picks.size <= max) return
+  const open = typeof openTags === 'function' ? openTags() : openTags
+  let live: ReadonlySet<string> | undefined
+  try { live = typeof liveTags === 'function' ? liveTags() : liveTags } catch { live = undefined }
+  if (live !== undefined) {
+    for (const tag of [...picks.keys()]) {
+      if (picks.size <= max) return
+      if (!live.has(tag) && !open?.has(tag)) picks.delete(tag)
+    }
+  }
+  if (open !== undefined && open.size > 0) {
+    for (const tag of [...picks.keys()]) {
+      if (picks.size <= max) return
+      if (!open.has(tag)) picks.delete(tag)
+    }
+  }
+  trimMap(picks, max)
+}
+
+/** picks.json's rows; one that does not read as a pick is left out. */
+export function parsePicks(raw: Record<string, unknown> | undefined): [string, Choice][] {
+  const rows: unknown[] = Array.isArray(raw?.picks) ? raw.picks.slice(-MAX_PICKS) : []
+  return rows.flatMap((row): [string, Choice][] => {
+    const [tag, choice] = Array.isArray(row) ? row as unknown[] : []
+    const { pick, picked } = asObject(choice) ?? {}, { by, at, note } = asObject(picked) ?? {}
+    if (typeof tag !== 'string' || !isLivePickValue(pick)) return []
+    if (by === 'fallback') return [[tag, { pick, picked: { by, ...typeof note === 'string' ? { note } : {} } }]]
+    return finite(at) ? [[tag, { pick, picked: { ...by === 'user' ? { by } : {}, at } }]] : []
+  })
+}
+
+/** Timestamped auto revocations stored alongside picks so another window cannot revive a cleared pick. */
+export function parseClearedPicks(raw: Record<string, unknown> | undefined): [string, number][] {
+  const rows: unknown[] = Array.isArray(raw?.cleared) ? raw.cleared.slice(-MAX_CLEARED_PICKS) : []
+  return rows.flatMap((row): [string, number][] => {
+    const [tag, at] = Array.isArray(row) ? row as unknown[] : []
+    return typeof tag === 'string' && finite(at) ? [[tag, at]] : []
+  })
+}
+
+function normalizePicksSnap(raw: Record<string, unknown> | undefined): PicksSnapshot {
+  const picks = new Map(parsePicks(raw))
+  const cleared = new Map(parseClearedPicks(raw))
+  for (const [tag, clearedAt] of [...cleared]) {
+    const c = picks.get(tag)
+    if (!c) continue
+    const pickAt = c.picked && 'at' in c.picked ? c.picked.at : undefined
+    if (pickAt !== undefined && pickAt > clearedAt) cleared.delete(tag)
+    else picks.delete(tag)
+  }
+  return { picks, cleared }
+}
+
+/** Read startup picks.json (0.9.15/0.9.9 files omit `cleared`). */
+export const loadPicksSnap = (raw: Record<string, unknown> | undefined): PicksSnapshot => normalizePicksSnap(raw)
+
+const theirPicks = (raw: unknown): PicksSnapshot | undefined => {
+  const obj = asObject(raw)
+  return obj?.version === 1 && Array.isArray(obj.picks) ? normalizePicksSnap(obj) : undefined
+}
+
+const entryOf = (snap: PicksSnapshot, tag: string): PickEntry => {
+  const c = snap.picks.get(tag)
+  if (c) return { kind: 'pick', choice: c, at: c.picked && 'at' in c.picked ? c.picked.at : undefined }
+  const at = snap.cleared.get(tag)
+  return at !== undefined ? { kind: 'cleared', at } : undefined
+}
+
+function sameChoice(a: Choice | undefined, b: Choice | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b || a.pick !== b.pick) return false
+  const pa = a.picked, pb = b.picked
+  if (pa === pb) return true
+  if (!pa || !pb || pa.by !== pb.by) return false
+  if (pa.by === 'fallback' && pb.by === 'fallback') return pa.note === pb.note
+  return 'at' in pa && 'at' in pb && pa.at === pb.at
+}
+
+function sameEntry(a: PickEntry, b: PickEntry): boolean {
+  if (a === b) return true
+  if (!a || !b || a.kind !== b.kind) return false
+  return a.kind === 'cleared' ? a.at === (b as { kind: 'cleared'; at: number }).at
+    : sameChoice(a.choice, (b as { kind: 'pick'; choice: Choice }).choice)
+}
+
+function samePicksSnap(a: PicksSnapshot, b: PicksSnapshot): boolean {
+  if (a.picks.size !== b.picks.size || a.cleared.size !== b.cleared.size) return false
+  for (const [k, v] of a.picks) if (!sameChoice(v, b.picks.get(k))) return false
+  for (const [k, v] of a.cleared) if (b.cleared.get(k) !== v) return false
+  return true
+}
+
+function mergePickEntry(b: PickEntry, d: PickEntry, o: PickEntry): PickEntry {
+  if (sameEntry(o, b)) return d
+  if (sameEntry(d, b)) return o
+  if (d === undefined) return o
+  if (o === undefined) return d
+  if (d.at !== undefined && o.at !== undefined) {
+    if (o.at !== d.at) return o.at > d.at ? o : d
+    if (o.kind === 'cleared' && d.kind !== 'cleared') return o
+    return d
+  }
+  if (d.at !== undefined) return d
+  if (o.at !== undefined) return o
+  return d
+}
+
+function mergePicks(
+  base: PicksSnapshot,
+  disk: PicksSnapshot,
+  ours: PicksSnapshot,
+  openTags?: () => ReadonlySet<string>,
+  liveTags?: () => ReadonlySet<string> | undefined,
+): PicksSnapshot {
+  const picks = new Map<string, Choice>(), cleared = new Map<string, number>()
+  const resolved = new Map<string, { entry: PickEntry; fromOurs: boolean }>()
+  for (const tag of new Set([...base.picks.keys(), ...base.cleared.keys(), ...disk.picks.keys(), ...disk.cleared.keys(), ...ours.picks.keys(), ...ours.cleared.keys()])) {
+    const b = entryOf(base, tag), d = entryOf(disk, tag), o = entryOf(ours, tag)
+    const entry = mergePickEntry(b, d, o)
+    if (entry) resolved.set(tag, { entry, fromOurs: !sameEntry(o, b) && sameEntry(entry, o) && !sameEntry(entry, d) })
+  }
+  for (const tag of disk.picks.keys()) {
+    const r = resolved.get(tag)
+    if (r && !r.fromOurs && r.entry?.kind === 'pick') picks.set(tag, cloneChoice(r.entry.choice))
+  }
+  for (const tag of ours.picks.keys()) {
+    const r = resolved.get(tag)
+    if (r && r.entry?.kind === 'pick' && !picks.has(tag)) picks.set(tag, cloneChoice(r.entry.choice))
+  }
+  for (const tag of disk.cleared.keys()) {
+    const r = resolved.get(tag)
+    if (r && !r.fromOurs && r.entry?.kind === 'cleared') cleared.set(tag, r.entry.at)
+  }
+  for (const tag of ours.cleared.keys()) {
+    const r = resolved.get(tag)
+    if (r && r.entry?.kind === 'cleared' && !cleared.has(tag)) cleared.set(tag, r.entry.at)
+  }
+  trimPicks(picks, MAX_PICKS, openTags, liveTags)
+  trimMap(cleared, MAX_CLEARED_PICKS)
+  return { picks, cleared }
+}
+
+function syncSessionsFromPicks(state: LinesState, prev: PicksSnapshot, next: PicksSnapshot): void {
+  const apply = (id: string, target: Choice, allowDeleteMem: boolean) => {
+    if (target.picked?.by === 't3') return
+    const tag = sessionTag(id), before = entryOf(prev, tag), after = entryOf(next, tag)
+    if (sameEntry(before, after)) return
+    const ownAt = target.picked && 'at' in target.picked ? target.picked.at : undefined
+    if (after?.kind === 'pick') {
+      if (ownAt !== undefined && after.at !== undefined && ownAt > after.at) return
+      target.pick = after.choice.pick
+      target.picked = clonePicked(after.choice.picked)
+      if (allowDeleteMem) state.memPicks?.delete(id)
+    } else if (after?.kind === 'cleared') {
+      if (ownAt !== undefined && ownAt > after.at) return
+      target.pick = 'auto'
+      delete target.picked
+      if (allowDeleteMem) state.memPicks?.delete(id)
+    }
+  }
+  for (const [id, s] of state.sessions ?? []) apply(id, s, true)
+  for (const [id, m] of [...state.memPicks ?? []]) {
+    apply(id, m, false)
+    if (m.pick === 'auto' && m.picked === undefined && m.follow === undefined) state.memPicks.delete(id)
+  }
+}
+
+const serializePicks = (snap: PicksSnapshot) => ({
+  version: 1,
+  picks: [...snap.picks],
+  ...snap.cleared.size ? { cleared: [...snap.cleared] } : {},
+})
+
+/** Follow picks written by another DSH window without losing unsaved local changes. */
+export function followPicks(state: LinesState): boolean {
+  const saved = sharedOf(state), theirs = theirPicks(saved.newPicks())
+  if (!theirs) return false
+  const prev: PicksSnapshot = { picks: state.picks ?? new Map(), cleared: state.clearedPicks ?? new Map() }
+  const openTags = () => openPickTags(state), liveTags = () => state.d?.liveSessionTags?.()
+  const next = mergePicks(saved.picks, theirs, prev, openTags, liveTags), moved = !samePicksSnap(prev, next)
+  saved.picks = clonePicksSnap(theirs)
+  if (moved) {
+    state.picks = next.picks
+    state.clearedPicks = next.cleared
+    syncSessionsFromPicks(state, prev, next)
+  }
+  return moved
+}
+
+/** Merge local pick changes with what another DSH wrote on disk and atomically replace picks.json. */
+export function writePicks(state: LinesState, file: string, opts?: FileRetryOptions): boolean {
+  const shared = state.shared
+  const picks = state.picks ?? new Map<string, Choice>(), cleared = state.clearedPicks ?? new Map<string, number>()
+  const openTags = () => openPickTags(state), liveTags = () => state.d?.liveSessionTags?.()
+  if (!shared) {
+    const trimmed = clonePicksSnap({ picks, cleared })
+    trimPicks(trimmed.picks, MAX_PICKS, openTags, liveTags)
+    trimMap(trimmed.cleared, MAX_CLEARED_PICKS)
+    return updateState(file, () => serializePicks(trimmed), undefined, opts)
+  }
+  const prev: PicksSnapshot = { picks, cleared }
+  let written = clonePicksSnap(prev)
+  if (!updateState(file, now => {
+    const theirs = theirPicks(now)
+    if (theirs) {
+      written = mergePicks(shared.picks, theirs, prev, openTags, liveTags)
+    } else {
+      written = clonePicksSnap(prev)
+      trimPicks(written.picks, MAX_PICKS, openTags, liveTags)
+      trimMap(written.cleared, MAX_CLEARED_PICKS)
+    }
+    return serializePicks(written)
+  }, undefined, opts)) return false
+  const moved = !samePicksSnap(prev, written)
+  shared.picks = clonePicksSnap(written)
+  if (moved) {
+    state.picks = written.picks
+    state.clearedPicks = written.cleared
+    syncSessionsFromPicks(state, prev, written)
+  }
   return true
 }

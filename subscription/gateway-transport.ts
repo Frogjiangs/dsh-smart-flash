@@ -111,7 +111,7 @@ export function createGatewayTransport(io = {
       signal.throwIfAborted()
       const status = response.statusCode
       if (status !== 200) {
-        const planQuota = Boolean(product.dailyModelCapRest || product.quotaErrorCodes)
+        const planQuota = Boolean(product.dailyModelCapRest || product.quotaErrorCodes?.some(c => c !== 'insufficient_quota'))
           && (status === 400 || status === 402 || status === 403 || status === 429 || (status === 404 && product.quotaErrorCodes?.includes('quote_exceeded')))
         const reason = status === 400 || status === 413 || status === 415 || status === 422 || planQuota
           ? await beginning(response) : undefined
@@ -123,7 +123,7 @@ export function createGatewayTransport(io = {
         const rest = planQuota ? matchPlanQuotaRest(product, target.model, { status, message: reason ?? '', providerRetryAfterMs: retryMs }) : undefined
         if (rest) {
           throw Object.assign(Error('UPSTREAM_REFUSED'), { refused: true, status: 429, quota: true,
-            retryMs: rest.retryMs, ...(!retryMs && product.quotaErrorCodes?.some(c => c === 'quote_exceeded' || c === 'insufficient_quota') && { guess: true }),
+            retryMs: rest.retryMs, ...(!retryMs && product.quotaErrorCodes?.includes('quote_exceeded') && { guess: true }),
             ...(rest.ofModel && { ofModel: true as const }) })
         }
         if (status === 400 || status === 413 || status === 415 || status === 422) {

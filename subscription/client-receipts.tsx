@@ -4,10 +4,12 @@ import {isEn,t,tr,trOpt,useLocale} from './client-i18n.ts'
 import type {HomePosition,ReceiptFilter} from './client-panel-types.ts'
 import type {LiveRoute} from './contracts.ts'
 import {
-  accountName,clock,displayGroupLabel,isAuxiliaryReceipt,isOfficialBalanceRoute,isPaygRoute,isSettledState,isUnnamed,nonnegative,receiptHint,recentReceipts,
+  accountName,clock,displayGroupLabel,isAuxiliaryReceipt,isOfficialBalanceRoute,isPaygRoute,isSettledState,isUnnamed,nonnegative,receiptHint,
   refusalName,refusalStands,refusalTone,retryAfterText,routeName,routeReasonName,stateText,stateTone,tokenLine,tokens,
   type DispatchFact,type LiveReceiptExt,type LiveViewExt,type SessionFacts,
 } from './client-live.tsx'
+import {reconcileReceiptKeys,receiptSets,type ReceiptKeyState,type ReceiptSets} from './client-receipt-keys.ts'
+export {receiptSets,type ReceiptSets}
 import {endpointLabel} from './client-cells.tsx'
 import {recordedAccount} from './client-route-label.ts'
 import {hasSharedAccountCache,knownModelId} from './profiles/builtin.ts'
@@ -101,15 +103,22 @@ function effortNote(effort?:string):JSX.Element|null {
 }
 
 /** 这一步自己会接着来的几种；密钥、权限、地区、模型名、欠费要人动手，照旧写去哪儿处理。 */
-/** A receipt refers to the send, even when the slot was reserved before midnight. */
-function RequestTime({at,inline=false}:{at?:number;inline?:boolean}):JSX.Element{
+function formatRequestTime(at?:number){
   const d=new Date(at??NaN)
   const stamp=Number.isFinite(d.getTime())?clock(at,true):undefined
-  if(!stamp)return <span className="sfl-mute">—</span>
+  if(!stamp)return undefined
   const day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')
   const now=new Date(Date.now()),today=d.toDateString()===now.toDateString()
   const label=today?'':d.getFullYear()!==now.getFullYear()?day
     :isEn()?d.toLocaleDateString('en-US',{month:'short',day:'numeric'}):`${d.getMonth()+1}月${d.getDate()}日`
+  return {d,stamp,day,label,text:label?`${label} ${stamp}`:stamp}
+}
+
+/** A receipt refers to the send, even when the slot was reserved before midnight. */
+function RequestTime({at,inline=false}:{at?:number;inline?:boolean}):JSX.Element{
+  const info=formatRequestTime(at)
+  if(!info)return <span className="sfl-mute">—</span>
+  const {d,stamp,day,label}=info
   return <time className={inline?'sfl-mute':'sfl-mute sfl-receipt-time'} dateTime={d.toISOString()} title={day+' '+stamp}>
     {label&&<>{label} {inline?null:<br/>}</>}{stamp}</time>
 }
@@ -171,25 +180,8 @@ export function SentFacts({view,facts,waiting,told,inactive}:SessionProps&{waiti
 }
 
 /** 本地先筛选再分页，失败数同顶栏。 */
-const RECEIPT_KEEP=30
 const RECEIPT_PAGE=10
-const ISSUE_STATES:ReadonlySet<string>=new Set(['refused','unknown','unsent','error','failed'])
-const isIssueReceipt=(r:LiveReceiptExt):boolean=>typeof r.state==='string'&&ISSUE_STATES.has(r.state)
 const filterName=(key:ReceiptFilter)=>key==='all'?t('全部','All'):key==='main'?t('主请求','Main requests'):t('没成功','Unsuccessful')
-
-type ReceiptRow=LiveReceiptExt&{rowKey:string}
-export type ReceiptSets={all:ReceiptRow[];mainRows:ReceiptRow[];issueRows:ReceiptRow[]}
-export function receiptSets(view:LiveViewExt):ReceiptSets {
-  // Number ties oldest first, before filtering. An inserted row must not inherit an open estimate.
-  const occurrences=new Map<string,number>()
-  const all=recentReceipts(view,RECEIPT_KEEP).reverse().map(r=>{
-    const id=JSON.stringify([r.at,r.endpointId,r.route,r.localSequence])
-    const n=occurrences.get(id)??0
-    occurrences.set(id,n+1)
-    return {...r,rowKey:id+':'+n}
-  }).reverse()
-  return {all,mainRows:all.filter(r=>!isAuxiliaryReceipt(r)),issueRows:all.filter(isIssueReceipt)}
-}
 
 type Source='jump-issues'|'jump-receipts'
 export type IssueJump={current:((source:Source)=>void)|null}
@@ -203,7 +195,7 @@ function balanceChoice(r:LiveReceiptExt):string|undefined {
 }
 
 /** 按本笔记录说明拒绝原因、等待时间、用量和选路原因。 */
-function ReceiptDetail({receipt:r}:{receipt:LiveReceiptExt}):JSX.Element|null {
+function ReceiptDetail({receipt:r,context}:{receipt:LiveReceiptExt;context?:string}):JSX.Element|null {
   const missing=!nonnegative(r.input)&&!nonnegative(r.output),showUsage=!missing||isSettledState(r.state)
   const refusal=trOpt(refusalName(r.refusal,r.provider,r.tokenLimit)),reason=refusal?t('原因：','Reason: ')+refusal:r.state==='refused'?t('没记下原因','No reason recorded'):undefined
   const causeTone=r.state==='refused'?refusalTone(r.refusal):'warn',wait=trOpt(retryAfterText(r)),choice=balanceChoice(r)
@@ -221,7 +213,7 @@ function ReceiptDetail({receipt:r}:{receipt:LiveReceiptExt}):JSX.Element|null {
       {showUsage&&<span className={missing?'sfl-mute':undefined}>{tr(tokenLine(r.input,r.output,r.cacheRead))}</span>}
       {showUsage&&why?' ':null}{why&&<span className="sfl-receipt-why" data-sfl={choice?'balance-pick':'route-reason'}>{why}</span>}</span>}
     {estimate&&<details className="sfl-topo-details" data-sfl={estimate.detail?'receipt-estimate':'receipt-unpriced'}>
-      <summary>{estimate.summary}</summary>
+      <summary aria-label={context?`${estimate.summary} · ${context}`:undefined}>{estimate.summary}</summary>
       <span>{estimate.basis}</span>
     </details>}
   </div>
@@ -407,6 +399,9 @@ export function ReceiptList({view,facts,sets,jump,position}:SessionProps&{sets:R
     landed.current=titleRef.current?.ownerDocument.activeElement===titleRef.current?request.source:null
   },[request])
   const {all,mainRows,issueRows}=sets
+  const keyStateRef=useRef<ReceiptKeyState>({entries:[],seq:0})
+  const reconciled=reconcileReceiptKeys(keyStateRef.current,all)
+  useLayoutEffect(()=>{keyStateRef.current=reconciled.state},[reconciled.state])
   const offerMain=mainRows.length>0&&mainRows.length<all.length
   const offerIssues=issueRows.length>0&&issueRows.length<all.length
   const showFilters=all.length>0&&(offerMain||offerIssues||filter!=='all')
@@ -452,17 +447,28 @@ export function ReceiptList({view,facts,sets,jump,position}:SessionProps&{sets:R
       {facts.auxiliaryInFlight?t('在跑','Running'):tr(stateText(aux.state))}{t('，不算对话',', excluded from chat totals')}</p>}
     {filter!=='all'&&all.length>0&&matched.length===0&&<p className="sfl-note" role="status" data-sfl="receipt-filter-empty">
       {t(`这一类没有记录。点「全部」看全部 ${all.length} 条。`,`No matching requests. Select All to see all ${all.length}.`)}</p>}
-    {rows.length>0&&<ol id={listId}>{rows.map(r=>{
-      const isAux=isAuxiliaryReceipt(r),{name,tip,showBadge}=receiptDisplay(r,view)
-      return <li key={r.rowKey} data-sfl="receipt-row" data-sfl-aux={isAux?'true':undefined}>
-        <RequestTime at={r.sentAt??r.at}/>
-        <span className="sfl-receipt-summary">
-          <span className="sfl-receipt-head" title={tip}>{isAux&&<span className="sfl-mute">{t('标题、摘要等 · ','Titles, summaries and more · ')}</span>}{name}</span>
-          <span className="sfl-receipt-tags">{showBadge&&<> <Tag tone="warn" data-sfl="receipt-official">{t('官方余额','Official Balance')}</Tag></>}<ResultTag fact={r}/></span>
-        </span>
-        <ReceiptDetail receipt={r}/>
-      </li>
-    })}</ol>}
+    {rows.length>0&&(()=>{
+      const items=rows.map(r=>{
+        const isAux=isAuxiliaryReceipt(r),disp=receiptDisplay(r,view),at=r.sentAt??r.at
+        const base=[disp.name,formatRequestTime(at)?.text].filter(Boolean).join(' · ')
+        return {r,isAux,disp,at,base}
+      })
+      const totals=new Map<string,number>(),seen=new Map<string,number>()
+      for(const it of items)totals.set(it.base,(totals.get(it.base)??0)+1)
+      return <ol id={listId}>{items.map(({r,isAux,disp:{name,tip,showBadge},at,base})=>{
+        const nth=(seen.get(base)??0)+1
+        seen.set(base,nth)
+        const context=(totals.get(base)??0)>1?`${base} · ${t(`第 ${nth} 条`,`#${nth}`)}`:base
+        return <li key={reconciled.keys.get(r)??r.rowKey} data-sfl="receipt-row" data-sfl-aux={isAux?'true':undefined}>
+          <RequestTime at={at}/>
+          <span className="sfl-receipt-summary">
+            <span className="sfl-receipt-head" title={tip}>{isAux&&<span className="sfl-mute">{t('标题、摘要等 · ','Titles, summaries and more · ')}</span>}{name}</span>
+            <span className="sfl-receipt-tags">{showBadge&&<> <Tag tone="warn" data-sfl="receipt-official">{t('官方余额','Official Balance')}</Tag></>}<ResultTag fact={r}/></span>
+          </span>
+          <ReceiptDetail receipt={r} context={context}/>
+        </li>
+      })}</ol>
+    })()}
     {rest>0&&<button type="button" className="sfl-btn sfl-receipt-more" data-sfl="receipt-more"
       aria-expanded={expanded} aria-controls={listId} onClick={e=>{
         const btn=e.currentTarget

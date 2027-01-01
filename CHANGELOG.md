@@ -3,9 +3,41 @@
 <!-- 格式固定，GitHub Release 正文和文档站时间线从这里自动生成：新版在上；每版「## [版本] - 日期」，下面先「### 中文」后「### English」；各以一行加粗的一句话开头，再列条目，先写用户最能感到的。
      Fixed format, used to generate GitHub Releases and the site timeline: newest first; "## [version] - date", then "### 中文" and "### English"; each starts with one bold line, then items, most noticeable first. -->
 
-0.6.13 是第一个公开版本。0.6.14 到 0.8.0、0.9.6、0.9.8、0.9.10 到 0.9.14 仅供开发，改动随下一次公开发行交付。
+0.6.13 是第一个公开版本。0.6.14 到 0.8.0、0.9.6、0.9.8、0.9.10 到 0.9.14、0.9.16、0.9.17 仅供开发，改动随下一次公开发行交付。
 
-0.6.13 was the first public release. Changes from internal builds 0.6.14 through 0.8.0, 0.9.6, 0.9.8 and 0.9.10 through 0.9.14 ship in the public release that follows each.
+0.6.13 was the first public release. Changes from internal builds 0.6.14 through 0.8.0, 0.9.6, 0.9.8, 0.9.10 through 0.9.14, 0.9.16 and 0.9.17 ship in the public release that follows each.
+
+## [0.9.18] - 2027-01-01
+
+### 中文
+
+**多窗口手选线路不再互相覆盖，官方余额记录更稳更快，窄窗、缩放、时区与命令行排查更清晰。**
+
+- 多个 DSH 窗口各自为不同会话手选订阅线路时，改用持锁按会话合并写入，切回「自动」也会记录撤销时间，避免重启后旧手选丢失或被救活；手选上限扩至 2,000 个会话，超限时优先淘汰已确认删除的会话而非正在使用的会话，同时兼容旧版回退；账号库读取纳入单一只读事务快照，且读不全时不再清除自定义订阅手选。
+- 付款账本改为内存增量索引与同文件尾追加同步，万级历史记录下无需反复全量重读，且文件格式与检查点保持逐字节向后兼容；启动时安全清理崩溃残留的孤立临时文件，写入临时名带随机后缀与冲突重试。
+- 官方余额收到明确拒绝（如 429 限流等确认未扣费状态）后若撤销标记遇锁忙，会在本机内存中短暂重试并校验本次写入令牌，超窗按「付款记录正忙」保守结束，重做前先补撤且绝不误删其他窗口的新付款；无明确 HTTP 状态码的断连或传输错误仍保守保留标记，防止重复扣费。
+- 百炼个人版遇到每分钟字数或频次限流（`429 insufficient_quota`）时改走短冷却自动重试，不再误按当天额度用完休息；真实欠费停用或持续额度用尽仍会停用休息，绝不启用按量扣费。地址不符或提供商已移除的旧团队版和不支持套餐，尝试重新打开时会直接说明该套餐暂不支持接入，同时保留关闭和移除能力。
+- 套餐说明按模型区分是否已核实高峰扣额（保留 NanoGPT 六种 `v4-flash-latest` 全天 ×1 核实）；区分小米 MiMo 新加坡（`token-plan-sgp`）与阿姆斯特丹（`token-plan-ams`）外层提示，英文界面为仅中文文档链接标明语言；拦截 `aliyun.com`、`baidu.com`、`tencent.com`、`volcengine.com`、`mi.com` 根域名被误存为对话接口，并支持「阶跃stepplan」连写搜索。
+- 电脑休眠唤醒且未触发窗口焦点时，超过 2 分钟的新对话旧线路预告会立即撤下并显示更新中，不增加本机轮询或上游查询；最近 30 条回执窗口里同毫秒记录被挤出时，保留记录已展开的估算明细不再收起或错位；6 天及以上或跨日同星期的恢复时刻改显月日，24 小时内跨夏令时偏移的恢复、重置、排队倒计时与网关拒绝语附带紧凑 `UTC±H` 偏移，跨年手选记录显示完整年份。
+- 面板窄窗（280 px）故障状态行改为故障词优先、长名称截断悬停显全文；300%–400% 缩放或极矮视口下底栏随主体滚动腾出阅读区，且底栏焦点恢复后同步滚入可视区不裁边；交互按钮与折叠摘要点击高度统一达到至少 24 px，并为重名摘要与链接补齐区分路线/账号/时刻的读屏标签；`Shift+Tab` 顺序经过面板链接；DSH 0.4 原生设置跳转全入口确认目标页已打开，菜单兜底仅限设置弹窗内按钮，不会误点聊天正文同名链接。
+- 本机网关收到携带大请求体（3–10 MB）的失效令牌请求时，会在上限内收完请求体再返回 401；`GET /v1/models` 支持只读 `limit`、`after_id` 与 `beta=true` 过滤，并为 `ORIGIN_DENIED`、`PROXY_DENIED`、`NOT_FOUND`、`INVALID_TARGET`、`INVALID_REQUEST` 提供精确双语脱敏提示。
+- `smart-flash scan` 与 `diag` 隔离单个不可读目录、区分主目录外路径与真实 `unsafe-link`、分块扫描超 256 KiB 配置并统一支持 UTF-16 LE/BE BOM；`status` 放行合法混写多段长模型名、路径模型名与含 `-hf-`/`-ak-` 自定义模型名并逐行过滤疑似密钥；`doctor` 为旧版 `codex-cli` 保留自定义参数，文档同步补清 `--offline` 与 `caps` 主目录安全边界；`diag` 识别全部 72 个目录客户端名称。请同步升级单独安装的[全局命令行](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.18/docs/CLI-REFERENCE.zh-CN.md#caps)。
+- **从 0.9.0–0.9.5 直接升级？** 请先核对[订阅地址和官方余额的变化](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.18/docs/INSTALL.zh-CN.md#更新)，保留当前版本的 `.tgz`。即使开着自动更新，也需要点一次「更新」。如果更新中断或提示版本不一致，请先[装回原包](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.18/docs/TROUBLESHOOTING.zh-CN.md#更新后插件不见了)。
+
+### English
+
+**Keep hand-picked routes across windows, speed up and harden Official Balance records, and improve narrow-window, zoom, DST, gateway, and CLI reliability.**
+
+- Manual route picks merge per session under the settings lock with timestamped auto revocations so concurrent DSH windows no longer overwrite each other on restart. The pick cap expands to 2,000 sessions with deleted-first over-cap eviction while keeping `picks.json` backward-compatible; account database reads run in a single read-only snapshot transaction and incomplete reads no longer wipe custom picks.
+- The paid-step ledger adds an incremental in-memory index, `Hash.copy()` running digests, and same-inode tail-sync so 50k-entry histories avoid repeated full-file reloads while remaining byte-for-byte compatible with 0.9.15 rollback. Atomic temp writes add random suffixes with `EEXIST` retries, and startup safely prunes dead-PID stale temp files.
+- When an outright HTTP refusal on Official Balance (such as `429`) hits a busy payment lock while releasing the mark, Smart Flash retries briefly in memory with a per-mark timestamp token, ends conservatively as busy if contention persists, and flushes before redo without ever deleting another window’s newer charge. Statusless transport failures remain fail-closed to prevent duplicate charges.
+- Bailian Personal `429 insufficient_quota` per-minute rate limits use short backoff retries instead of resting until UTC+8 midnight while confirmed billing refusals and sustained exhaustion still pause without pay-as-you-go. Reopening a legacy Team or unsupported plan with a mismatched URL or removed provider now states directly that the plan is unsupported while keeping disable and remove available.
+- Plan summaries note unverified peak-hour rules by model without contradicting NanoGPT’s six confirmed all-day 1× `v4-flash-latest` variants. MiMo SGP (`token-plan-sgp`) and AMS (`token-plan-ams`) show distinct outer notes, English UI labels Chinese-only overseas links, company root domains (`aliyun.com`, `baidu.com`, `tencent.com`, `volcengine.com`, `mi.com`) cannot be saved as custom chat endpoints, and concatenated `阶跃stepplan` search finds StepFun plans.
+- After sleep without a focus event, new-chat forecasts older than two minutes hide immediately with zero extra polling or upstream checks. Evicting one of two same-millisecond receipts from the 30-item list keeps surviving open details intact. Recovery times at 6+ days or on the same weekday use month-day, times crossing a DST offset within 24 hours append a compact `UTC±H` tag (in recovery, reset, queued countdowns, and gateway refusals), and cross-year manual-pick notes include the full year.
+- At 280 px, fault status lines put the fault word first and clipped labels reveal full text on hover; at 300%–400% zoom or short viewports, the panel footer scrolls with the body to reclaim reading space and scrolls any focused footer control into view cleanly; interactive targets and disclosure summaries meet a 24 px minimum height with unique route/account/time/version accessible names; `Shift+Tab` steps cleanly through panel links; and DSH 0.4 native Settings navigation confirms the target section opened across all entry points while menu fallback stays scoped inside the Settings dialog.
+- The local gateway drains unauthorized 3–10 MB bodies within strict bounds before returning `401`, supports read-only `limit`, `after_id`, and `beta=true` parameters on `GET /v1/models`, and maps `ORIGIN_DENIED`, `PROXY_DENIED`, `NOT_FOUND`, `INVALID_TARGET`, and `INVALID_REQUEST` to exact sanitized bilingual hints.
+- `smart-flash scan` and `diag` isolate single unreadable folders, separate outside-`$HOME` paths from real in-home `unsafe-link` findings, stream configs past 256 KiB up to a safe cap, and handle UTF-16 LE/BE BOM configs consistently with `doctor`. `status` accepts legitimate mixed-case multi-segment, slash-path, and `-hf-`/`-ak-` custom model IDs while filtering credential-like rows individually; `doctor` keeps custom flags for legacy `codex-cli` and documents `--offline` and `caps` `$HOME` boundaries; `diag` lists all 72 catalog client names. Update any separately installed [global CLI](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.18/docs/CLI-REFERENCE.md#caps) too.
+- **Upgrading directly from 0.9.0–0.9.5?** Review the [subscription URL and Official Balance changes](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.18/docs/INSTALL.md#update) and keep the current `.tgz`. Click **Update** once even with auto-update on. If the update is interrupted or the versions differ, [restore the previous package](https://github.com/Frogjiangs/dsh-smart-flash/blob/v0.9.18/docs/TROUBLESHOOTING.md#the-plugin-is-gone-after-an-update).
 
 ## [0.9.15] - 2027-01-01
 

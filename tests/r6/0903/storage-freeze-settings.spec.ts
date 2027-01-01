@@ -16,6 +16,7 @@ import { createUpdates } from '../../../subscription/updates.ts'
 import { createDifferences } from '../../../subscription/differences.ts'
 import { readState, writeState } from '../../../subscription/files.ts'
 import { parsePicks } from '../../../subscription/sessions.ts'
+import { MAX_PICKS } from '../../../subscription/shared-settings.ts'
 
 let root: string
 const now = Date.UTC(2026, 11, 20, 12)
@@ -128,9 +129,9 @@ it.each(['primary', 'backup', 'future'])('line limits, learned state, share poli
   if (source === 'future') for (const key of Object.keys(seed)) expect(text(key)).toBe(future)
 })
 
-it('picks restore only the latest 200 tagged choices', () => {
-  const picks = Array.from({ length: 205 }, (_, i) => [sessionTag(String(i)), { pick: 'go', picked: { at: i } }])
-  expect(parsePicks({ version: 1, picks })).toEqual(picks.slice(-200))
+it(`picks restore only the latest ${MAX_PICKS} tagged choices`, () => {
+  const picks = Array.from({ length: MAX_PICKS + 5 }, (_, i) => [sessionTag(String(i)), { pick: 'go', picked: { at: i } }])
+  expect(parsePicks({ version: 1, picks })).toEqual(picks.slice(-MAX_PICKS))
 })
 
 it.each(['primary', 'side'])('an official OFF on the %s survives startup with a newer main file', location => {

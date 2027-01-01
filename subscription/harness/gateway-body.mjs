@@ -1,22 +1,65 @@
 import { validateGatewayHop } from './anti-loop.mjs'
 
 /** Takes a request that will be refused and drops it, within reason. A tool that is still sending would lose the answer. */
-export async function dropBody(req, limit) {
-  let bytes = 0
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) if ((bytes += chunk.length) > limit * 8) return
+export async function dropBody(req, limit, { maxBytes = limit * 8, timeoutMs, idleMs, signal } = {}) {
+  if (req.complete || req.readableEnded) return true
+  if (signal?.aborted || req.destroyed) return false
+  if (Number(req.headers?.['content-length']) > maxBytes) return false
+  return new Promise(resolve => {
+    let bytes = 0, done = false, totalTimer, idleTimer
+    const finish = complete => {
+      if (done) return
+      done = true
+      clearTimeout(totalTimer)
+      clearTimeout(idleTimer)
+      req.off('data', onData)
+      req.off('end', onEnd)
+      req.off('close', onClose)
+      req.off('error', onError)
+      signal?.removeEventListener('abort', onAbort)
+      if (!complete && !req.complete && !req.destroyed) req.pause?.()
+      resolve(complete)
+    }
+    const resetIdle = () => {
+      if (!(idleMs > 0)) return
+      clearTimeout(idleTimer)
+      idleTimer = setTimeout(() => finish(false), idleMs)
+      idleTimer.unref?.()
+    }
+    const onData = chunk => {
+      if ((bytes += chunk.length) > maxBytes) return finish(false)
+      resetIdle()
+    }
+    const onEnd = () => finish(true)
+    const onClose = () => finish(Boolean(req.complete || req.readableEnded))
+    const onError = () => finish(false)
+    const onAbort = () => finish(false)
+    if (timeoutMs > 0) {
+      totalTimer = setTimeout(() => finish(false), timeoutMs)
+      totalTimer.unref?.()
+    }
+    resetIdle()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('close', onClose)
+    req.on('error', onError)
+    req.resume?.()
+  })
 }
 
 /** Reads one request and its size. Undefined when it is over the limit. */
 export async function readBody(req, limit) {
   const declared = Number(req.headers['content-length']), chunks = []
   if (declared > limit) return void await dropBody(req, limit)
-  let bytes = 0, whole = declared >= 0 ? Buffer.allocUnsafeSlow(declared) : undefined
+  let bytes = 0, overflow = false, whole = declared >= 0 ? Buffer.allocUnsafeSlow(declared) : undefined
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     if (whole) chunk.copy(whole, bytes)
     else chunks.push(chunk)
     bytes += chunk.length
-    if (bytes > limit) { chunks.length = 0; return void await dropBody(req, limit) }
+    if (bytes > limit) { chunks.length = 0; overflow = true; break }
   }
+  if (overflow) return void await dropBody(req, limit)
   if (req.rawTrailers.length) {
     validateGatewayHop([...req.rawHeaders, ...req.rawTrailers])
     throw new Error('Unexpected trailers')

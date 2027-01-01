@@ -162,8 +162,8 @@ test('never auto-install a major version or one after a consent change, offer no
 test('confirm the update that tightens subscription URLs even when skipping that release', async t => {
   const text = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8')
   const current = selectRelease(text('CHANGELOG.md'), JSON.parse(text('package.json')).version)
-  const migration = '0.9.7', next = '0.9.9', target = '0.9.15'
-  const internal = ['0.9.6', '0.9.8', '0.9.10', '0.9.11', '0.9.12', '0.9.13', '0.9.14']
+  const migration = '0.9.7', next = '0.9.9', prev = '0.9.15', target = '0.9.18'
+  const internal = ['0.9.6', '0.9.8', '0.9.10', '0.9.11', '0.9.12', '0.9.13', '0.9.14', '0.9.16', '0.9.17']
   const boundary = current.history.findIndex(r => r.version === migration)
   assert(boundary >= 0, 'Missing public 0.9.7 subscription URL migration notes')
   const history = current.history.slice(boundary)
@@ -181,9 +181,13 @@ test('confirm the update that tightens subscription URLs even when skipping that
     assert(nextRelease.notes.includes('/blob/v' + next + '/docs/TROUBLESHOOTING.' + suffix + '#'), 'Link to local recovery')
   }
   const nextManifest = releaseFacts({ version: next, history: current.history.slice(nextIndex) }, bytes)
+  const prevIndex = current.history.findIndex(r => r.version === prev)
+  assert(prevIndex >= 0, 'Missing public 0.9.15 update notes')
+  assert.equal(prevIndex, nextIndex - 1, 'Expected 0.9.15 directly after 0.9.9')
+  const prevManifest = releaseFacts({ version: prev, history: current.history.slice(prevIndex) }, bytes)
   const targetIndex = current.history.findIndex(r => r.version === target)
-  assert(targetIndex >= 0, 'Missing public 0.9.15 update notes')
-  assert.equal(targetIndex, nextIndex - 1, 'Expected 0.9.15 directly after 0.9.9')
+  assert(targetIndex >= 0, 'Missing public 0.9.18 update notes')
+  assert.equal(targetIndex, prevIndex - 1, 'Expected 0.9.18 directly after 0.9.15')
   const targetRelease = current.history[targetIndex]
   const [zh, en] = targetRelease.notes.split('\n### English\n')
   const docs = 'https://github.com/Frogjiangs/dsh-smart-flash/blob/v' + target + '/docs/'
@@ -197,8 +201,9 @@ test('confirm the update that tightens subscription URLs even when skipping that
   const targetManifest = releaseFacts({ version: target, history: current.history.slice(targetIndex) }, bytes)
   assert.deepEqual(migrationManifest, { version: migration, manual: migration, sha256 })
   assert.deepEqual(nextManifest, { version: next, manual: migration, sha256 })
+  assert.deepEqual(prevManifest, { version: prev, manual: migration, sha256 })
   assert.deepEqual(targetManifest, { version: target, manual: migration, sha256 })
-  for (const manifest of [migrationManifest, nextManifest, targetManifest]) {
+  for (const manifest of [migrationManifest, nextManifest, prevManifest, targetManifest]) {
     const { version } = manifest
     for (const installed of ['0.9.4', '0.9.5']) {
       const transition = installed + ' → ' + version
@@ -230,7 +235,7 @@ test('confirm the update that tightens subscription URLs even when skipping that
     }
   }
   // Users who already accepted this migration keep automatic updates for ordinary releases.
-  for (const [installed, manifest] of [[migration, nextManifest], [migration, targetManifest], [next, targetManifest]]) {
+  for (const [installed, manifest] of [[migration, nextManifest], [migration, prevManifest], [migration, targetManifest], [next, prevManifest], [prev, targetManifest]]) {
     const { version } = manifest
     const transition = installed + ' → ' + version
     const f = fixture(t)

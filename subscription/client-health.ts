@@ -108,24 +108,39 @@ export const healthCounts=(list:readonly Health[],order=SUMMARY_ORDER):{word:str
 // ── 时刻 ─────────────────────────────────────────────────────────────────────────────────────────
 
 const posMs=(ms:unknown):ms is number=>typeof ms==='number'&&Number.isFinite(ms)&&ms>0
-export const clock=(ms:unknown,seconds=false):string|undefined=>
-  posMs(ms)?new Date(ms).toLocaleTimeString(t('zh-CN','en-GB'),{hour:'2-digit',minute:'2-digit',...seconds?{second:'2-digit'}:{},hour12:false}):undefined
-const WEEKDAYS=['周日','周一','周二','周三','周四','周五','周六'] as const
 const DAY=24*3_600_000
-/** 「周五 23:40」（七天内）、「12月30日 21:50」（更远）。 */
-export function dayClock(at:number,now:number):string|undefined {
-  const hm=clock(at),d=new Date(at)
-  if(isEn())return hm&&d.toLocaleDateString('en-US',at-now<7*DAY?{weekday:'short'}:{month:'short',day:'numeric'})+' '+hm
-  return hm&&(at-now<7*DAY?WEEKDAYS[d.getDay()]:(d.getMonth()+1)+'月'+d.getDate()+'日')+' '+hm
+function utcOffsetTag(d:Date):string {
+  const mins=-d.getTimezoneOffset()
+  const sign=mins>=0?'+':'-',abs=Math.abs(mins),h=Math.floor(abs/60),m=abs%60
+  return `UTC${sign}${h}${m?':'+String(m).padStart(2,'0'):''}`
 }
-/** Unified recovery time across all cards/callouts: within 24h -> 「约 23:40 恢复」; 1–7d -> 「周五 23:40」; >=7d -> 「12月30日 21:50」. */
+export function clock(ms:unknown,seconds=false,now?:number):string|undefined {
+  if(!posMs(ms))return undefined
+  const d=new Date(ms)
+  const hm=d.toLocaleTimeString(t('zh-CN','en-GB'),{hour:'2-digit',minute:'2-digit',...seconds?{second:'2-digit'}:{},hour12:false})
+  if(posMs(now)&&Math.abs(ms-now)<=DAY&&d.getTimezoneOffset()!==new Date(now).getTimezoneOffset()){
+    return `${hm} (${utcOffsetTag(d)})`
+  }
+  return hm
+}
+const WEEKDAYS=['周日','周一','周二','周三','周四','周五','周六'] as const
+/** 「周五 23:40」（6 天内且不与今天同星期）、「1月8日 09:00」（6 天及以上或跨日同星期）。 */
+export function dayClock(at:number,now:number):string|undefined {
+  const hm=clock(at),d=new Date(at),cur=new Date(now)
+  if(!hm)return undefined
+  const sameDay=d.getFullYear()===cur.getFullYear()&&d.getMonth()===cur.getMonth()&&d.getDate()===cur.getDate()
+  const byDate=at-now>=6*DAY||((at-now>DAY||!sameDay)&&d.getDay()===cur.getDay())
+  if(isEn())return d.toLocaleDateString('en-US',byDate?{month:'short',day:'numeric'}:{weekday:'short'})+' '+hm
+  return (byDate?(d.getMonth()+1)+'月'+d.getDate()+'日':WEEKDAYS[d.getDay()])+' '+hm
+}
+/** Unified recovery time across all cards/callouts: within 24h -> 「约 23:40 恢复」; 1–6d (diff weekday) -> 「周五 23:40」; >=6d or same weekday -> 「1月8日 09:00」. */
 export function recoverTime(untilMs:unknown,now=Date.now()):string|undefined {
   if(!posMs(untilMs))return undefined
   const diff=untilMs-now
   if(diff<=0)return t('即将恢复','Back soon')
   // Use an absolute time, so a suspended panel cannot show a frozen countdown.
   if(diff>DAY)return dayClock(untilMs,now)
-  const at=clock(untilMs,diff<=120_000)
+  const at=clock(untilMs,diff<=120_000,now)
   return t('约 '+at+' 恢复','Back around '+at)
 }
 /** The same, always ending in 恢复: 「周五 23:40 恢复」. */
@@ -137,7 +152,7 @@ export const backAt=(untilMs:number,now:number):string|undefined=>{
 export function backTime({until,source}:LiveStatus,now:number):string|undefined {
   if(typeof until!=='number'||!(until>now))return undefined
   if(source&&until-now<DAY){
-    const at=clock(until,until-now<=120_000)
+    const at=clock(until,until-now<=120_000,now)
     return source==='provider'?t('服务商要求等到 '+at,'Provider requires waiting until '+at):t(at+' 再试','Retry at '+at)
   }
   return backAt(until,now)

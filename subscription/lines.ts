@@ -19,8 +19,8 @@ import {
 import { view, waitDetail, waiting, type LinesView } from './panel-view.ts'
 import { wrongPlanKeyMessage } from './plan-consent.ts'
 import { restoreReplay, syncReplay } from './replay-epoch.ts'
-import { detachDisposed, followPick, forgetSession, parsePicks, reconcilePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
-import { sharedOf } from './shared-settings.ts'
+import { detachDisposed, followPick, forgetSession, reconcilePicks, requireSubscription, sessBusy, sessOf, setPick, sweepDisposed } from './sessions.ts'
+import { followPicks, loadPicksSnap, sharedOf } from './shared-settings.ts'
 import { fileOf, flush, restoreSpent, save, type SavedLines } from './state-files.ts'
 import type { Account } from './tool-usage.ts'
 
@@ -204,8 +204,10 @@ export class Lines {
     if (parsedModes) state.modes = parsedModes
     else if (modes.newer) state.unsaved.add('modes')
     else if (modes.unreadable || modes.ours) state.unreadableSettings.add('modes')
-    sharedOf(state) // Rebuild can persist allocation counts before the first view or request.
-    state.picks = new Map(parsePicks(readState(fileOf(state, 'picks')).ours))
+    const picksSnap = loadPicksSnap(readState(fileOf(state, 'picks')).ours)
+    state.picks = picksSnap.picks
+    state.clearedPicks = picksSnap.cleared
+    sharedOf(state) // Rebuild can persist allocation counts or reconciled picks before the first view or request.
     const { ours, newer } = readState(deps.file)
     const saved = ours as SavedLines | undefined
     if (d.store.unreadable) state.bootLines = saved?.lines
@@ -385,7 +387,10 @@ export class Lines {
   sweepSession(id: string): void { sweepDisposed(this.#state, id) }
   detachDisposed(id: string): void { detachDisposed(this.#state, id) }
   pickVersion(): number { return this.#state.version }
-  isAuto(id: string, model?: string): boolean { return this.#state.pickOf(id, model) === 'auto' }
+  isAuto(id: string, model?: string): boolean {
+    if (!this.#state.closed) followPicks(this.#state)
+    return this.#state.pickOf(id, model) === 'auto'
+  }
 
   acquire(sessionId: string, signal: AbortSignal, required?: string, purpose?: string, options?: AcquireOptions): Promise<Seat> {
     return acquire(this.#state, sessionId, signal, required, purpose, options)

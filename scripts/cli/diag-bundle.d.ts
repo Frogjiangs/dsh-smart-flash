@@ -1,6 +1,6 @@
 import type { DiagRedactionOptions } from './diag-redact.mjs'
 
-type ScanCount = 'total' | 'detected' | 'configured' | 'unconfigured' | 'unsafeLinks' | 'eol' | 'bridgeCoexistence'
+type ScanCount = 'total' | 'detected' | 'configured' | 'unconfigured' | 'unsafeLinks' | 'eol' | 'bridgeCoexistence' | 'unreadable' | 'incomplete' | 'outsideHome'
 interface DiagScan {
   readonly platform?: string
   readonly summary?: Partial<Readonly<Record<ScanCount, number>>>

@@ -54,22 +54,72 @@ function failureCode(error) {
 }
 
 const positive = value => Number.isSafeInteger(value) && value > 0
+const validModelId = id => typeof id === 'string' && /^[a-z0-9][a-z0-9.:_+/-]{0,127}$/i.test(id) &&
+  id.split('/').every(seg => seg && seg !== '.' && seg !== '..')
 // A misconfigured server can return a credential in place of a public model ID.
-const SECRET_MODEL = /(?:^|[^a-z0-9])(?:(?:sk|tp|pk|rk|ak|gh[pousr]|github_pat|glpat|xox[abprs]|gsk|hf|xai|whsec|npm)[-_]|oc_sk_|(?:syn|cmd|oc)_(?=[a-z._-]*\d))|bearer|eyj[\w-]{8}|akia|aiza|[0-9a-f]{32}|[\w-]{43,}/i
+// Match high-confidence secret prefixes at any non-alphanumeric boundary while allowing -hf-/-ak- in model names.
+const SECRET_PREFIX_RE = /(?:^|[^a-z0-9])(?:(?:sk|tp|pk|rk|gh[pousr]|github_pat|glpat|xox[abprs]|gsk|xai|whsec|npm)[-_]|(?:hf|ak|cpk)_|oc_sk_|(?:syn|cmd|oc)_(?=[a-z._-]*\d)|(?:akia|asia)[a-z0-9]{8,})|bearer|eyj[\w-]{8}|akia|aiza/i
+const SEGMENT_ACCESS_KEY_RE = /^ak-[a-z0-9._-]{16,}$/i
+const CLEAN_LOWER_MODEL_RE = /^(?:[a-z0-9]+(?:-[a-z0-9]+)+|[a-z0-9]+(?:_[a-z0-9]+)+)$/
+// Human-readable model name parts (words, versions, quant/size specs) without random alternating case.
+const HUMAN_MODEL_PART_RE = /^(?:\d{1,8}|[a-z]{2,16}\d{0,4}|[a-z]\d{1,4}|\d{1,4}[a-z]{1,2}|[a-z]\d{1,3}[a-z]|[A-Z][a-z]{1,15}\d{0,4}|[A-Z][a-z]{2,10}(?:[A-Z][a-z]{2,10}|[A-Z]{2,3})\d{0,2}|[A-Z]{2,6}\d{0,4}|[A-Z]\d{1,4}|\d{1,4}[A-Z]{1,2}|[A-Z]\d{1,3}[A-Z]\d{0,2})$/
+const HUMAN_WORD_PART_RE = /^(?:[A-Z][a-z]{2,15}\d{0,2}|[a-z]{3,16}\d{0,2}|[A-Z][a-z]{2,10}(?:[A-Z][a-z]{2,10}|[A-Z]{2,3})\d{0,2})$/
+const CLEAN_PATH_SEG_RE = /^(?:[a-z0-9]{1,31}|[A-Z][a-z]{1,23}\d{0,4}|[A-Z][a-z]{2,10}(?:[A-Z][a-z]{2,10}|[A-Z]{2,3})\d{0,2}|[A-Z]{2,6}\d{0,2}|[A-Z]\d{1,4}|\d{1,4}[A-Z]{1,2}|[A-Z]\d{1,3}[A-Z]\d{0,2})$/
+const BASE64_RUN_RE = /[A-Za-z0-9+/]{40,}/g
+function isStructuredModelSegment(seg) {
+  if (CLEAN_LOWER_MODEL_RE.test(seg)) return true
+  const sep = seg.includes('-') ? (seg.includes('_') ? '' : '-') : (seg.includes('_') ? '_' : '')
+  if (!sep || seg.includes('+')) return false
+  const parts = seg.split(sep)
+  if (parts.length < 5 || seg.length - (parts.length - 1) < parts.length * 3) return false
+  let words = 0
+  for (const part of parts) {
+    if (!HUMAN_MODEL_PART_RE.test(part)) return false
+    if (HUMAN_WORD_PART_RE.test(part)) words++
+  }
+  return words >= 2
+}
+function isSuspiciousBase64Run(run) {
+  if (run.includes('+') || !run.includes('/')) return true
+  const parts = run.split('/')
+  if (run.length - (parts.length - 1) < parts.length * 3) return true
+  return !parts.every(part => CLEAN_PATH_SEG_RE.test(part)) || !parts.some(part => /[a-z]{3}/i.test(part))
+}
+function isOpaqueTokenSegment(seg) {
+  if (/[a-z0-9]{32,}/i.test(seg)) return true
+  return seg.length >= 40 && /^[A-Za-z0-9_+-]+$/.test(seg) && !isStructuredModelSegment(seg)
+}
+function isSecretModel(id, token) {
+  if (token && id.includes(token)) return true
+  if (SECRET_PREFIX_RE.test(id)) return true
+  for (const [run] of id.matchAll(BASE64_RUN_RE)) if (isSuspiciousBase64Run(run)) return true
+  return id.split(/[/:.]/).some(seg => SEGMENT_ACCESS_KEY_RE.test(seg) || isOpaqueTokenSegment(seg))
+}
 function publicModel(row, token) {
-  if (typeof row?.id !== 'string' || !/^[a-z0-9][a-z0-9.:_+/-]{0,127}$/i.test(row.id)) return
-  if (row.id.includes(token) || SECRET_MODEL.test(row.id)) return
+  if (!validModelId(row?.id)) return { kind: 'invalid' }
+  if (isSecretModel(row.id, token)) return { kind: 'secret' }
   const wires = row.capabilities?.wires
   return {
-    id: row.id, ...(Array.isArray(wires) && { wires: WIRES.filter(wire => wires.includes(wire)) }),
-    ...(positive(row.context_window) && { contextWindow: row.context_window }),
-    ...(positive(row.max_output_tokens) && { maxOutputTokens: row.max_output_tokens }),
+    kind: 'ok',
+    model: {
+      id: row.id, ...(Array.isArray(wires) && { wires: WIRES.filter(wire => wires.includes(wire)) }),
+      ...(positive(row.context_window) && { contextWindow: row.context_window }),
+      ...(positive(row.max_output_tokens) && { maxOutputTokens: row.max_output_tokens }),
+    },
   }
 }
 function readModels({ status, data }, token) {
   if (status !== 200 || data?.object !== 'list' || !Array.isArray(data.data)) return
-  const rows = data.data.map(row => publicModel(row, token))
-  return rows.every(Boolean) ? rows : undefined
+  const models = []
+  let filtered = 0
+  for (const row of data.data) {
+    const parsed = publicModel(row, token)
+    if (parsed.kind === 'invalid') return
+    if (parsed.kind === 'secret') { filtered++; continue }
+    models.push(parsed.model)
+  }
+  if (data.data.length > 0 && models.length === 0) return
+  return { models, filtered }
 }
 
 // CJK characters take two columns in a terminal.
@@ -141,10 +191,15 @@ export async function runStatus({
     if (listed.status !== 200) return refused(listed)
     check('pass')
     stage = 'models'
-    const rows = readModels(listed, token)
-    if (!rows) return check('fail', 'WRONG_SERVICE')
-    models = rows
-    return rows.length ? check('pass') : check('fail', 'NO_MODELS', formatGatewayErrorHint('NO_SUBSCRIPTION_ROUTE', context))
+    const parsed = readModels(listed, token)
+    if (!parsed) return check('fail', 'WRONG_SERVICE')
+    models = parsed.models
+    if (!models.length) return check('fail', 'NO_MODELS', formatGatewayErrorHint('NO_SUBSCRIPTION_ROUTE', context))
+    const filteredHint = parsed.filtered
+      ? (zh ? `已过滤 ${parsed.filtered} 个疑似密钥的模型条目。`
+        : `Filtered ${parsed.filtered} credential-like model ${parsed.filtered === 1 ? 'entry' : 'entries'}.`)
+      : undefined
+    return check('pass', 'OK', { hint: filteredHint })
   }
 
   async function probe() {

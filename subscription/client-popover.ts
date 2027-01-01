@@ -4,14 +4,15 @@ import {useLocale} from './client-i18n.ts'
 import type {Page} from './client-panel-types.ts'
 
 const PANEL_WIDTH=468,EDITOR_WIDTH=596,HEAD=64
-const NARROW=560,GUTTER=12,NARROW_GUTTER=8,GAP=8,ROOM=240,MIN_ROOM=160,SHORT=380
-const FOCUSABLE='button,input,select,textarea,summary,[tabindex]'
+const NARROW=560,GUTTER=12,NARROW_GUTTER=8,GAP=8,ROOM=240,MIN_ROOM=160,SHORT=380,FOOT_SCROLL_ROOM=300,FOOT_SCROLL_VH=360
+// A single selector keeps controls and disclosure links in document order.
+const FOCUSABLE=':is(a[href],button,input,select,textarea,summary,[tabindex])'
 
 function visibleFocusables(root:HTMLElement):HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el=>{
-    if(el.matches(':disabled,[tabindex="-1"]')||el.closest('[hidden]'))return false
-    const det=el.closest('details:not([open])')
-    if(det&&el.tagName!=='SUMMARY'&&!el.closest('summary'))return false
+    const ti=el.getAttribute('tabindex')
+    if(el.matches(':disabled')||(ti!==null&&Number(ti)<0)||el.closest('[hidden],[inert]'))return false
+    if(el.closest('details:not([open])>:not(summary)'))return false
     return true
   })
 }
@@ -97,11 +98,12 @@ export function usePopoverBehavior({open,trigger,panel,page,structure,composing,
       const up=aboveEdge-topSafe,down=bottomSafe-belowEdge
       const above=up>=ROOM||(up>=MIN_ROOM&&up>=down),below=!above&&down>=MIN_ROOM
       const room=Math.max(0,Math.floor(above?up:below?down:bottomSafe-topSafe)),short=room<SHORT
+      const footScroll=room<=FOOT_SCROLL_ROOM||vh<=FOOT_SCROLL_VH
       put('left',left+'px');put('width',width+'px')
       put('top',above?'auto':(below?belowEdge:topSafe)+'px');put('bottom',above?(layoutH-aboveEdge)+'px':'auto')
       put('--room',room+'px');put('max-height',room+'px')
-      mark('sflNarrow',narrow);mark('sflShort',short);mark('sflCompact',width<EDITOR_WIDTH)
-      const key=[width,narrow,short].join()
+      mark('sflNarrow',narrow);mark('sflShort',short);mark('sflCompact',width<EDITOR_WIDTH);mark('sflFootScroll',footScroll)
+      const key=[width,narrow,short,footScroll].join()
       if(key!==measuredFor){measuredFor=key;base=structure===undefined?undefined:baseHeight(panel,win)}
       if(base===undefined)style.removeProperty('--canvas')
       else put('--canvas',Math.min(room,base)+'px')

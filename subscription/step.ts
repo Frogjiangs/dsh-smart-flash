@@ -31,7 +31,8 @@ import { hideKeys } from './hide-keys.ts'
 import { analyzeHistory, lastSubscription, unseenImage, type FinishChunk } from './history.ts'
 import { SLEPT_MS, WAIT } from './lines.ts'
 import { CallScope, createLive, type Live, type LiveAdapterHooks, type LiveAttempt } from './live-state.ts'
-import { cancelPaidStep, probePaidStep } from './paid-steps.ts'
+import { afterWriter, finishBusyNotTakenCancel, flushStepPendingCancel, flushStepPendingCancelSync, hasPendingCancel, paymentBusyDeferred, tryCancelNotTakenNow, writerWindow } from './paid-cancel.ts'
+import { probePaidStep } from './paid-steps.ts'
 import { approve, isUnattended, measureRequest, readingMs, stepKey } from './request.ts'
 import { gateKey, installSendGate, type SendGate } from './send-gate.ts'
 import type { Deferred } from './send-types.ts'
@@ -94,22 +95,6 @@ async function acquire(
     return { finish: aborted(signal) }
   }
   return { lease: outcome.lease }
-}
-
-// Repeated lost races at BEGIN share a deadline and a backoff sequence, even after a successful probe.
-const writerWindow = () => ({ deadline: Date.now() + 500, delays: [10, 20, 40, 80, 100, 120, 130] })
-
-async function afterWriter(read: () => ReturnType<typeof probePaidStep>, signal: AbortSignal, until: number, budget = writerWindow()) {
-  const deadline = Math.min(until, budget.deadline)
-  while (budget.delays.length) {
-    const ms = Math.min(budget.delays.shift()!, deadline - Date.now())
-    if (ms <= 0 || signal.aborted) break
-    await waitFor(undefined, { ms, signal })
-    if (signal.aborted) break
-    const state = read()
-    if (state !== 'busy') return state
-  }
-  return 'busy' as const
 }
 
 async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: GenerateOptions, cancel: AbortSignal): AsyncGenerator<StreamChunk> {
@@ -197,6 +182,11 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
   scopes.add(scope)
   try {
     const canWaitForPayment = !aux && !routing.subscriptionOnly && outer.model === LIVE_MODEL
+    if (hasPendingCancel(live, ephemeral, sessionId, key)) {
+      const budgetMs = canWaitForPayment ? Math.min(500, Math.max(0, routing.untilOffsetMs ?? 500)) : 0
+      if (flushStepPendingCancelSync(live, ephemeral, sessionId, key) === 'busy' && budgetMs > 0)
+        await flushStepPendingCancel(live, ephemeral, sessionId, key, scope.signal, budgetMs, true)
+    }
     let initialPayment = paymentState()
     if (initialPayment === 'busy' && canWaitForPayment)
       initialPayment = await afterWriter(paymentState, scope.signal, started + (routing.untilOffsetMs ?? 500))
@@ -216,6 +206,10 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         return
       }
       const timedOutOthers = [...new Set(silentLines.values())].filter(route => route !== prior?.route)
+      if (hasPendingCancel(live, ephemeral, sessionId, key) && flushStepPendingCancelSync(live, ephemeral, sessionId, key) === 'done' && initialPayment === 'busy') {
+        initialPayment = paymentState()
+        if (initialPayment === 'clear') paymentHeld = false
+      }
       let payment = initialPayment === 'unknown' || initialPayment === 'busy' ? initialPayment : paymentState()
       if (payment === 'busy' && !paymentRestricted && !paymentHeld && canWaitForPayment && elsewhereBy === undefined) {
         payment = await afterWriter(paymentState, scope.signal, Math.min(until, offlineAt(), silentUntil))
@@ -305,7 +299,9 @@ async function* serve(live: Live, gate: SendGate, router: LiveRouting, outer: Ge
         // Tried only when no subscription could be: its failure never keeps the step from one that is free now.
         failedAgain.clear()
         if (notTaken(failure)) {
-          cancelPaidStep(ledger, sessionId, key)
+          let outcome = tryCancelNotTakenNow(live, sessionId, key, refusal.paidMarkAt)
+          if (outcome === 'busy') outcome = await finishBusyNotTakenCancel(live, sessionId, key, refusal.paidMarkAt, scope.signal, until)
+          if (outcome === 'busy') { paymentHeld = true; initialPayment = 'busy'; prior = paymentBusyDeferred(deferred); continue }
           // It may rest past the step's end: the step goes on without it, as beside a line that only rests it would get
           // the time for a seat, never the hours for a quota.
           const rest = Math.max(WAIT.restMaxMs * (1 + WAIT.jitter), failure.providerRetryAfterMs ?? 0)
@@ -473,6 +469,7 @@ export function installLiveAdapter(
     for (const attempt of attempts) settle(live, attempt, attempt.approved ? 'cancelled' : 'unsent')
     attempts.clear()
     brokenSteps.clear()
+    live.pendingCancels.clear()
     keys.forget()
   }, 'smart-flash-live: close live calls and return leases')
   const gate = installSendGate(live)

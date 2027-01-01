@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **Install a separate copy.** To type `smart-flash` anywhere, install it globally:
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.15/dsh-smart-flash-0.9.15.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.18/dsh-smart-flash-0.9.18.tgz
 ```
 
 npm only does the installing here. The file comes from GitHub Releases, and this project is not on npm.
@@ -103,7 +103,7 @@ Removes only the section Smart Flash added. Models and MCP settings you added la
 smart-flash doctor [tool] [--offline] [--wire ...] [--port PORT] [--model ID] [--token-env NAME]
 ```
 
-Checks the config, the token format, whether the gateway is on, and whether the model and API are allowed. `--offline` reads files only. If it says the Codex entry is in an older form, run `smart-flash init codex-cli --write` once more to update it.
+Checks the config, the token format, whether the gateway is on, and whether the model and API are allowed. `--offline` skips only the local `127.0.0.1` network probe; it still checks the token environment variable and your local config files (when the token is unset, each config line still reports pass or fail as usual — copy and set `SMART_FLASH_TOKEN` from the Smart Flash panel to clear `TOKEN_MISSING`). If it says the Codex entry is in an older form, run `smart-flash init codex-cli --write` once more to update it.
 
 ## status
 
@@ -119,7 +119,7 @@ First tries without the token to make sure the gateway is really on the other en
 smart-flash scan [--all]
 ```
 
-Only checks whether files exist. It runs no programs and does not go online. `--all` also lists tools that are not installed.
+Read-only check of client configs and Smart Flash or Bridge markers inside your home folder (without following links). It changes no files, runs no programs and does not go online. `--all` also lists tools that are not installed.
 
 ## probe
 
@@ -145,6 +145,7 @@ Limits how many requests a tool can run at once (1 to 32) and how many it can st
 
 Run `smart-flash paths --json` to locate `stateDir`. Limits are stored in `gateway/client-caps.v1.json` under that directory. Update any separately installed global CLI first. Older versions can reset limits without saving a backup.
 
+- **Home-folder boundary.** For safety, `smart-flash caps` only reads and writes `gateway/client-caps.v1.json` inside your home folder without symlinks or hard links. Even when `DSH_HOME` points outside your home folder (which `smart-flash paths` still displays), `caps` refuses it with `CONFIG_UNSAFE`.
 - **Unsupported format or over 64 entries.** For `STORE_UNSUPPORTED`, keep the original file. Use the version that saved it or upgrade Smart Flash. Some limits may not apply. The current CLI refuses to rewrite the file.
 - **Damaged file.** `smart-flash caps list --json` can succeed with `"unreadable": true`. Check that field in scripts. Repair the file manually, or run `smart-flash caps clear --all` only if you want to reset every limit. The current CLI first saves `client-caps.v1.json.<id>.bak` in the same folder. If backup fails, the original stays intact.
 - **Clearing readable settings.** `smart-flash caps clear --all` removes only the limits this version recognises. Make your own backup first if you want to undo the change.
@@ -172,7 +173,7 @@ smart-flash completion pwsh | Out-String | Invoke-Expression           # PowerSh
 | --- | --- | --- |
 | `CONFIG_CONFLICT` | A different entry with the same name exists, or `remove` got other options than `init` | Compare with the preview and resolve it by hand, or repeat the original options |
 | `CONFIG_INVALID` | The file cannot be edited safely as written | Add the previewed section yourself |
-| `CONFIG_UNSAFE` | The path is a link, leads outside your home folder, or is not writable | Check where the file is and its permissions |
+| `CONFIG_UNSAFE` | The path is a link, leads outside your home folder (including `DSH_HOME` outside `$HOME` for `caps`), or is not writable | Keep the file inside your home folder without links and check its permissions |
 | `BACKUP_EXISTS` | An earlier backup is still there | Move the old `.bak` or `.remove.bak` away |
 | `WRITE_UNSUPPORTED` | This tool cannot be configured automatically | Follow the steps from `init` |
 | `INVALID_TOKEN_ENV` | The variable name must be upper case | Use an upper-case name |

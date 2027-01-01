@@ -1,21 +1,20 @@
 /** What each conversation remembers: what it was told to use and by whom, the account that answered it last, whom it
  * follows, the Bridge's mark. And which sessions are T3's work, or another one's. */
-import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute, isLivePickValue } from './channels.ts'
+import { DEFAULT_REGISTRY, OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute } from './channels.ts'
 import { homeOf, works } from './choose.ts'
 import type { LiveFollowers, LivePick } from './contracts.ts'
 import { isEphemeralAuxSessionId } from './dsh-compat.mjs'
-import { asObject } from './files.ts'
-import { finite, type Choice, type LinesState, type Sess } from './lines-state.ts'
+import type { Choice, LinesState, Sess } from './lines-state.ts'
 import { sessionTag } from './run-log.ts'
+import { MAX_CLEARED_PICKS, MAX_PICKS, followPicks, openPickTags, parsePicks, trimMap, trimPicks } from './shared-settings.ts'
 import { save } from './state-files.ts'
 
 const MAX_SESSIONS = 256
 const HARD_SESSIONS = 2048
-/** Conversations whose pick is kept for the next start. */
-const MAX_PICKS = 200
 /** Session ids the Bridge gives the work sessions it opens: T3's work. */
 export const WORK_SESSION_PREFIX = 't3-'
 export { isBackgroundAuxiliary } from './session-routing.ts'
+export { parsePicks }
 type SessionLinks = { readonly parentSession?: unknown; readonly origin?: unknown }
 /** A session DSH started under another one (subagent, workflow child); side conversations and rewinds are the owner's. */
 export function isChildSession(header?: SessionLinks): header is SessionLinks & { readonly parentSession: string } {
@@ -24,18 +23,6 @@ export function isChildSession(header?: SessionLinks): header is SessionLinks & 
 }
 export function isBackgroundSession(sessionId: string, header?: SessionLinks): boolean {
   return (typeof sessionId === 'string' && sessionId.startsWith(WORK_SESSION_PREFIX)) || isChildSession(header)
-}
-
-/** picks.json's rows; one that does not read as a pick is left out. */
-export function parsePicks(raw: Record<string, unknown> | undefined): [string, Choice][] {
-  const rows: unknown[] = Array.isArray(raw?.picks) ? raw.picks.slice(-MAX_PICKS) : []
-  return rows.flatMap((row): [string, Choice][] => {
-    const [tag, choice] = Array.isArray(row) ? row as unknown[] : []
-    const { pick, picked } = asObject(choice) ?? {}, { by, at, note } = asObject(picked) ?? {}
-    if (typeof tag !== 'string' || !isLivePickValue(pick)) return []
-    if (by === 'fallback') return [[tag, { pick, picked: { by, ...typeof note === 'string' ? { note } : {} } }]]
-    return finite(at) ? [[tag, { pick, picked: { ...by === 'user' ? { by } : {}, at } }]] : []
-  })
 }
 
 const UNLINKED_NOTE = '原来指定的订阅线路已移除，这个会话已改回「自动」'
@@ -49,7 +36,7 @@ export function reconcilePicks(state: LinesState, officialOffNote?: string): voi
     if (route === 'auto' || DEFAULT_REGISTRY.get(route)) return
     const ch = state.d.registry.get(route)
     if (ch && ch.billing !== 'subscription') return { by: 'fallback' }
-    if (state.d.store.unreadable) return
+    if (state.d.store.unreadable || state.d.store.incomplete) return
     const eps = state.plan.endpoints.filter(e => e.route === route)
     if (ch) return eps.length ? undefined : { by: 'fallback', note: UNLINKED_NOTE }
     if (!eps.length || state.d.registry.dropUnknown?.(eps.map(e => e.providerRef)) === true) return { by: 'fallback' }
@@ -183,15 +170,25 @@ export function setPick(state: LinesState, id: string, value: LivePick, by?: 't3
   if (isOfficialBalanceRoute(value) && !state.isOfficialEnabled()) {
     throw Error('官方余额没打开。要用请打开闪电面板左下角或「管理线路和账号」里的开关，用到会扣费。')
   }
+  followPicks(state)
   const s = sessOf(state, id)
   state.memPicks.delete(id)
+  const at = Date.now()
   s.pick = value
-  s.picked = { ...by ? { by } : {}, at: Date.now() }
+  s.picked = { ...by ? { by } : {}, at }
   // Written at once: DSH may quit right after. 「自动」 is what no pick means, except where it overrides a followed one.
   const tag = sessionTag(id), had = state.picks.delete(tag), keep = by !== 't3' && (value !== 'auto' || s.follow !== undefined)
-  if (keep) state.picks.set(tag, { pick: value, picked: s.picked })
-  if (state.picks.size > MAX_PICKS) state.picks.delete(state.picks.keys().next().value!)
-  if (had || keep) save(state, 'picks')
+  if (keep) {
+    state.clearedPicks.delete(tag)
+    state.picks.set(tag, { pick: value, picked: { ...s.picked } })
+    trimPicks(state.picks, MAX_PICKS, () => openPickTags(state), () => state.d?.liveSessionTags?.())
+    save(state, 'picks')
+  } else if (had || (by !== 't3' && value === 'auto')) {
+    state.clearedPicks.delete(tag)
+    state.clearedPicks.set(tag, at)
+    trimMap(state.clearedPicks, MAX_CLEARED_PICKS)
+    save(state, 'picks')
+  }
   // A waiting conversation moved to a line that is free takes it now, not at the next wake.
   state.wake()
 }

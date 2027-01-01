@@ -47,15 +47,15 @@ The command connects straight to `127.0.0.1` and ignores proxy settings. It asks
 | `ok`, `readOnly` | `true` |
 | `platform` | string |
 | `all` | boolean |
-| `summary` | `{ total, detected, configured, unconfigured, unsafeLinks, eol, bridgeCoexistence }`, all integers |
-| `harnesses[]` | `{ id, label, category, mode, status, detected, detectedBy, bridgeDetected, eol, configDisplay?, nextCommand }` |
+| `summary` | `{ total, detected, configured, unconfigured, unsafeLinks, eol, bridgeCoexistence, unreadable?, incomplete?, outsideHome? }`, all integers |
+| `harnesses[]` | `{ id, label, category, mode, status, detected, detectedBy, bridgeDetected, eol, configDisplay?, truncated?, nextCommand }` |
 
 - `mode`: `write-25`, `env-launcher`, `bridge-mcp`, `acp` or `eol-legacy`. In `write-25`, the number is part of the name, not a count.
-- `status`: `configured`, `detected-unconfigured`, `unsafe-link`, `eol` or `not-detected`.
-- `detectedBy`: any of `path`, `config`, `dir` and `link`.
+- `status`: `configured`, `detected-unconfigured`, `unsafe-link`, `unreadable`, `incomplete`, `outside-home`, `eol` or `not-detected`.
+- `detectedBy`: any of `path`, `config`, `dir`, `link` and `unreadable`.
 - `nextCommand`: string or `null`.
 
-Files are read without following links, up to 256 KiB each, and only inside the home folder.
+Files are read without following links, only inside the home folder (paths redirected outside `$HOME` are marked `outside-home` and not checked). Text markers are scanned in 64 KiB chunks up to 4 MiB per file (1 MiB for structured YAML/JSON configs); files exceeding the cap without matching markers are marked `incomplete` with `truncated: true`.
 
 ## init
 

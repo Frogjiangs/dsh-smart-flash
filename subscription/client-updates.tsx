@@ -25,7 +25,8 @@ export function UpdatePanel({ state, manage, send, refresh }: {
     setUpdated(state.updated)
     void send({ kind: 'updateSeen' }).catch(() => {})
   }, [state.updated])
-  const notes = (version: string) => <a style={{ color: 'inherit' }} target="_blank" rel="noreferrer"
+  const notes = (version: string) => <a className="sfl-update-link" target="_blank" rel="noreferrer"
+    aria-label={t(`看更新了什么（${version}）`, `What’s new (${version})`)}
     href={RELEASES + '/tag/v' + version}>{t('看更新了什么', 'What’s new')}</a>
   const locked = saving || notice === 'downloading' || notice === 'installing' || notice === 'restart'
   const act = async (cmd: UpdateAction) => {
@@ -80,7 +81,9 @@ export function UpdatePanel({ state, manage, send, refresh }: {
     </div>}
     {available && notice === 'failed' && <p className="sfl-note" data-sfl="update-by-hand">
       {t('也可以从', 'You can also download the package from the ')}
-      <a style={{ color: 'inherit' }} target="_blank" rel="noreferrer" href={RELEASES + '/tag/v' + available}>{t('发布页', 'release page')}</a>
+      <a style={{ color: 'inherit' }} target="_blank" rel="noreferrer"
+        aria-label={t(`发布页（${available}）`, `release page (${available})`)}
+        href={RELEASES + '/tag/v' + available}>{t('发布页', 'release page')}</a>
       {t('下载安装包，把文件路径贴进「插件 → 添加插件」。', ' in your browser and paste the file path under Plugins → Add plugin.')}</p>}
     {notice === 'conflict' && recovery && <p data-sfl="update-recovery" className="sfl-note" style={{ overflowWrap: 'anywhere' }}>
       {t('请先从', 'Download the matching .tgz from ')}
@@ -94,7 +97,9 @@ export function UpdatePanel({ state, manage, send, refresh }: {
         : <>{t('若插件缺失或版本不一致，请先在 DSH 数据目录中找到原版 .tgz。备份目录为 ', 'If files are missing or versions disagree, find the earlier .tgz in your DSH data folder under ')}
           <bdi>state/smart-flash-subscriptions/recovery</bdi></>}
       {t('。没有备份时请先从', '. If no backup is available, download your earlier version from the ')}
-      <a style={{ color: 'inherit' }} target="_blank" rel="noreferrer" href={recovery ? RELEASES + '/tag/v' + recovery.version : RELEASES}>{t('发布页', 'release page')}</a>
+      <a style={{ color: 'inherit' }} target="_blank" rel="noreferrer"
+        aria-label={recovery ? t(`发布页（原版 ${recovery.version}）`, `release page (previous ${recovery.version})`) : t('发布页（全部版本）', 'release page (all releases)')}
+        href={recovery ? RELEASES + '/tag/v' + recovery.version : RELEASES}>{t('发布页', 'release page')}</a>
       {t('下载原版。卸载异常版本并保留数据，再把原版包的完整路径粘贴到「插件 → 添加插件」。',
         '. Uninstall the failed version, keep its data and paste the earlier package path under Plugins → Add plugin.')}
     </p>}

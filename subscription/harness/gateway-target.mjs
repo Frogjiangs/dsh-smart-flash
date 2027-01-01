@@ -27,11 +27,40 @@ export function gatewayWireHint(url) {
   if (/^\/v1\/messages(?:[/?]|$)/.test(url)) return 'messages'
 }
 
+function parseModelsQuery(query) {
+  if (!query) invalid()
+  const seen = new Set()
+  let limit, afterId
+  for (const part of query.split('&')) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) invalid()
+    const key = part.slice(0, eq), value = part.slice(eq + 1)
+    if (seen.has(key)) invalid()
+    seen.add(key)
+    if (key === 'limit') {
+      if (!/^[1-9]\d{0,15}$/.test(value)) invalid()
+      const n = Number(value)
+      if (!Number.isSafeInteger(n) || n < 1) invalid()
+      limit = n
+    } else if (key === 'after_id') {
+      afterId = modelId(value)
+    } else if (key === 'beta') {
+      if (value !== 'true') invalid()
+    } else {
+      invalid()
+    }
+  }
+  return { kind: 'list', ...(limit !== undefined && { limit }), ...(afterId !== undefined && { afterId }) }
+}
+
 function route(method, path, query) {
   if (method === 'GET') {
     if (path === '/healthz') return { kind: 'health' }
     // Codex adds its version when it asks for models in its own format.
-    if (path === '/v1/models') return { kind: /^client_version=[\w.+-]{1,40}$/.test(query) ? 'codex-list' : 'list' }
+    if (path === '/v1/models') {
+      if (query === undefined) return { kind: 'list' }
+      return /^client_version=[\w.+-]{1,40}$/.test(query) ? { kind: 'codex-list' } : parseModelsQuery(query)
+    }
     if (path.startsWith(detailPrefix)) return { kind: 'detail', model: modelId(path.slice(detailPrefix.length)) }
   }
   if (method === 'POST') {
@@ -55,7 +84,8 @@ export function parseGatewayTarget(method, rawUrl) {
   const at = rawUrl.indexOf('?')
   const query = at < 0 ? undefined : rawUrl.slice(at + 1)
   const target = route(method, at < 0 ? rawUrl : rawUrl.slice(0, at), query)
-  if (query !== undefined && target.kind !== 'codex-list' && !(target.wire === 'messages' && query === 'beta=true') &&
+  if (query !== undefined && target.kind !== 'codex-list' && target.kind !== 'list' &&
+      !(target.wire === 'messages' && query === 'beta=true') &&
       !(target.framing === 'sse' && query === 'alt=sse')) invalid()
   return target
 }

@@ -155,3 +155,139 @@ it('does not ask an older panel to change models to reopen a key-only Team accou
     await host.close()
   }
 })
+
+it.each([
+  { label: 'alternate team URL mismatch', route: alternate, baseURL: getCatalogProfile(team)!.exactBases[0]! },
+  { label: 'team PAYG URL mismatch', route: team, baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { label: 'team double trailing slash URL', route: team, baseURL: getCatalogProfile(team)!.exactBases[0]! + '//' },
+  { label: 'team uppercase host URL', route: team, baseURL: getCatalogProfile(team)!.exactBases[0]!.replace('token-plan', 'TOKEN-PLAN') },
+  { label: 'ark PAYG URL mismatch', route: ark, baseURL: 'https://ark.cn-beijing.volces.com/api/v3' },
+  { label: 'bailian coding wrong URL', route: 'bailian-coding-cn', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+])('reopening a mismatched-URL legacy $label explains the plan is unsupported without saying check-and-reopen, keeping disable/remove/0-send/0-probe', async ({ route, baseURL }) => {
+  const probedUrls: string[] = []
+  const origFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    probedUrls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    return origFetch(input, init)
+  }) as typeof fetch
+  const host = await hostFixture(async ({ body }) => textReply(body.model), {
+    providers: {
+      [route]: {
+        apiKeyEnv: 'MISMATCH_PLAN_TEST', api: 'openai-completions', baseURL,
+        models: [{ id: 'deepseek-v4.1-flash-1214', contextWindow: 128_000, maxTokens: 65_536 }],
+      },
+      deepseek: {
+        apiKeyEnv: 'OFF_DS_TEST', api: 'openai-completions', baseURL: 'https://api.deepseek.com/v1',
+        models: [{ id: 'deepseek-flash', contextWindow: 128_000, maxTokens: 65_536 }],
+      },
+    },
+    credentials: { MISMATCH_PLAN_TEST: 'sk-sp-test-mismatch', OFF_DS_TEST: 'TEST_ONLY_off_ds_key' },
+  })
+  const client = new Context()
+  try {
+    delete host.providers()['opencode-go']
+    delete host.providers()['ollama-cloud']
+    seed(host.home, route)
+    await host.ctx.plugin(Flash)
+    const id = 'legacy-url-' + route
+    await host.create(id)
+    const invoke = await ownerRpc(host, client, id)
+    const view = await invoke({ kind: 'read' })
+    const row = view.endpointPlan.endpoints.find(e => e.route === route)!
+    expect(row).toBeDefined()
+    const others = view.endpointPlan.endpoints.filter(e => e.id !== row.id).map(e =>
+      e.route === 'official' || e.route === 'deepseek-api' ? { ...e, paidApproved: false } : e)
+
+    // 1. Disabling still succeeds.
+    const set = (enabled: boolean) => invoke({ kind: 'changePlan', change: { key: row.id, set: { enabled } } })
+    const off = await set(false)
+    expect(off.endpointPlan.endpoints.find(e => e.id === row.id)?.enabled).toBe(false)
+
+    // 2. Re-enabling via changePlan or saveEndpoints directly states unsupported plan (never "核对后再打开" / "刷新用量").
+    const expectUnsupported = async (p: Promise<unknown>) => {
+      let err: Error | undefined
+      try { await p } catch (e) { err = e as Error }
+      expect(err, 'expected rejection').toBeInstanceOf(Error)
+      expect(err!.message).toMatch(/无法确认只扣订阅额度.*暂不支持接入/)
+      expect(err!.message).not.toMatch(/核对后再打开|刷新用量|核对模型名|检查接口、地址和模型/)
+    }
+    await expectUnsupported(set(true))
+    await expectUnsupported(invoke({
+      kind: 'saveEndpoints',
+      plan: { ...off.endpointPlan, endpoints: off.endpointPlan.endpoints.map(e => e.id === row.id ? { ...e, enabled: true } : e) },
+    }))
+    expect((await invoke({ kind: 'read' })).endpointPlan).toEqual(off.endpointPlan)
+
+    // 3. bindAccount on the same mismatched-URL unsupported route also explains unsupported plan directly.
+    const rawInvoke = invoke as (request: LiveCommand | BindAccount) => Promise<unknown>
+    await expectUnsupported(rawInvoke({ kind: 'bindAccount', ref: route, source: route, route, label: 'Old', share: false }))
+    expect((await invoke({ kind: 'read' })).endpointPlan).toEqual(off.endpointPlan)
+
+    // 4. Removing still succeeds cleanly.
+    const removed = await invoke({ kind: 'changePlan', change: { remove: [row.id] } })
+    expect(removed.endpointPlan.endpoints).toEqual(others)
+    expect(host.requests).toHaveLength(0)
+    expect(probedUrls).toEqual([])
+  } finally {
+    globalThis.fetch = origFetch
+    await client.fiber.dispose()
+    await host.close()
+  }
+})
+
+it('chat on a trailing-slash legacy Team account and reopening a deleted legacy Team provider both avoid check-and-reopen prompts with 0 sends and 0 probes', async () => {
+  const probedUrls: string[] = []
+  const origFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    probedUrls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    return origFetch(input, init)
+  }) as typeof fetch
+  const host = await hostFixture(async ({ body }) => textReply(body.model), {
+    providers: {
+      [team]: {
+        apiKeyEnv: 'SLASH_TEAM_TEST', api: 'openai-completions',
+        baseURL: getCatalogProfile(team)!.exactBases[0]! + '//',
+        models: [{ id: 'deepseek-v4.1-flash-1214', contextWindow: 128_000, maxTokens: 65_536 }],
+      },
+    },
+    credentials: { SLASH_TEAM_TEST: 'sk-sp-slash-team' },
+  })
+  const client = new Context()
+  try {
+    delete host.providers()['opencode-go']
+    delete host.providers()['ollama-cloud']
+    seed(host.home, team)
+    await host.ctx.plugin(Flash)
+    const id = 'legacy-slash-and-removed'
+    const agent = await host.create(id), invoke = await ownerRpc(host, client, id)
+    const errors: string[] = []
+    const offStream = host.ctx.on('llm/stream', async function* (options, next) {
+      for await (const chunk of next()) {
+        if (options.provider === 'smart-flash-live' && chunk.type === 'finish' && chunk.reason.kind === 'error') errors.push(chunk.reason.failure.message)
+        yield chunk
+      }
+    }, { prepend: true })
+    try { await followup(agent, 'No route expected') } finally { offStream?.() }
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('暂不支持接入')
+    expect(errors[0]).not.toMatch(/刷新用量|核对后再打开|减到一个/)
+
+    // Now delete the provider from DSH, disable the legacy row, attempt to re-enable, then remove.
+    delete host.providers()[team]
+    const set = (enabled: boolean) => invoke({ kind: 'changePlan', change: { key: team + '-1', set: { enabled } } })
+    const off = await set(false)
+    let err: Error | undefined
+    try { await set(true) } catch (e) { err = e as Error }
+    expect(err?.message).toMatch(/无法确认只扣订阅额度.*暂不支持接入/)
+    expect(err?.message).not.toMatch(/核对后再打开/)
+    expect((await invoke({ kind: 'read' })).endpointPlan).toEqual(off.endpointPlan)
+    const removed = await invoke({ kind: 'changePlan', change: { remove: [team + '-1'] } })
+    expect(removed.endpointPlan.endpoints.some(e => e.route === team)).toBe(false)
+    expect(host.requests).toHaveLength(0)
+    expect(probedUrls).toEqual([])
+  } finally {
+    globalThis.fetch = origFetch
+    await client.fiber.dispose()
+    await host.close()
+  }
+})

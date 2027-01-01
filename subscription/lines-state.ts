@@ -11,7 +11,7 @@ import type { LivePick, LiveRoute } from './contracts.ts'
 import {
   ACTIVE_HOME_MS, WAIT, adjustBackoff, freshWindows, isOld, liveProof, silent, workFacts, workMeterVerified,
   type AccountBinding, type AccountHealth, type KeyHealth, type Choice, type Line, type LinesDeps, type LiveWait, type ModesSnapshot,
-  type OfficialOffBy, type Own, type Result, type SavedLines, type Sess, type SharePolicySnapshot,
+  type OfficialOffBy, type Own, type PicksSnapshot, type Result, type SavedLines, type Sess, type SharePolicySnapshot,
   type StateFile, type Target, type Waiter, type Want,
 } from './lines-types.ts'
 import { consentMeterAllows } from './profiles/consent-meter.ts'
@@ -23,13 +23,13 @@ export {
   ACTIVE_HOME_MS, CACHE_WINDOW, CLOSED, SLEPT_MS, WAIT, finite, lostAt, meterReadDue, offIn, officialOnIn, owns, silent,
   withinWorkRoutes, workFacts, workMeterVerified,
   type AccountBinding, type AccountHealth, type AcquireOptions, type Choice, type Line, type LinesDeps, type LiveWait,
-  type ModesSnapshot, type OfficialOffBy, type Own, type Receipt, type Result, type SavedLines, type Seat, type Sess,
+  type ModesSnapshot, type OfficialOffBy, type Own, type PicksSnapshot, type Receipt, type Result, type SavedLines, type Seat, type Sess,
   type SharePolicySnapshot, type StateFile, type Target, type Waiter, type Want,
 } from './lines-types.ts'
 
 export type GatewayOccupant = { readonly committed: boolean; preempt(): void }
 type NextSetting = () => Record<string, unknown> | undefined
-export type SharedSettings = { modes: ModesSnapshot; share: SharePolicySnapshot; newModes: NextSetting; newShare: NextSetting }
+export type SharedSettings = { modes: ModesSnapshot; share: SharePolicySnapshot; picks: PicksSnapshot; newModes: NextSetting; newShare: NextSetting; newPicks: NextSetting }
 type ActiveSeat = SeatBinding & { route: string; sessionId: string; warmEndpoint?: string; release: (r: Result) => void
   /** The line, when someone at the desktop waits for this answer. */
   desk?: string
@@ -55,6 +55,7 @@ export class LinesState {
   readonly sessions = new Map<string, Sess>()
   /** picks.json: by session tag, what the owner picked, latest last. It outlives the session and this process. */
   picks = new Map<string, Choice>()
+  clearedPicks = new Map<string, number>()
   /** Lightweight choice records for idle hand-picked sessions evicted past HARD_SESSIONS when not in `picks` (P2-19). */
   readonly memPicks = new Map<string, Choice & { follow?: string }>()
   /** Learned effective concurrency cap for multi-key groups tightened under account-level 429/degradation (P2-12). */

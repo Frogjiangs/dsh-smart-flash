@@ -533,7 +533,7 @@ describe('A StepFun account that is not prepaid', () => {
     await d.lines.refresh()
     expect(await d.goes()).toBe('go')
     let p = await d.panel()
-    expect(p.header).toMatch(/^StepFun 未核实为预付费 · \d\d:\d\d 的用量$/)
+    expect(p.header).toMatch(/^未核实为预付费 · StepFun · \d\d:\d\d 的用量$/)
     expect(p.cards[STEP]).toContain('暂不使用 · 未核实为预付费')
     expect(p.all).not.toMatch(WAITING)
     expect(p.callout).toBe('')
@@ -541,7 +541,7 @@ describe('A StepFun account that is not prepaid', () => {
     d.reads.go = () => 'SERVICE_HTTP_503'
     await d.lines.refresh()
     p = await d.panel()
-    expect(p.header).toMatch(/^StepFun 未核实为预付费 · Go 待更新 .*稍后自动刷新用量$/)
+    expect(p.header).toMatch(/^未核实为预付费 · StepFun · Go 待更新 .*稍后自动刷新用量$/)
     expect(p.cards[STEP]).not.toMatch(WAITING)
   })
   it('does not call a check that failed for another reason a verdict', async () => {

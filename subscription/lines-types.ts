@@ -191,6 +191,8 @@ export type Sess = {
 }
 /** What a session was told to use, and by whom: all that picks.json keeps of it. */
 export type Choice = Pick<Sess, 'pick' | 'picked'>
+/** Persisted picks.json snapshot: active pins and timestamped auto revocations. */
+export type PicksSnapshot = { picks: Map<string, Choice>; cleared: Map<string, number> }
 export type Want = Wanted & LiveNoLineTimedOut & {
   title?: boolean; stepKey?: string
   sessionId: string; cacheWarm: boolean; paidOnce?: boolean; paymentRecordUnavailable?: boolean; paymentRecordBusy?: boolean; workRoutes?: ReadonlySet<string>; reprobe?: string
@@ -292,6 +294,9 @@ export type LinesDeps = {
   supportsImage?(ep: EndpointConfig, model?: string): boolean
   /** Cancel background warming. Its normal settlement gives the seat back and wakes the queue. */
   yieldWarm?(): void
+  /** Returns `sessionTag(id)` for every existing session known to DSH persistence + live memory,
+   * or `undefined` when persistence cannot be read reliably (fail-closed to non-open / FIFO fallback). */
+  liveSessionTags?(): ReadonlySet<string> | undefined
   /** State files; leave out to keep everything in memory. */
   file?: string
   sharePolicyFile?: string

@@ -99,9 +99,15 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
       return { finishes, paused }
     }
     const r429 = await runEngine(bailian, bTarget, mkRes(429, '{"error":{"code":"insufficient_quota","message":"quota"}}'))
-    expect(r429.finishes[0]).toEqual({ ms: 4 * HOUR, guess: true })
+    expect(r429.finishes[0]).toEqual({ ms: 60_000, guess: true })
     const r429ra = await runEngine(bailian, bTarget, mkRes(429, '{"error":{"code":"insufficient_quota"}}', { 'retry-after': '180' }))
     expect(r429ra.finishes[0]).toEqual({ ms: 180_000, guess: false })
+    const bailianIntl = getCatalogProfile('qwen-token-plan-individual')!
+    const bIntlTarget = { route: bailianIntl.id, ref: bailianIntl.defaultProvider, model: FLASH_PUBLIC, baseURL: bailianIntl.exactBases[0]! }
+    const rIntl429 = await runEngine(bailianIntl, bIntlTarget, mkRes(429, '{"error":{"code":"insufficient_quota","message":"Allocated quota exceeded, please increase your quota limit."}}'))
+    expect(rIntl429.finishes[0]).toEqual({ ms: 60_000, guess: true })
+    const rIntlRa = await runEngine(bailianIntl, bIntlTarget, mkRes(429, '{"error":{"code":"insufficient_quota"}}', { 'retry-after': '180' }))
+    expect(rIntlRa.finishes[0]).toEqual({ ms: 180_000, guess: false })
 
     const zen = getCatalogProfile('zenmux-builder')!
     const zTarget = { route: zen.id, ref: zen.defaultProvider, model: zen.flash1214Ids[0]!, baseURL: zen.exactBases[0]! }
@@ -112,10 +118,14 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
     const ra = await runEngine(zen, zTarget, mkRes(404, '{"error":{"code":"unsupported_model"}}', { 'retry-after': '180' }))
     expect(ra.finishes[0]).toEqual({ ms: 180_000, guess: false, ofModel: true })
     for (const [product, target, status, code, message] of [
+      [bailian, bTarget, 429, 'insufficient_quota', 'Allocated quota exceeded, please increase your quota limit.'],
+      [bailian, bTarget, 429, 'insufficient_quota', 'You exceeded your current quota, check your plan and billing details.'],
       [bailian, bTarget, 429, 'insufficient_quota', 'requests per minute exhausted'],
       [bailian, bTarget, 429, 'insufficient_quota', 'TPM limit exceeded'],
+      [bailian, bTarget, 429, 'insufficient_quota', 'QPM limit exceeded'],
       [bailian, bTarget, 429, 'insufficient_quota', '每分钟请求数超限'],
       [bailian, bTarget, 429, 'insufficient_quota', '每秒请求数超限'],
+      [bailian, bTarget, 429, 'insufficient_quota', '请求频次超限'],
       [bailian, bTarget, 429, 'insufficient_quota', 'per-minute token limit'],
       [bailian, bTarget, 404, 'insufficient_quota', ''],
       [zen, zTarget, 429, 'quote_exceeded', 'RPM limit'],
@@ -168,11 +178,16 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
     expect(safeFailure(zenTagged, [], [], 'zh').message).toMatch(/额度用完/)
     expect(safeFailure(zenTagged, [], [], 'zh').message).not.toMatch(/充值/)
 
-    // Code-only Bailian 429 insufficient_quota -> quota (not rate limit)
+    // Code-only Bailian 429 insufficient_quota -> quota (not rate limit); explicit billing text on 429 stays billing
     const baiCodeOnly = { code: 'insufficient_quota', status: 429, message: 'Too many requests' }
     const scoped = (route: string, f: typeof baiCodeOnly | { code: string; message: string }) =>
       tagRouteFailure({ registry: reg }, attempt(route) as never, f as never, false)
     const bailian = 'qwen-token-plan-individual-cn'
+    const baiOverdue = { code: 'insufficient_quota', status: 429, message: '{"error":{"code":"insufficient_quota","message":"The prepaid bill is overdue."}}' }
+    expect(mustPay(scoped(bailian, baiOverdue))).toBe(true)
+    expect(publicFailureCode(scoped(bailian, baiOverdue))).toBe('HTTP_402')
+    expect(judge({ registry: reg } as never, attempt(bailian) as never, baiOverdue as never, false, false, false))
+      .toMatchObject({ state: 'refused', reason: 'billing', exclude: true })
     expect(classify429(scoped(bailian, baiCodeOnly))).toBe('quota')
     for (const [route, code] of [[bailian, 'insufficient_quota'], ['zenmux-builder', 'quote_exceeded']] as const) {
       const failure = scoped(route, { code, message: '' })
@@ -181,9 +196,13 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
     }
     for (const [route, status, code, message, expected] of [
       [bailian, 429, 'insufficient_quota', 'TPM exceeded', 'rate'],
+      [bailian, 429, 'insufficient_quota', 'QPM exceeded', 'rate'],
       [bailian, 429, 'insufficient_quota', '每分钟请求数超限', 'rate'],
       [bailian, 429, 'insufficient_quota', '每秒请求数超限', 'rate'],
+      [bailian, 429, 'insufficient_quota', '请求频次超限', 'rate'],
       [bailian, 429, 'insufficient_quota', 'per-minute token limit', 'rate'],
+      [bailian, 429, 'insufficient_quota', 'Allocated quota exceeded, please increase your quota limit.', 'quota'],
+      [bailian, 429, 'insufficient_quota', 'You exceeded your current quota, check your plan and billing details.', 'quota'],
       [bailian, 429, 'UNKNOWN', '', 'rate'], [bailian, 404, 'insufficient_quota', '', 'model'],
       ['venice-subscription', 429, 'insufficient_quota', '', 'rate'],
       ['zenmux-builder', 503, 'quote_exceeded', '', 'upstream'],
@@ -193,6 +212,7 @@ describe('P1-1..P1-5 · Venice arithmetic, Gateway plan errors, Failure scoping,
       const verdict = judge({ registry: reg } as never, attempt(route) as never, f as never, false, false, false)
       expect(verdict.reason).toBe(expected)
       expect(verdict.retryMs).toBeUndefined()
+      expect(verdict.exclude).toBeUndefined()
       if (expected === 'rate') expect(publicFailureCode(scoped(route, f))).toBe('RATE_LIMITED')
     }
 

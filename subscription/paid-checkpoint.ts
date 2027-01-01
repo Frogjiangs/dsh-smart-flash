@@ -1,7 +1,7 @@
 /** The existing SQLite writer lock holds two counts and a digest of active marks.
  * A shortened journal does not prove that a provider declined a request.
  * Keep session and step identifiers in the original JSONL only. */
-import { createHash } from 'node:crypto'
+import { createHash, type Hash } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
@@ -10,14 +10,36 @@ import { verifyPrivateSqliteFiles } from './posix-perms.mjs'
 export type Marks = Map<string, number | undefined>
 export interface Checkpoint { ops: number; active: number; digest: string }
 
+export function createMarkHasher(): Hash {
+  return createHash('sha256')
+}
+
+export function feedMark(hasher: Hash, key: string): void {
+  hasher.update(JSON.stringify(key) + '\n')
+}
+
+export function finishMarkHasher(hasher: Hash): string {
+  return hasher.copy().digest('hex')
+}
+
+export function buildMarkHasher(marks: Marks, omitKey?: string): Hash {
+  const hash = createMarkHasher()
+  for (const key of marks.keys()) if (key !== omitKey) feedMark(hash, key)
+  return hash
+}
+
 function fingerprint(marks: Marks, count: number): string {
-  const hash = createHash('sha256')
+  const hash = createMarkHasher()
   // Legacy compaction can omit timestamps. Only the session and step govern admission.
   for (const key of marks.keys()) {
     if (count-- <= 0) break
-    hash.update(JSON.stringify(key) + '\n')
+    feedMark(hash, key)
   }
   return hash.digest('hex')
+}
+
+export function sameCheckpoint(a?: Checkpoint, b?: Checkpoint): boolean {
+  return a?.ops === b?.ops && a?.active === b?.active && a?.digest === b?.digest
 }
 
 export function matchesCheckpoint(check: Checkpoint, marks: Marks): boolean {
@@ -102,10 +124,14 @@ function openCheckpoint(path: string, stat: LockIdentity, access: CheckpointAcce
 }
 
 /** Only the durable JSONL append and a committed checkpoint together allow a paid send. */
-export function commitCheckpoint(db: DatabaseSync, ops: number, marks: Marks): Checkpoint {
-  const active = marks.size, digest = fingerprint(marks, active)
+export function commitCheckpointDigest(db: DatabaseSync, ops: number, active: number, digest: string): Checkpoint {
   db.exec('CREATE TABLE IF NOT EXISTS paid_checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), ops INTEGER NOT NULL, active INTEGER NOT NULL, digest TEXT NOT NULL)')
   db.prepare('INSERT OR REPLACE INTO paid_checkpoint(id,ops,active,digest) VALUES(1,?,?,?)').run(ops, active, digest)
   db.exec('COMMIT')
   return { ops, active, digest }
+}
+
+export function commitCheckpoint(db: DatabaseSync, ops: number, marks: Marks): Checkpoint {
+  const active = marks.size, digest = fingerprint(marks, active)
+  return commitCheckpointDigest(db, ops, active, digest)
 }

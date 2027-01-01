@@ -247,9 +247,9 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
     ?(officialDiag?.balanceCny!==undefined?'¥'+officialDiag.balanceCny.toFixed(2)
       :officialDiag?.balanceUsd!==undefined?'$'+officialDiag.balanceUsd.toFixed(2):t('余额','Balance'))
     :t('官方','Official')
-  const waitAt=waiting?.until!==undefined&&waiting.until-now>24*3_600_000?dayClock(waiting.until,now):clock(waiting?.until)
+  const waitAt=waiting?.until!==undefined&&waiting.until-now>24*3_600_000?dayClock(waiting.until,now):clock(waiting?.until,false,now)
   // The entry has room for a day or an hour. The panel says both.
-  const waitAtText=waitAt?tr(waitAt).replace(/ \d\d:\d\d$/,''):undefined
+  const waitAtText=waitAt?tr(waitAt).replace(/ \d{1,2}:\d\d$/,''):undefined
   const waitFault=Boolean(waiting&&view&&isWaitingFault(waiting,view,waitDetail?.paysFrom===0&&!waitDetail.waitsFor))
   const waitText=!waiting?undefined:waitDetail?.quotaHolds?.billing?t('排队 · 计费待核对','Queued · check billing')
     :waitDetail?.quotaHolds?.unread?t('排队 · 查额度','Queued · checking'):waiting.reason==='quota_reset'?(waitAtText?t('用完了，等 '+waitAtText,'Used up, back '+waitAtText):t('用完了，等恢复','Used up, waiting'))
@@ -316,7 +316,7 @@ function LiveDock({id,channel,sessionOnly,update,gateway,directory,useDocumentPo
   const node=open?<div ref={setPanel} id={panelId} className="sfl sfl-panel" role="dialog" tabIndex={-1}
     aria-label={lineName} data-sfl="panel" data-sfl-page={page} onKeyDown={onPanelKey}>
     {updated?<p className="sfl-body" role="status" data-sfl="updated">{t(UPDATED,'Smart Flash was just updated. Please restart DSH.')}</p>:<PanelContent update={update} gateway={gateway} view={view} viewAt={live.viewAt} error={live.error} busy={live.busy} refreshing={live.refreshing}
-      sessionOnly={sessionOnly} peakPreviewStale={live.peakPreviewStale} pendingPick={live.pendingPick} failure={live.failure} model={model} page={page} setPage={setPage}
+      sessionOnly={sessionOnly} peakPreviewStale={live.peakPreviewStale} nextPreviewStale={live.nextPreviewStale} pendingPick={live.pendingPick} failure={live.failure} model={model} page={page} setPage={setPage}
       saves={saves} note={page==='main'&&diffs.error&&hasDiff?{tone:'error',text:mutationError('markDifferencesSeen',diffs.error)}:note} setNote={changeNote} limitNote={limitNote}
       onPick={pick=>void onPick(pick)} onRefresh={onRefresh} onUseModel={onUseModel} onRetry={live.reread} settling={live.settling}
       onRebuild={()=>void send({kind:'rebuildEndpoints'},rebuilt=>rebuilt.endpointsLocked

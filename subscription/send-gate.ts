@@ -15,7 +15,7 @@ import { LIVE_CODES, PAYMENT_RECORD_BUSY, PAYMENT_RECORD_UNAVAILABLE, tell } fro
 import type { FinishChunk } from './history.ts'
 import type { Live, LiveAttempt } from './live-state.ts'
 import { checkpointBusy } from './paid-checkpoint.ts'
-import { probePaidStep, reservePaidStep, type PaidStepState } from './paid-steps.ts'
+import { probePaidStep, reservePaidStepWithToken, type PaidStepState } from './paid-steps.ts'
 import { DEFAULT_SESSION_HEADER } from './profiles/builtin.ts'
 
 export const SESSION_HEADER = DEFAULT_SESSION_HEADER
@@ -95,7 +95,9 @@ export function installSendGate(live: Live): SendGate {
     if (!admitted) return { code: LIVE_CODES.NOT_ADMITTED, message: `${p}: the router withdrew this lease before sending` }
     if (paidLine) {
       try {
-        if (!reservePaidStep(ledger, a.sessionId, a.step, true)) return paymentHold(a, 'unknown')
+        const reserved = reservePaidStepWithToken(ledger, a.sessionId, a.step, true)
+        if (!reserved.ok) return paymentHold(a, 'unknown')
+        a.paidMarkAt = reserved.at
       } catch (error) {
         // A peer can claim the lock between our probe and BEGIN. Check for its payment
         // before yielding the seat. A clear read alone never excuses a failed write.

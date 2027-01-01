@@ -13,7 +13,9 @@ const EFFORT: Readonly<Record<string, string>> = {
 }
 const SORTED_TERMS: ReadonlyArray<readonly [string, string]> = [...TERMS].sort((a, b) => b[0].length - a[0].length)
 
-const TIME_PART = String.raw`\d{1,2}:\d{2}(?::\d{2})?`
+const UTC_PART = String.raw`(?:\s*\(UTC[+-]\d{1,2}(?::\d{2})?\))?`
+const TIME_PART = String.raw`\d{1,2}:\d{2}(?::\d{2})?${UTC_PART}`
+const TIME_RE = new RegExp(`^${TIME_PART}$`)
 const DUR_PART = String.raw`\d+(?:\.\d+)?\s*(?:天|小时|分钟|秒)(?:\s*\d+(?:\.\d+)?\s*(?:小时|分钟|秒))?`
 const CLOCK_EXPR = `(?:(?:今天|明天|后天|周[日一二三四五六])\\s*${TIME_PART}|\\d{1,2}\\s*月\\s*\\d{1,2}\\s*日(?:\\s*${TIME_PART})?|${TIME_PART}|${DUR_PART}\\s*后)`
 
@@ -73,7 +75,7 @@ function formatClockAction(verb: 'Back' | 'Retry' | 'Resets', raw: string): stri
   const s = raw.trim()
   const at = translateClock(s)
   if (/^(?:today|tomorrow|in )/.test(at)) return `${verb} ${at}`
-  if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(at)) return `${verb} at ${at}`
+  if (TIME_RE.test(at)) return `${verb} at ${at}`
   return `${verb} on ${at}`
 }
 
@@ -198,9 +200,9 @@ const PATTERNS: ReadonlyArray<PatternRule> = [
   [/^输入\s*(.+?)\s*·\s*输出\s*(.+)$/, (_, i, o) => `Input ${i!.trim()} · Output ${o!.trim()}`],
   [/^最多同时\s*(\d+)\s*条\s*·\s*(自动调整|固定)$/, (_, n, mode) =>
     `Up to ${plural(n!, 'concurrent request', 'concurrent requests')} · ${mode === '固定' ? 'Fixed' : 'Auto'}`],
-  [/^(可能扣费：)?到\s*([^\s]+)\s*还没空位，就用官方余额$/, (_, pays, at) =>
+  [new RegExp(`^(可能扣费：)?到\\s*([^\\s]+${UTC_PART})\\s*还没空位，就用官方余额$`), (_, pays, at) =>
     `${pays ? 'May charge: ' : ''}if no slot opens by ${translateClock(at!)}, will use Official Balance`],
-  [/^(可能扣费：)?到\s*([^\s]+)\s*还没空位，就换有空位的订阅(?:，都没有就用官方余额)?$/, (full, pays, at) =>
+  [new RegExp(`^(可能扣费：)?到\\s*([^\\s]+${UTC_PART})\\s*还没空位，就换有空位的订阅(?:，都没有就用官方余额)?$`), (full, pays, at) =>
     `${pays ? 'May charge: ' : ''}if no slot opens by ${translateClock(at!)}, will switch to an available subscription${full.includes('官方余额') ? ', or Official Balance if none' : ''}`],
   [/^正在查\s*([^。；·]+?)\s*的额度$/, (_, target) => `Checking quota for ${translateCore(target!)}`],
   [/^正在查订阅额度$/, () => 'Checking subscription quota'],

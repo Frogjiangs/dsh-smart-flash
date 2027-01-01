@@ -31,7 +31,7 @@ export function changePlan(plan:EndpointPlan,change:PlanChange,discovered:readon
     // Use current DSH discovery for the new row. The selection only guards against a stale click.
     const d=discovered.find(x=>x.providerId===change.addProvider)
     if(d?.bound&&d.status!=='excluded')throw Error('这个提供商已经在用，请换一个。')
-    if(d?.route&&!d.reason&&isUnverifiablePlan(d.route))throw Error(UNVERIFIABLE_PLAN)
+    if(d?.route&&isUnverifiablePlan(d.route))throw Error(UNVERIFIABLE_PLAN)
     if(!d?.route||!canLinkDiscovered(d))throw Error(d?.reason??'加入失败，请到「设置 → 模型」检查这个提供商。')
     const seen=change.expected
     if(seen&&(seen.route!==d.route||seen.model!==d.model||seen.billing!==d.billing||!!seen.elsewhere!==!!d.elsewhere||!!seen.sharedCredential!==!!d.sharedCredential

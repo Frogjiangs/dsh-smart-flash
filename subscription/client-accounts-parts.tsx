@@ -59,6 +59,7 @@ const ERR:Record<string,readonly [string,string]>={
   '找不到模型：请到 DSH「设置 → 模型」核对模型名，改好后再打开。':['找不到模型：请到 DSH「设置 → 模型」核对模型名，改好后再打开。','Model not found: check the model name in DSH Settings → Models, then turn it back on.'],
   'DSH 里找不到这个提供商：请到「设置 → 模型」核对后再打开。':['DSH 里找不到这个提供商：请到「设置 → 模型」核对后再打开。','This provider was not found in DSH: check Settings → Models, then turn it back on.'],
   '这个账号的地址、接口或密钥配置不对：请到 DSH「设置 → 模型」核对后再打开。':['这个账号的地址、接口或密钥配置不对：请到 DSH「设置 → 模型」核对后再打开。','This account’s URL, API, or key configuration does not match: check DSH Settings → Models, then turn it back on.'],
+  '这个套餐无法确认只扣订阅额度，Smart Flash 暂不支持接入':['这个套餐无法确认只扣订阅额度，Smart Flash 暂不支持接入','Smart Flash cannot verify subscription-only billing for this plan and cannot use it'],
   '读不到 DSH 自带的型号目录，暂时不用这个账号。请更新 Smart Flash，或到「设置 → 模型」把地址和型号写全。':['读不到 DSH 自带的型号目录，暂时不用这个账号。请更新 Smart Flash，或到「设置 → 模型」把地址和型号写全。','Could not read DSH’s built-in model catalog; this account is paused. Update Smart Flash, or fill in the URL and models under Settings → Models.'],
   NO_OPEN_SESSION:['请先打开一个对话，再点「只重试接入」。','Open a chat first, then click "Retry connect".'],
   // host-commands.ts 加账号时的核对：这家（Command Code、Synthetic）原来的账号没加入选路或关着，重试多少次都一样。

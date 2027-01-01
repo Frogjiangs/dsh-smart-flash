@@ -150,12 +150,8 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
     }
   }
   const checkBinding = (providers: Providers, ep: EndpointPlan['endpoints'][number], locked?: string) => {
-    const unsupported = isUnverifiablePlan(ep.route)
-    try { boundTarget(providers, ep, locked) } catch (err) {
-      // Retain real provider/address errors. Changing a model cannot make subscription billing verifiable.
-      if (!unsupported || !(err instanceof Error) || !['MODEL_NOT_CONFIGURED', 'MODEL_ABSENT'].includes(err.message)) throw err
-    }
-    if (unsupported) throw Error(UNVERIFIABLE_PLAN)
+    if (isUnverifiablePlan(ep.route)) throw Error(UNVERIFIABLE_PLAN)
+    boundTarget(providers, ep, locked)
   }
   let warmOffUnsaved: string | undefined
   return async (rawId: string, value: unknown, peer?: { readonly principal: { readonly kind: string }; readonly signal: AbortSignal }): Promise<unknown> => {
@@ -191,6 +187,7 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
       return runAccountCommand(resolveCustomBindRoute(value, deps), {
         read: () => deps.lines.endpointPlan(),
         check: ep => {
+          if (isUnverifiablePlan(ep.route)) throw Error(UNVERIFIABLE_PLAN)
           const channel = deps.registry.get(ep.route)
           if (channel?.custom && channel.billing !== 'subscription') throw Error(customUnavailable(channel))
           if (channel?.custom && !deps.canPick(ep.route)) {
@@ -237,13 +234,15 @@ export function createRemoteHandler(deps: RemoteHandlerDeps, compaction: ReturnT
         if (ep.route === 'official') { ep.enabled = false; ep.paidApproved = false; continue }
         const prev = prevById.get(ep.id), sameBinding = prev?.route === ep.route && prev.providerRef === ep.providerRef
         if (!deps.isAllowedRoute(ep.route)) {
-          if (!sameBinding || (ep.enabled && !prev.enabled)) throw Error('这个提供商不能加入，请到「设置 → 模型」检查接口、地址和模型。')
+          if (!sameBinding || (ep.enabled && !prev.enabled)) {
+            throw Error(isUnverifiablePlan(ep.route) ? UNVERIFIABLE_PLAN : '这个提供商不能加入，请到「设置 → 模型」检查接口、地址和模型。')
+          }
           ep.paidApproved = false; continue
         }
         const channel = deps.registry.get(ep.route)
         if (channel?.custom) {
           if (channel.billing !== 'subscription') {
-            if (ep.enabled) throw Error(customUnavailable(channel))
+            if (ep.enabled) throw Error(isUnverifiablePlan(ep.route) ? UNVERIFIABLE_PLAN : customUnavailable(channel))
             ep.paidApproved = false
           }
           if (cmd.kind === 'saveEndpoints' && !sameBinding) throw Error('请在「管理线路和账号」点「加入选路」。')

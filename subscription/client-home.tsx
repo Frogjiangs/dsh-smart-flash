@@ -36,7 +36,7 @@ function pickedAway(view:LiveViewExt,diag:RouteMeterDiagnosis|undefined):{why?:s
   return {why:why+(isOfficialBalanceRoute(view.pick)?t('，先用订阅账号',', so subscriptions are used for now'):t('，先用别的订阅账号',', so other subscriptions are used for now'))}
 }
 
-export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number};channels?:readonly {id:string;name:string;guideId?:string}[]},away?:{why?:string}):string{
+export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number};channels?:readonly {id:string;name:string;guideId?:string}[]},away?:{why?:string},now?:number):string{
   const p=view.picked
   if(!p||typeof p.at!=='number'||!Number.isFinite(p.at)||p.at<=0)return ''
   const valid=plainRoute(view.pick)
@@ -44,15 +44,15 @@ export function pickedNote(view:{pick:string;picked?:{by?:'t3'|'user';at:number}
     :selectedRouteName(view.channels?.find(c=>c.id===view.pick))??routeName(view.pick)
   const to=view.pick==='auto'?t('「自动」','Auto'):!valid?undefined:away?t('优先用 '+routeLabel,'prefer '+routeLabel):t('只用 '+routeLabel,`${routeLabel} only`)
   if(to===undefined)return ''
-  const d=new Date(p.at)
+  const d=new Date(p.at),cur=now===undefined?new Date():new Date(now)
   const hm=[d.getHours(),d.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':')
-  const sameDay=d.toDateString()===new Date().toDateString()
+  const sameDay=d.toDateString()===cur.toDateString(),sameYear=d.getFullYear()===cur.getFullYear()
   if(isEn()){
-    const day=sameDay?'':`${d.getMonth()+1}/${d.getDate()} `
+    const day=sameDay?'':sameYear?`${d.getMonth()+1}/${d.getDate()} `:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} `
     return (p.by==='t3'?`Automation switched route to ${to} at ${day}${hm}`
       :p.by==='user'?`You switched route to ${to} at ${day}${hm}`:`Switched route to ${to} at ${day}${hm}`)+(away?.why?'. '+away.why:'')
   }
-  const day=sameDay?'':`${d.getMonth()+1}月${d.getDate()}日 `
+  const day=sameDay?'':sameYear?`${d.getMonth()+1}月${d.getDate()}日 `:`${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日 `
   return `${p.by==='t3'?'自动任务':p.by==='user'?'你':''}在 ${day}${hm} 把线路改成了${to}${away?.why?'；'+away.why:''}`
 }
 
@@ -234,7 +234,7 @@ export function Main(props:PanelProps&{view:LiveViewExt;diags:Diags;cap:Capacity
   const foldDiff=Boolean(unreadDiffs.length>0&&(callout||quietLoginNotice))
   const differenceCard=unreadDiffs.length>0&&<DifferenceCard secondary={foldDiff||useModelPrimary} items={unreadDiffs} view={view}
     otherReady={otherReady} draftHost={props.draftHost} onAck={props.onAckDiffs} onClose={onClose}/>
-  const picked=pickedNote(view,pickedAway(view,diags[view.pick]))
+  const picked=pickedNote(view,pickedAway(view,diags[view.pick]),now)
   const awakeFailed=view.keepAwake?.enabled&&view.keepAwake.state==='failed'
   const moreNotices=Boolean(foldDiff||goneEps.length||awakeFailed)
   const moreNoticesSummary=callout&&differenceCard?t(`另有 ${unreadDiffs.length} 项变化`,`${unreadDiffs.length} more change${unreadDiffs.length===1?'':'s'}`)
@@ -396,6 +396,6 @@ export function waitLine(view:LiveViewExt,now:number,{waitingSuppressed,sessionO
   const waiting=waitingSuppressed||view.projection?.active?undefined:view.projection?.waiting
   if(!waiting)return undefined
   const text=formatWaitingText(waiting,view.projection?.waitDetail,view,now,sessionOnly)
-  return {text,spoken:text.replace(isEn()?/\s*\([^)]*\)/g:/（[^）]*）/g,''),
+  return {text,spoken:text.replace(isEn()?/\s*\((?!UTC[+-]\d+(?::\d{2})?\))(?:[^()]|\([^()]*\))*\)/g:/（[^）]*）/g,''),
     resting:waiting.reason==='rate_limited'||waiting.reason==='quota_reset',canAdd:anotherAccountHelps(waiting,view,sessionOnly)}
 }

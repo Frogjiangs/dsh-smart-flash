@@ -10,6 +10,8 @@ import { DiscoveredChannels } from '../../../subscription/client-channels.tsx'
 import { planAccount } from '../../../subscription/account-plan.ts'
 import { reusableCopy, savedStep } from '../../../subscription/client-account-saved.tsx'
 import { AccountCardButton, AddAccountDialog, type AccountsApi } from '../../../subscription/client-accounts.tsx'
+import { reasonOf } from '../../../subscription/client-accounts-parts.tsx'
+import { UNVERIFIABLE_PLAN } from '../../../subscription/profiles/builtin.ts'
 import { EndpointEditor } from '../../../subscription/client-endpoints.tsx'
 import { useSaves } from '../../../subscription/client-cells.tsx'
 import { setLocale, resetLocaleForTests, tr } from '../../../subscription/client-i18n.ts'
@@ -131,4 +133,7 @@ it('translates the full refusal, including the recovery action', () => {
   const warning=tr('这个套餐无法确认只扣订阅额度，Smart Flash 暂不支持接入。请点输入栏的闪电，添加其他可用的订阅账号。')
   expect(warning).not.toMatch(/[\u4e00-\u9fff]/)
   expect(warning).toMatch(/subscription-only billing.*lightning/i)
+  expect(reasonOf(Error(UNVERIFIABLE_PLAN))).toMatch(/cannot verify subscription-only billing/i)
+  setLocale('zh')
+  expect(reasonOf(Error(UNVERIFIABLE_PLAN))).toBe(UNVERIFIABLE_PLAN)
 })

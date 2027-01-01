@@ -92,8 +92,11 @@ it('matches settings with a remapped shortcut without accepting another menu lab
   const other = vi.fn(), models = vi.fn()
   button('Export settings').onclick = other
   button('Settings').onclick = () => {
-    const item = button('Models')
-    item.querySelector('kbd')!.remove()
+    const dialog = document.body.appendChild(document.createElement('div'))
+    dialog.setAttribute('role', 'dialog')
+    const item = dialog.appendChild(document.createElement('button'))
+    item.textContent = 'Models'
+    item.getBoundingClientRect = () => ({ width: 90, height: 25 } as DOMRect)
     item.onclick = models
   }
   expect(await openDshModelSettings(document, { page: 'models', pollMs: 1, maxTries: 2 })).toBe(true)

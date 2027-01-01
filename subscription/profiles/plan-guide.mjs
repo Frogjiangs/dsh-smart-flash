@@ -23,10 +23,10 @@ const TENCENT = 'https://cloud.tencent.com/document/product/1823/'
 const mimoGlobal = {
   asOf: DAY_28,
   links: [
-    page('key', `${MIMO}zh-CN/tokenplan/Token%20Plan/quick-access`),
+    { ...page('key', `${MIMO}zh-CN/tokenplan/Token%20Plan/quick-access`), lang: 'zh' },
     page('pricing', MIMO_PRICE),
-    page('terms', `${MIMO}zh-CN/quick-start/terms/user-agreement`),
-    page('setup', `${MIMO}zh-CN/integration/deepseek-harness`),
+    { ...page('terms', `${MIMO}zh-CN/quick-start/terms/user-agreement`), lang: 'zh' },
+    { ...page('setup', `${MIMO}zh-CN/integration/deepseek-harness`), lang: 'zh' },
   ],
   fees: fees('USD', DAY_28, MIMO_PRICE, [['Lite', 6], ['Standard', 16], ['Pro', 50], ['Max', 100]]),
 }

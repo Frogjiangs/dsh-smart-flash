@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-session-store'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { dshPath } from '@deepseek-ai/dsh-home-paths'
+import { dshHomePath, dshPath } from '@deepseek-ai/dsh-home-paths'
 import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { registerRemote } from '../src/remote.ts'
@@ -44,7 +44,7 @@ import type { ProbeFetch } from './quota-probe.mjs'
 import { LOG_DIR, createRunLog } from './run-log.ts'
 import { createSavings } from './savings.ts'
 import { SessionWarmer, type SessionWarmerOptions } from './session-warmer.ts'
-import { prepareStateDirectory } from './state-files.ts'
+import { liveSessionTagsFromHost, prepareStateDirectory } from './state-files.ts'
 import { installLiveAdapter } from './step.ts'
 import { UPDATING, createUpdates, standIn, type UpdateManager } from './updates.ts'
 import { createDefaultModel, type DefaultModelHost } from './default-model.ts'
@@ -63,7 +63,7 @@ export function apply(ctx: Context, options: {
   registry?: ChannelRegistry; firstTokenTimeoutMs?: number; streamStallTimeoutMs?: number; keepAwake?: KeepAwakeOptions
   sessionWarmer?: SessionWarmerOptions; quotaFetch?: ProbeFetch
 } = {}) {
-  const root = dshPath('state', 'smart-flash-subscriptions')
+  const root = dshPath('state', 'smart-flash-subscriptions'), sessionsDir = dshHomePath('sessions')
   try { prepareStateDirectory(root) } catch (error) {
     // Let the stores retry missing space or read-only media. Refuse a redirected private directory.
     const code = (error as NodeJS.ErrnoException).code
@@ -114,8 +114,8 @@ export function apply(ctx: Context, options: {
   })
   const lines = new Lines({
     onExternalPlan(next, namesOnly) { bindings = next; officialLocks.refresh?.(); if (!namesOnly) hp.invalidateDiscovery() },
-    paymentCurrent: officialLocks.current,
-    onSettlement: savings.settle,
+    paymentCurrent: officialLocks.current, onSettlement: savings.settle,
+    liveSessionTags: () => liveSessionTagsFromHost(ctx.get('sessionPersistence' as never), ctx.sessions, sessionsDir, sessions.isDisposed),
     store, registry, check: hp.check, keyStamp: hp.keyStamp, credentialCheck: hp.credentialCheck, identifyCredential: hp.identifyCredential, hasLinkable: hp.hasLinkable,
     models: () => hp.otherModels().map(m => m.id), configuredModels: ep => providers()?.[actualRef(ep, registry) ?? '']?.models,
     yieldWarm: () => { sessionWarmer.yieldSeat(); gateway.yieldWarm() },

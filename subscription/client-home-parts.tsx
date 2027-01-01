@@ -1,12 +1,12 @@
 /** Presentational subcomponents extracted from `client-home.tsx` (QuotaBlock, GlobalBar, ShareMode, CredentialSettings). */
-import {useId,useLayoutEffect,useRef,useState,type CSSProperties,type JSX} from 'react'
+import {useId,useLayoutEffect,useRef,useState,type CSSProperties,type JSX,type MouseEventHandler} from 'react'
 import {isEn,t,tr,trOpt} from './client-i18n.ts'
 import {lineAccount,remainNow,remainText,shortWindow,type CapacitySummary,type LiveViewExt} from './client-live.tsx'
 import type {OpenManage,PanelProps} from './client-panel-types.ts'
 import {IDLE_LABEL,IDLE_WHY,NOT_READ,UNREAD_CELL,credentialProblem,quotaTiming,type CellKind,type QuotaLine} from './client-quota.ts'
 import {shareModeLabel} from './client-share.tsx'
 import {SUBSCRIPTION_PROVIDER_COUNT} from './profiles/builtin.ts'
-import {ChevronIcon,Switch} from './client-ui.tsx'
+import {ChevronIcon,Switch,useOverflowTitle} from './client-ui.tsx'
 import {Savings} from './client-savings.tsx'
 import {clock} from './client-health.ts'
 import {localBoundary,usePlanNow} from './client-plan-guide.tsx'
@@ -54,6 +54,22 @@ function CredentialSettings({account,repair}:{account:string;repair:CredentialRe
 }
 
 const truncate={minWidth:0,overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'} as const
+
+function OverflowSpan({text,className,style,'data-sfl':marker,'aria-hidden':hidden}:{
+  text:string;className?:string|undefined;style?:CSSProperties;'data-sfl'?:string|undefined;'aria-hidden'?:true
+}):JSX.Element {
+  const ref=useOverflowTitle<HTMLSpanElement>(text)
+  return <span ref={ref} className={className} style={style} data-sfl={marker} aria-hidden={hidden}>{text}</span>
+}
+
+function AccountAdjustButton({label,ariaLabel,onClick}:{
+  label:string;ariaLabel:string;onClick:MouseEventHandler<HTMLButtonElement>
+}):JSX.Element {
+  const ref=useOverflowTitle<HTMLButtonElement>(label)
+  return <button ref={ref} type="button" className="sfl-acct-btn" data-sfl="adjust-account" style={{height:24,lineHeight:'24px'}}
+    aria-label={ariaLabel} onClick={onClick}>{label}<span aria-hidden="true"
+      style={{display:'inline-block',marginLeft:2,verticalAlign:-2,color:'var(--sfl-mute)'}}><ChevronIcon/></span></button>
+}
 /** 首字和速度各占一格，靠右对齐，每一行都落在同一个位置，竖着就能比。没测到的留空。第二格放得下「单路 230 tok/s」。 */
 const SPEED={display:'grid',flex:'none',gridTemplateColumns:'4.6em 6.6em',columnGap:6,textAlign:'right',whiteSpace:'nowrap'} as const
 /** 一个账号两行：上面是名字和余量，下面左边是在做什么、为什么没派活，右边是缓存、首字和速度。名字独占一格，点它去调这个账号。 */
@@ -96,7 +112,7 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
   return <div className="sfl-qline" role="group" aria-label={[line.speech,peakTip,sharedTip].filter(Boolean).join(t('；','; '))} data-sfl-line={line.route} data-sfl-mode={line.mode} data-sfl-pace={line.pace?'true':undefined}>
     <div className="sfl-qhead" data-sfl-base="">
       <b aria-hidden="true">{line.name}</b>
-      {line.scope&&<span aria-hidden="true" style={{...truncate,flex:'0 2 auto'}}>{tr(line.scope)}</span>}
+      {line.scope&&<OverflowSpan text={tr(line.scope)} aria-hidden={true} style={{...truncate,flex:'0 2 auto'}}/>}
       {!planWindow&&rateNote}
       {line.shared&&<span className="sfl-shared" tabIndex={0} role="note" aria-label={sharedTip} data-sfl="shared-pool" data-sfl-tip={sharedTip}>{t('共享池','Shared pool')}</span>}
       <span className="sfl-qpool" aria-hidden="true" data-sfl="pool" data-kind={line.poolKind}>
@@ -131,10 +147,8 @@ export function QuotaBlock({line,repair,openManage}:{line:QuotaLine;repair?:Cred
         data-sfl-inflight={flightNum===undefined?undefined:String(flightNum)}
         data-sfl-limit={a.limit===undefined?undefined:String(a.limit)}>
         <span className="sfl-qname">
-          <span style={{display:'flex',minWidth:0}}>{fix?<span style={truncate} aria-hidden="true">{acctLabel}</span>
-            :<button type="button" className="sfl-acct-btn" data-sfl="adjust-account" style={{height:24,lineHeight:'24px'}}
-              aria-label={t(`调整 ${a.label}`,`Configure ${acctLabel}`)} onClick={e=>openManage({group:a.group},e)}>{acctLabel}<span aria-hidden="true"
-                style={{display:'inline-block',marginLeft:2,verticalAlign:-2,color:'var(--sfl-mute)'}}><ChevronIcon/></span></button>}</span>
+          <span style={{display:'flex',minWidth:0}}>{fix?<OverflowSpan text={acctLabel} style={truncate} aria-hidden={true}/>
+            :<AccountAdjustButton label={acctLabel} ariaLabel={t(`调整 ${a.label}`,`Configure ${acctLabel}`)} onClick={e=>openManage({group:a.group},e)}/>}</span>
         </span>
         <span className="sfl-qmetrics" aria-hidden="true" style={{order:1,flex:'1 0 100%'}}>
           <span className="sfl-qname" style={{flex:'1 1 auto'}}>
@@ -198,18 +212,19 @@ const BAR_CELL={display:'flex',flex:'1 1 180px',alignItems:'center',gap:8,flexWr
 export function GlobalBar({props,cap}:{props:PanelProps&{view:LiveViewExt;openManage:OpenManage};cap:CapacitySummary}):JSX.Element {
   const {view,openManage,onSetKeepWarm}=props,warm=view.keepWarm,inTools=warm?.tools?.sessions
   const {totalInFlight:running,totalEffectiveLimit:limit,userTotalLimit,atTotalCap,queuedByTotalCap:queued}=cap
-  const over=running>limit&&t(`等 ${running-limit} 条结束`,`Waiting for ${running-limit} to finish`)
+  const over=running>limit?t(`等 ${running-limit} 条结束`,`Waiting for ${running-limit} to finish`):undefined
+  const capSub=atTotalCap?[t('已达总上限','At total cap'),queued&&t(`${queued} 条排队`,`${queued} queued`),over].filter(Boolean).join(' · ')
+    :over??`${t('总上限','Total cap')} ${userTotalLimit??t('自动','Auto')}`
+  const warmNote=!warm?'':!warm.on?t('没开','Off'):warm.sessions>0?t(`照看 ${warm.sessions} 个会话 · ${inTools?`工具里 ${inTools} 个`:'仅用订阅'}`,`Warming ${warm.sessions} ${warm.sessions===1?'chat':'chats'} · ${inTools?`${inTools} in tools`:'Subscriptions only'}`):t('待机，说句话就接着续','Standby until you chat')
   return <section className="sfl-global-bar" aria-label={t('全局控制','Global controls')} data-sfl="global-controls" data-sfl-base="" style={{minHeight:36,padding:'2px 10px',gap:'4px 14px'}}>
     <div className="sfl-global-cap" data-sfl="global-cap" style={BAR_CELL}>
       <span style={TWO_LINES}><b style={truncate}>{t('在跑','Running')} {running}/{limit}</b>
-        {atTotalCap?<span className="sfl-warn-text" data-sfl="at-total-cap" style={truncate}>{[t('已达总上限','At total cap'),queued&&t(`${queued} 条排队`,`${queued} queued`),over].filter(Boolean).join(' · ')}</span>
-          :over?<span className="sfl-warn-text" style={truncate}>{over}</span>
-          :<span className="sfl-note" style={truncate}>{t('总上限','Total cap')} {userTotalLimit??t('自动','Auto')}</span>}</span>
+        <OverflowSpan text={capSub} className={atTotalCap||over?'sfl-warn-text':'sfl-note'} data-sfl={atTotalCap?'at-total-cap':undefined} style={truncate}/></span>
       <button type="button" className="sfl-btn" data-sfl="adjust-total-limit" onClick={e=>openManage('total-limit',e)}>{t('调上限','Adjust cap')}</button>
     </div>
     {warm&&<div data-sfl="keep-warm-quick" style={BAR_CELL}>
       <span style={TWO_LINES}><b style={truncate}>{t('缓存保温','Cache keep-warm')}</b>
-        <span className="sfl-note" style={truncate}>{!warm.on?t('没开','Off'):warm.sessions>0?t(`照看 ${warm.sessions} 个会话 · ${inTools?`工具里 ${inTools} 个`:'仅用订阅'}`,`Warming ${warm.sessions} ${warm.sessions===1?'chat':'chats'} · ${inTools?`${inTools} in tools`:'Subscriptions only'}`):t('待机，说句话就接着续','Standby until you chat')}</span></span>
+        <OverflowSpan text={warmNote} className="sfl-note" style={truncate}/></span>
       <Switch checked={warm.on} busy={!onSetKeepWarm||props.busy!==null} label={t('缓存保温，仅用订阅','Cache keep-warm, subscriptions only')} onChange={on=>onSetKeepWarm?.(on)}/>
     </div>}
     {view.savings&&<Savings data={view.savings} accountOf={a=>lineAccount(a,view)}/>}

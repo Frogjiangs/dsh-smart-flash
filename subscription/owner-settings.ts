@@ -5,7 +5,8 @@ import { OFFICIAL_BALANCE_ROUTE, isOfficialBalanceRoute } from './channels.ts'
 import { DEFAULT_WEIGHT } from './choose.ts'
 import type { LiveSharePolicy } from './contracts.ts'
 import { CLOSED, officialOnIn, type LinesState, type ModesSnapshot, type OfficialOffBy } from './lines-state.ts'
-import { applyShareEdit, followModes, followShare, isLimitMode, type SharePolicyInput } from './shared-settings.ts'
+import { reconcilePicks } from './sessions.ts'
+import { applyShareEdit, followModes, followPicks, followShare, isLimitMode, type SharePolicyInput } from './shared-settings.ts'
 import { flush, pendingOff, save, saveStore, write } from './state-files.ts'
 
 export { parseModes, parseShareSnap, validateSharePolicyInput, type SharePolicyInput } from './shared-settings.ts'
@@ -120,8 +121,10 @@ export function syncPlan(state: LinesState): void {
   try {
     const moved = followModes(state)
     followShare(state)
+    const picksMoved = followPicks(state)
     if (store.planStamp()?.revision !== state.storedPlan.revision || (state.rereadAt && Date.now() >= state.rereadAt)) reload(state)
     else if (moved) state.apply()
+    else if (picksMoved) { reconcilePicks(state); state.wake() }
     if (state.offPending || !state.isOfficialEnabled()) return
     const by = pendingOff(state)
     if (by) stopOfficial(state, by, true)

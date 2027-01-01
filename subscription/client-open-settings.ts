@@ -1,14 +1,15 @@
 /** DSH 0.4 native settings navigation, with the 0.3 menu and sign-in path as fallback. */
 
-const SETTINGS_BASE=/^(?:设置|Settings|Preferences)$/i
+const SETTINGS_BASE=/^(?:设置|Settings|Preferences|設定|Configuración|Paramètres|Einstellungen|Настройки|Configurações)$/i
 const SHORTCUT_TAIL=/\s*(?:[（(]\s*)?(?:(?:Ctrl|Control|Cmd|Command|Meta|Alt|Option|Shift|Super|⌘|⌃|⌥|⇧)\s*(?:\+\s*)?)+(?:,|Comma|\.|F\d{1,2}|[A-Za-z0-9])(?:\s*[)）])?$/i
 /** 没登录时左下角的菜单里有「登录」；登录着就没有它，设置里才有「账号与余额」。 */
-const SIGN_IN_ITEM=/^(?:登录|Sign in|Log in)$/i
-const PAGE_NAV={models:/^(?:模型|Models?|モデル|Modelos|Modèles|Modelle|Модели)$/i,account:/^(?:账号与余额|Account(?:\s*(?:&|and)\s*Balance)?)$/i,
+const SIGN_IN_ITEM=/^(?:登录|Sign in|Log in|ログイン|Iniciar sesión|Connectez-vous|Melden Sie sich an|Войти|Faça login)$/i
+const PAGE_NAV={models:/^(?:模型|Models?|モデル|Modelos|Modèles|Modelle|Модели)$/i,account:/^(?:账号与余额|Account(?:\s*(?:&|and)\s*Balance)?|アカウント|Cuenta|Compte|Konto|Аккаунт|Conta)$/i,
   // Our own page. The key is the id it is registered with.
   'smart-flash-live':/^Flash 1214 · (?:订阅线路|Subscription Routes)$/i}
 export type SettingsPage=keyof typeof PAGE_NAV
-const MENU_LAUNCHER_ARIA=/^(?:账号菜单|账户菜单|用户菜单|设置菜单|打开设置|Account menu|User menu|Settings menu|Open settings|Settings|Preferences|设置)$/i
+const ACCOUNT_MENU_ARIA=/^(?:账号菜单|Account menu|アカウントメニュー|Menú de cuenta|Menu du compte|Kontomenü|Меню аккаунта|Menu da conta)$/i
+const MENU_LAUNCHER_ARIA=/^(?:账号菜单|账户菜单|用户菜单|设置菜单|打开设置|Account menu|User menu|Settings menu|Open settings|Settings|Preferences|设置|アカウントメニュー|Menú de cuenta|Menu du compte|Kontomenü|Меню аккаунта|Menu da conta|設定|Configuración|Paramètres|Einstellungen|Настройки|Configurações)$/i
 
 function isSettingsLabel(raw:string):boolean {
   const text=raw.replace(/\s+/g,' ').trim()
@@ -25,16 +26,45 @@ function labelWithoutShortcut(button:HTMLElement):string {
   return copy.textContent??''
 }
 
-function visible(el:HTMLElement):boolean {
-  if(!el.isConnected||el.closest('.sfl,[hidden],[inert]'))return false
+function visibleOwn(el:HTMLElement):boolean {
+  if(!el.isConnected||el.closest('[hidden],[inert]'))return false
   const r=el.getBoundingClientRect()
   return r.width>0&&r.height>0
 }
 
-/** DSH 0.4 opens a section synchronously but returns void. Wait for the selected row before discarding an account draft. */
-function modelsSelected(doc:Document):boolean {
-  const active=doc.querySelectorAll<HTMLElement>('[role="dialog"] button[aria-current="page"],[role="dialog"] button[aria-current="true"]')
-  return [...active].some(el=>visible(el)&&PAGE_NAV.models.test((el.textContent??'').trim()))
+function visible(el:HTMLElement):boolean {
+  return !el.closest('.sfl')&&visibleOwn(el)
+}
+
+function dialogLabel(dialog:HTMLElement):string {
+  const aria=dialog.getAttribute('aria-label')
+  if(aria)return aria.replace(/\s+/g,' ').trim()
+  const ids=(dialog.getAttribute('aria-labelledby')??'').trim().split(/\s+/).filter(Boolean)
+  const doc=dialog.ownerDocument
+  return ids.map(id=>doc.getElementById(id)?.textContent??'').join(' ').replace(/\s+/g,' ').trim()
+}
+
+/** DSH 0.3 and 0.4 both mount Settings in a [role="dialog"] modal. Keeping page lookup inside it prevents clicking chat links. */
+function settingsDialogs(doc:Document):HTMLElement[] {
+  const all=[...doc.querySelectorAll<HTMLElement>('[role="dialog"], dialog[open]')]
+    .filter(el=>el.isConnected&&!el.closest('.sfl,[hidden],[inert]'))
+  const exact=all.filter(el=>el.getAttribute('data-shortcut-modal')==='settings'||isSettingsLabel(dialogLabel(el)))
+  if(exact.length>0)return exact
+  return all.filter(el=>{
+    const modal=el.getAttribute('data-shortcut-modal')
+    return !modal||modal==='settings'
+  })
+}
+
+/** DSH 0.4 opens a section synchronously but returns void. Wait for the target section inside the Settings dialog. */
+function sectionSelected(doc:Document,section:SettingsPage):boolean {
+  const pattern=PAGE_NAV[section]
+  return settingsDialogs(doc).some(dialog=>{
+    if(section==='smart-flash-live'&&[...dialog.querySelectorAll<HTMLElement>('[data-sfl="settings-section"]')].some(visibleOwn))return true
+    return [...dialog.querySelectorAll<HTMLElement>(
+      'button[aria-current="page"],button[aria-current="true"],[role="tab"][aria-selected="true"],[role="tab"][aria-current="page"],[role="tab"][aria-current="true"]',
+    )].some(el=>visible(el)&&pattern.test((el.textContent??'').replace(/\s+/g,' ').trim()))
+  })
 }
 
 function waitFor(check:()=>boolean,options:OpenSettingsOptions):Promise<boolean>{
@@ -56,7 +86,7 @@ function waitFor(check:()=>boolean,options:OpenSettingsOptions):Promise<boolean>
 
 export type OpenSettingsOptions={
   page?:SettingsPage;pollMs?:number;maxTries?:number;signal?:AbortSignal
-  signedIn?:boolean;beforeDom?:()=>boolean;confirmModels?:boolean
+  signedIn?:boolean;beforeDom?:()=>boolean;confirmModels?:boolean;confirmNative?:boolean
 }
 type Opener=(options:{
   section:SettingsPage;signal?:AbortSignal;signedIn?:boolean;fallback:()=>Promise<boolean>;confirmNative?:()=>Promise<boolean>
@@ -73,8 +103,9 @@ export async function openDshModelSettings(doc:Document,options:OpenSettingsOpti
   const open=navigation.get(doc)
   if(!open)return fallback()
   const section=options.page??'models'
+  const confirm=options.confirmNative??options.confirmModels??true
   return open({section,signal:options.signal,signedIn:options.signedIn,fallback,
-    confirmNative:section==='models'&&options.confirmModels?()=>waitFor(()=>modelsSelected(doc),options):undefined})
+    confirmNative:confirm?()=>waitFor(()=>sectionSelected(doc,section),options):undefined})
 }
 
 /** Open DSH's own settings on `page` (模型 unless said) directly from the client window, or for 'account' its sign-in while
@@ -83,16 +114,18 @@ async function openSettingsByMenu(doc:Document,options:OpenSettingsOptions):Prom
   const until=(check:()=>boolean)=>waitFor(check,options)
   const pageNav=PAGE_NAV[options?.page??'models']
   const norm=(el:HTMLElement)=>(el.textContent??'').replace(/\s+/g,' ').trim()
+  const matchIn=(root:ParentNode,sel:string)=>[...root.querySelectorAll<HTMLElement>(sel)].find(el=>{
+    if(!visible(el)||el.getAttribute('role')==='menuitem')return false
+    const popup=el.getAttribute('aria-haspopup')
+    if(popup==='menu'||popup==='listbox')return false
+    return pageNav.test(norm(el))
+  })
   const clickPage=():boolean=>{
-    const nav=[...doc.querySelectorAll<HTMLElement>('button, [role="tab"], a')].find(el=>{
-      if(!visible(el))return false
-      const popup=el.getAttribute('aria-haspopup')
-      if(popup==='menu'||popup==='listbox')return false
-      return pageNav.test(norm(el))
-    })
-    if(!nav)return false
-    nav.click()
-    return true
+    for(const dialog of settingsDialogs(doc)){
+      const nav=matchIn(dialog,'nav button, nav [role="tab"]')??matchIn(dialog,'button, [role="tab"]')
+      if(nav){nav.click();return true}
+    }
+    return false
   }
   const clickSettings=():boolean=>{
     const findIn=(sel:string)=>[...doc.querySelectorAll<HTMLElement>(sel)].find(el=>{
@@ -112,7 +145,7 @@ async function openSettingsByMenu(doc:Document,options:OpenSettingsOptions):Prom
   }
   const findLauncher=():HTMLElement|undefined=>{
     const buttons=[...doc.querySelectorAll<HTMLElement>('button[aria-label]')].filter(visible)
-    return buttons.find(el=>/^(?:账号菜单|Account menu)$/i.test((el.getAttribute('aria-label')??'').trim()))
+    return buttons.find(el=>ACCOUNT_MENU_ARIA.test((el.getAttribute('aria-label')??'').trim()))
       ??buttons.find(el=>{
         const aria=(el.getAttribute('aria-label')??'').trim()
         return MENU_LAUNCHER_ARIA.test(aria)||isSettingsLabel(aria)

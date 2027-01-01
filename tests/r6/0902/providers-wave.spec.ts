@@ -385,12 +385,26 @@ describe('Batch 2 · 4-tier overageConsent promotions (Bailian Personal, Baidu Q
         expect(res.ok, badBase).toBe(false)
       }
 
-      // 429 insufficient_quota -> quota + planQuotaRest
+      // 429 insufficient_quota -> quota classification without UTC+8 midnight daily cap rest
       const q429 = { code: 'RATE_LIMIT', status: 429, message: '429 {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}' }
       expect(classify429(q429)).toBe('quota')
       expect(publicFailureCode(q429)).toBe('QUOTA_EXCEEDED')
-      const rest = planQuotaRest({ registry: createChannelRegistry() }, { lease: { route: id, model: FLASH_PUBLIC } as never }, q429, T0)
-      expect(rest?.retryMs).toBeGreaterThan(0)
+      expect(mustPay(q429)).toBe(false)
+      const reg = createChannelRegistry()
+      expect(planQuotaRest({ registry: reg }, { lease: { route: id, model: FLASH_PUBLIC } as never }, q429, T0)).toBeUndefined()
+      const judged = judge({ registry: reg } as never, {
+        approved: true, headerCalls: 1, scope: { signal: new AbortController().signal },
+        lease: { route: id, endpointId: 'b1', model: FLASH_PUBLIC },
+      } as never, q429 as never, false, false, false)
+      expect(judged).toMatchObject({ state: 'refused', reason: 'quota', again: true })
+      expect(judged.retryMs).toBeUndefined()
+      expect(judged.exclude).toBeUndefined()
+      const judgedWithRetry = judge({ registry: reg } as never, {
+        approved: true, headerCalls: 1, scope: { signal: new AbortController().signal },
+        lease: { route: id, endpointId: 'b1', model: FLASH_PUBLIC },
+      } as never, { ...q429, providerRetryAfterMs: 180_000 } as never, false, false, false)
+      expect(judgedWithRetry).toMatchObject({ state: 'refused', reason: 'quota', retryMs: 180_000, again: true })
+      expect(judgedWithRetry.exclude).toBeUndefined()
     }
 
     await assertConsentLifecycle('qwen-token-plan-individual-cn', 'sk-sp-test1', FLASH_PUBLIC, 'b1')

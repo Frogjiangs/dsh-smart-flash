@@ -21,6 +21,9 @@ const bailianConsoles = new Set(CATALOG_PROFILES_0615
   .map(p => new URL('https://' + p.keyPage).origin))
 export const isBailianConsole = origin => bailianConsoles.has(origin)
 
+// Known website, docs and console subdomains whose bare parent domain is a webpage, not a chat API.
+const SITE_PREFIX = /^(?:(?:bailian|modelstudio)\.console|console\.(?:bce|cloud)|www|platform|docs|help|cloud|console|mimo)\./
+
 for (const profile of CATALOG_PROFILES_0615) {
   const guide = guideFor(profile.id)
   const links = guide ? guide.links.map(link => link.href) : []
@@ -31,8 +34,7 @@ for (const profile of CATALOG_PROFILES_0615) {
     const url = new URL(link)
     add(byPage, pageKey(url.href), profile)
     add(byPage, pageKey(url.origin + url.pathname), profile)
-    // The bare domain behind www. or platform. is the same website, not a chat API.
-    if (guide) for (const host of [url.hostname, url.hostname.replace(/^(?:www|platform)\./, '')]) add(byPage, host, profile)
+    if (guide) for (const host of [url.hostname, url.hostname.replace(SITE_PREFIX, '')]) add(byPage, host, profile)
   }
   if (!guide) continue
   for (const link of [...profile.exactBases, ...links]) add(byHost, new URL(link).hostname, profile)
@@ -71,23 +73,25 @@ const REGIONS = [
   [/^(?:intl|global|sgp|ams|ap)\b/, /国际[区版站]?|海外[区版站]?|国外[区版站]?|境外|\b(?:global|international|overseas)\b/g],
 ]
 
-/** Match "阶跃海外" or "小米mimo" against catalog text only. An account name the user chose stays literal. */
-function describesPlan(plan, text, query) {
+/** Match "阶跃海外", "小米mimo" or "阶跃stepplan" against catalog text only. An account name the user chose stays literal. */
+function describesPlan(plan, text, compact, query) {
   for (const [variant, names] of REGIONS) {
     const rest = query.replace(names, ' ')
     if (rest !== query && !variant.test(plan.variant ?? '')) return false
     query = rest
   }
-  return (query.match(/\p{Script=Han}+|[^\s\p{Script=Han}]+/gu) ?? []).every(tok => text.includes(tok))
+  return (query.match(/\p{Script=Han}+|[^\s\p{Script=Han}]+/gu) ?? []).every(tok => text.includes(tok) || compact.includes(tok))
 }
 
 export function matchesProviderQuery(routeOrId, displayName, query) {
   const q = typeof query === 'string' ? query.toLowerCase() : ''
   const plan = getCatalogProfile(routeOrId)
-  const text = [
+  const fields = [
     routeOrId, plan?.intro?.zhName, plan?.intro?.enName, ...(plan?.intro?.keywords ?? []),
     plan?.id, plan?.name, plan?.shortName, ...(plan?.aliases ?? []), ...(plan?.providerIds ?? []),
-  ].filter(Boolean).join(' ').toLowerCase()
+  ].filter(Boolean).map(s => s.toLowerCase())
+  const text = fields.join(' ')
   const hay = text + ' ' + (displayName ?? '').toLowerCase()
-  return q.split(/\s+/).every(tok => hay.includes(tok)) || !!plan && describesPlan(plan, text, q)
+  if (q.split(/\s+/).every(tok => hay.includes(tok))) return true
+  return !!plan && describesPlan(plan, text, fields.map(s => s.replace(/[\s-]+/g, '')).join(' '), q)
 }

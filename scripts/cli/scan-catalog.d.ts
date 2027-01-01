@@ -20,6 +20,7 @@ export interface ScanCatalogProbe {
   readonly sharedMcpFiles: readonly string[]
   readonly configDisplay?: string
   readonly unsafeEnv: boolean
+  readonly outsideHome: boolean
   readonly nextCommand: string
 }
 

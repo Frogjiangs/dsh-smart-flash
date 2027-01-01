@@ -241,14 +241,19 @@ describe('Getting there', () => {
 
   it.each(['Flash 1214 · 订阅线路', 'Flash 1214 · Subscription Routes'])('DSH 0.3 goes through the menu to 「%s」', async label => {
     const size = () => ({ width: 120, height: 26 }) as DOMRect, pressed: string[] = []
-    const button = (text: string, then?: () => void) => {
+    const button = (text: string, then?: () => void, parent: HTMLElement = document.body) => {
       const b = document.createElement('button')
       b.textContent = text
       b.getBoundingClientRect = size
       b.onclick = () => { pressed.push(text); then?.() }
-      document.body.append(b)
+      parent.append(b)
     }
-    button('设置', () => { button('模型'); button(label) })
+    button('设置', () => {
+      const dialog = document.body.appendChild(document.createElement('div'))
+      dialog.setAttribute('role', 'dialog')
+      button('模型', undefined, dialog)
+      button(label, undefined, dialog)
+    })
     expect(await openDshModelSettings(document, { page: PAGE, pollMs: 1 })).toBe(true)
     expect(pressed).toEqual(['设置', label])
   })

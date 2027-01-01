@@ -10,20 +10,36 @@
  * Older rows may use 'del' or omit at. Unrecognized complete rows block paid sends and stay on disk.
  * A disk-backed add must finish syncing before send-gate can approve the request. A failed cancellation
  * leaves the mark in place. Only memory-only scopes evict old steps without a cancellation. */
-import { closeSync, constants, fdatasyncSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { withJournalLock, writeDurableFile } from './files.ts'
-import { checkpointBusy, commitCheckpoint, inspectCheckpoint, matchesCheckpoint, readCheckpoint, type Checkpoint, type CheckpointAccess, type Marks, type PendingRead } from './paid-checkpoint.ts'
-import { canonicalizePaidScope, ensurePrivateFile } from './posix-perms.mjs'
+import { statSync, type BigIntStats } from 'node:fs'
+import { join } from 'node:path'
+import { withJournalLock } from './files.ts'
+import {
+  buildMarkHasher, checkpointBusy, commitCheckpointDigest, feedMark, finishMarkHasher,
+  inspectCheckpoint, readCheckpoint, sameCheckpoint,
+  type Checkpoint, type CheckpointAccess, type Marks, type PendingRead,
+} from './paid-checkpoint.ts'
+import {
+  appendDurable, buildCacheFromBuffer, cleanInheritedCancel, compactJournal, decSession, incSession,
+  journalStamp, journalStampFromStat, loadFullCache, markedIn, prepareTailSync, readJournalBuffer,
+  reserveInherited, sameFileIdentity, stepRecordId, toFileIdentity,
+  type InheritedRecord, type LedgerCache, type UndoAddSnapshot,
+} from './paid-journal-cache.ts'
+import { canonicalizePaidScope } from './posix-perms.mjs'
 
 const MEMORY_MAX = 1_024
 const COMPACT_EVERY = 4_096
 const COMPACT_RETRY_MS = 30_000
-let lastCompactStamp = 0
 const SHARED = Symbol.for('smart-flash/paid-steps/1')
 export const PAID_STEPS_FILE = 'paid-steps.jsonl'
 
 export type PaidStepState = 'clear' | 'marked' | 'unknown'
+export type CancelOutcome = 'done' | 'busy' | 'failed'
+export interface CancelOptions {
+  readonly expectedAt?: number
+  readonly noWait?: boolean
+}
+export type ReserveOutcome = { readonly ok: true; readonly at?: number } | { readonly ok: false }
+
 export interface PaidSteps {
   /** True also blocks an unreadable journal. Use paidStepState to explain why. */
   has(sessionId: string, step: string): boolean
@@ -34,14 +50,23 @@ export interface PaidSteps {
 // Keep the shared has/add/delete interface intact across adapter versions. This diagnostic lives
 // only as long as its ledger. It exposes neither the journal path nor any other session's records.
 type ReadMark = (session: string, step: string, access?: CheckpointAccess) => PaidStepState
+type LedgerControl = {
+  clearLastAdded(): void
+  takeLastAdded(session: string, step: string): number | undefined
+  cancel(session: string, step: string, opts?: CancelOptions): CancelOutcome
+}
 const readers = new WeakMap<PaidSteps, ReadMark>()
 // A second copy of this adapter can reuse a transactional writer. Older objects
 // have the same public shape but may not lock or even refresh their in-memory set.
 const TRANSACTIONAL = Symbol.for('smart-flash/paid-steps/transactional/1')
-const registry = globalThis as { [TRANSACTIONAL]?: WeakMap<PaidSteps, ReadMark> }
+const CONTROL = Symbol.for('smart-flash/paid-steps/control/1')
+const registry = globalThis as {
+  [TRANSACTIONAL]?: WeakMap<PaidSteps, ReadMark>
+  [CONTROL]?: WeakMap<PaidSteps, LedgerControl>
+}
 const transactional = (registry[TRANSACTIONAL] ??= new WeakMap<PaidSteps, ReadMark>())
-type Previous = { file: string; disk: PaidSteps; verified?: { stamp: string; check: Checkpoint } }
-const inherited = new WeakMap<PaidSteps, Previous>()
+const controls = (registry[CONTROL] ??= new WeakMap<PaidSteps, LedgerControl>())
+const inherited = new WeakMap<PaidSteps, InheritedRecord<PaidSteps>>()
 
 /** Unknown never grants permission to send. A failure to read is not proof of an earlier payment. */
 export function paidStepState(ledger: PaidSteps, sessionId: string, step: string): PaidStepState {
@@ -60,293 +85,319 @@ export function probePaidStep(ledger: PaidSteps, sessionId: string, step: string
   catch (error) { return checkpointBusy(error) ? 'busy' : 'unknown' }
 }
 
-function sameCheckpoint(a?: Checkpoint, b?: Checkpoint) {
-  return a?.ops === b?.ops && a?.active === b?.active && a?.digest === b?.digest
-}
-
-/** Old writers may compact from startup memory. Never let an incomplete cache replace the file. */
-function knowsPayments(ledger: PaidSteps, marks: Marks): boolean {
-  for (const mark of marks.keys()) {
-    const split = mark.indexOf('\0')
-    if (!ledger.has(mark.slice(0, split), mark.slice(split + 1))) return false
-  }
-  return true
-}
-
-/** The inherited writer can take its own lock or simply append from memory.
- * Prove the final add is new relative to the entire journal before it. */
-function reserveInherited(previous: Previous, ledger: PaidSteps, session: string, step: string, noWait: boolean): boolean {
-  if (paidStepState(ledger, session, step) !== 'clear') return false
-  const { file, verified } = previous
-  const prior = prepareJournal(file, undefined, noWait)
-  if (!prior?.state || marked(prior.state.marks, session, step)) return false
-  const { marks, ops } = prior.state
-  let proof = prior.check
-  // Only the check of old in-memory entries can be reused. The requested step, current
-  // file bytes and SQLite proof are checked on every claim, including after a hot reload.
-  const known = verified && verified.stamp === stamp(file) && sameCheckpoint(verified.check, proof)
-    && verified.check.ops === ops && verified.check.active === marks.size
-  if (!known && !knowsPayments(ledger, marks)) return false
-  if (!withJournalLock(file, db => {
-    if (!sameCheckpoint(readCheckpoint(db), proof) || readJournal(file) !== prior.raw) return false
-    // Keep any legacy charges witnessed before a cached writer can compact them.
-    if (marks.size && (!proof || ops !== proof.ops || proof.active !== marks.size || !matchesCheckpoint(proof, marks)))
-      proof = commitCheckpoint(db, ops, marks)
-    return true
-  }, noWait, noWait ? 'claim' : 'exclusive')) throw Error('Payment checkpoint busy')
-
-  ledger.add(session, step)
-  return withJournalLock(file, db => {
-    const raw = readJournal(file), key = id(session, step)
-    if (!raw.endsWith('\n')) return false
-    const start = raw.lastIndexOf('\n', raw.length - 2) + 1
-    const change = parseJournal(raw.slice(start))
-    if (!change || change.dirty || change.ops !== 1 || !change.marks.has(key)) return false
-    // A concurrent reservation can survive only in the checkpoint after compaction.
-    // The prefix must independently cover that checkpoint and still permit this step.
-    const state = parseJournal(raw.slice(0, start), readCheckpoint(db) ?? proof)
-    if (!state || marked(state.marks, session, step)) return false
-    state.marks.set(key, change.marks.get(key))
-    const verifiedPrefix = prior.raw.length === start && raw.startsWith(prior.raw)
-    const observed = stamp(file)
-    const check = commitCheckpoint(db, state.ops + 1, state.marks)
-    if (verifiedPrefix) previous.verified = { stamp: observed, check }
-    else delete previous.verified
-    return true
-  }, noWait, 'exclusive')
+/** Reserve a paid step and return the exact monotonic timestamp token written (for conditional cancel). */
+export function reservePaidStepWithToken(ledger: PaidSteps, sessionId: string, step: string, noWait = false): ReserveOutcome {
+  const previous = inherited.get(ledger)
+  if (previous) return reserveInherited(previous, ledger, paidStepState(ledger, sessionId, step) === 'clear', sessionId, step, noWait)
+  const ctl = controls.get(ledger)
+  ctl?.clearLastAdded()
+  if (noWait && readers.has(ledger)) ledger.add(sessionId, step, true)
+  else ledger.add(sessionId, step)
+  return { ok: true, at: ctl?.takeLastAdded(sessionId, step) }
 }
 
 export function reservePaidStep(ledger: PaidSteps, sessionId: string, step: string, noWait = false): boolean {
+  return reservePaidStepWithToken(ledger, sessionId, step, noWait).ok
+}
+
+/** Conditionally cancel a paid step and distinguish lock contention ('busy') from permanent errors ('failed'). */
+export function tryCancelPaidStep(ledger: PaidSteps, sessionId: string, step: string, opts?: CancelOptions): CancelOutcome {
   const previous = inherited.get(ledger)
-  if (previous) return reserveInherited(previous, ledger, sessionId, step, noWait)
-  if (noWait && readers.has(ledger)) ledger.add(sessionId, step, true)
-  else ledger.add(sessionId, step)
-  return true
+  const writer = previous?.disk ?? ledger
+  const ctl = controls.get(writer)
+  let outcome: CancelOutcome
+  if (ctl) {
+    outcome = ctl.cancel(sessionId, step, opts)
+  } else {
+    try { writer.delete?.(sessionId, step); outcome = 'done' } catch { outcome = 'failed' }
+  }
+  if (outcome !== 'done') return outcome
+  if (!previous || !ledger.delete || paidStepState(writer, sessionId, step) !== 'clear' || !ledger.has(sessionId, step)) return 'done'
+  cleanInheritedCancel(previous, ledger, sessionId, step)
+  return 'done'
 }
 
 /** Commit the cancellation first. Some early adapters only read the file on startup.
  * Refresh their memory only if no peer has claimed the step in the meantime. */
 export function cancelPaidStep(ledger: PaidSteps, sessionId: string, step: string): void {
-  const previous = inherited.get(ledger)
-  const writer = previous?.disk ?? ledger
-  writer.delete?.(sessionId, step)
-  if (!previous || !ledger.delete || paidStepState(writer, sessionId, step) !== 'clear' || !ledger.has(sessionId, step)) return
-  withJournalLock(previous.file, db => {
-    const check = readCheckpoint(db)
-    if (!check) return false
-    const state = parseJournal(readJournal(previous.file), check)
-    if (!state || marked(state.marks, sessionId, step)) return false
-    if (!knowsPayments(ledger, state.marks)) return false
-    ledger.delete?.(sessionId, step)
-    return true
-  }, false, 'exclusive')
-}
-
-function appendDurable(file: string, line: string): void {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  ensurePrivateFile(file)
-  const append = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW
-  const fd = openSync(file, process.platform === 'win32' ? 'a' : append, 0o600)
-  try {
-    writeFileSync(fd, line, 'utf8')
-    try { fdatasyncSync(fd) } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code
-      // A real I/O failure is not evidence the bytes can still be flushed.
-      if (code !== 'ENOSYS' && code !== 'ENOTSUP' && code !== 'EINVAL' && code !== 'EOPNOTSUPP') throw err
-      fsyncSync(fd)
-    }
-  } finally {
-    closeSync(fd)
-  }
-}
-
-/** Whether the journal now is just these marks; if not, the old one stands as it was. */
-function compactJournal(file: string, marks: ReadonlyMap<string, number | undefined>): 'done' | 'busy' | 'failed' {
-  lastCompactStamp = Math.max(Date.now(), lastCompactStamp + 1)
-  const tmp = `${file}.tmp.${process.pid}.${lastCompactStamp}`
-  let created = false
-  try {
-    const lines: string[] = []
-    for (const [mark, at] of marks) {
-      const sep = mark.indexOf('\u0000')
-      if (sep < 0) continue
-      lines.push(JSON.stringify({ op: 'add', s: mark.slice(0, sep), k: mark.slice(sep + 1), at }))
-    }
-    writeDurableFile(tmp, lines.length ? `${lines.join('\n')}\n` : '')
-    created = true
-    // The append is already durable. Retry cleanup on a later write, never sleep on a locked journal.
-    renameSync(tmp, file)
-    return 'done'
-  } catch (err) {
-    if (created) try { unlinkSync(tmp) } catch { /* the synced append is still in the original journal */ }
-    const code = (err as NodeJS.ErrnoException)?.code
-    return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES' ? 'busy' : 'failed'
-  }
-}
-
-const id = (sessionId: string, step: string): string => `${sessionId}\u0000${step}`
-
-type JournalState = { marks: Marks; ops: number; dirty: boolean }
-
-function readJournal(file: string): string {
-  try { return readFileSync(file, 'utf8').replace(/^\uFEFF/, '') } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return ''
-    throw err
-  }
-}
-
-function parseJournal(raw: string, check?: Checkpoint): JournalState | undefined {
-  const state = { marks: new Map<string, number | undefined>(), ops: 0, dirty: false }
-  state.dirty = raw.includes('\0') || (raw.length > 0 && !raw.endsWith('\n'))
-  let witnessed = !check?.active
-  function apply(parsed: unknown): boolean {
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
-    const rec = parsed as { op?: unknown; s?: unknown; k?: unknown; at?: unknown }
-    if (typeof rec.s !== 'string' || typeof rec.k !== 'string' || rec.s.includes('\0') || rec.k.includes('\0')
-      || (rec.at !== undefined && !Number.isSafeInteger(rec.at))
-      || Object.keys(rec).some(key => !['op', 's', 'k', 'at'].includes(key))) return false
-    if (rec.op === 'add') state.marks.set(id(rec.s, rec.k), rec.at as number | undefined)
-    else if (rec.op === 'delete' || rec.op === 'del') state.marks.delete(id(rec.s, rec.k))
-    else return false
-    state.ops++
-    // Older writers can append legitimate cancellations without updating our checkpoint.
-    if (check && state.ops === check.ops && state.marks.size === check.active) {
-      witnessed = matchesCheckpoint(check, state.marks)
-    }
-    return true
-  }
-  // Parse a whole line first. A valid future object (including one containing an add)
-  // must never be mistaken for a torn legacy frame and compacted away.
-  for (const line of raw.split(/[\n\0]+/)) {
-    if (!line) continue
-    try {
-      if (!apply(JSON.parse(line))) return
-    } catch {
-      state.dirty = true
-      // Older builds glued complete adds to torn rows. Never infer a cancellation.
-      for (const part of line.split(/(?=\{"op":"add",)/)) {
-        try { if (!apply(JSON.parse(part))) return } catch { /* incomplete fragment */ }
-      }
-    }
-  }
-  // A legacy compactor can also replace the whole log with the active adds in order.
-  if (!witnessed && check && !matchesCheckpoint(check, state.marks)) return
-  return state
-}
-
-function marked(marks: Marks, sessionId: string, step: string) {
-  const key = id(sessionId, step)
-  if (step !== '') return marks.has(key)
-  for (const mark of marks.keys()) if (mark.startsWith(key)) return true
-  return false
-}
-
-function stamp(file: string): string {
-  const stat = statSync(file, { bigint: true, throwIfNoEntry: false })
-  return stat ? [stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join('/') : ''
-}
-
-const journalStamp = (file: string) => stamp(file) + ',' + stamp(file + '.lock')
-
-/** Parse outside the exclusive transaction when possible. Only the bytes and checkpoint
- * re-read under the writer lock can authorize a change. */
-function prepareJournal(file: string, fallback?: Checkpoint, noWait = false) {
-  try {
-    const check = inspectCheckpoint(file, noWait ? 'probe' : 'read') ?? fallback
-    const raw = readJournal(file)
-    return { raw, check, state: parseJournal(raw, check) }
-  } catch { return undefined }
+  tryCancelPaidStep(ledger, sessionId, step)
 }
 
 function fresh(journal?: string): PaidSteps {
-  let marks: Marks = new Map(), seen: string | undefined, retryAt = 0
-  let checkpoint: Checkpoint | undefined
+  const memMarks: Marks = new Map()
+  const memSessions = new Map<string, number>()
+  let cache: LedgerCache | undefined
+  let lastCheckpoint: Checkpoint | undefined
+  let lastMarkAt = 0
+  let retryAt = 0
+  let lastAdded: { key: string; at: number } | undefined
   const pending: PendingRead = {}
-  function record(op: 'add' | 'delete', s: string, k: string, noWait = false): boolean {
-    const key = id(s, k), at = Date.now()
-    if (!journal) {
-      if (op === 'delete') marks.delete(key)
-      else {
-        marks.set(key, at)
-        if (marks.size > MEMORY_MAX) marks.delete(marks.keys().next().value!)
+
+  function warmOutsideLock(noWait: boolean): void {
+    if (!journal || cache !== undefined) return
+    try {
+      const current = journalStamp(journal)
+      const check = inspectCheckpoint(journal, noWait ? 'probe' : 'read') ?? lastCheckpoint
+      const fileStat = statSync(journal, { bigint: true, throwIfNoEntry: false })
+      const loaded = loadFullCache(journal, fileStat, check, current)
+      if (!loaded || journalStamp(journal) !== current) return
+      cache = loaded
+      if (check) lastCheckpoint = check
+    } catch { /* Lock acquisition below authorizes the write. */ }
+  }
+
+  function syncLocked(fileStat: BigIntStats | undefined, check: Checkpoint | undefined): LedgerCache | undefined {
+    if (!journal) return undefined
+    const lockFile = journal + '.lock'
+    if (cache && sameFileIdentity(fileStat, cache.fileId) && sameCheckpoint(check, cache.checkpoint)) return cache
+    if (cache) {
+      const plan = prepareTailSync(journal, cache, fileStat, check)
+      if (plan) {
+        plan.commit(journalStampFromStat(fileStat, lockFile))
+        if (check) lastCheckpoint = check
+        return cache
       }
-      return true
     }
-    if (s.includes('\0') || k.includes('\0')) return false
-    if (pending.lock && state(s, k) === 'unknown') return false
-    // Get commit access before touching JSONL. A pending reader must not leave an unsent
-    // step marked merely because SQLite could not upgrade a reserved lock at commit.
-    const prior = prepareJournal(journal, checkpoint, noWait)
-    let due = false
-    const saved = withJournalLock(journal, db => {
-      const raw = readJournal(journal), check = readCheckpoint(db) ?? checkpoint
-      const unchanged = prior && prior.raw === raw && sameCheckpoint(prior.check, check)
-      const state = unchanged ? prior.state : parseJournal(raw, check)
-      if (!state) return false
-      if (op === 'add' ? marked(state.marks, s, k) : !state.marks.has(key)) return false
-      const row = JSON.stringify({ op, s, k, at })
-      try { appendDurable(journal, (state.dirty ? '\n' : '') + row + '\n') } catch {
-        // A rejected sync can still leave a complete delete visible to the next reader.
-        // Restore the charge under the same lock. Never truncate a possibly shared journal.
-        if (op === 'delete') {
-          const keep = JSON.stringify({ op: 'add', s, k, at: state.marks.get(key) })
-          appendDurable(journal, '\n' + keep + '\n')
-        }
-        return false
+    const loaded = loadFullCache(journal, fileStat, check, journalStampFromStat(fileStat, lockFile))
+    cache = loaded
+    if (loaded && check) lastCheckpoint = check
+    return loaded
+  }
+
+  function nextAddTimestamp(maxSeenAt: number): number {
+    const safeMax = Number.isSafeInteger(maxSeenAt) && maxSeenAt < Number.MAX_SAFE_INTEGER ? maxSeenAt : 0
+    return Math.max(Date.now(), lastMarkAt + 1, safeMax + 1)
+  }
+
+  function record(
+    op: 'add' | 'delete',
+    s: string,
+    k: string,
+    opts?: { noWait?: boolean; expectedAt?: number; claimBusy?: boolean },
+  ): CancelOutcome {
+    const key = stepRecordId(s, k)
+    const noWait = opts?.noWait === true
+    if (!journal) {
+      if (op === 'delete') {
+        if (opts?.expectedAt !== undefined && memMarks.get(key) !== opts.expectedAt) return 'done'
+        if (memMarks.delete(key)) decSession(memSessions, s)
+        return 'done'
       }
-      if (op === 'add') state.marks.set(key, at)
-      else state.marks.delete(key)
-      // Commit the cancellation before any compaction can remove its evidence.
-      const ops = state.ops + 1
-      due = (state.dirty || ops - state.marks.size >= COMPACT_EVERY) && at >= retryAt
-      checkpoint = commitCheckpoint(db, ops, state.marks)
-      marks = state.marks
-      seen = undefined
-      return true
-    }, noWait, noWait ? 'claim' : 'exclusive')
+      const at = nextAddTimestamp(0)
+      lastMarkAt = at
+      if (!memMarks.has(key)) incSession(memSessions, s)
+      memMarks.set(key, at)
+      if (memMarks.size > MEMORY_MAX) {
+        const oldest = memMarks.keys().next().value!
+        memMarks.delete(oldest)
+        decSession(memSessions, oldest.slice(0, oldest.indexOf('\0')))
+      }
+      lastAdded = { key, at }
+      return 'done'
+    }
+    if (s.includes('\0') || k.includes('\0')) return 'failed'
+    if (pending.lock && state(s, k) === 'unknown') return 'failed'
+
+    // Cold pre-warm once outside the exclusive lock; warm steady-state skips disk reads entirely.
+    if (cache === undefined) warmOutsideLock(noWait)
+
+    let due = false
+    let writtenAt = 0
+    let noopDone = false
+    const lockMode = op === 'add' ? (noWait ? 'claim' : 'exclusive') : (opts?.claimBusy ? 'claim' : 'exclusive')
+    let saved: boolean
+    try {
+      saved = withJournalLock(journal, db => {
+        const check = readCheckpoint(db) ?? lastCheckpoint
+        const fileStat = statSync(journal, { bigint: true, throwIfNoEntry: false })
+        const cur = syncLocked(fileStat, check)
+        if (!cur) return false
+
+        if (op === 'add') {
+          if (markedIn(cur.marks, cur.sessionCounts, s, k)) return false
+        } else if (!cur.marks.has(key) || (opts?.expectedAt !== undefined && cur.marks.get(key) !== opts.expectedAt)) {
+          noopDone = true
+          return true
+        }
+
+        const at = op === 'add' ? nextAddTimestamp(cur.maxAt) : Date.now()
+        const nextOps = cur.ops + 1
+        let nextHasher = cur.hasher
+        let nextUndo: UndoAddSnapshot | undefined
+        let nextActive = cur.marks.size
+        if (op === 'add') {
+          const prevHasher = cur.hasher.copy()
+          nextHasher = cur.hasher.copy()
+          feedMark(nextHasher, key)
+          nextUndo = { key, prevHasher }
+          nextActive = cur.marks.size + 1
+        } else {
+          nextHasher = cur.undoAdd?.key === key ? cur.undoAdd.prevHasher.copy() : buildMarkHasher(cur.marks, key)
+          nextUndo = undefined
+          nextActive = cur.marks.size - 1
+        }
+        const nextDigest = finishMarkHasher(nextHasher)
+        const row = JSON.stringify({ op, s, k, at })
+        const written = (cur.dirty ? '\n' : '') + row + '\n'
+
+        try { appendDurable(journal, written) } catch {
+          // A rejected sync can still leave a complete delete visible to the next reader.
+          // Restore the charge under the same lock. Never truncate a possibly shared journal.
+          if (op === 'delete') {
+            const keep = JSON.stringify({ op: 'add', s, k, at: cur.marks.get(key) })
+            try { appendDurable(journal, '\n' + keep + '\n') } catch {}
+          }
+          cache = undefined
+          return false
+        }
+
+        // Commit the cancellation before any compaction can remove its evidence.
+        let committed: Checkpoint
+        try {
+          committed = commitCheckpointDigest(db, nextOps, nextActive, nextDigest)
+        } catch (err) {
+          cache = undefined
+          throw err
+        }
+
+        // Copy-on-Commit: only mutate in-memory cache after both JSONL sync and SQLite COMMIT succeed.
+        if (op === 'add') {
+          lastMarkAt = at
+          cur.marks.set(key, at)
+          incSession(cur.sessionCounts, s)
+          lastAdded = { key, at }
+        } else {
+          cur.marks.delete(key)
+          decSession(cur.sessionCounts, s)
+        }
+        cur.ops = nextOps
+        if (at > cur.maxAt) cur.maxAt = at
+        cur.hasher = nextHasher
+        cur.undoAdd = nextUndo
+        cur.checkpoint = committed
+        lastCheckpoint = committed
+        writtenAt = at
+        due = (cur.dirty || nextOps - cur.marks.size >= COMPACT_EVERY) && at >= retryAt
+
+        const expectedOffset = cur.offset + Buffer.byteLength(written, 'utf8')
+        const afterStat = statSync(journal, { bigint: true, throwIfNoEntry: false })
+        if (afterStat && Number(afterStat.size) === expectedOffset) {
+          cur.offset = expectedOffset
+          cur.fileId = toFileIdentity(afterStat)
+          cur.seen = journalStampFromStat(afterStat, journal + '.lock')
+        } else {
+          cache = undefined
+        }
+        delete pending.lock
+        return true
+      }, noWait, lockMode)
+    } catch (error) {
+      if (op === 'delete' && opts?.claimBusy) return checkpointBusy(error) ? 'busy' : 'failed'
+      throw error
+    }
+
     // Cleanup is optional. A crash after the rename still leaves the last committed set
     // of active marks, and a peer writing between these two locks is included too.
-    if (saved && due) withJournalLock(journal, db => {
-      const state = parseJournal(readJournal(journal), readCheckpoint(db) ?? checkpoint)
-      if (!state) return false
-      const result = compactJournal(journal, state.marks)
-      if (result === 'busy') retryAt = at + COMPACT_RETRY_MS
+    if (saved && !noopDone && due) withJournalLock(journal, db => {
+      const check = readCheckpoint(db) ?? lastCheckpoint
+      const fileStat = statSync(journal, { bigint: true, throwIfNoEntry: false })
+      const cur = syncLocked(fileStat, check)
+      if (!cur) return false
+      const result = compactJournal(journal, cur.marks)
+      if (result === 'busy') retryAt = writtenAt + COMPACT_RETRY_MS
       if (result !== 'done') return false
-      checkpoint = commitCheckpoint(db, state.marks.size, state.marks)
-      seen = undefined
+      const digest = finishMarkHasher(cur.hasher)
+      let committed: Checkpoint
+      try {
+        committed = commitCheckpointDigest(db, cur.marks.size, cur.marks.size, digest)
+      } catch (err) {
+        cache = undefined
+        throw err
+      }
+      cur.ops = cur.marks.size
+      cur.dirty = false
+      cur.bomBytes = 0
+      cur.checkpoint = committed
+      lastCheckpoint = committed
+      const afterStat = statSync(journal, { bigint: true, throwIfNoEntry: false })
+      if (afterStat) {
+        cur.offset = Number(afterStat.size)
+        cur.fileId = toFileIdentity(afterStat)
+        cur.seen = journalStampFromStat(afterStat, journal + '.lock')
+      } else {
+        cache = undefined
+      }
       return true
     }, true, 'exclusive')
-    return saved
+
+    return saved ? 'done' : 'failed'
   }
+
   function state(sessionId: string, step: string, access: CheckpointAccess = 'read'): PaidStepState {
     if (journal) {
       let current = journalStamp(journal)
       // Check that the two reads belong together before parsing. A competing append can
       // land during a read. Retry only a changing snapshot, never an approved request.
-      for (let pass = 0; current !== seen || pass === 0 && (access !== 'read' || pending.lock); pass++) {
+      for (let pass = 0; !cache || current !== cache.seen || pass === 0 && (access !== 'read' || pending.lock); pass++) {
         if (pass === 3) return 'unknown'
-        const proof = inspectCheckpoint(journal, access, pending) ?? checkpoint
-        if (current === seen && sameCheckpoint(proof, checkpoint)) break
-        const raw = readJournal(journal), after = journalStamp(journal)
+        const proof = inspectCheckpoint(journal, access, pending) ?? lastCheckpoint
+        const fileStat = statSync(journal, { bigint: true, throwIfNoEntry: false })
+        if (cache && sameFileIdentity(fileStat, cache.fileId) && sameCheckpoint(proof, cache.checkpoint)) {
+          cache.seen = current
+          break
+        }
+        if (cache) {
+          const plan = prepareTailSync(journal, cache, fileStat, proof)
+          if (plan) {
+            const after = journalStamp(journal)
+            if (current !== after) { current = after; continue }
+            plan.commit(current)
+            if (proof) lastCheckpoint = proof
+            break
+          }
+        }
+        const { buf, exists } = readJournalBuffer(journal)
+        const after = journalStamp(journal)
         if (current !== after) { current = after; continue }
-        const snapshot = parseJournal(raw, proof)
-        if (!snapshot) return 'unknown'
-        marks = snapshot.marks
-        checkpoint = proof
-        seen = current
+        const snapshot = buildCacheFromBuffer(buf, exists ? fileStat : undefined, proof, current)
+        if (!snapshot) {
+          cache = undefined
+          return 'unknown'
+        }
+        cache = snapshot
+        if (proof) lastCheckpoint = proof
+        break
       }
       delete pending.lock
+      return cache && markedIn(cache.marks, cache.sessionCounts, sessionId, step) ? 'marked' : 'clear'
     }
-    return marked(marks, sessionId, step) ? 'marked' : 'clear'
+    return markedIn(memMarks, memSessions, sessionId, step) ? 'marked' : 'clear'
   }
+
   const ledger: PaidSteps = {
     has(sessionId, step) { return paidStepState(ledger, sessionId, step) !== 'clear' },
     add(sessionId, step, noWait) {
-      if (!record('add', sessionId, step, noWait)) throw new Error('Could not persist paid step')
+      if (record('add', sessionId, step, { noWait }) !== 'done') throw new Error('Could not persist paid step')
     },
     delete(sessionId, step) { record('delete', sessionId, step) },
   }
+  const control: LedgerControl = {
+    clearLastAdded() { lastAdded = undefined },
+    takeLastAdded(sessionId, step) {
+      const hit = lastAdded && lastAdded.key === stepRecordId(sessionId, step) ? lastAdded.at : undefined
+      lastAdded = undefined
+      return hit
+    },
+    cancel(sessionId, step, opts) {
+      return record('delete', sessionId, step, {
+        noWait: opts?.noWait,
+        expectedAt: opts?.expectedAt,
+        claimBusy: true,
+      })
+    },
+  }
   readers.set(ledger, state)
+  controls.set(ledger, control)
   return ledger
 }
 

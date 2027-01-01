@@ -16,7 +16,7 @@ export function extractError(body: string): { message: string; code?: string; ty
   } catch { return { message: '' } }
 }
 
-export const RATE_LIMIT_TEXT = /每(?:分钟|秒)|\b(?:(?:requests|tokens)\s+per\s+(?:minute|second)|per-(?:minute|second)|[rt]pm)\b/i
+export const RATE_LIMIT_TEXT = /每(?:分钟|秒)|频[次率](?:超限|限制|过高|过快|太快|受限)|\b(?:per[\s-](?:minute|second)|[rtq]p[ms])\b/i
 
 type Failure = { code?: string; status?: number; message?: string }
 export function providerError(f: Failure) {

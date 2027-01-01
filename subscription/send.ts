@@ -83,7 +83,10 @@ async function* conclude(
     const own = !attempt.approved || tagged.code === 'REQUEST_HEADERS' ? gateFailure(attempt) : undefined
     const spent = paid && verdict.reason === 'billing' ? tell({ ...tagged }, { own: OFFICIAL_SPENT }) : undefined
     const baseSaid = spent ?? (tagged !== reason.failure ? tagged : undefined)
-    const said = own ?? (paid && billedUsage ? tell(baseSaid ?? { ...tagged }, { charged: true }) : baseSaid)
+    let said = own ?? (paid && billedUsage ? tell(baseSaid ?? { ...tagged }, { charged: true }) : baseSaid)
+    if (own === undefined && paid && attempt.paidMarkAt !== undefined) {
+      said = tell(said ?? { ...tagged }, { paidMarkAt: attempt.paidMarkAt })
+    }
     const finish: FinishChunk = said === undefined ? bare : { type: 'finish', reason: { kind: 'error', failure: said } }
     if (verdict.again && !attempt.scope.signal.aborted && !live.disposed) {
       return {

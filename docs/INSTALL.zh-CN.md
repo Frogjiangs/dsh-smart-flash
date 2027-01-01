@@ -16,7 +16,7 @@
 2. 把下面这行网址贴进输入框，点「安装」。看到「已安装」后，点「立即启用」。
 
 ```text
-https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.15/dsh-smart-flash-0.9.15.tgz
+https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.18/dsh-smart-flash-0.9.18.tgz
 ```
 
 3. 点「新会话」。输入框右下方、模型菜单旁边出现 ⚡，就装好了。没出现的话，点「应用 → 退出」再打开 DSH。只点窗口的 × 不算退出。

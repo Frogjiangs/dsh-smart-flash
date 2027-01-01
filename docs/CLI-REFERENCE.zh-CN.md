@@ -18,7 +18,7 @@ node "$HOME/.dsh/profiles/desktop/node_modules/dsh-smart-flash/scripts/smart-fla
 - **单独装一份。** 想在任何地方敲 `smart-flash`，装到全局：
 
 ```sh
-npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.15/dsh-smart-flash-0.9.15.tgz
+npm install -g --ignore-scripts --legacy-peer-deps https://github.com/Frogjiangs/dsh-smart-flash/releases/download/v0.9.18/dsh-smart-flash-0.9.18.tgz
 ```
 
 这里只是用 npm 来安装，文件来自 GitHub Releases（发布页）。本项目不在 npm 上。
@@ -103,7 +103,7 @@ smart-flash remove <工具> [--dry-run]
 smart-flash doctor [工具] [--offline] [--wire ...] [--port 端口] [--model 模型] [--token-env 变量名]
 ```
 
-检查配置写得对不对、令牌格式、网关开没开、模型和接口有没有授权。`--offline` 只看文件，不连网关。如果提示 Codex 的配置是旧写法，再跑一次 `smart-flash init codex-cli --write` 就会更新。
+检查配置写得对不对、令牌格式、网关开没开、模型和接口有没有授权。`--offline` 仅跳过本机 `127.0.0.1` 网络探测，仍会核对令牌环境变量与本机配置文件（缺令牌时配置行照常输出通过或失败，只需从闪电面板复制并设置 `SMART_FLASH_TOKEN` 即可消除 `TOKEN_MISSING`）。如果提示 Codex 的配置是旧写法，再跑一次 `smart-flash init codex-cli --write` 就会更新。
 
 ## status
 
@@ -119,7 +119,7 @@ smart-flash status [--port 端口] [--token-env 变量名] [--probe-wires]
 smart-flash scan [--all]
 ```
 
-只看文件在不在，不运行任何程序，也不联网。`--all` 会连没装的也列出来。
+只读检查用户主目录内的客户端配置与 Smart Flash、Bridge 标记（不跟随链接）。不修改文件，不运行任何程序，也不联网。`--all` 会连没装的也列出来。
 
 ## probe
 
@@ -145,6 +145,7 @@ smart-flash caps clear openclaw
 
 用 `smart-flash paths --json` 查到状态目录 `stateDir`，限流文件在其下的 `gateway/client-caps.v1.json`。如果单独安装了全局命令行，请先同步升级。旧版清空限流时可能不留备份。
 
+- **主目录边界**。出于安全限制，`smart-flash caps` 只读写用户主目录内且不含符号链接或硬链接的 `gateway/client-caps.v1.json`。即使 `DSH_HOME` 指向主目录外（`smart-flash paths` 会照常显示该目录），`caps` 仍会返回 `CONFIG_UNSAFE`。
 - **格式不支持或超过 64 条**。出现 `STORE_UNSUPPORTED` 时请保留原件，换回保存它的版本或升级 Smart Flash。部分限流可能未生效。当前版会拒绝改写原件。
 - **文件损坏**。`smart-flash caps list --json` 可能返回成功且带有 `"unreadable": true`，脚本请同时检查这个字段。可以手动修复。确认要重置全部限流时才运行 `smart-flash caps clear --all`。当前版会先在同目录保存 `client-caps.v1.json.<id>.bak`，备份失败时保留原件。
 - **正常清空**。对可读的文件，`smart-flash caps clear --all` 只移除当前版认识的限流字段。需要回退时请先自行备份。
@@ -172,7 +173,7 @@ smart-flash completion pwsh | Out-String | Invoke-Expression           # PowerSh
 | --- | --- | --- |
 | `CONFIG_CONFLICT` | 已经有同名但不一样的配置，或者 `remove` 的参数和当初不同 | 看预览，手动处理冲突，或带上原来的参数 |
 | `CONFIG_INVALID` | 配置文件的写法没法安全修改 | 照着预览自己加 |
-| `CONFIG_UNSAFE` | 路径是链接、跑到了用户目录外面，或者没有写权限 | 检查这个文件的位置和权限 |
+| `CONFIG_UNSAFE` | 路径是链接、跑到了用户目录外面（含 `caps` 遇到主目录外 `DSH_HOME`），或者没有写权限 | 请保留在用户主目录内且不使用链接，并检查目录权限 |
 | `BACKUP_EXISTS` | 上次的备份还在 | 把旧的 `.bak` 或 `.remove.bak` 移走 |
 | `WRITE_UNSUPPORTED` | 这个工具不能自动写入 | 按 `init` 给的步骤做 |
 | `INVALID_TOKEN_ENV` | 变量名要全大写 | 换一个全大写的名字 |

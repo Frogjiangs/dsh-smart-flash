@@ -2,8 +2,8 @@ import type { ScanCategory, ScanIntegrationMode } from './scan-catalog.js'
 
 export function windowsCommand(command: string, directories: readonly string[]): string
 
-export type ScanStatus = 'configured' | 'detected-unconfigured' | 'unsafe-link' | 'eol' | 'not-detected'
-export type ScanSignal = 'path' | 'config' | 'dir' | 'link'
+export type ScanStatus = 'configured' | 'detected-unconfigured' | 'unsafe-link' | 'unreadable' | 'incomplete' | 'outside-home' | 'eol' | 'not-detected'
+export type ScanSignal = 'path' | 'config' | 'dir' | 'link' | 'unreadable'
 
 export interface ScanOptions {
   all?: boolean | undefined
@@ -23,6 +23,9 @@ export interface ScanSummary {
   readonly unsafeLinks: number
   readonly eol: number
   readonly bridgeCoexistence: number
+  readonly unreadable?: number
+  readonly incomplete?: number
+  readonly outsideHome?: number
 }
 
 export interface ScanHarnessResult {
@@ -36,6 +39,7 @@ export interface ScanHarnessResult {
   readonly bridgeDetected: boolean
   readonly eol: boolean
   readonly configDisplay?: string
+  readonly truncated?: boolean
   readonly nextCommand: string | null
 }
 
@@ -49,6 +53,7 @@ export interface ScanResult {
 }
 
 export const MAX_SCAN_BYTES: number
+export const MAX_SCAN_STREAM_BYTES: number
 
 export function formatScanTable(result: ScanResult, lang?: 'en' | 'zh'): string
 export function runScan(options: ScanOptions & { json: true }): ScanResult

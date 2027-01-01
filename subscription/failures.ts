@@ -30,7 +30,8 @@ export const LIVE_CODES = {
 const errorCodes = (f: { code?: string; message?: string }) => providerError(f).codes
 function isPlanQuota(f: { code?: string; status?: number; message?: string }): boolean {
   const told = toldOf(f)
-  return !told.official && planError(told.planCodes ?? (told.quota402 ? ['quote_exceeded'] : undefined), f) === 'quota'
+  if (told.official || (f.status === 429 && INSUFFICIENT_BALANCE_TEXT.test(providerError(f).message))) return false
+  return planError(told.planCodes ?? (told.quota402 ? ['quote_exceeded'] : undefined), f) === 'quota'
 }
 
 /** Explicit insufficient-balance / billing codes or messages from providers without a quota API. */
@@ -216,6 +217,7 @@ interface Told {
   readonly official?: true   // The line that failed is the official one.
   readonly login?: true      // It was paid by the account signed in to DSH: no API Key to check.
   readonly charged?: true    // The paid line reported usage before failing: it may have charged (send.ts notTaken).
+  readonly paidMarkAt?: number // Exact timestamp token written by send-gate for conditional deferred cancel.
   readonly planCodes?: readonly string[]
   readonly quota402?: true   // Non-official route catalog declares a 402 quota error code (e.g. quote_exceeded).
   readonly planErrorHints?: true // Route declares plan-specific 403 upgrade / 400 session-id user hints.

@@ -18,6 +18,8 @@ export type PlanGuide = {
     readonly direct: boolean
     readonly also?: 'usage' | 'terms'
     readonly destination?: 'console' | 'plan' | 'prepaid'
+    /** Set when an overseas plan only has a verified page in another language in this release. */
+    readonly lang?: 'zh'
   }[]
   /** Full prices, before gifts, new-user offers and add-ons. Empty when none could be confirmed; may cover only some tiers. */
   readonly fees: readonly {

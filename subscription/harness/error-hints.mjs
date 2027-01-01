@@ -53,6 +53,26 @@ const HINTS = {
     '网关拒绝了请求。请用下面的命令检查本机设置。', 'doctor'],
 }
 
+// Additional request-level gateway codes with specific sanitized reasons and fixes.
+const REQUEST_HINTS = {
+  ORIGIN_DENIED: [
+    'The gateway refuses requests with browser Origin or CORS headers. Connect directly from a local tool to http://127.0.0.1:{port} without Origin headers.',
+    '网关拒绝带有浏览器 Origin 或 CORS 头的请求。请由本机工具直接连接 http://127.0.0.1:{port}，不要附带 Origin 请求头。'],
+  PROXY_DENIED: [
+    'The gateway refuses requests sent through a proxy or carrying forwarding headers. Bypass proxies for 127.0.0.1 (for example with NO_PROXY) and connect directly to http://127.0.0.1:{port}.',
+    '网关拒绝经由代理或携带转发头的请求。请为 127.0.0.1 绕过代理（例如设置 NO_PROXY），并直接连接 http://127.0.0.1:{port}。'],
+  NOT_FOUND: [
+    'The requested endpoint or model was not found on this gateway. Check the client base URL and API path, or verify the local setup with this command.',
+    '此网关上找不到请求的接口路径或模型。请核对客户端的接口地址与路径，或用下面的命令检查本机配置。', 'doctor'],
+  INVALID_TARGET: [
+    'The request path or query string is malformed or uses unsupported parameters. Point the client directly at http://127.0.0.1:{port} without extra query parameters, and check the setup with this command.',
+    '请求路径或查询参数格式无效，或包含网关不支持的参数。请把客户端直接指向 http://127.0.0.1:{port} 且不要附加多余查询参数，并用下面的命令检查配置。', 'doctor'],
+  INVALID_REQUEST: [
+    'The request body is malformed or includes fields that this gateway protocol does not accept. Make sure the client protocol matches its gateway setup, or check the configuration with this command.',
+    '请求体格式无效，或包含当前网关协议不接受的字段。请确认客户端所用协议与网关配置一致，或用下面的命令检查配置。', 'doctor'],
+}
+const ALL_HINTS = { ...HINTS, ...REQUEST_HINTS }
+
 // The one sentence a tool prints when the gateway turns its request away: what is wrong, then where to click in DSH.
 // Short, because Claude Code keeps one line while it retries: at 120 columns it prints up to 78 of ours, else "Server error".
 // Pi gives up for good on words such as "billing" or "quota exceeded", and others read "too long" or "context" as a chat to
@@ -91,17 +111,28 @@ const REFUSALS = {
 }
 export const GATEWAY_REFUSALS = Object.freeze(Object.keys(REFUSALS))
 
+function utcOffset(date) {
+  const mins = -date.getTimezoneOffset()
+  const sign = mins < 0 ? '-' : '+'
+  const abs = Math.abs(mins), h = Math.floor(abs / 60), m = abs % 60
+  return 'UTC' + sign + h + (m ? ':' + String(m).padStart(2, '0') : '')
+}
+
 /** `at` is when an account can answer again. With `guess` nobody promised that, it is only when asking makes sense. */
 export function gatewayRefusal(reason, { lang, model, at, guess, now = Date.now() } = {}) {
   const zh = lang === 'zh', [en, cn] = REFUSALS[reason]
   let when = ''
   // Beyond a year it is no real promise.
-  if (at - now < 366 * 86_400_000) {
-    const back = new Date(at), two = n => String(n).padStart(2, '0')
+  const diff = at - now
+  if (diff < 366 * 86_400_000) {
+    const back = new Date(at), cur = new Date(now), two = n => String(n).padStart(2, '0')
     let time = two(back.getHours()) + ':' + two(back.getMinutes())
-    if (back.toDateString() !== new Date(now).toDateString()) {
+    if (back.toDateString() !== cur.toDateString()) {
       time = zh ? (back.getMonth() + 1) + '月' + back.getDate() + '日 ' + time
         : back.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + time
+    }
+    if (diff >= 0 && diff <= 86_400_000 && back.getTimezoneOffset() !== cur.getTimezoneOffset()) {
+      time += ' ' + utcOffset(back)
     }
     when = zh ? (guess ? '，' + time + ' 后再试' : '，约 ' + time + ' 恢复') : guess ? 'Try again after ' + time + '.' : 'Back around ' + time + '.'
   }
@@ -115,6 +146,7 @@ const ALIASES = {
   model_denied: 'MODEL_NOT_ALLOWED', model_unavailable: 'NO_SUBSCRIPTION_ROUTE', NO_ELIGIBLE_MODEL: 'NO_SUBSCRIPTION_ROUTE',
   upstream_error: 'UPSTREAM_UNAVAILABLE', request_too_large: 'REQUEST_TOO_LARGE', CONTEXT_TOO_LONG: 'REQUEST_TOO_LARGE',
   context_length_exceeded: 'REQUEST_TOO_LARGE', rate_limited: 'RATE_LIMITED',
+  not_found: 'NOT_FOUND', invalid_request: 'INVALID_REQUEST',
 }
 const BY_STATUS = {
   401: 'UNAUTHORIZED', 413: 'REQUEST_TOO_LARGE', 429: 'RATE_LIMITED',
@@ -129,7 +161,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 function canonical(code) {
   if (typeof code !== 'string') return 'UNKNOWN'
   if (Object.hasOwn(ALIASES, code)) return ALIASES[code]
-  return Object.hasOwn(HINTS, code) ? code : 'UNKNOWN'
+  return Object.hasOwn(ALL_HINTS, code) ? code : 'UNKNOWN'
 }
 
 export function formatGatewayErrorHint(code, context) {
@@ -137,7 +169,7 @@ export function formatGatewayErrorHint(code, context) {
   const known = canonical(code), cap = positive(input.cap)
   const client = safe(input.client, /^[a-z][a-z0-9-]{0,31}$/), model = safe(input.model, /^[a-z0-9][a-z0-9.:_+/-]{0,127}$/i)
   const port = positive(input.port, 65535) ?? DEFAULT_PORT, env = safe(input.tokenEnv, /^[a-z_]\w{0,41}$/i) ?? DEFAULT_ENV
-  const [en, cn, action] = HINTS[known]
+  const [en, cn, action] = ALL_HINTS[known]
 
   let hint = (zh ? cn : en).replace('{port}', port).replace('{env}', env)
     .replace('{model}', () => model ? (zh ? ' ' + model : model) : zh ? '此模型' : 'this model')

@@ -6,9 +6,35 @@ import { ownedSizes } from './community-write.mjs'
 export const AIDER_SF_RE = /api_base\s*:\s*["']?http:\/\/127\.0\.0\.1:\d{1,5}(?:\/v1)?["']?/
 const spelling = /smart[ _-]flash/i
 
+/** Detect a UTF-16 BOM at the start of raw bytes: 'utf16le' (FF FE), 'utf16be' (FE FF), or null. */
+export function detectUtf16Bom(bytes) {
+  if (!bytes || bytes.length < 2) return null
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf16le'
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf16be'
+  return null
+}
+
+/** Decode a config buffer honoring UTF-16 LE/BE BOMs (FF FE / FE FF) and UTF-8 BOM. */
+export function decodeConfigBytes(bytes) {
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
+  const bom = detectUtf16Bom(buf)
+  if (bom === 'utf16le') {
+    const body = buf.subarray(2)
+    return body.subarray(0, body.length & ~1).toString('utf16le')
+  }
+  if (bom === 'utf16be') {
+    const even = (buf.length - 2) & ~1
+    if (!even) return ''
+    const swapped = Buffer.from(buf.subarray(2, 2 + even))
+    swapped.swap16()
+    return swapped.toString('utf16le')
+  }
+  return buf.toString('utf8').replace(/^\uFEFF/, '')
+}
+
 function isNullclawSmartFlash(bytes, port) {
   try {
-    const root = JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, ''))
+    const root = JSON.parse(decodeConfigBytes(bytes))
     const entry = root?.models?.providers?.anthropic
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).length !== 1) return false
     return port !== undefined
@@ -17,13 +43,14 @@ function isNullclawSmartFlash(bytes, port) {
   } catch { return false }
 }
 
-/** Search raw bytes, so comments, tables, block text or a UTF-16 file cannot hide the name. */
+/** Decode UTF-16 BOM files explicitly and fall back to raw bytes so comments, tables or UTF-16 cannot hide the name. */
 export function mentionsSmartFlash(bytes, id, port) {
-  const text = Buffer.from(bytes).toString('latin1').replaceAll('\0', '')
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
+  const text = detectUtf16Bom(buf) ? decodeConfigBytes(buf) : buf.toString('latin1').replaceAll('\0', '')
   // The Cline and mini-SWE-agent files are ours by name. NullClaw only writes a single-key loopback base_url under anthropic.
   return spelling.test(text) || id === 'cline' || id === 'mini-swe-agent'
     || (id === 'aider' && AIDER_SF_RE.test(text))
-    || (id === 'nullclaw' && isNullclawSmartFlash(bytes, port))
+    || (id === 'nullclaw' && isNullclawSmartFlash(buf, port))
 }
 
 /**

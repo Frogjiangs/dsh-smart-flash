@@ -2,8 +2,10 @@
  * Writes go through a temp file + `fsyncSync` + atomic `.bak` backup of prior valid JSON + 5× Windows retry backoff
  * on `renameSync`, never truncating in place; reads automatically fall back to `${path}.bak` if the primary file is
  * missing or corrupt, except when reading bindings. Optional `maxWaitMs` bounds combined retry wait across nested operations (used during shutdown). */
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { uptime } from 'node:os'
+import { dirname, join } from 'node:path'
 import { ensurePrivateFile, ensurePrivateSqliteFile, POSIX_DIR_MODE, POSIX_FILE_MODE, shouldRetryFileError } from './posix-perms.mjs'
 
 const BACKOFF_MS = [2, 5, 10, 20, 40] as const
@@ -174,10 +176,83 @@ export function readJsonFile(path: string, opts?: FileRetryOptions & { backup?: 
   return readJsonWithStatus(path, startBudget(opts), opts?.backup).value
 }
 
+const MAX_TEMP_EEXIST_RETRIES = 3
+const STALE_TEMP_RE = /^.+\.tmp\.(\d{1,10})\.\d+(?:\.[0-9a-f]{12})?$/
+const STALE_TEMP_DEAD_GRACE_MS = 5_000
+const STALE_TEMP_BOOT_SKEW_MS = 60_000
+const STALE_TEMP_MAX_AGE_MS = 24 * 3_600_000
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  if (pid === process.pid) return true
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code !== 'ESRCH'
+  }
+}
+
+export type PruneStaleTempsOptions = {
+  now?: number
+  uptimeSec?: number
+  pid?: number
+  isAlive?: (pid: number) => boolean
+  uid?: number
+  platform?: NodeJS.Platform
+}
+
+/** Safely reclaim crashed atomic temp files in the top level of `dir` without touching live writers,
+ * symlinks, hard links, subdirectories, future timestamps, or foreign-owned POSIX files. */
+export function pruneStaleTemps(dir: string, opts?: PruneStaleTempsOptions): number {
+  if (!dir) return 0
+  let entries
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return 0 }
+  const now = opts?.now ?? Date.now()
+  const uptimeMs = (opts?.uptimeSec ?? uptime()) * 1_000
+  const selfPid = opts?.pid ?? process.pid
+  const checkAlive = opts?.isAlive ?? isPidAlive
+  const platform = opts?.platform ?? process.platform
+  const uid = opts?.uid ?? process.geteuid?.()
+  let removed = 0
+  for (const entry of entries) {
+    const match = STALE_TEMP_RE.exec(entry.name)
+    if (!match) continue
+    const pid = Number(match[1])
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === selfPid) continue
+    const full = join(dir, entry.name)
+    let st
+    try { st = lstatSync(full) } catch { continue }
+    if (st.isSymbolicLink() || !st.isFile() || st.nlink !== 1) continue
+    if (platform !== 'win32' && (uid === undefined || st.uid !== uid)) continue
+    const ageMs = now - st.mtimeMs
+    if (!Number.isFinite(ageMs) || ageMs < 0) continue
+    const alive = checkAlive(pid)
+    const deadStale = !alive && ageMs >= STALE_TEMP_DEAD_GRACE_MS
+    const bootStale = Number.isFinite(uptimeMs) && uptimeMs >= 0 && ageMs > uptimeMs + STALE_TEMP_BOOT_SKEW_MS
+    const maxAgeStale = ageMs >= STALE_TEMP_MAX_AGE_MS
+    if (!deadStale && !bootStale && !maxAgeStale) continue
+    try {
+      unlinkSync(full)
+      removed++
+    } catch { /* best effort; never block startup */ }
+  }
+  return removed
+}
+
 let seq = 0
 function replaceFile(file: string, data: string, budget: RetryBudget | undefined, beforeRename?: () => void): void {
-  const tmp = `${file}.tmp.${process.pid}.${++seq}`
-  writeDurableFileInner(tmp, data, budget)
+  let tmp!: string
+  for (let attempt = 0; ; attempt++) {
+    tmp = `${file}.tmp.${process.pid}.${++seq}.${randomBytes(6).toString('hex')}`
+    try {
+      writeDurableFileInner(tmp, data, budget)
+      break
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code === 'EEXIST' && attempt < MAX_TEMP_EEXIST_RETRIES) continue
+      throw err
+    }
+  }
   try {
     beforeRename?.()
     renameWithRetryInner(tmp, file, budget)

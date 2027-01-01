@@ -258,15 +258,35 @@ export class LocalEndpointStore implements EndpointStore {
       }
       if(!this.db)return this.disabledPlan(this.locked?.rev??0)
     }
+    const db=this.db
     let row:Record<string,unknown>|undefined
+    let v2:Record<string,unknown>|undefined
+    let future=false
+    let readErr:unknown, readErrStage:'main'|'v2'|undefined
+    const started=!db.isTransaction
     try{
-      if(!supported(this.db)){
-        this.locked={rev:0,kind:'future'}
-        return this.disabledPlan(0)
+      if(started)db.exec('BEGIN DEFERRED')
+      if(!supported(db)){
+        future=true
+      }else{
+        row=db.prepare('SELECT rev,body FROM endpoint_config WHERE singleton=1').get() as Record<string,unknown>|undefined
+        try{
+          v2=db.prepare('SELECT rev,body FROM endpoint_config_v2 WHERE singleton=1').get() as Record<string,unknown>|undefined
+        }catch(e){
+          if(!(e instanceof Error&&/no such table:\s*(?:main\.)?endpoint_config_v2\b/i.test(e.message))){
+            readErr=e; readErrStage='v2'
+          }
+        }
       }
-      row=this.db.prepare('SELECT rev,body FROM endpoint_config WHERE singleton=1').get() as Record<string,unknown>|undefined
     }catch(e){
-      return this.readFailure(e,this.locked?.rev??0)
+      readErr=e; readErrStage='main'
+    }finally{
+      if(started&&db.isOpen&&db.isTransaction){try{db.exec('ROLLBACK')}catch{}}
+    }
+    if(readErrStage==='main')return this.readFailure(readErr,this.locked?.rev??0)
+    if(future){
+      this.locked={rev:0,kind:'future'}
+      return this.disabledPlan(0)
     }
     let legacy:EndpointPlan
     try{
@@ -278,16 +298,7 @@ export class LocalEndpointStore implements EndpointStore {
       const rev=typeof row?.rev==='number'&&Number.isSafeInteger(row.rev)&&row.rev>=0?row.rev:0
       return this.keepUnreadable(rev,row?.body)
     }
-    let v2:Record<string,unknown>|undefined
-    try{
-      v2=this.db.prepare('SELECT rev,body FROM endpoint_config_v2 WHERE singleton=1').get() as Record<string,unknown>|undefined
-    }catch(e){
-      if(e instanceof Error&&/no such table:\s*(?:main\.)?endpoint_config_v2\b/i.test(e.message)){
-        this.locked=null
-        return legacy
-      }
-      return this.readFailure(e,legacy.revision)
-    }
+    if(readErrStage==='v2')return this.readFailure(readErr,legacy.revision)
     if(!v2){
       this.locked=null
       return legacy

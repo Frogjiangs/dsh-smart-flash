@@ -70,6 +70,14 @@ const MIMO_GLOBAL_NOTE = Object.freeze({
   zh: '要用 tp- 开头的个人版密钥（拒收 ttp- 团队密钥和按量域）。套餐只有 MiMo V2.6 模型，没有 Flash 1214。官方的查余量说明只写了中国区，“只扣套餐、用完就停”也没写明适用海外，尚未用真海外账号核实。读不到余量就不会用它。',
   en: 'Needs a personal tp- key (rejects ttp- team keys and pay-as-you-go domains). MiMo V2.6 models only, not Flash 1214. Xiaomi documents the quota check for China only and does not say that plan-only billing applies overseas. Not yet verified with a live overseas account, so it is used only while its quota can be read.',
 })
+const MIMO_SGP_NOTE = Object.freeze({
+  zh: '新加坡节点（token-plan-sgp）；请按小米控制台显示的接口域名选择，若为 token-plan-ams 请改选阿姆斯特丹。' + MIMO_GLOBAL_NOTE.zh,
+  en: 'Singapore region (token-plan-sgp); match the endpoint host shown in your MiMo console, or choose AMS for token-plan-ams. ' + MIMO_GLOBAL_NOTE.en,
+})
+const MIMO_AMS_NOTE = Object.freeze({
+  zh: '欧洲阿姆斯特丹节点（token-plan-ams）；请按小米控制台显示的接口域名选择，若为 token-plan-sgp 请改选新加坡。' + MIMO_GLOBAL_NOTE.zh,
+  en: 'Europe / Amsterdam region (token-plan-ams); match the endpoint host shown in your MiMo console, or choose SGP for token-plan-sgp. ' + MIMO_GLOBAL_NOTE.en,
+})
 const PEAK_STD = Object.freeze([Object.freeze([1, 4]), Object.freeze([6, 10])])
 const PEAK_OLLAMA = Object.freeze([Object.freeze([12, 18])])
 const EMPTY = /** @type {readonly any[]} */ (Object.freeze([]))
@@ -261,7 +269,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     intro: {
       zhName: '小米 MiMo Token Plan（新加坡个人版）', enName: 'Xiaomi MiMo Token Plan SGP',
       keywords: ['小米', 'xiaomi', 'mimo', 'sgp', 'singapore', '新加坡', '海外', 'global', 'token plan'],
-      planNote: MIMO_GLOBAL_NOTE, tos: MIMO_TOS,
+      planNote: MIMO_SGP_NOTE, tos: MIMO_TOS,
     },
   }),
   def({
@@ -275,7 +283,7 @@ export const CATALOG_PROFILES_0615 = Object.freeze([
     intro: {
       zhName: '小米 MiMo Token Plan（阿姆斯特丹个人版）', enName: 'Xiaomi MiMo Token Plan AMS',
       keywords: ['小米', 'xiaomi', 'mimo', 'ams', 'amsterdam', '阿姆斯特丹', '欧洲', '海外', 'global', 'token plan'],
-      planNote: MIMO_GLOBAL_NOTE, tos: MIMO_TOS,
+      planNote: MIMO_AMS_NOTE, tos: MIMO_TOS,
     },
   }),
   // StepFun Step Plan (CN metered hard-stop; Global unmetered catalog-only).

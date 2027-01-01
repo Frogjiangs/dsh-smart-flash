@@ -42,16 +42,22 @@ function write30Probe(id, bins, root, env, platform) {
     return {
       bins, files, dirs: id === 'aider' ? [] : [t.directory],
       fileDisplays: files.map(file => posix.join(posix.dirname(t.display), p.basename(file))),
-      sharedMcpFiles: [], configDisplay: t.display, unsafeEnv: false,
+      sharedMcpFiles: [], configDisplay: t.display, unsafeEnv: false, outsideHome: false,
     }
   }
-  const fail = unsafeEnv => ({ bins, files: [], fileDisplays: [], dirs: [], sharedMcpFiles: [], configDisplay: undefined, unsafeEnv })
+  const fail = (unsafeEnv, outsideHome = false) => ({
+    bins, files: [], fileDisplays: [], dirs: [], sharedMcpFiles: [], configDisplay: undefined, unsafeEnv, outsideHome,
+  })
+  const classifyUnsafe = () => {
+    try { run({}); return fail(false, true) } catch { return fail(true, false) }
+  }
   try { return run(env) }
   catch (err) {
-    if (err?.code === 'CONFIG_UNSAFE') return fail(true)
+    if (err?.code === 'CONFIG_UNSAFE') return classifyUnsafe()
     const baseEnv = Object.fromEntries(['XDG_CONFIG_HOME', 'APPDATA', 'LOCALAPPDATA']
       .map(k => [k, clean(env[k])]).filter(([, v]) => v))
-    try { return run(baseEnv) } catch (inner) { return fail(inner?.code === 'CONFIG_UNSAFE') }
+    try { return run(baseEnv) }
+    catch (inner) { return inner?.code === 'CONFIG_UNSAFE' ? classifyUnsafe() : fail(false, false) }
   }
 }
 
@@ -66,7 +72,7 @@ function buildProbeSpecs(root, env, platform) {
   const pack = (bins, files = [], dirs = [], sharedMcp = []) => ({
     bins, files: files.map(x => x.path), fileDisplays: files.map(x => x.display),
     dirs: dirs.map(x => x.path),
-    sharedMcpFiles: sharedMcp.map(x => x.path), configDisplay: files[0]?.display ?? dirs[0]?.display, unsafeEnv: false,
+    sharedMcpFiles: sharedMcp.map(x => x.path), configDisplay: files[0]?.display ?? dirs[0]?.display, unsafeEnv: false, outsideHome: false,
   })
   const baseFile = (bins, base, file) => pack(bins, [at(base, file)], [at(base)])
   const dot = (bins, folder, file) => baseFile(bins, sub(home, folder), file)
@@ -171,7 +177,7 @@ export function buildScanCatalog({ home, env, platform = process.platform, lang 
       fileDisplays: Object.freeze(spec.fileDisplays),
       dirs: Object.freeze([...spec.dirs]), sharedMcpFiles: Object.freeze([...spec.sharedMcpFiles]),
       ...(spec.configDisplay && { configDisplay: spec.configDisplay }),
-      unsafeEnv: Boolean(spec.unsafeEnv), nextCommand: nextCommandFor(row.id, mode),
+      unsafeEnv: Boolean(spec.unsafeEnv), outsideHome: Boolean(spec.outsideHome), nextCommand: nextCommandFor(row.id, mode),
     })
   }))
 }

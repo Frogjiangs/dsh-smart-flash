@@ -2,12 +2,13 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {isEn,t,useLocale} from './client-i18n.ts'
 import type {ModelDirectory} from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import {LIVE_MODEL,LIVE_PROVIDER,type LiveCommand,type LivePick} from './contracts.ts'
+import {LIVE_MODEL,LIVE_PROVIDER,type LiveCommand,type LiveMeter,type LivePick} from './contracts.ts'
 import {isOfficialBalanceRoute} from './channels.ts'
+import {statusHealth} from './client-health.ts'
 import {peakKeyFor} from './double-hours.ts'
 import {watchLocalClock} from './client-clock.ts'
 import {
-  OtherVersion,errorText,isRecord,pickShort,rawErrorText,sameAnswer,showError,type Channel,type LiveViewExt,
+  OtherVersion,errorText,finite,isPaygRoute,isRecord,pickShort,rawErrorText,sameAnswer,showError,type Channel,type LiveViewExt,
 } from './client-live-helpers.ts'
 import {sessionFacts} from './client-live-sections.tsx'
 import type {Failure} from './client-live-issues.ts'
@@ -121,7 +122,7 @@ export function mutationError(kind:Mutation['kind'],raw:string):string {
 }
 const OPEN_EVERY=5000,SELECTED_EVERY=15000,WAIT_EVERY=2000,READING_EVERY=1000,READ_STALE_MS=15000,DEFAULT_SAVED_MS=3500
 
-const HOUR=3_600_000
+const HOUR=3_600_000,PREVIEW_STALE_MS=2*60_000
 
 function peakStatusChanged(view:LiveViewExt|undefined,from:number,to:number):boolean {
   if(!view||view.pick!=='auto'||Math.floor(from/HOUR)===Math.floor(to/HOUR))return false
@@ -131,6 +132,42 @@ function peakStatusChanged(view:LiveViewExt|undefined,from:number,to:number):boo
     const peak=(at:number)=>peakKeyFor(id,quota,at,model)!==undefined
     return peak(from)!==peak(to)
   })
+}
+
+function meterExpiredAt(meter:LiveMeter|undefined,now:number):boolean {
+  if(!meter||meter.quotaUnknown===true||meter.stale===true||meter.readFailed===true||!finite(meter.checkedAt))return false
+  if(Math.abs(now-meter.checkedAt)>PREVIEW_STALE_MS)return true
+  if(meter.windows?.some(w=>{const at=Date.parse(w.resetsAt??'');return Number.isFinite(at)&&at<=now}))return true
+  if(!meter.windows?.length&&meter.resetsAt){
+    const at=Date.parse(meter.resetsAt)
+    if(Number.isFinite(at)&&at>meter.checkedAt&&at<=now)return true
+  }
+  return false
+}
+
+function hasPinnedAccount(view:LiveViewExt):boolean {
+  if(!view.preferredEndpoint)return false
+  return view.endpoints.some(e=>e.id===view.preferredEndpoint&&!isPaygRoute(view,e.route)
+    &&['ready','expired','unknown'].includes(statusHealth(e.status).state))
+}
+
+function nextPreviewExpired(view:LiveViewExt|undefined,from:number,now:number):boolean {
+  if(!view||view.pick!=='auto'||!view.nextAuto||view.projection?.waiting!==undefined||hasPinnedAccount(view))return false
+  const expired=(m:LiveMeter|undefined)=>meterExpiredAt(m,now)&&!meterExpiredAt(m,from)
+  const listedRoutes=new Set<string>()
+  for(const account of view.accounts??[]){
+    if(isPaygRoute(view,account.route))continue
+    if(account.meter)listedRoutes.add(account.route)
+    const kind=account.status?.kind
+    if(kind==='off'||kind==='unset'||kind==='login'||kind==='gone'||kind==='absent')continue
+    if(expired(account.meter))return true
+  }
+  for(const [route,meter] of Object.entries(view.meters??{})){
+    if(listedRoutes.has(route)||isPaygRoute(view,route))continue
+    if(!view.endpoints.some(e=>e.route===route&&e.enabled&&e.state!=='disabled'))continue
+    if(expired(meter))return true
+  }
+  return false
 }
 
 function hidePeakPreview(view:LiveViewExt):LiveViewExt {
@@ -143,9 +180,18 @@ function hidePeakPreview(view:LiveViewExt):LiveViewExt {
   })}
 }
 
+function hideNextPreview(view:LiveViewExt):LiveViewExt {
+  const {nextAuto,accounts,...facts}=view
+  return {...facts,accounts:accounts.map(account=>{
+    if(!account.autoNext)return account
+    const {autoNext,...rest}=account
+    return rest
+  })}
+}
+
 export interface LiveState {
   view:LiveViewExt|undefined;viewAt:number;error:string;busy:Busy;refreshing:boolean
-  pendingPick:LivePick|undefined;failure:Failure;settling:boolean;peakPreviewStale:boolean
+  pendingPick:LivePick|undefined;failure:Failure;settling:boolean;peakPreviewStale:boolean;nextPreviewStale:boolean
   read:()=>Promise<void>;reread:()=>void;run:(command:Mutation)=>Promise<RunResult>
 }
 
@@ -159,6 +205,7 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
   const was=useRef(chosen),choice=useRef<{at:number;confirming:boolean}|null>(null)
   const [settling,setSettling]=useState(false)
   const [peakReadAfter,setPeakReadAfter]=useState<number>()
+  const [nextReadAfter,setNextReadAfter]=useState<number>()
   const [readError,setReadError]=useState<{cause:unknown}>()
   const error=readError?errorText(readError.cause,t('暂时查不到线路状态','Route status is temporarily unavailable')):''
   const [pending,setPending]=useState<{kind:'save'}|Extract<Mutation,{kind:'pick'}>>()
@@ -197,6 +244,7 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
     if(view&&sameAnswer(view,next,at,now))latest.current={view,at:now}
     else setShown(latest.current={view:next,at:now})
     setPeakReadAfter(stale=>stale!==undefined&&ticket>stale?undefined:stale)
+    setNextReadAfter(stale=>stale!==undefined&&ticket>stale?undefined:stale)
     setReadError(undefined)
     return true
   },[])
@@ -208,10 +256,19 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
     return true
   },[])
 
+  const expireNextPreview=useCallback((now:number):boolean=>{
+    if(!nextPreviewExpired(latest.current.view,latest.current.at,now))return false
+    // Display-only guard: capture ticket eagerly before an upcoming read increments issued.
+    const mark=issued.current
+    setNextReadAfter(stale=>stale??mark)
+    return true
+  },[])
+
   const read=useCallback(async function read():Promise<void>{
     if(!alive.current||(endReadPending.current&&(!watching.current||document.hidden)))return
     const now=running.current,ts=Date.now(),cur=inFlightRead.current
     expirePeakPreview(ts)
+    expireNextPreview(ts)
     const readBusy=cur!==null&&ts-cur.at>=0&&ts-cur.at<READ_STALE_MS
     if(readBusy||now.has('setOfficial')||SETTING_KINDS.some(k=>now.has(k)))return
     const mine=++issued.current,pending=choice.current
@@ -250,7 +307,7 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
     }finally{
       if(inFlightRead.current?.ticket===mine){inFlightRead.current=null;if(endReadPending.current)void read()}
     }
-  },[accept,expirePeakPreview])
+  },[accept,expireNextPreview,expirePeakPreview])
 
   const reread=useCallback(()=>{endReadPending.current=true;void read()},[read])
   const waitingNow=shown.view?.projection.waiting!==undefined
@@ -295,7 +352,11 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
       return true
     }
 
-    const stopClock=open?watchLocalClock(refreshAtBoundary):undefined
+    function onClock():void{
+      if(!refreshAtBoundary()&&open&&!document.hidden)expireNextPreview(Date.now())
+    }
+
+    const stopClock=open?watchLocalClock(onClock):undefined
     const wake=()=>{if(document.hidden||refreshAtBoundary())return;const elapsed=Date.now()-lastRead.current;if(endReadPending.current||elapsed<0||elapsed>every/2)void read()}
     const onOnline=()=>{if(!document.hidden)void read()}
     document.addEventListener('visibilitychange',wake);window.addEventListener('focus',wake);window.addEventListener('online',onOnline)
@@ -304,7 +365,7 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
       clearInterval(timer)
       document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',onOnline)
     }
-  },[every,expirePeakPreview,open,read,reread])
+  },[every,expireNextPreview,expirePeakPreview,open,read,reread])
 
   const dispatch=useCallback(async(command:Mutation):Promise<RunResult>=>{
     const kind=command.kind,cell=isCell(kind),now=running.current
@@ -347,8 +408,11 @@ export function useLive(channel:Channel,{open,selected,chosen,running:turnRunnin
   },[dispatch])
 
   const peakPreviewStale=peakReadAfter!==undefined&&shown.view?.pick==='auto'
+  const nextPreviewStale=!peakPreviewStale&&nextReadAfter!==undefined&&shown.view?.pick==='auto'
+    &&shown.view.projection?.waiting===undefined&&!hasPinnedAccount(shown.view)
   let view=shown.view
   if(view&&peakPreviewStale)view=hidePeakPreview(view)
+  else if(view&&nextPreviewStale)view=hideNextPreview(view)
   if(settling&&view?.defaultModel)view={...view,defaultModel:undefined}
-  return {view,viewAt:shown.at,error,busy:pending?.kind??null,refreshing,pendingPick:pending?.kind==='pick'?pending.value:undefined,failure,settling,peakPreviewStale,read,reread,run}
+  return {view,viewAt:shown.at,error,busy:pending?.kind??null,refreshing,pendingPick:pending?.kind==='pick'?pending.value:undefined,failure,settling,peakPreviewStale,nextPreviewStale,read,reread,run}
 }

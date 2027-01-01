@@ -195,11 +195,13 @@ export function registerCliScan(test) {
     assert.deepEqual([byId.cursor.status, byId.cursor.bridgeDetected, byId.cursor.nextCommand], ['unsafe-link', false, null])
     assert.deepEqual([byId.opencode.status, byId.opencode.bridgeDetected, byId.opencode.nextCommand], ['unsafe-link', false, null])
 
-    // Env escape outside $HOME must also flag unsafe-link without reading target
+    // Env pointing outside $HOME is skipped as outside-home (not counted as detected or unsafe-link) without reading target
     put(join(outside, 'config.toml'), '[model_providers.smart_flash]\n[mcp_servers.dsh-bridge]\n')
     const envEsc = runScan({ home, env: { CODEX_HOME: outside }, pathEntries: [], json: true })
-    const codexEsc = envEsc.harnesses.find(h => h.id === 'codex-cli')
-    assert.deepEqual([codexEsc.status, codexEsc.bridgeDetected, codexEsc.nextCommand], ['unsafe-link', false, null])
+    assert.equal(envEsc.harnesses.find(h => h.id === 'codex-cli'), undefined)
+    const envEscAll = runScan({ home, env: { CODEX_HOME: outside }, pathEntries: [], all: true, json: true })
+    const codexEsc = envEscAll.harnesses.find(h => h.id === 'codex-cli')
+    assert.deepEqual([codexEsc.status, codexEsc.detected, codexEsc.bridgeDetected, codexEsc.nextCommand], ['outside-home', false, false, null])
 
     // Zero secret echo & zero raw home path leak across JSON, EN, ZH
     const blob = JSON.stringify([data, enText, zh.text, full.text])

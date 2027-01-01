@@ -41,7 +41,9 @@ export function matchPlanQuotaRest(
   const message = extracted.message, bodyCode = extracted.code
   const code = failure.code ?? bodyCode?.toUpperCase() ?? ''
   const rateLimit = RATE_LIMIT_TEXT.test(message)
-  const plan = planError(catalog.quotaErrorCodes, failure)
+  // Bailian reuses 429 insufficient_quota for per-minute token/rate limits with no reset clock;
+  // leave it to normal 429 backoff (or explicit Retry-After) instead of resting until UTC+8 midnight.
+  const plan = planError(catalog.quotaErrorCodes?.filter(c => c !== 'insufficient_quota'), failure)
   if (plan) {
     const told = failure.providerRetryAfterMs
     return { retryMs: told !== undefined && told > 0 ? told : msUntilNextUtc8Midnight(now), ...(plan === 'model' && { ofModel: true as const }) }

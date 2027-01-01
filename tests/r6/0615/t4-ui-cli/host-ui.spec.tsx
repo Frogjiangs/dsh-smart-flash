@@ -79,12 +79,14 @@ it('does not install delayed modules after the host effect ends',async()=>{
   expect(createHostLocaleBridge).not.toHaveBeenCalled()
 })
 it('prefers native navigation and preserves the 0.3 DOM and abort paths',async()=>{
+  const dialog=document.body.appendChild(document.createElement('div'))
+  dialog.setAttribute('role','dialog')
   const page=document.createElement('button')
   page.textContent='Models'
   page.getBoundingClientRect=()=>({width:120,height:26} as DOMRect)
   const click=vi.fn()
   page.onclick=click
-  document.body.append(page)
+  dialog.append(page)
   const open=vi.fn(async(_target:{section:string})=>true)
   const createSettingsNavOpener=()=>async({section,fallback}:{section:string;fallback:()=>Promise<boolean>})=>
     await open({section})||fallback()

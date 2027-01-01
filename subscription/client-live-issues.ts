@@ -369,8 +369,9 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
   const staleRoutes=new Set(shownEntries.filter(([,d])=>old(d)).map(([r])=>r))
   const faultRoutes=new Set(shownEntries.filter(([r,d])=>r!==told&&!old(d)&&fault(d)).map(([r])=>r))
   const faults=[...faultRoutes].map(r=>diags[r]!)
+  const faultText=(tag:string,who:string)=>tr(tag)+' · '+who
   const staleNames=[...staleRoutes].map(r=>pickShort(r,view))
-  const faultParts=[...faultRoutes].map(r=>pickShort(r,view)+' '+tr(diags[r]!.tag))
+  const faultParts=[...faultRoutes].map(r=>faultText(diags[r]!.tag,pickShort(r,view)))
   // Default routes can stay in the picker without an account. Refresh cannot add a key or a quota API.
   const configured=shownEntries.filter(([r,d])=>!notSetUp(d)&&(d.status||view.endpointPlan.endpoints.some(e=>e.route===r&&e.enabled))).map(([,d])=>d)
   for(const [r,d] of shownEntries){
@@ -384,7 +385,7 @@ export function statusLine({view,diags,error,viewAt,refreshing,failure,switching
       }
       const name=a.unnamed?routeName(r,view):accountShort(view,{route:r,label:a.label})
       if(old(a.diag)){if(!staleRoutes.has(r))staleNames.push(name)}
-      else if(fault(a.diag)&&!faultRoutes.has(r)){faultParts.push(name+' '+tr(a.diag.tag));faults.push(a.diag)}
+      else if(fault(a.diag)&&!faultRoutes.has(r)){faultParts.push(faultText(a.diag.tag,name));faults.push(a.diag)}
     }
   }
   const issueText=[...faultParts,staleNames.length?staleNames.join(t('、',', '))+' '+WORDS.unread.word:''].filter(Boolean).join(' · ')

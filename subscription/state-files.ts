@@ -1,17 +1,19 @@
 /** What goes to disk: one way to write, one way to retry. lines.json (what was learned), limit-modes.json, share-policy.json
  * picks.json and plan-consent.json (what the owner chose), endpoints.sqlite (the stored plan). Atomic fsync + .bak + 5× retry: files.ts. */
-import { readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, type Dirent } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { EndpointPlan } from '../src/endpoints.ts'
 import { PACE_KEEP_MS } from './choose.ts'
-import { asObject, readState, writeState, type FileRetryOptions } from './files.ts'
+import { asObject, pruneStaleTemps, readState, writeState, type FileRetryOptions } from './files.ts'
 import { ensurePrivateDirectory, ensurePrivateFile } from './posix-perms.mjs'
 import { WAIT, finite, officialOnIn, offIn, type Line, type LinesState, type SavedLines, type StateFile } from './lines-state.ts'
-import { writeSetting } from './shared-settings.ts'
+import { sessionTag } from './run-log.ts'
+import { writePicks, writeSetting } from './shared-settings.ts'
 
 /** Only the live plugin owns this directory. Offline imports never change permissions. */
 export function prepareStateDirectory(root: string): void {
   ensurePrivateDirectory(root)
+  pruneStaleTemps(root)
   if (process.platform === 'win32') return
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (entry.name === 'logs' && (entry.isDirectory() || entry.isSymbolicLink())) {
@@ -24,6 +26,131 @@ export function prepareStateDirectory(root: string): void {
     if (!entry.isFile() || !/(\.json(\.bak)?|^paid-steps\.jsonl)$/.test(entry.name)) continue
     ensurePrivateFile(join(root, entry.name))
   }
+}
+
+const CANONICAL_SESSION_LOG_RE = /^session(?:\.v[1-9]\d*)?\.jsonl(?:\.zstd)?$/
+const SESSION_PROJECT_DIR_RE = /^(?:_no-cwd|--.+--)$/
+const IGNORABLE_OS_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
+const SESSION_AUX_FILES = new Set(['session.lock', ...IGNORABLE_OS_FILES])
+
+/** Inverse of `@deepseek-ai/dsh-session-persistence-jsonl` `encodeSegment`. Returns `undefined` on invalid encoding. */
+function decodeSessionSegment(raw: string): string | undefined {
+  if (!raw || raw === '.' || raw === '..') return undefined
+  let out = ''
+  for (let i = 0; i < raw.length;) {
+    const ch = raw[i]!
+    if (ch === '~') {
+      const hex = raw.slice(i + 1, i + 5)
+      if (!/^[0-9A-F]{4}$/.test(hex)) return undefined
+      out += String.fromCharCode(parseInt(hex, 16))
+      i += 5
+    } else if (/^[A-Za-z0-9._-]$/.test(ch)) {
+      out += ch
+      i += 1
+    } else {
+      return undefined
+    }
+  }
+  return out || undefined
+}
+
+/** Fail-closed scan of a DSH JSONL session-persistence root (`<root>/<projectDir>/<encodedId>/session[.vN].jsonl[.zstd]`).
+ * Returns `undefined` when the directory is missing, unreadable, empty, symlinked, or holds unrecognized entries. */
+export function scanLiveSessionTags(sessionsRoot: string | undefined, openIds?: Iterable<string>): ReadonlySet<string> | undefined {
+  if (!sessionsRoot) return undefined
+  let projects: Dirent[]
+  try {
+    const rootStat = lstatSync(sessionsRoot)
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return undefined
+    projects = readdirSync(sessionsRoot, { withFileTypes: true })
+  } catch { return undefined }
+  const tags = new Set<string>()
+  let foundOnDisk = 0
+  for (const proj of projects) {
+    if (proj.isSymbolicLink()) return undefined
+    if (proj.isFile()) {
+      if (IGNORABLE_OS_FILES.has(proj.name)) continue
+      return undefined
+    }
+    if (!proj.isDirectory() || !SESSION_PROJECT_DIR_RE.test(proj.name)) return undefined
+    const projPath = join(sessionsRoot, proj.name)
+    let dirs: Dirent[]
+    try { dirs = readdirSync(projPath, { withFileTypes: true }) } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') continue
+      return undefined
+    }
+    for (const dir of dirs) {
+      if (dir.isSymbolicLink()) return undefined
+      if (dir.isFile()) {
+        if (IGNORABLE_OS_FILES.has(dir.name)) continue
+        return undefined
+      }
+      if (!dir.isDirectory()) return undefined
+      const id = decodeSessionSegment(dir.name)
+      if (id === undefined) return undefined
+      let files: Dirent[]
+      try { files = readdirSync(join(projPath, dir.name), { withFileTypes: true }) } catch (err) {
+        if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') continue
+        return undefined
+      }
+      let hasLog = false, hasUnknown = false
+      for (const f of files) {
+        if (f.isSymbolicLink()) return undefined
+        if (f.isFile() && CANONICAL_SESSION_LOG_RE.test(f.name)) { hasLog = true; continue }
+        if (f.isFile() && (SESSION_AUX_FILES.has(f.name) || f.name.endsWith('.tmp'))) continue
+        hasUnknown = true
+      }
+      if (hasLog) {
+        foundOnDisk++
+        tags.add(sessionTag(id))
+      } else if (hasUnknown) {
+        return undefined
+      }
+    }
+  }
+  if (foundOnDisk === 0) return undefined
+  if (openIds) for (const id of openIds) if (id) tags.add(sessionTag(id))
+  return tags
+}
+
+type PersistenceLike = {
+  readonly config?: { readonly root?: unknown; readonly path?: unknown; readonly dbPath?: unknown; readonly file?: unknown }
+  readonly constructor?: { readonly name?: unknown }
+}
+type SessionsLike = { list?(): readonly { readonly id?: unknown }[] }
+
+/** Resolve live session tags from DSH persistence + live `ctx.sessions` (fail-closed: returns `undefined` unless
+ * persistence is a confirmed JSONL backend on a readable directory). */
+export function liveSessionTagsFromHost(
+  persistence: unknown,
+  sessions: unknown,
+  fallbackRoot: string,
+  isDisposed?: (session: object) => boolean,
+): ReadonlySet<string> | undefined {
+  let sessionsRoot: string | undefined
+  if (persistence != null && typeof persistence === 'object') {
+    const p = persistence as PersistenceLike
+    const ctor = typeof p.constructor?.name === 'string' ? p.constructor.name : ''
+    const cfg = p.config
+    if (/sqlite/i.test(ctor) || typeof cfg?.path === 'string' || typeof cfg?.dbPath === 'string' || typeof cfg?.file === 'string') {
+      return undefined
+    }
+    if (typeof cfg?.root === 'string' && cfg.root.trim().length > 0) sessionsRoot = cfg.root
+    else return undefined
+  } else {
+    sessionsRoot = fallbackRoot
+  }
+  const openIds: string[] = []
+  try {
+    const s = sessions as SessionsLike | undefined
+    if (typeof s?.list === 'function') {
+      for (const item of s.list()) {
+        if (!item || typeof item !== 'object' || isDisposed?.(item)) continue
+        if (typeof item.id === 'string' && item.id.length > 0) openIds.push(item.id)
+      }
+    }
+  } catch { return undefined }
+  return scanLiveSessionTags(sessionsRoot, openIds)
 }
 
 export const SPENT_HOLD_MS = 7 * 86_400_000, SPENT_BACK_MAX_MS = 35 * 86_400_000
@@ -74,11 +201,11 @@ export function write(state: LinesState, what: StateFile, opts?: FileRetryOption
       return saved
     } catch { return false }
   }
-  if (what === 'modes' || what === 'share') {
-    const change = () => writeSetting(state, what, file, opts)
+  if (what === 'modes' || what === 'share' || what === 'picks') {
+    const change = () => what === 'picks' ? writePicks(state, file, opts) : writeSetting(state, what, file, opts)
     return state.d.store?.withSettingsLock?.(change, opts?.maxWaitMs !== undefined) ?? change()
   }
-  return writeState(file, what === 'lines' ? linesBody(state) : { version: 1, picks: [...state.picks] }, undefined, opts)
+  return writeState(file, linesBody(state), undefined, opts)
 }
 
 /** An off may have reached the shared file before a busy SQLite database can accept it. */

@@ -13,12 +13,27 @@ import { mountCodecs, decodeHeaders } from './gateway-codecs.mjs'
 export { createFullGatewayOptions } from './gateway-codecs.mjs'
 
 const host = '127.0.0.1'
+const UNAUTH_DROP_BYTES = 16 * 1024 * 1024
+const UNAUTH_DROP_TIMEOUT_MS = 2_000
+const UNAUTH_DROP_IDLE_MS = 500
 const codes = new Map([
   ['REMOTE_DENIED', 403], ['INVALID_PORT', 403], ['METHOD_DENIED', 403], ['INVALID_HOST', 403],
   ['PROXY_DENIED', 403], ['ORIGIN_DENIED', 403], ['UPGRADE_DENIED', 403],
   ['UNAUTHORIZED', 401], ['BRIDGE_LOOP', 409], ['INVALID_TARGET', 400],
   ['INVALID_HEADERS', 400], ['INVALID_HOP', 400], ['INVALID_TRACE', 400],
 ])
+
+function closeIncomplete(req, res) {
+  const socket = res.socket ?? req.socket
+  res.once('finish', () => {
+    if (req.complete || socket?.destroyed) return
+    const timer = setTimeout(() => { if (!socket?.destroyed) socket?.destroy() }, 100)
+    timer.unref?.()
+    const clear = () => clearTimeout(timer)
+    res.once('close', clear)
+    socket?.once('close', clear)
+  })
+}
 
 function checkedObject(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) invalid('INVALID_BODY')
@@ -86,6 +101,16 @@ export async function createGateway(engine, {
       target = authenticated.target
     } catch (error) {
       const code = codes.has(error?.code) ? error.code : 'INVALID_HEADERS'
+      if (code === 'UNAUTHORIZED' && !req.headers.expect) {
+        const drained = await dropBody(req, maxBodyBytes, {
+          maxBytes: Math.min(maxBodyBytes, UNAUTH_DROP_BYTES),
+          timeoutMs: UNAUTH_DROP_TIMEOUT_MS,
+          idleMs: UNAUTH_DROP_IDLE_MS,
+          signal,
+        })
+        if (signal.aborted || res.destroyed) return
+        if (!drained) closeIncomplete(req, res)
+      }
       return fail(res, entry.wire, codes.get(code), code)
     }
     const { kind, wire } = target
@@ -109,7 +134,18 @@ export async function createGateway(engine, {
     signal.throwIfAborted()
     const catalog = createGatewayCatalog(rows, capabilities)
     if (kind === 'list') {
-      return json(res, 200, { object: 'list', capabilities, data: Array.from(catalog.values(), item => item.model) })
+      let data = Array.from(catalog.values(), item => item.model)
+      if (target.afterId !== undefined) {
+        const at = data.findIndex(item => item.id === target.afterId)
+        data = at < 0 ? [] : data.slice(at + 1)
+      }
+      const hasMore = target.limit !== undefined && data.length > target.limit
+      if (target.limit !== undefined) data = data.slice(0, target.limit)
+      const paginated = target.afterId !== undefined || target.limit !== undefined
+      return json(res, 200, {
+        object: 'list', capabilities, data,
+        ...(paginated && { has_more: hasMore, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null }),
+      })
     }
     const denied = id => {
       const [status, code] = allows?.(entry.clientId, id, wire) ? [503, 'model_unavailable'] : [403, 'model_denied']
@@ -129,7 +165,11 @@ export async function createGateway(engine, {
       return
     }
     if (!entry.free) {
-      if (!req.headers.expect) await dropBody(req, maxBodyBytes)
+      if (!req.headers.expect) {
+        const drained = await dropBody(req, maxBodyBytes, { signal })
+        if (signal.aborted || res.destroyed) return
+        if (!drained) closeIncomplete(req, res)
+      }
       res.setHeader('Retry-After', '2')
       return fail(res, wire, 429, 'RATE_LIMITED', undefined, words(entry, 429, target.model, { reason: 'crowded' }))
     }

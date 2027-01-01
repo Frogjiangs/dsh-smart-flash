@@ -73,7 +73,7 @@ export interface LiveAttempt {
   /** 0.2.21 C7: true when this request carries a host `purpose` (title, summary, etc.); excluded from speed stats. */
   readonly auxiliary: boolean; readonly key: string; readonly scope: CallScope; readonly stop: AbortController; readonly signal: AbortSignal
   authorize?: SendAuthorization
-  headerCalls: number; approved: boolean; sentAt?: number; firstTokenAt?: number; readonly step: string
+  headerCalls: number; approved: boolean; sentAt?: number; firstTokenAt?: number; paidMarkAt?: number; readonly step: string
   requestMessages?: readonly RequestMessage[]; request?: GenerateOptions; readonly logicalModel?: string
   gate?: { readonly code: string; readonly message: string }; messages?: { prepares: number; ok: boolean }; settled: boolean
 }
@@ -83,6 +83,14 @@ export function billingOf(lease: LiveLease, registry: ChannelRegistry): BillingK
   const channel = registry.get(lease.route)
   return channel?.billing === 'subscription' && (lease.billing ?? 'subscription') === 'subscription'
     ? 'subscription' : lease.billing === 'subscription' ? 'unknown' : lease.billing ?? channel?.billing ?? 'unknown'
+}
+
+/** Bounded in-memory intent to retry cancelling an uncharged paid step after SQLITE_BUSY. Never persisted. */
+export interface PendingCancel {
+  readonly sessionId: string
+  readonly step: string
+  readonly expectedAt?: number
+  readonly expiresAt: number
 }
 
 /** See the file header. */
@@ -107,6 +115,8 @@ export interface Live {
   /** The step whose stream broke, for the host's replay of it. A new message has a different key.
    * `officialApproved` carries a send gate approval across breaks of this step for the charge warning. */
   readonly brokenSteps: Map<string, { key: string; count: number; endpointId: string; route: LiveRoute; officialApproved: boolean }>
+  /** Bounded (<= 64, TTL 30s) in-memory cancellations waiting for a busy SQLite payment lock to clear. */
+  readonly pendingCancels: Map<string, PendingCancel>
 }
 
 export function createLive(ctx: Context, registry: ChannelRegistry, hooks: LiveAdapterHooks | undefined): Live {
@@ -114,7 +124,7 @@ export function createLive(ctx: Context, registry: ChannelRegistry, hooks: LiveA
     disposed: false, heardAt: 0, ctx, registry, hooks,
     tickets: new WeakMap(), context: new AsyncLocalStorage(), scopes: new Set(), attempts: new Set(),
     isPaid: lease => billingOf(lease, registry) !== 'subscription',
-    ledger: hooks?.paidSteps ?? paidSteps(), brokenSteps: new Map(),
+    ledger: hooks?.paidSteps ?? paidSteps(), brokenSteps: new Map(), pendingCancels: new Map(),
   }
 }
 
